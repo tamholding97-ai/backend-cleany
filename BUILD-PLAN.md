@@ -178,13 +178,13 @@ the company pages.
    form and rates (the kit), offers and discounts, areas and hours. App API: the config and the kit.
 2. **Partners:** the application (the website's partner page, the company pages, the Team app), review,
    request information, approve or decline, the agreement (terms, signed online, verified), companies
-   (profile and services reviewed and published, activate, suspend, reinstate, commission). Companies'
-   dashboard: Getting started, Company profile, Services & prices, Account (users and invitations).
+   (profile and services reviewed and published, activate, suspend, reinstate, commission). Company pages:
+   Getting started, Company profile, Services & prices, Account (users and invitations).
 3. **Team & schedule:** Cleany's team and each company's team; shifts, days off, skills; the schedules.
 4. **Bookings:** the order engine, from the website's form and the app: estimate or quotation, initial
    quotation → site visit → inspection → final quotation, the exact arrival time, assigning a trained team,
    the job steps and checklist, payments (cash, card to the team, payment link, online), reschedule,
-   cancellation requests, unable to fulfil, notifications. In both dashboards, and the App API.
+   cancellation requests, unable to fulfil, notifications. On both sides of the dashboard, and the App API.
 5. **Wallets:** bank-transfer deposits with the slip, confirm or reject, order fees and their refunds, order
    payments and payouts, adjustments, receipts, monthly reports, wallet settings, low-balance notices.
 6. **Customers & reviews:** customers, addresses, their bookings and payments; reviews and moderation;
