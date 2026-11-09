@@ -21,8 +21,8 @@ const app = (name, dir, port) => ({
 module.exports = {
   apps: [
     app("cleany-website", "website", 3001), // cleany.qa
-    app("cleany-dashboard", "dashboard", 3000), // cleany.qa/admin
-    app("cleany-partner-dashboard", "partner-dashboard", 3002), // cleany.qa/partner
+    app("cleany-dashboard", "dashboard", 3000), // admin.cleany.qa
+    app("cleany-partner-dashboard", "partner-dashboard", 3002), // partner.cleany.qa
     app("cleany-dashboard-api", "dashboard-api", 4000), // api.cleany.qa
     app("cleany-mobile-api", "mobile-api", 4100), // app-api.cleany.qa (the App API)
     app("cleany-partner-api", "partner-api", 4200), // partner-api.cleany.qa (the Companies API)

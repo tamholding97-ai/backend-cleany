@@ -19,16 +19,16 @@ screen is rebuilt here, backed by the APIs and PostgreSQL.
 ```
 cleany.qa ............ website ───────────────┐
 customer app ......... iOS · Android · web ───┴──> App API ────────┐
-cleany.qa/admin ...... Cleany's dashboard ───────> Dashboard API ──┼──> PostgreSQL (one database)
-cleany.qa/partner .... companies' dashboard ──┬──> Companies API ──┘
+admin.cleany.qa ...... Cleany's dashboard ───────> Dashboard API ──┼──> PostgreSQL (one database)
+partner.cleany.qa .... companies' dashboard ──┬──> Companies API ──┘
 Team app ............. companies' phones ─────┘
 ```
 
 | Folder | What | Local |
 | --- | --- | --- |
 | `website/` | cleany.qa (Next.js) | :3031 |
-| `dashboard/` | Cleany's main dashboard, base path `/admin` | :3030 |
-| `partner-dashboard/` | the companies' dashboard, base path `/partner` | :3032 |
+| `dashboard/` | Cleany's main dashboard (admin.cleany.qa) | :3030 |
+| `partner-dashboard/` | the companies' dashboard (partner.cleany.qa) | :3032 |
 | `dashboard-api/` | Dashboard API: Cleany's team (api.cleany.qa) | :4030 |
 | `mobile-api/` | App API: the customer app, and the website's booking form and partner application (app-api.cleany.qa) | :4130 |
 | `partner-api/` | Companies API: the companies' dashboard and the Team app (partner-api.cleany.qa) | :4230 |
@@ -42,6 +42,8 @@ and a customer only their own bookings.
 ## Decisions (9 November 2026)
 
 - **Three APIs, one database**, as above. Business rules live once, in `packages/rules` (`@cleany/rules`).
+- **Addresses:** each dashboard has its own: **admin.cleany.qa** (Cleany's team) and **partner.cleany.qa**
+  (the companies). cleany.qa is the website only, so its partner page can be cleany.qa/partner.
 - **Company accounts** are shared by the companies' dashboard and the Team app. The first account of a company
   is its **Owner**; the owner invites colleagues as **Owner** or **Manager** (a manager does everything except
   the wallet's money actions and the logins). The same logins sign in to the Team app.
@@ -63,17 +65,18 @@ and a customer only their own bookings.
   delivery fees, rates, times of day) is a dashboard setting (`platform_settings`), defaulting to the
   prototype's value, so none of them blocks the build.
 - **Website:** built from the design, with the six-step booking form (shared with the app) instead of the
-  WhatsApp request form, and the partner application at cleany.qa/partner. The WhatsApp button stays.
+  WhatsApp request form, and the partner program page with its application (cleany.qa/partner). The
+  WhatsApp button stays.
 - **Hosting:** a Hostinger VPS (KVM 2) at go-live (`deploy/hostinger/README.md`). Real records in the current
   PHP dashboard, if any, are imported then.
 - **Look:** the champagne Cleany wordmark (the logo as a mask filled with the champagne gradient, never blue),
   the app's champagne sparkle as the icon, Bricolage Grotesque and Instrument Sans (English), Alexandria and IBM
   Plex Sans Arabic (Arabic). Light mode in the website's paper and sand, dark mode in the app's night; the side
-  menu is night in both. English and Arabic are complete versions (`/admin/en`, `/admin/ar`).
+  menu is night in both. English and Arabic are complete versions (`/en`, `/ar`).
 - **The super admin** seeded locally is `admin@cleany.qa` (a placeholder): set `SEED_SUPER_ADMIN_EMAIL` to the
   real address in `dashboard-api/.env.production` before seeding the server.
 
-## Main dashboard (cleany.qa/admin)
+## Main dashboard (admin.cleany.qa)
 
 | Group | Page (address · permission) |
 | --- | --- |
@@ -96,7 +99,7 @@ inquiries, visitors, reports), **Partnerships** (applications, companies, wallet
 (wallets, refunds, reports), **Editor** (website, customer-app content, help and legal). Permissions are
 ticked on the Permissions page; the defaults are in `database/seeds/004_cleany_permissions.sql`.
 
-## Companies' dashboard (cleany.qa/partner)
+## Companies' dashboard (partner.cleany.qa)
 
 | Page | Who |
 | --- | --- |
@@ -165,7 +168,7 @@ When **Bookings** is built, the screens both dashboards use (the order page, the
 
 1. **Services & pricing:** categories and their types (photos, English and Arabic, on/off, order), the booking
    form and rates (the kit), offers and discounts, areas and hours. App API: the config and the kit.
-2. **Partners:** the application (cleany.qa/partner, the companies' dashboard and the Team app), review,
+2. **Partners:** the application (the website's partner page, the companies' dashboard, the Team app), review,
    request information, approve or decline, the agreement (terms, signed online, verified), companies
    (profile and services reviewed and published, activate, suspend, reinstate, commission). Companies'
    dashboard: Getting started, Company profile, Services & prices, Account (users and invitations).

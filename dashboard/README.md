@@ -1,16 +1,16 @@
 # Main dashboard
 
-Cleany's main dashboard, for Cleany's team, at **cleany.qa/admin**: Next.js (App Router), React,
+Cleany's main dashboard, for Cleany's team, at **admin.cleany.qa**: Next.js (App Router), React,
 TanStack Query, Tailwind CSS and next-intl (English and Arabic, right-to-left), in the Cleany look
 (champagne on ink, light and dark). It talks only to the Dashboard API (`NEXT_PUBLIC_API_URL`).
 
 ```powershell
-npm run dev:dashboard    # from the repo root: http://localhost:3030/admin
+npm run dev:dashboard    # from the repo root: http://localhost:3030
 npm run lint:dashboard
 ```
 
-It runs under the base path `/admin` (`next.config.mjs`), so links, pictures in `public/` and the
-sign-in cookie (`cleany_admin_token`, kept to `/admin`) all live under it. Pages of sections not built
+Its sign-in cookie has its own name (`cleany_admin_token`): on your computer both dashboards run on
+localhost, where cookies are shared between ports. Pages of sections not built
 yet show **Coming soon** (`components/layout/coming-soon.js`) with what the section will do; the menu
 and permissions are in `components/layout/nav-items.js` and `BUILD-PLAN.md`.
 
@@ -25,7 +25,7 @@ src/
   components/layout/                        sidebar, top bar, nav-items.js (the menu), theme toggle
   components/ui/                            buttons, dialogs, tables, filters, searchable selects…
   lib/features.js                           which parts this project has (set by the generator)
-  lib/brand.js                              the base path and the logo / photo files (public/brand/)
+  lib/brand.js                              the logo and photo files (public/brand/)
   styles/globals.css                        Cleany's colours (light and dark) as design tokens, the
                                             champagne (.btn-champ, .text-champ, .cleany-wordmark)
   fonts/                                    Instrument Sans, Bricolage Grotesque, Alexandria, IBM Plex

@@ -1,6 +1,6 @@
 # Companies API
 
-The API of the companies' dashboard (`partner-dashboard/`, cleany.qa/partner) and the Team app: partner
+The API of the companies' dashboard (`partner-dashboard/`, partner.cleany.qa) and the Team app: partner
 companies' logins and, as the sections are built, their orders, team, services, profile and wallet (Next.js
 route handlers, TypeScript, PostgreSQL). It was made from the Mobile API's skeleton; every endpoint is listed
 at **http://localhost:4230/api/docs** (Swagger, outside production).

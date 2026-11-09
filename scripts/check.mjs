@@ -1,8 +1,8 @@
 // npm run check: the quick checks before a commit, for the apps this project has.
 //   packages/rules     type check (Cleany's shared rules)
 //   website            lint
-//   dashboard          lint (the main dashboard, /admin)
-//   partner-dashboard  lint (the companies' dashboard, /partner)
+//   dashboard          lint (the main dashboard, admin.cleany.qa)
+//   partner-dashboard  lint (the companies' dashboard, partner.cleany.qa)
 //   dashboard-api      type check
 //   mobile-api         type check (the App API)
 //   partner-api        type check (the Companies API)

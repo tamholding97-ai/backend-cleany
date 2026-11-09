@@ -1,9 +1,9 @@
 // The companies' dashboard's sign-in: a short access token (15 minutes) in a cookie, and the refresh token
 // that replaces it (30 days from the last use, replaced on every refresh) in this browser's storage. Their
-// own names and the /partner path: Cleany's dashboard on the same domain keeps its own sign-in.
+// own names: on your computer both dashboards run on localhost, where cookies are shared between ports.
 const TOKEN_KEY = "cleany_partner_token";
 const REFRESH_KEY = "cleany_partner_refresh";
-const COOKIE_PATH = "/partner";
+const COOKIE_PATH = "/";
 const MAX_AGE_SECONDS = 60 * 60 * 24;
 
 export function getToken() {

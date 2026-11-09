@@ -1,12 +1,12 @@
 # Companies' dashboard
 
-The dashboard for Cleany's partner companies, at **cleany.qa/partner**: Next.js (App Router), React,
+The dashboard for Cleany's partner companies, at **partner.cleany.qa**: Next.js (App Router), React,
 TanStack Query, Tailwind CSS and next-intl (English and Arabic, right-to-left), in the same Cleany look
 as the main dashboard. It talks only to the Companies API (`NEXT_PUBLIC_API_URL`, `partner-api/`), which
 the Team app uses too, so a company's logins work in both.
 
 ```powershell
-npm run dev:partner-dashboard    # from the repo root: http://localhost:3032/partner
+npm run dev:partner-dashboard    # from the repo root: http://localhost:3032
 npm run lint:partner-dashboard
 ```
 
@@ -22,8 +22,9 @@ Or create a company account: in development without a mail server, the code show
 
 ## How it differs from the main dashboard
 
-- **Base path `/partner`** (`next.config.mjs`). Its sign-in cookie is `cleany_partner_token`, kept to
-  `/partner`, so signing in here never touches the main dashboard's sign-in on the same domain.
+- **Its own address** (partner.cleany.qa) and its own sign-in cookie name (`cleany_partner_token`): on
+  your computer both dashboards run on localhost, where cookies are shared between ports, so signing in
+  here never touches the main dashboard's sign-in.
 - **Sign-in:** a 15-minute access token and a 30-day refresh token (`lib/token.js`). The API client
   (`lib/api-client.js`) refreshes once when the access token has expired and retries the call; a refresh
   token used twice ends that sign-in everywhere (the API's reuse detection).

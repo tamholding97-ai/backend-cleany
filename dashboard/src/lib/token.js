@@ -1,7 +1,7 @@
-// Access token stored in a cookie so a future middleware / server component can read it too. Its own name
-// and path (/admin): the companies' dashboard on the same domain keeps its own sign-in.
+// Access token stored in a cookie so a future middleware / server component can read it too. Its own name:
+// on your computer both dashboards run on localhost, where cookies are shared between ports.
 const TOKEN_KEY = "cleany_admin_token";
-const COOKIE_PATH = "/admin";
+const COOKIE_PATH = "/";
 const MAX_AGE_SECONDS = 60 * 60 * 8;
 
 export function getToken() {

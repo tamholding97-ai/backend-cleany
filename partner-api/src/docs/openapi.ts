@@ -276,7 +276,7 @@ export const openApiSpec = {
     title: `${APP_NAME.en} Companies API`,
     version: "1.0.0",
     description: [
-      "The API of the companies' dashboard (cleany.qa/partner) and the Team app: partner companies' logins, and (as the",
+      "The API of the companies' dashboard (partner.cleany.qa) and the Team app: partner companies' logins, and (as the",
       "sections are built) their orders, team, services, profile and wallet. Every answer uses the same envelope:",
       "",
       '- Success: `{ "success": true, "data": … }` (HTTP 200, or 201 when something is made).',

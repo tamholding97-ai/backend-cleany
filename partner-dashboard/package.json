@@ -35,5 +35,5 @@
     "prettier-plugin-tailwindcss": "^0.6.0",
     "tailwindcss": "^4.1.0"
   },
-  "description": "The companies' dashboard (cleany.qa/partner): partner companies' orders, team, services and wallet"
+  "description": "The companies' dashboard (partner.cleany.qa): partner companies' orders, team, services and wallet"
 }

@@ -12,8 +12,8 @@ decisions, every menu and page, and the order the sections are built in. The des
 ```
                      on your computer        on the server
 website/             :3031                   cleany.qa                  the public website
-dashboard/           :3030/admin             cleany.qa/admin            the main dashboard (Cleany's team)
-partner-dashboard/   :3032/partner           cleany.qa/partner          the companies' dashboard
+dashboard/           :3030                   admin.cleany.qa            the main dashboard (Cleany's team)
+partner-dashboard/   :3032                   partner.cleany.qa          the companies' dashboard
 dashboard-api/       :4030                   api.cleany.qa              Dashboard API (the main dashboard)
 mobile-api/          :4130                   app-api.cleany.qa          App API (the customer app, the website's forms)
 partner-api/         :4230                   partner-api.cleany.qa      Companies API (companies' dashboard, Team app)
@@ -81,9 +81,9 @@ npm run db:seed:demo   # sample companies to try the companies' dashboard (devel
 
 ```powershell
 npm run dev:api                # Dashboard API          http://localhost:4030  (Swagger: /api/docs)
-npm run dev:dashboard          # main dashboard         http://localhost:3030/admin
+npm run dev:dashboard          # main dashboard         http://localhost:3030
 npm run dev:partner            # Companies API          http://localhost:4230  (Swagger: /api/docs)
-npm run dev:partner-dashboard  # companies' dashboard   http://localhost:3032/partner
+npm run dev:partner-dashboard  # companies' dashboard   http://localhost:3032
 npm run dev:mobile             # App API                http://localhost:4130
 npm run dev:website            # website                http://localhost:3031
 ```

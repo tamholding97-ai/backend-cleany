@@ -1,5 +1,5 @@
-# Cleany: the cleany.qa website, Cleany's main dashboard (cleany.qa/admin), the companies' dashboard
-# (cleany.qa/partner) and the APIs behind the customer app and the Team app. Made from project-base:
+# Cleany: the cleany.qa website, Cleany's main dashboard (admin.cleany.qa), the companies' dashboard
+# (partner.cleany.qa) and the APIs behind the customer app and the Team app. Made from project-base:
 #
 #   /new-project specs/cleany/cleany.yaml
 #
@@ -113,7 +113,7 @@ payments: none               # a card gateway licensed in Qatar is chosen later
 
 domains:
   website: cleany.qa
-  dashboard: ""              # served at cleany.qa/admin (the companies' dashboard at cleany.qa/partner)
+  dashboard: admin.cleany.qa    # the companies' dashboard: partner.cleany.qa
   dashboardApi: api.cleany.qa
   mobileApi: app-api.cleany.qa   # the Companies API: partner-api.cleany.qa
 
