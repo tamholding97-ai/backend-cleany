@@ -1,0 +1,7 @@
+# LF everywhere (the deploy scripts run on Linux; Windows editors handle LF fine)
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.webp binary
+*.ico binary
+*.woff2 binary

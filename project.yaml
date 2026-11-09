@@ -1,0 +1,154 @@
+# Cleany: the cleany.qa website, Cleany's main dashboard (cleany.qa/admin), the companies' dashboard
+# (cleany.qa/partner) and the APIs behind the customer app and the Team app. Made from project-base:
+#
+#   /new-project specs/cleany/cleany.yaml
+#
+# The generator makes the website, the main dashboard, the Dashboard API and the App API (mobile-api).
+# The Companies API (partner-api) and the companies' dashboard (partner-dashboard) are added after it,
+# from the base's own apps (see BUILD-PLAN.md, next to this file, for the whole plan and the order of work).
+# The spec for every screen: the app prototype v1.8 and the website design, copied into the project's
+# prototype/ folder; their written specs are in the project's docs/ folder.
+
+# ---------------------------------------------------------------- the project
+
+name: cleany
+
+displayName:
+  en: Cleany
+  ar: كليني
+
+description: Cleany's platform in Qatar, in English and Arabic. Customers book cleaning, maintenance and repair services from Cleany or a checked partner company in the app or on cleany.qa; Cleany's team runs everything from the main dashboard; partner companies run their orders, team, services and wallet from their own dashboard and the Team app.
+
+company: Cleany Facility Services W.L.L.
+
+# ---------------------------------------------------------------- which apps
+
+apps:
+  website: true
+  dashboard: true
+  dashboardApi: true
+  # The customer app's API (and the website's booking form and partner application)
+  mobileApi: true
+
+# ---------------------------------------------------------------- languages and look
+
+languages: [en, ar]
+defaultLanguage: en
+
+brand:
+  primaryColor: "#80612F"    # Cleany's gold ink: links, active menu (the champagne gradient is added by hand)
+  accentColor: "#C9A86A"     # Cleany gold: badges, highlights
+  logo: ./cleany-icon.svg    # the app's champagne sparkle on night; the side menu shows the champagne wordmark
+
+# ---------------------------------------------------------------- website
+
+website:
+  # The design is one page (About, Services, Products, App, Partners and the request form are sections of
+  # Home); the booking form (/book) and the partner page (/partner) are added in the Website section.
+  pages:
+    about: false
+    services: false
+    faq: false
+    contact: false
+    privacy: true
+    terms: true
+  features:
+    contactForm: false       # replaced by the six-step booking form
+    whatsapp: true           # the round WhatsApp button stays
+    map: false               # the design links to Google Maps instead
+    socialLinks: true
+  contact:
+    email: info@cleany.qa
+    phone: "+974 3133 3973"
+    whatsapp: "+974 3133 3973"
+    address: { en: "Marina Twins Tower A, Floor 23, No. 234, Lusail, Doha, Qatar", ar: "برج مارينا توينز A، الطابق 23، رقم 234، لوسيل، الدوحة، قطر" }
+    hours: { en: "10:00 am – 6:30 pm", ar: "10:00 ص – 6:30 م" }
+    mapQuery: "Marina Twins Tower A, Lusail, Qatar"
+  social:
+    instagram: https://www.instagram.com/cleany.qa
+    x: ""
+    facebook: https://www.facebook.com/share/18pJKFgrBX/
+    linkedin: ""
+    tiktok: https://www.tiktok.com/@cleany.qa1
+    youtube: https://www.youtube.com/@cleany-u5s
+  googleAnalyticsId: ""
+
+# ---------------------------------------------------------------- app users (the customer app)
+
+appUsers:
+  label: { en: Customers, ar: العملاء }
+  signIn:
+    emailPassword: true      # the app signs in with the Qatar mobile number and a password
+    phoneOtp: true           # SMS codes to verify the number (codes go to the log until an SMS gateway is chosen)
+    google: false
+    apple: false
+  twoFactor: false
+  pushNotifications: true
+  feedback: true
+  appVersions: true
+
+# ---------------------------------------------------------------- dashboard
+
+dashboard:
+  superAdmin:
+    name: Ayoub B.
+    email: admin@cleany.qa   # placeholder: set the real address before seeding the server
+  roles: [operations, sales, partnerships, finance, editor]
+  adminTwoFactor: true
+  darkMode: true
+
+# ---------------------------------------------------------------- services
+
+email:
+  provider: smtp             # Hostinger mail; until filled in, emails are written to the log
+  from: "Cleany <no-reply@cleany.qa>"
+
+sms:
+  provider: none             # a Qatar SMS gateway is chosen later
+  defaultCountryCode: "+974"
+
+payments: none               # a card gateway licensed in Qatar is chosen later
+
+# ---------------------------------------------------------------- hosting
+
+domains:
+  website: cleany.qa
+  dashboard: ""              # served at cleany.qa/admin (the companies' dashboard at cleany.qa/partner)
+  dashboardApi: api.cleany.qa
+  mobileApi: app-api.cleany.qa   # the Companies API: partner-api.cleany.qa
+
+deploy: hostinger-vps
+
+# Next to TAM Real Estate (3000s), TAM v2 (3010s) and SayndTech (3020s) on the same computer.
+# The companies' dashboard runs on 3032 and the Companies API on 4230.
+ports:
+  website: 3031
+  dashboard: 3030
+  dashboardApi: 4030
+  mobileApi: 4130
+  postgres: 5432
+
+timezone: Asia/Qatar
+currency: QAR
+
+# ---------------------------------------------------------------- git
+
+git:
+  remote: ""
+  branch: main
+  devBranch: dev
+
+# ---------------------------------------------------------------- anything else
+
+notes: |
+  The spec for every screen is in prototype/: the Cleany app prototype v1.8 (prototype/app/index.html:
+  the customer app, the Team app for partner companies and the "dashboard controls" that show what the
+  main dashboard sets) and the website design (prototype/website/index.html). Their written specs are in
+  docs/: cleany-app-v1.8.md (every endpoint, status, rule and setting of the app) and
+  cleany-website-dashboard-v4.md (what the earlier PHP dashboard does). The prototypes' code is not
+  shipped: every screen is rebuilt here, backed by the APIs and PostgreSQL.
+
+  Decisions of 9 Nov 2026 are in BUILD-PLAN.md: three APIs on one database; the companies' dashboard and
+  the Team app share company accounts; Cleany is company no. 1 on the same order engine; order fees from
+  the companies' wallets (no packages); online payments for partner orders credited to their wallets and
+  paid out on the agreement's settlement days; every "to confirm" value is a dashboard setting.

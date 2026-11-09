@@ -1,0 +1,2411 @@
+// OpenAPI 3 description of the Mobile API, served at /api/openapi.json and shown by Swagger UI at
+// /api/docs. Keep it in step with the routes in src/app/api/v1 and the modules they call.
+
+import { APP_NAME } from "@/config/brand";
+
+const errorExample = (code: string, message: string) => ({
+  success: false,
+  message,
+  code,
+});
+
+/** A 400 / 401 response listing the error codes the endpoint can return. */
+function errors(status: 400 | 401, list: [string, string][]) {
+  return {
+    description: `${status === 400 ? "Application error" : "Authentication error"}. Branch on \`code\`:\n\n${list
+      .map(([code, message]) => `- \`${code}\` — ${message}`)
+      .join("\n")}`,
+    content: {
+      "application/json": {
+        schema: { $ref: "#/components/schemas/Error" },
+        examples: Object.fromEntries(
+          list.map(([code, message]) => [
+            code,
+            { value: errorExample(code, message) },
+          ]),
+        ),
+      },
+    },
+  };
+}
+
+const ok = (description: string, schema: object, example?: object) => ({
+  description,
+  content: {
+    "application/json": {
+      schema: {
+        type: "object",
+        required: ["success", "data"],
+        properties: {
+          success: { type: "boolean", example: true },
+          data: schema,
+        },
+      },
+      ...(example ? { example: { success: true, data: example } } : {}),
+    },
+  },
+});
+
+const jsonBody = (schema: object, example: object) => ({
+  required: true,
+  content: { "application/json": { schema, example } },
+});
+
+const VALIDATION: [string, string] = [
+  "VALIDATION_ERROR",
+  "A field is missing or invalid; `message` names the field",
+];
+const BAD_JSON: [string, string] = [
+  "INVALID_REQUEST",
+  "The body isn't valid JSON",
+];
+const TOO_MANY: [string, string] = [
+  "TOO_MANY_ATTEMPTS",
+  "Rate limit hit; wait a few minutes",
+];
+// Only active members can sign in or stay signed in; each other status has its own code
+const NOT_ACTIVE: [string, string][] = [
+  ["ACCOUNT_SUSPENDED", "Suspended by an admin"],
+  ["ACCOUNT_DEACTIVATED", "Deactivated by an admin"],
+  ["ACCOUNT_DELETED", "The member deleted this account"],
+  ["ACCOUNT_NOT_ACTIVE", "Any other status that can't sign in"],
+];
+
+const TOKEN_ERRORS: [string, string][] = [
+  ["AUTH_REQUIRED", "No `Authorization: Bearer <accessToken>` header"],
+  ["TOKEN_EXPIRED", "Access token expired: call /auth/refresh, then retry"],
+  ["TOKEN_INVALID", "Access token is invalid: sign in again"],
+  ...NOT_ACTIVE,
+];
+
+// Sign-up screens: the versions of the Terms of use / Privacy policy the member accepted (GET /legal/{kind})
+const ACCEPTED_LEGAL = {
+  acceptedLegal: {
+    type: "object",
+    properties: {
+      terms: { type: "integer", minimum: 1 },
+      privacy: { type: "integer", minimum: 1 },
+    },
+    description:
+      "Optional. The `version`s of the Terms of use / Privacy policy shown on the sign-up screen and accepted. Saves a later " +
+      "POST /legal/accept. Each must be the latest version, else `LEGAL_VERSION_OUTDATED` (load them again).",
+  },
+};
+const LEGAL_OUTDATED: [string, string] = [
+  "LEGAL_VERSION_OUTDATED",
+  "acceptedLegal names an older version: load GET /legal/{kind} again",
+];
+
+// Recorded with every sign-in (with X-Device-Id, X-Platform, X-App-Version, the language and IP)
+const SIGN_IN_DEVICE = {
+  deviceName: {
+    type: "string",
+    maxLength: 100,
+    description: "Optional label the member may have set",
+  },
+};
+
+// Members are identified by an email OR a mobile number: exactly one of the two
+// Optional on the endpoints that send a code: the Android SMS Retriever hash
+const APP_SIGNATURE = {
+  appSignature: {
+    type: "string",
+    pattern: "^[A-Za-z0-9+/]{11}$",
+    example: "FA+9qCX9VSu",
+    description:
+      "Optional. The Android app's SMS Retriever hash (11 characters). When sent and the code goes by SMS, it's added as the last " +
+      "line of the message, so Android hands the code to the app automatically. Ignored for email.",
+  },
+};
+const CONTACT = {
+  email: { type: "string", format: "email", description: "Either this…" },
+  phone: {
+    type: "string",
+    description:
+      "…or this: 7–15 digits; spaces, dashes, brackets and a leading + are fine",
+  },
+};
+// Forgot / reset password: the email or mobile number must belong to an active member
+// Before the member proves the account is theirs, nothing about it is told: an unknown email / number
+// and an account that can't sign in (suspended, deactivated...) get the same answer
+const NOT_REGISTERED: [string, string][] = [
+  [
+    "INVALID_CREDENTIALS",
+    "Unknown or badly written email / mobile number, or an account that can't sign in (no reason given)",
+  ],
+];
+
+const CONTACT_ERRORS: [string, string][] = [
+  ["EMAIL_OR_PHONE_REQUIRED", "Send exactly one of `email` or `phone`"],
+  [
+    "INVALID_CREDENTIALS",
+    'Badly written email / mobile number: "Invalid credentials. Please check your details and try again."',
+  ],
+];
+const CODE_SENT_ERRORS: [string, string][] = [
+  [
+    "OTP_DELIVERY_UNAVAILABLE",
+    "Codes can't be sent on this channel right now (e.g. SMS not set up): offer email",
+  ],
+  ["OTP_DELIVERY_FAILED", "The email / SMS couldn't be sent: try again"],
+];
+const CODE_SENT = {
+  type: "object",
+  properties: {
+    otpSent: { type: "boolean" },
+    channel: { type: "string", enum: ["email", "sms"] },
+    destination: {
+      type: "string",
+      description: 'Masked, for "code sent to …"',
+    },
+    expiresInSeconds: {
+      type: "integer",
+      example: 60,
+      description: "Every code is valid for 1 minute",
+    },
+    resendAfterSeconds: {
+      type: "integer",
+      example: 60,
+      description: 'Show "resend" after this',
+    },
+  },
+};
+const codeSentExample = {
+  otpSent: true,
+  channel: "sms",
+  destination: "+1*******567",
+  expiresInSeconds: 60,
+  resendAfterSeconds: 60,
+};
+const OTP_CODE = {
+  type: "string",
+  pattern: "^\\d{6}$",
+  description: "The 6-digit code",
+};
+
+const profileExample = {
+  id: "5b0f5c1e-8e2a-4c55-9b0e-3f2f6f1d9a10",
+  name: "Mona Saeed",
+  email: "mona@example.com",
+  phone: "+15551234567",
+  emailVerified: true,
+  phoneVerified: false,
+  status: "active",
+  statusLabel: "Active",
+  source: "mobile_app",
+  sourceLabel: "Signed up in the app",
+  mustChangePassword: false,
+  hasPassword: true,
+  googleLinked: false,
+  appleLinked: false,
+  twoFactorEnabled: false,
+  lastLoginAt: "2026-09-24T10:15:00.000Z",
+  createdAt: "2026-09-24T10:14:00.000Z",
+};
+
+const tokensExample = {
+  tokenType: "Bearer",
+  accessToken: "eyJhbGciOiJIUzI1NiJ9.eyJzaWQiOiI…",
+  expiresIn: 900,
+  refreshToken: "q8Zb0Q3tV1…",
+  refreshTokenExpiresAt: "2026-10-24T10:15:00.000Z",
+  refreshTokenExpiresIn: 604800,
+  serverTime: "2026-10-17T10:15:00.000Z",
+};
+
+const authResultExample = {
+  ...tokensExample,
+  mustChangePassword: false,
+  member: profileExample,
+};
+
+const deviceExample = {
+  id: "8c7a2b1e-0f4d-4f7a-9d1e-5b6c7d8e9f00",
+  deviceId: "3f1c9a52-7d7e-4c1b-9b1f-2c4f0a8e6d11",
+  platform: "android",
+  locale: "en",
+  appVersion: "2.4.1",
+  pushEnabled: true,
+  current: true,
+  lastSeenAt: "2026-09-24T12:00:00.000Z",
+  registeredAt: "2026-09-24T12:00:00.000Z",
+};
+
+const inboxExample = {
+  id: "0f3c2a1b-7e6d-4c5b-8a9f-1e2d3c4b5a60",
+  kind: "admin_message",
+  title: "Welcome!",
+  body: "Thanks for joining. Here's what's new this week.",
+  data: { screen: "notifications" },
+  read: false,
+  createdAt: "2026-09-24T12:00:00.000Z",
+};
+
+const switchesExample = {
+  items: [
+    {
+      key: "announcements",
+      title: "Announcements",
+      description: "News and updates from the team.",
+      enabled: true,
+    },
+  ],
+};
+const SWITCHES = {
+  type: "object",
+  properties: {
+    items: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          key: { type: "string", example: "announcements" },
+          title: { type: "string" },
+          description: { type: "string" },
+          enabled: { type: "boolean" },
+        },
+      },
+    },
+  },
+};
+
+const legalExample = {
+  kind: "terms",
+  version: 3,
+  title: "Terms of use",
+  body: "Welcome to our app…\n\nBy creating an account you agree to…",
+  requiresAcceptance: true,
+  publishedAt: "2026-10-01T09:00:00.000Z",
+};
+
+export const openApiSpec = {
+  openapi: "3.0.3",
+  info: {
+    title: `${APP_NAME.en} Mobile API`,
+    version: "1.0.0",
+    description: [
+      `API for the ${APP_NAME.en} app. Every response uses the same envelope:`,
+      "",
+      '- Success: `{ "success": true, "data": … }` with HTTP 200 (201 when something is created).',
+      '- Error: `{ "success": false, "message": "…", "code": "ERROR_CODE" }`. The app should branch on `code`, never on `message`.',
+      "  - **POST / PATCH:** HTTP **400**.",
+      "  - **GET:** HTTP **200** with `success: false` and empty `data` (`null`, `[]` or an empty page, as documented per endpoint),",
+      "    so a screen shows its empty state instead of breaking. Check `success`, not only the status.",
+      "  - **401** (any method) only for sign-in / token problems, so the refresh flow below keeps working.",
+      "  - Unknown paths answer `ROUTE_NOT_FOUND` the same way. Every error is recorded server-side (api_error_logs) with the",
+      "    app version, device and cause.",
+      "",
+      "**Language:** send `Accept-Language: en` or `ar`. Everything comes back in that language: error",
+      "`message`s, legal pages, help, notifications, and display labels (`statusLabel`, `sourceLabel`).",
+      "",
+      "**Email or mobile number:** members sign up and sign in with an email **or** a mobile number. Every auth body takes",
+      "exactly one of `email` / `phone` (`EMAIL_OR_PHONE_REQUIRED` otherwise); codes go to whichever was used.",
+      "",
+      "- **Sign up:** `POST /auth/register` (name, email or phone, password) sends a 6-digit code →",
+      "  `POST /auth/register/verify` with the code creates the account and signs in.",
+      "- **Sign in with a password:** `POST /auth/login`.",
+      "- **Sign in with a code:** `POST /auth/otp/send` → `POST /auth/otp/verify`.",
+      "- **Forgot password:** `POST /auth/forgot-password` → `POST /auth/reset-password`.",
+      "",
+      "Codes are valid **1 minute**, allow 5 wrong tries (the 5th erases the code), work once, and can be re-sent after",
+      "`resendAfterSeconds` (60) by calling the",
+      "same send endpoint again (the new code replaces the old one); at most 5 per hour. Calling again sooner (a double",
+      "tap) sends nothing and answers the same, with `resendAfterSeconds` = the seconds left: show a countdown.",
+      "",
+      "**Too many requests:** besides `TOO_MANY_ATTEMPTS` (per account / address limits, HTTP 400), the server's front door",
+      'answers HTTP **429** `TOO_MANY_REQUESTS` when one address floods it. Treat both as "wait a moment". Disable a',
+      "button while its request is running.",
+      "",
+      "**Passwords:** 8–72 characters with an uppercase letter, a lowercase letter, a number and a symbol",
+      "(`WEAK_PASSWORD` otherwise) for registration, reset and change.",
+      "",
+      "**App versions:** call `GET /api/v1/app/version` at start. If the app is older than the minimum version for its",
+      'platform, **every** endpoint answers `APP_UPDATE_REQUIRED`: show a "please update" screen with `storeUrl`.',
+      "The path version (`/api/v1`) is the API contract: v1 never changes in a breaking way; a breaking change ships as",
+      "`/api/v2` while v1 keeps serving older apps until they're below the minimum version.",
+      "",
+      "**Tokens and sessions:**",
+      "",
+      "- Sign-in (login, OTP, Google, two-factor verify, register) and `/auth/refresh` return an `accessToken` (send it as",
+      "  `Authorization: Bearer …`, valid `expiresIn` seconds: 15 minutes) and a `refreshToken` (valid 7 days from the last",
+      "  sign-in or refresh: a member who opens the app at least once a week stays signed in).",
+      "- **Rotation:** every refresh returns a **new** refresh token and the old one stops working. Keep only the newest. Sending",
+      "  an old one again counts as stolen: `REFRESH_TOKEN_REUSED` and that whole sign-in ends. With several web tabs, let one",
+      "  refresh and the others pick up the stored new tokens.",
+      "- **When to refresh:** when a request fails with 401 `TOKEN_EXPIRED` (refresh once, then retry once; requests failing",
+      "  together share one refresh), or just before the access token's `exp`, judged by the **server's** clock.",
+      "- **Time:** never compare the server's times with the device clock (it can be wrong by hours). Use `serverTime` from",
+      "  the token responses (or the `Date` header on any response, readable from the web too) to know how far off the",
+      "  device is, or use the countdowns `expiresIn` / `refreshTokenExpiresIn`.",
+      "- **The session ends only when `/auth/refresh` answers 401:** `REFRESH_TOKEN_EXPIRED`, `REFRESH_TOKEN_INVALID`,",
+      "  `REFRESH_TOKEN_REUSED` or a blocked account (`ACCOUNT_SUSPENDED`…). Then send the member to sign in. Time-outs and",
+      "  lost connections never end it: keep the tokens and try again later.",
+      "",
+      "**Temporary passwords:** members added by an admin sign in with a temporary password and get",
+      "`mustChangePassword: true`; the app should show the change-password screen before anything else.",
+      "",
+      "**Device headers:** the app's HTTP interceptor sends these on every request (all endpoints accept them):",
+      "",
+      "| Header | Example | |",
+      "| --- | --- | --- |",
+      "| `X-App-Version` | `2.4.1` | The app's own version (the API contract version is the `/api/v1` in the path) |",
+      "| `X-Platform` | `android` / `ios` | |",
+      "| `X-Device-Id` | `3f1c…` | Created once per app install and kept |",
+      "| `Accept-Language` | `en` / `ar` | The app's language: replies use it, and so will push notifications |",
+      "",
+      "They identify the device at sign-in, keep its app version, language and last-seen time current on signed-in",
+      "requests, and let sign-out stop that device's notifications. `/devices/register` requires `X-Device-Id` and `X-Platform`.",
+      "",
+      "**Push notifications (FCM):** call `POST /devices/register` with the FCM token after sign-in, when the app",
+      "starts signed in, and whenever Firebase gives a new token; not on every request.",
+      "",
+      "**Terms of use and Privacy policy:** show them from `GET /legal/{kind}` (also before sign-in). After sign-in, when the",
+      "profile's `legalPending` (or `GET /legal/status`) isn't empty, show those documents and `POST /legal/accept` each one",
+      "before anything else.",
+      "",
+      "**Maintenance mode:** while the team has it on, every endpoint except `/app/version`, `/app/errors` and",
+      "`/legal/{kind}` answers `MAINTENANCE` (HTTP 400 / 200 for GET) with the team's `message` in the app's language:",
+      "show a maintenance screen with it and try again later (e.g. every 30 seconds).",
+    ].join("\n"),
+  },
+  servers: [{ url: "/", description: "This server" }],
+  tags: [
+    {
+      name: "Auth",
+      description: "Registration, sign-in, tokens and passwords",
+    },
+    { name: "Profile", description: "The signed-in member" },
+    {
+      name: "Two-factor",
+      description:
+        "Authenticator app codes (Google / Microsoft Authenticator, TOTP) at sign-in",
+    },
+    { name: "Devices", description: "Push notification (FCM) registration" },
+    {
+      name: "Notifications",
+      description: "The member's in-app inbox (every push is also saved here)",
+    },
+    {
+      name: "App",
+      description: "Version check and error reports from the app",
+    },
+    {
+      name: "Help & Support",
+      description:
+        "The questions and the Contact Support screen (managed in the dashboard)",
+    },
+    {
+      name: "Feedback",
+      description:
+        "One-way feedback (Help & Support -> Send feedback): an issue, an improvement idea or general feedback. No reply; the team reads it in the dashboard",
+    },
+    {
+      name: "Legal",
+      description:
+        "Terms of use and Privacy policy (managed in the dashboard): show them and record what the member accepted",
+    },
+  ],
+  components: {
+    securitySchemes: {
+      bearerAuth: {
+        type: "http",
+        scheme: "bearer",
+        bearerFormat: "JWT",
+        description: "The `accessToken` from sign-in or refresh",
+      },
+    },
+    parameters: {
+      XAppVersion: {
+        name: "X-App-Version",
+        in: "header",
+        required: false,
+        schema: { type: "string", example: "2.4.1" },
+        description: "The app's version",
+      },
+      XPlatform: {
+        name: "X-Platform",
+        in: "header",
+        required: false,
+        schema: { type: "string", enum: ["android", "ios"] },
+        description: "The phone's platform",
+      },
+      XDeviceId: {
+        name: "X-Device-Id",
+        in: "header",
+        required: false,
+        schema: {
+          type: "string",
+          maxLength: 200,
+          pattern: "^[A-Za-z0-9._:-]+$",
+          example: "3f1c9a52-7d7e-4c1b-9b1f-2c4f0a8e6d11",
+        },
+        description: "Id created once per app install",
+      },
+      AcceptLanguage: {
+        name: "Accept-Language",
+        in: "header",
+        required: false,
+        schema: { type: "string", enum: ["en", "ar"], default: "en" },
+        description:
+          "The app's language: replies are in it, and the device keeps it for push notifications",
+      },
+    },
+    schemas: {
+      InboxItem: {
+        type: "object",
+        properties: {
+          id: { type: "string", format: "uuid" },
+          kind: {
+            type: "string",
+            example: "admin_message",
+            description:
+              "What it's about: admin_message (sent from the dashboard), or a kind the project adds",
+          },
+          title: {
+            type: "string",
+            description: "In the request's language (Accept-Language)",
+          },
+          body: { type: "string" },
+          data: {
+            type: "object",
+            additionalProperties: { type: "string" },
+            description:
+              'For the app, e.g. `{ "screen": "notifications" }`; the same keys arrive in the push payload with `notificationId` and `kind`',
+          },
+          read: { type: "boolean" },
+          createdAt: { type: "string", format: "date-time" },
+        },
+      },
+      Device: {
+        type: "object",
+        properties: {
+          id: { type: "string", format: "uuid" },
+          deviceId: { type: "string", description: "X-Device-Id" },
+          platform: { type: "string", enum: ["android", "ios"] },
+          locale: {
+            type: "string",
+            enum: ["en", "ar"],
+            nullable: true,
+            description: "The app's language (Accept-Language)",
+          },
+          appVersion: { type: "string", nullable: true },
+          pushEnabled: {
+            type: "boolean",
+            description: "An FCM token is registered for this device",
+          },
+          current: {
+            type: "boolean",
+            description: "The device making this request",
+          },
+          lastSeenAt: { type: "string", format: "date-time" },
+          registeredAt: { type: "string", format: "date-time" },
+        },
+      },
+      Error: {
+        type: "object",
+        required: ["success", "message", "code"],
+        properties: {
+          success: { type: "boolean", example: false },
+          message: {
+            type: "string",
+            description: "Human-readable; for display or logs only",
+          },
+          code: {
+            type: "string",
+            description: "Stable error code for app logic",
+          },
+        },
+      },
+      Tokens: {
+        type: "object",
+        required: [
+          "tokenType",
+          "accessToken",
+          "expiresIn",
+          "refreshToken",
+          "refreshTokenExpiresAt",
+          "refreshTokenExpiresIn",
+          "serverTime",
+        ],
+        properties: {
+          tokenType: { type: "string", enum: ["Bearer"] },
+          accessToken: {
+            type: "string",
+            description: "Send as `Authorization: Bearer <accessToken>`",
+          },
+          expiresIn: {
+            type: "integer",
+            description:
+              "Seconds until the access token expires (default 900 = 15 min)",
+          },
+          refreshToken: {
+            type: "string",
+            description:
+              "Store securely (Keychain / Keystore). Single use: each refresh returns a new one.",
+          },
+          refreshTokenExpiresAt: {
+            type: "string",
+            format: "date-time",
+            description:
+              "After this the member must sign in again: 7 days, renewed on every refresh. By the **server's** clock: don't compare it with " +
+              "the device clock (use `refreshTokenExpiresIn` or `serverTime`). The refresh token is replaced on every use " +
+              "(keep only the newest); keep both tokens in encrypted storage (Keychain / Keystore, e.g. flutter_secure_storage), never plain preferences",
+          },
+          refreshTokenExpiresIn: {
+            type: "integer",
+            example: 604800,
+            description:
+              "Seconds until the refresh token expires (604800 = 7 days): a countdown, no clock needed",
+          },
+          serverTime: {
+            type: "string",
+            format: "date-time",
+            description:
+              "The server's time when these tokens were issued (ISO 8601 UTC). The app's time source: device clock offset = serverTime - device time " +
+              "at receipt; judge the access token's `exp` with it. (The `Date` response header gives the same on every response, also readable from the web.)",
+          },
+        },
+      },
+      AuthResult: {
+        allOf: [
+          { $ref: "#/components/schemas/Tokens" },
+          {
+            type: "object",
+            required: ["mustChangePassword", "member"],
+            properties: {
+              mustChangePassword: {
+                type: "boolean",
+                description:
+                  "True after signing in with a temporary password from an admin",
+              },
+              member: { $ref: "#/components/schemas/Profile" },
+            },
+          },
+        ],
+      },
+      Profile: {
+        type: "object",
+        properties: {
+          id: { type: "string", format: "uuid" },
+          name: { type: "string" },
+          email: {
+            type: "string",
+            format: "email",
+            nullable: true,
+            description: "Null for members who signed up with a mobile number",
+          },
+          phone: {
+            type: "string",
+            nullable: true,
+            example: "+15551234567",
+            description: "Digits and a leading +, no spaces",
+          },
+          emailVerified: {
+            type: "boolean",
+            description:
+              "A code sent to the email was entered (or Google confirmed it)",
+          },
+          phoneVerified: {
+            type: "boolean",
+            description:
+              "A code sent to the number was entered; changing the number resets it",
+          },
+          status: {
+            type: "string",
+            enum: ["active", "suspended", "deactivated", "deleted"],
+            description:
+              "active = can sign in (the only status that can) · suspended / deactivated = turned off by an admin · deleted = the member deleted the account",
+          },
+          statusLabel: {
+            type: "string",
+            example: "Active",
+            description:
+              '`status` in the request\'s language ("نشط" in Arabic)',
+          },
+          source: {
+            type: "string",
+            enum: ["mobile_app", "admin"],
+            description: "Signed up in the app, or added by an admin",
+          },
+          sourceLabel: {
+            type: "string",
+            example: "Signed up in the app",
+            description: "`source` in the request's language",
+          },
+          mustChangePassword: { type: "boolean" },
+          hasPassword: {
+            type: "boolean",
+            description: "False for Google / Apple-only accounts",
+          },
+          googleLinked: { type: "boolean" },
+          appleLinked: { type: "boolean" },
+          twoFactorEnabled: {
+            type: "boolean",
+            description:
+              "Sign-in asks for an authenticator code (the app's Security switch)",
+          },
+          lastLoginAt: { type: "string", format: "date-time", nullable: true },
+          createdAt: { type: "string", format: "date-time" },
+          legalPending: {
+            type: "array",
+            description:
+              "GET /profile only: Terms / Privacy versions the member still has to accept. Not empty: show them first (POST /legal/accept)",
+            items: {
+              type: "object",
+              properties: {
+                kind: { type: "string", enum: ["terms", "privacy"] },
+                version: { type: "integer" },
+              },
+            },
+          },
+        },
+      },
+      LegalDocument: {
+        type: "object",
+        properties: {
+          kind: { type: "string", enum: ["terms", "privacy"] },
+          version: {
+            type: "integer",
+            description: "Goes up by one with every published change",
+          },
+          title: { type: "string", description: "In the request's language" },
+          body: {
+            type: "string",
+            description:
+              "Plain text: paragraphs separated by blank lines (may use simple Markdown)",
+          },
+          requiresAcceptance: {
+            type: "boolean",
+            description:
+              "Members who accepted an older version are asked again",
+          },
+          publishedAt: { type: "string", format: "date-time" },
+        },
+      },
+    },
+  },
+  paths: {
+    "/api/v1/auth/register": {
+      post: {
+        tags: ["Auth"],
+        summary: "Sign up, step 1: send a code",
+        description:
+          "Name, an email **or** a mobile number and a password (and `acceptedLegal` when the sign-up screen shows the Terms / Privacy). " +
+          "Sends a 6-digit code to that email / number; **no account exists yet**. Next: `/auth/register/verify`. " +
+          "To resend, call this again after `resendAfterSeconds`. The email / number must not belong to another member.",
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["name", "password"],
+            properties: {
+              name: { type: "string", minLength: 2, maxLength: 100 },
+              ...CONTACT,
+              password: {
+                type: "string",
+                minLength: 8,
+                maxLength: 72,
+                format: "password",
+                description: "Upper + lower case letter, number and symbol",
+              },
+              ...ACCEPTED_LEGAL,
+              ...APP_SIGNATURE,
+            },
+          },
+          {
+            name: "Mona Saeed",
+            phone: "+1 555 123 4567",
+            password: "Secret123!",
+            acceptedLegal: { terms: 3, privacy: 2 },
+          },
+        ),
+        responses: {
+          200: ok("Code sent", CODE_SENT, codeSentExample),
+          400: errors(400, [
+            [
+              "EMAIL_ALREADY_EXISTS",
+              "An account with this email already exists",
+            ],
+            [
+              "PHONE_ALREADY_EXISTS",
+              "An account with this mobile number already exists",
+            ],
+            ...CONTACT_ERRORS,
+            [
+              "WEAK_PASSWORD",
+              "The password needs 8+ characters with upper and lower case letters, a number and a symbol",
+            ],
+            LEGAL_OUTDATED,
+            ...CODE_SENT_ERRORS,
+            VALIDATION,
+            BAD_JSON,
+            TOO_MANY,
+          ]),
+        },
+      },
+    },
+    "/api/v1/auth/register/verify": {
+      post: {
+        tags: ["Auth"],
+        summary: "Sign up, step 2: the code",
+        description:
+          "Creates the member **active** right away (no admin approval), records the accepted Terms / Privacy, marks the email / " +
+          "number as verified and signs them in.",
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["code"],
+            properties: { ...CONTACT, code: OTP_CODE, ...SIGN_IN_DEVICE },
+          },
+          { phone: "+1 555 123 4567", code: "482913" },
+        ),
+        responses: {
+          201: ok(
+            "Registered and signed in",
+            { $ref: "#/components/schemas/AuthResult" },
+            {
+              ...authResultExample,
+              member: {
+                ...profileExample,
+                email: null,
+                emailVerified: false,
+                phoneVerified: true,
+              },
+            },
+          ),
+          400: errors(400, [
+            [
+              "OTP_INVALID",
+              "Wrong, used, replaced or over-used code (5 wrong tries end it): request a new one",
+            ],
+            [
+              "OTP_EXPIRED",
+              'The code\'s minute is up: "The OTP has expired. Please try again." Request a new one',
+            ],
+            [
+              "EMAIL_ALREADY_EXISTS",
+              "Someone registered this email in the meantime",
+            ],
+            [
+              "PHONE_ALREADY_EXISTS",
+              "Someone registered this number in the meantime",
+            ],
+            ...CONTACT_ERRORS,
+            VALIDATION,
+            TOO_MANY,
+          ]),
+        },
+      },
+    },
+    "/api/v1/auth/login": {
+      post: {
+        tags: ["Auth"],
+        summary: "Sign in with email or mobile number and password",
+        description:
+          "If `mustChangePassword` is true (temporary password from an admin), show the change-password screen next." +
+          "\n\n**Two-factor authentication on:** the first step is right but no tokens are issued; the answer is `200` with " +
+          '`code: "TWO_FACTOR_REQUIRED"` and `data: { twoFactorRequired: true, challengeToken, expiresInSeconds: 300 }`. Open the ' +
+          '"Enter your authenticator code" screen and send the code with the challenge to `POST /auth/2fa/verify`.',
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["password"],
+            properties: {
+              ...CONTACT,
+              password: { type: "string", format: "password" },
+              ...SIGN_IN_DEVICE,
+            },
+          },
+          { email: "mona@example.com", password: "Secret123!" },
+        ),
+        responses: {
+          200: ok(
+            "Signed in",
+            { $ref: "#/components/schemas/AuthResult" },
+            authResultExample,
+          ),
+          400: errors(400, [
+            [
+              "INVALID_CREDENTIALS",
+              "Wrong or unknown email / number, or wrong password — one answer, no reason given",
+            ],
+            ...NOT_ACTIVE,
+            ...CONTACT_ERRORS,
+            VALIDATION,
+            TOO_MANY,
+          ]),
+        },
+      },
+    },
+    "/api/v1/auth/otp/send": {
+      post: {
+        tags: ["Auth"],
+        summary: "Sign in with a code, step 1: send it",
+        description:
+          "Sends a 6-digit code to the member's email or mobile number. An unknown or badly written email / number, and an " +
+          "account that can't sign in, answer `INVALID_CREDENTIALS` (no reason given). Next: `/auth/otp/verify`.",
+        requestBody: jsonBody(
+          { type: "object", properties: { ...CONTACT, ...APP_SIGNATURE } },
+          { phone: "+1 555 123 4567", appSignature: "FA+9qCX9VSu" },
+        ),
+        responses: {
+          200: ok("Code sent", CODE_SENT, codeSentExample),
+          400: errors(400, [
+            ...NOT_REGISTERED,
+            ...CONTACT_ERRORS,
+            ...CODE_SENT_ERRORS,
+            VALIDATION,
+            TOO_MANY,
+          ]),
+        },
+      },
+    },
+    "/api/v1/auth/otp/verify": {
+      post: {
+        tags: ["Auth"],
+        summary: "Sign in with a code, step 2",
+        description:
+          "Signs in and marks the email / number as verified." +
+          "\n\n**Two-factor authentication on:** the first step is right but no tokens are issued; the answer is `200` with " +
+          '`code: "TWO_FACTOR_REQUIRED"` and `data: { twoFactorRequired: true, challengeToken, expiresInSeconds: 300 }`. Open the ' +
+          '"Enter your authenticator code" screen and send the code with the challenge to `POST /auth/2fa/verify`.',
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["code"],
+            properties: { ...CONTACT, code: OTP_CODE, ...SIGN_IN_DEVICE },
+          },
+          { phone: "+1 555 123 4567", code: "482913" },
+        ),
+        responses: {
+          200: ok(
+            "Signed in",
+            { $ref: "#/components/schemas/AuthResult" },
+            authResultExample,
+          ),
+          400: errors(400, [
+            [
+              "OTP_INVALID",
+              "Wrong, used, replaced or over-used code (5 wrong tries end it): request a new one",
+            ],
+            [
+              "OTP_EXPIRED",
+              'The code\'s minute is up: "The OTP has expired. Please try again." Request a new one',
+            ],
+            ...NOT_ACTIVE,
+            ...CONTACT_ERRORS,
+            VALIDATION,
+            TOO_MANY,
+          ]),
+        },
+      },
+    },
+    "/api/v1/auth/google": {
+      post: {
+        tags: ["Auth"],
+        summary: "Sign in with Google",
+        description:
+          "Send the **ID token** from Google Sign-In on the phone (not the access token). The server checks Google's signature and that the token " +
+          "was issued for one of its `GOOGLE_CLIENT_IDS`. It signs in the member linked to that Google account; otherwise links the account to the " +
+          "member with the same verified email; otherwise creates a new member (`isNewMember: true`, no phone yet).\n\n" +
+          "New members are active right away. Send `acceptedLegal` when the screen showed the Terms / Privacy; otherwise check " +
+          "`legalPending` on the profile after sign-in." +
+          "\n\n**Two-factor authentication on:** the first step is right but no tokens are issued; the answer is `200` with " +
+          '`code: "TWO_FACTOR_REQUIRED"` and `data: { twoFactorRequired: true, challengeToken, expiresInSeconds: 300 }`. Open the ' +
+          '"Enter your authenticator code" screen and send the code with the challenge to `POST /auth/2fa/verify`.',
+        parameters: [{ $ref: "#/components/parameters/AcceptLanguage" }],
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["idToken"],
+            properties: {
+              idToken: { type: "string", description: "Google ID token (JWT)" },
+              ...SIGN_IN_DEVICE,
+              ...ACCEPTED_LEGAL,
+            },
+          },
+          {
+            idToken: "eyJhbGciOiJSUzI1NiIsImtpZCI6…",
+            deviceName: "Mona's iPhone",
+          },
+        ),
+        responses: {
+          200: ok(
+            "Signed in",
+            {
+              allOf: [
+                { $ref: "#/components/schemas/AuthResult" },
+                {
+                  type: "object",
+                  properties: {
+                    isNewMember: {
+                      type: "boolean",
+                      description:
+                        "A member was just created for this Google account",
+                    },
+                  },
+                },
+              ],
+            },
+            {
+              ...authResultExample,
+              isNewMember: false,
+              member: { ...profileExample, googleLinked: true },
+            },
+          ),
+          400: errors(400, [
+            [
+              "GOOGLE_TOKEN_INVALID",
+              "The ID token is invalid, expired, or for another app",
+            ],
+            [
+              "GOOGLE_EMAIL_NOT_VERIFIED",
+              "The Google account's email isn't verified",
+            ],
+            [
+              "GOOGLE_ACCOUNT_MISMATCH",
+              "This email is already linked to a different Google account",
+            ],
+            [
+              "GOOGLE_SIGN_IN_DISABLED",
+              "Google sign-in isn't set up on the server (GOOGLE_CLIENT_IDS)",
+            ],
+            LEGAL_OUTDATED,
+            ...NOT_ACTIVE,
+            VALIDATION,
+            TOO_MANY,
+          ]),
+        },
+      },
+    },
+    "/api/v1/auth/apple": {
+      post: {
+        tags: ["Auth"],
+        summary: "Sign in with Apple",
+        description:
+          "Send the **identity token** from Sign in with Apple on the phone. The server checks Apple's signature and that the token " +
+          "was issued for one of its `APPLE_CLIENT_IDS` (the iOS bundle id, and the Services ID for Android / web). It signs in the " +
+          "member linked to that Apple account; otherwise links the account to the member with the same verified email; otherwise " +
+          "creates a new member (`isNewMember: true`). Apple may hide the email (a relay address) and gives the **name only the " +
+          "first time**: send `name` then." +
+          "\n\n**Two-factor authentication on:** the first step is right but no tokens are issued; the answer is `200` with " +
+          '`code: "TWO_FACTOR_REQUIRED"` and `data: { twoFactorRequired: true, challengeToken, expiresInSeconds: 300 }`. Open the ' +
+          '"Enter your authenticator code" screen and send the code with the challenge to `POST /auth/2fa/verify`.',
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["identityToken"],
+            properties: {
+              identityToken: {
+                type: "string",
+                description: "Apple identity token (JWT)",
+              },
+              name: {
+                type: "string",
+                maxLength: 100,
+                description:
+                  "Only Apple's first answer has it: used for a new account",
+              },
+              ...SIGN_IN_DEVICE,
+              ...ACCEPTED_LEGAL,
+            },
+          },
+          {
+            identityToken: "eyJraWQiOiJXNldjT0tCIiwiYWxnIjoiUlMyNTYifQ…",
+            name: "Mona Saeed",
+          },
+        ),
+        responses: {
+          200: ok(
+            "Signed in",
+            {
+              allOf: [
+                { $ref: "#/components/schemas/AuthResult" },
+                {
+                  type: "object",
+                  properties: {
+                    isNewMember: {
+                      type: "boolean",
+                      description:
+                        "A member was just created for this Apple account",
+                    },
+                  },
+                },
+              ],
+            },
+            {
+              ...authResultExample,
+              isNewMember: true,
+              member: {
+                ...profileExample,
+                appleLinked: true,
+                hasPassword: false,
+              },
+            },
+          ),
+          400: errors(400, [
+            [
+              "APPLE_TOKEN_INVALID",
+              "The identity token is invalid, expired, or for another app",
+            ],
+            [
+              "APPLE_ACCOUNT_MISMATCH",
+              "This email is already linked to a different Apple account",
+            ],
+            [
+              "APPLE_SIGN_IN_DISABLED",
+              "Sign in with Apple isn't set up on the server (APPLE_CLIENT_IDS)",
+            ],
+            LEGAL_OUTDATED,
+            ...NOT_ACTIVE,
+            VALIDATION,
+            TOO_MANY,
+          ]),
+        },
+      },
+    },
+    "/api/v1/auth/2fa/setup": {
+      post: {
+        tags: ["Two-factor"],
+        summary: "Two-factor, step 1: a new secret for the authenticator app",
+        description:
+          "Creates a new secret (saved encrypted, **not live yet**) and returns it with an `otpauth://` URI: draw the QR from " +
+          "`otpauthUri` and show `secret` as text. Calling it again before enabling replaces the secret. Next: `/auth/2fa/enable`. " +
+          'Successes on /auth/2fa/* carry `code: "OK"` and a `message`; every 2FA error is a **400** (never 401).',
+        security: [{ bearerAuth: [] }],
+        requestBody: jsonBody({ type: "object" }, {}),
+        responses: {
+          200: ok(
+            "Scan it",
+            {
+              type: "object",
+              properties: {
+                secret: { type: "string" },
+                otpauthUri: { type: "string" },
+              },
+            },
+            {
+              secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+              otpauthUri:
+                "otpauth://totp/MyApp%3Asara%40example.com?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=MyApp&algorithm=SHA1&digits=6&period=30",
+            },
+          ),
+          400: errors(400, [
+            [
+              "TWO_FACTOR_ALREADY_ENABLED",
+              "It's already on: refresh the profile",
+            ],
+            [
+              "TWO_FACTOR_UNAVAILABLE",
+              "2FA isn't set up on the server (TWO_FACTOR_ENCRYPTION_KEY)",
+            ],
+          ]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/auth/2fa/enable": {
+      post: {
+        tags: ["Two-factor"],
+        summary: "Two-factor, step 2: turn it on with the first code",
+        description:
+          "The first 6-digit code from the authenticator app. Turns 2FA on and returns **10 backup codes, shown once** (each works " +
+          "once instead of a code, at sign-in or to turn 2FA off). New backup codes: turn 2FA off and on again.",
+        security: [{ bearerAuth: [] }],
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["code"],
+            properties: { code: OTP_CODE },
+          },
+          { code: "492039" },
+        ),
+        responses: {
+          200: ok(
+            "On",
+            {
+              type: "object",
+              properties: {
+                backupCodes: { type: "array", items: { type: "string" } },
+              },
+            },
+            { backupCodes: ["7KQ2-9XMA", "P4TD-2WNE", "…8 more"] },
+          ),
+          400: errors(400, [
+            [
+              "INVALID_TWO_FACTOR_CODE",
+              "Wrong code, or setup wasn't called first",
+            ],
+            ["TWO_FACTOR_ALREADY_ENABLED", "It's already on"],
+            [
+              "TOO_MANY_ATTEMPTS",
+              "5 wrong codes within 15 minutes: locked for 15 minutes",
+            ],
+          ]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/auth/2fa/verify": {
+      post: {
+        tags: ["Two-factor"],
+        summary: "Sign in with two-factor: the code",
+        description:
+          "After a sign-in answered `TWO_FACTOR_REQUIRED`: the `challengeToken` plus the 6-digit `code` **or** a `backupCode`. No " +
+          "Bearer token. The answer is the same as a normal sign-in (tokens + profile). A challenge works **once** and for **5 " +
+          "minutes**; a new sign-in replaces it. The challenge token is never accepted as an access token.",
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["challengeToken"],
+            properties: {
+              challengeToken: { type: "string" },
+              code: OTP_CODE,
+              backupCode: { type: "string", example: "7KQ2-9XMA" },
+            },
+          },
+          { challengeToken: "mB7d0Qe1…", code: "492039" },
+        ),
+        responses: {
+          200: ok(
+            "Signed in",
+            { $ref: "#/components/schemas/AuthResult" },
+            {
+              ...authResultExample,
+              member: { ...profileExample, twoFactorEnabled: true },
+            },
+          ),
+          400: errors(400, [
+            [
+              "INVALID_TWO_FACTOR_CODE",
+              "Wrong or already used code, or unknown / used backup code: clear the boxes",
+            ],
+            [
+              "TWO_FACTOR_CHALLENGE_EXPIRED",
+              "Challenge invalid, used, or older than 5 minutes: back to sign-in",
+            ],
+            [
+              "TOO_MANY_ATTEMPTS",
+              "5 wrong codes within 15 minutes: back to sign-in",
+            ],
+            ...NOT_ACTIVE,
+            VALIDATION,
+          ]),
+        },
+      },
+    },
+    "/api/v1/auth/2fa/disable": {
+      post: {
+        tags: ["Two-factor"],
+        summary: "Turn two-factor off",
+        description:
+          "A current code **or** a backup code. Clears the secret; the backup codes stop working. Works for Google-only accounts " +
+          "too (no password needed). A member who lost their phone and backup codes contacts support: a super admin can turn it off " +
+          "in the dashboard.",
+        security: [{ bearerAuth: [] }],
+        requestBody: jsonBody(
+          {
+            type: "object",
+            properties: { code: OTP_CODE, backupCode: { type: "string" } },
+          },
+          { code: "492039" },
+        ),
+        responses: {
+          200: ok("Off (`data` is null)", { type: "object", nullable: true }),
+          400: errors(400, [
+            ["INVALID_TWO_FACTOR_CODE", "Wrong code or backup code"],
+            ["TWO_FACTOR_NOT_ENABLED", "It's already off: refresh the profile"],
+            [
+              "TOO_MANY_ATTEMPTS",
+              "5 wrong codes within 15 minutes: locked for 15 minutes",
+            ],
+          ]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/auth/refresh": {
+      post: {
+        tags: ["Auth"],
+        summary: "Get new tokens with the refresh token",
+        description:
+          "Call when a request fails with 401 `TOKEN_EXPIRED` (once, then retry the request once), or just before the access token expires by the " +
+          "server's clock. Returns a new access token **and a new refresh token** (another 7 days); the old refresh token stops working. " +
+          "Only a 401 from here ends the session (sign in again); a time-out or lost connection doesn't: keep the tokens and retry later.",
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["refreshToken"],
+            properties: { refreshToken: { type: "string" } },
+          },
+          { refreshToken: "q8Zb0Q3tV1…" },
+        ),
+        responses: {
+          200: ok(
+            "New tokens",
+            { $ref: "#/components/schemas/Tokens" },
+            tokensExample,
+          ),
+          400: errors(400, [VALIDATION, BAD_JSON]),
+          401: errors(401, [
+            ["REFRESH_TOKEN_INVALID", "Unknown or signed-out refresh token"],
+            [
+              "REFRESH_TOKEN_EXPIRED",
+              "No sign-in or refresh for 7 days (REFRESH_TOKEN_DAYS)",
+            ],
+            [
+              "REFRESH_TOKEN_REUSED",
+              "An old refresh token was used again; the whole sign-in was revoked for safety",
+            ],
+            ...NOT_ACTIVE,
+          ]),
+        },
+      },
+    },
+    "/api/v1/auth/logout": {
+      post: {
+        tags: ["Auth"],
+        summary: "Sign out this device",
+        description:
+          "The refresh token (and every token refreshed from it) stops working. Always succeeds. The app should also delete its stored tokens.",
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["refreshToken"],
+            properties: { refreshToken: { type: "string" } },
+          },
+          { refreshToken: "q8Zb0Q3tV1…" },
+        ),
+        responses: {
+          200: ok(
+            "Signed out",
+            {
+              type: "object",
+              properties: { loggedOut: { type: "boolean", example: true } },
+            },
+            { loggedOut: true },
+          ),
+          400: errors(400, [VALIDATION, BAD_JSON]),
+        },
+      },
+    },
+    "/api/v1/auth/forgot-password": {
+      post: {
+        tags: ["Auth"],
+        summary: "Forgot password: send a code",
+        description:
+          "Sends a 6-digit code to the email or mobile number; asking again (after `resendAfterSeconds`) replaces it. The email / number " +
+          "must belong to a member who can sign in; otherwise `INVALID_CREDENTIALS`, without the reason. " +
+          "Next: `/auth/forgot-password/verify`.",
+        requestBody: jsonBody(
+          { type: "object", properties: { ...CONTACT, ...APP_SIGNATURE } },
+          { email: "mona@example.com" },
+        ),
+        responses: {
+          200: ok(
+            "Code sent",
+            {
+              allOf: [
+                CODE_SENT,
+                { type: "object", properties: { sent: { type: "boolean" } } },
+              ],
+            },
+            {
+              sent: true,
+              ...codeSentExample,
+              channel: "email",
+              destination: "mo***@example.com",
+            },
+          ),
+          400: errors(400, [
+            ...NOT_REGISTERED,
+            ...CONTACT_ERRORS,
+            ...CODE_SENT_ERRORS,
+            VALIDATION,
+            TOO_MANY,
+          ]),
+        },
+      },
+    },
+    "/api/v1/auth/forgot-password/verify": {
+      post: {
+        tags: ["Auth"],
+        summary: "Forgot password: check the code",
+        description:
+          "Step 2 of 3. Checks the code (wrong tries count: 5 end it) without using it up, so the app can open the new-password " +
+          "screen. Keep the code: step 3 (`/auth/reset-password`) sends it again with the new password. The code expires 10 minutes " +
+          "after it was sent (`expiresInSeconds` is what's left); after that both steps answer `OTP_EXPIRED`.",
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["code"],
+            properties: { ...CONTACT, code: OTP_CODE },
+          },
+          { email: "mona@example.com", code: "482913" },
+        ),
+        responses: {
+          200: ok(
+            "The code is right",
+            {
+              type: "object",
+              properties: {
+                verified: { type: "boolean", example: true },
+                expiresInSeconds: { type: "integer", example: 540 },
+              },
+            },
+            { verified: true, expiresInSeconds: 540 },
+          ),
+          400: errors(400, [
+            [
+              "OTP_INVALID",
+              "Wrong, replaced or over-used code (5 wrong tries end it): request a new one",
+            ],
+            [
+              "OTP_EXPIRED",
+              'The code\'s minute is up: "The OTP has expired. Please try again." Request a new one',
+            ],
+            ...NOT_REGISTERED,
+            ...CONTACT_ERRORS,
+            VALIDATION,
+            TOO_MANY,
+          ]),
+        },
+      },
+    },
+    "/api/v1/auth/reset-password": {
+      post: {
+        tags: ["Auth"],
+        summary: "Forgot password: set a new password with the code",
+        description:
+          "Step 3 of 3. Send the same email / number and code as step 2 with the new password. If the member waited too long and the " +
+          "code has expired: `OTP_EXPIRED` (start again with `/auth/forgot-password`). All devices are signed out; the app then signs in " +
+          "with the new password.",
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["code", "newPassword"],
+            properties: {
+              ...CONTACT,
+              code: OTP_CODE,
+              newPassword: {
+                type: "string",
+                minLength: 8,
+                maxLength: 72,
+                format: "password",
+                description: "Upper + lower case letter, number and symbol",
+              },
+            },
+          },
+          {
+            email: "mona@example.com",
+            code: "482913",
+            newPassword: "NewSecret456!",
+          },
+        ),
+        responses: {
+          200: ok(
+            "Password changed",
+            {
+              type: "object",
+              properties: { passwordReset: { type: "boolean", example: true } },
+            },
+            { passwordReset: true },
+          ),
+          400: errors(400, [
+            [
+              "OTP_INVALID",
+              "Wrong, used, replaced or over-used code (5 wrong tries end it): request a new one",
+            ],
+            [
+              "OTP_EXPIRED",
+              'The code\'s minute is up: "The OTP has expired. Please try again." Request a new one',
+            ],
+            ["WEAK_PASSWORD", "The new password isn't strong enough"],
+            ...NOT_REGISTERED,
+            ...CONTACT_ERRORS,
+            VALIDATION,
+            TOO_MANY,
+          ]),
+        },
+      },
+    },
+    "/api/v1/auth/change-password": {
+      post: {
+        tags: ["Auth"],
+        summary: "Change password (signed in)",
+        description:
+          "Also replaces a temporary password from an admin (clears `mustChangePassword`). Other devices are signed out; this one stays signed in.",
+        security: [{ bearerAuth: [] }],
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["currentPassword", "newPassword"],
+            properties: {
+              currentPassword: { type: "string", format: "password" },
+              newPassword: {
+                type: "string",
+                minLength: 8,
+                maxLength: 72,
+                format: "password",
+                description: "Upper + lower case letter, number and symbol",
+              },
+            },
+          },
+          { currentPassword: "Temp1234abcd", newPassword: "NewSecret456!" },
+        ),
+        responses: {
+          200: ok(
+            "Password changed",
+            {
+              type: "object",
+              properties: {
+                passwordChanged: { type: "boolean" },
+                mustChangePassword: { type: "boolean" },
+              },
+            },
+            { passwordChanged: true, mustChangePassword: false },
+          ),
+          400: errors(400, [
+            ["CURRENT_PASSWORD_INCORRECT", "Current password is incorrect"],
+            [
+              "PASSWORD_UNCHANGED",
+              "The new password is the same as the current one",
+            ],
+            [
+              "NO_PASSWORD_SET",
+              "Google-only account: use forgot password to set one",
+            ],
+            VALIDATION,
+            TOO_MANY,
+          ]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/devices/register": {
+      post: {
+        tags: ["Devices"],
+        summary: "Register this device's FCM token",
+        description:
+          "Saves the FCM token for the signed-in member on this device (from `X-Device-Id` / `X-Platform`, both **required** here; " +
+          "`X-App-Version` and the `Accept-Language` language are saved too). The member comes from the access token, never from the body. One record " +
+          "per member and device: calling again updates it. An FCM token belongs to one install, so if another member was registered " +
+          "with this token or this device, they stop getting notifications here.\n\nCall after sign-in, when the app starts signed in, " +
+          "and when Firebase gives a new token. Sign-out (logout, password reset, or a password change on another device) stops " +
+          "notifications to that device until it registers again.",
+        security: [{ bearerAuth: [] }],
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["fcmToken"],
+            properties: {
+              fcmToken: {
+                type: "string",
+                description: "From FirebaseMessaging.getToken()",
+              },
+            },
+          },
+          { fcmToken: "dGhpcyBpcyBhbiBGQ00gdG9rZW4…" },
+        ),
+        responses: {
+          201: ok(
+            "Device registered for the first time",
+            { $ref: "#/components/schemas/Device" },
+            deviceExample,
+          ),
+          200: ok(
+            "Device updated (new token or versions)",
+            { $ref: "#/components/schemas/Device" },
+            deviceExample,
+          ),
+          400: errors(400, [
+            [
+              "INVALID_DEVICE_HEADERS",
+              "X-Device-Id and/or X-Platform (android | ios) is missing or invalid",
+            ],
+            VALIDATION,
+            BAD_JSON,
+          ]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/app/version": {
+      get: {
+        tags: ["App"],
+        summary: "Is this app version supported?",
+        description:
+          "Call at app start (no sign-in). Uses `X-Platform` and `X-App-Version`. `updateRequired`: block the app and open `storeUrl`. " +
+          "`updateAvailable`: suggest the update. This endpoint answers even for versions below the minimum.",
+        responses: {
+          200: ok(
+            "Version status",
+            {
+              type: "object",
+              properties: {
+                platform: { type: "string", enum: ["android", "ios"] },
+                version: { type: "string", nullable: true },
+                apiVersion: {
+                  type: "string",
+                  example: "v1",
+                  description:
+                    "The API contract this server offers the app at /api/v1",
+                },
+                minVersion: { type: "string", nullable: true },
+                latestVersion: { type: "string", nullable: true },
+                updateRequired: { type: "boolean" },
+                updateAvailable: { type: "boolean" },
+                storeUrl: { type: "string", nullable: true },
+                message: {
+                  type: "string",
+                  nullable: true,
+                  description:
+                    "A note from the team with the update (what's new / why), in the app's language; show it in the update dialog when there is one",
+                },
+              },
+            },
+            {
+              platform: "android",
+              version: "1.0.0",
+              apiVersion: "v1",
+              minVersion: "1.0.0",
+              latestVersion: "1.2.0",
+              updateRequired: false,
+              updateAvailable: true,
+              storeUrl: "https://play.google.com/store/apps/details?id=…",
+              message: "A faster app and a new look.",
+            },
+          ),
+        },
+      },
+    },
+    "/api/v1/app/errors": {
+      post: {
+        tags: ["App"],
+        summary: "Report an error or crash from the app",
+        description:
+          "Stored in api_error_logs with the device headers, so app-side problems can be traced like API ones. No sign-in needed; send the " +
+          "access token if there is one and the member is attached. Never include passwords or tokens. Rate limited per device.",
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["message"],
+            properties: {
+              level: {
+                type: "string",
+                enum: ["crash", "error"],
+                default: "error",
+              },
+              code: {
+                type: "string",
+                maxLength: 100,
+                description: "The app's own error code",
+              },
+              message: { type: "string", maxLength: 2000 },
+              stack: { type: "string", maxLength: 20000 },
+              screen: { type: "string", maxLength: 200 },
+              context: {
+                type: "object",
+                additionalProperties: true,
+                description: "Up to 30 small string / number / boolean values",
+              },
+            },
+          },
+          {
+            level: "error",
+            code: "PROFILE_PARSE_FAILED",
+            message: "type 'Null' is not a subtype of type 'String'",
+            screen: "ProfileScreen",
+          },
+        ),
+        responses: {
+          201: ok(
+            "Stored",
+            { type: "object", properties: { received: { type: "boolean" } } },
+            { received: true },
+          ),
+          400: errors(400, [VALIDATION, BAD_JSON, TOO_MANY]),
+        },
+      },
+    },
+    "/api/v1/support": {
+      get: {
+        tags: ["Help & Support"],
+        summary: "Help & Support and Contact Support",
+        description:
+          "Everything on the Help & Support screen, managed in the dashboard, in the app's language (`Accept-Language`). " +
+          "`faqs`: the questions in order; tap one to show its `answer`. `contact`: the Contact Support screen: `title`, `text`, " +
+          'the `email` for "Write an Email" (mailto:) and "Copy address", and the "For a faster reply" `tips`. No sign-in needed.',
+        responses: {
+          200: ok(
+            "Help & Support",
+            {
+              type: "object",
+              properties: {
+                faqs: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      id: { type: "string", format: "uuid" },
+                      question: { type: "string" },
+                      answer: { type: "string" },
+                    },
+                  },
+                },
+                contact: {
+                  type: "object",
+                  nullable: true,
+                  properties: {
+                    title: { type: "string" },
+                    text: { type: "string" },
+                    email: { type: "string" },
+                    tips: { type: "array", items: { type: "string" } },
+                  },
+                },
+              },
+            },
+            {
+              faqs: [
+                {
+                  id: "0b6f3c5e-1d2a-4f7b-9c8e-2a1b3c4d5e6f",
+                  question: "How do I change my password?",
+                  answer: "Open Profile → Security → Change password.",
+                },
+              ],
+              contact: {
+                title: "We're here to help",
+                text: "Questions about the app or your account? Write to us and we'll get back to you by email.",
+                email: "support@cleany.qa",
+                tips: [
+                  "Write from the email on your account.",
+                  "Tell us what happened and on which screen.",
+                ],
+              },
+            },
+          ),
+        },
+      },
+    },
+    "/api/v1/notifications/settings": {
+      get: {
+        tags: ["Notifications"],
+        summary: "Notification settings (the switches)",
+        description:
+          "The switches of the app's Notifications settings: the types the super admin has on that members may turn off (e.g. " +
+          "Announcements), in the member's language. Types members can't turn off (Account) " +
+          "and types the super admin switched off aren't listed. `enabled` is the member's choice, else the type's default.",
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: ok("The switches", SWITCHES, switchesExample),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+      patch: {
+        tags: ["Notifications"],
+        summary: "Turn one notification type on or off",
+        description:
+          "Saves the member's switch for one type; answers the whole list.",
+        security: [{ bearerAuth: [] }],
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["key", "enabled"],
+            properties: {
+              key: { type: "string" },
+              enabled: { type: "boolean" },
+            },
+          },
+          { key: "announcements", enabled: false },
+        ),
+        responses: {
+          200: ok("The switches", SWITCHES, switchesExample),
+          400: errors(400, [
+            [
+              "NOTIFICATION_TYPE_NOT_FOUND",
+              "Not a switch members have (unknown, always sent, or switched off)",
+            ],
+            VALIDATION,
+          ]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/feedback": {
+      post: {
+        tags: ["Feedback"],
+        summary: "Send feedback (no reply)",
+        description:
+          "One-way: report an issue, suggest an improvement or general feedback. Nothing comes back but `received`: show a thank-you. " +
+          "The platform, app version, device and language come from the usual headers (X-Platform, X-App-Version, X-Device-Id, " +
+          "Accept-Language). Up to 5 an hour.",
+        security: [{ bearerAuth: [] }],
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["type", "message"],
+            properties: {
+              type: {
+                type: "string",
+                enum: ["issue", "improvement", "general"],
+                description:
+                  "Report an issue / Suggest an improvement / General feedback",
+              },
+              message: { type: "string", minLength: 10, maxLength: 1000 },
+            },
+          },
+          {
+            type: "improvement",
+            message: "It would be great to have a dark mode in the app.",
+          },
+        ),
+        responses: {
+          200: ok(
+            "Received",
+            {
+              type: "object",
+              properties: {
+                id: { type: "string", format: "uuid" },
+                received: { type: "boolean", example: true },
+              },
+            },
+            { id: "3f0c1a9e-6b8d-4f57-9a43-1d2e5c7b8a90", received: true },
+          ),
+          400: errors(400, [
+            [
+              "VALIDATION_ERROR",
+              "Missing type, or the message is under 10 or over 1000 characters",
+            ],
+            TOO_MANY,
+          ]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/app/activity": {
+      post: {
+        tags: ["App"],
+        summary: "Report what the member did",
+        description:
+          'Call when the member opens a screen of the app (`{ type: "screen", screen: "profile" }` — short names: letters, numbers, ' +
+          '`_ . -`), or for an event the project tracks (`{ type: "event", name: "class_booked", targetId, detail }`). Shown on ' +
+          "the member's page in the dashboard. Server time is used. The same one again within 10 seconds isn't counted twice " +
+          "(`recorded: false`). Up to 120 reports a minute per member.",
+        security: [{ bearerAuth: [] }],
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["type"],
+            properties: {
+              type: { type: "string", enum: ["screen", "event"] },
+              screen: {
+                type: "string",
+                example: "profile",
+                description: "When type is screen",
+              },
+              name: {
+                type: "string",
+                example: "class_booked",
+                description:
+                  "When type is event: letters, numbers and _ (2-40)",
+              },
+              targetId: {
+                type: "string",
+                format: "uuid",
+                description: "Event: what it was about, when there's one",
+              },
+              detail: {
+                type: "string",
+                maxLength: 200,
+                description: "Event: a short note",
+              },
+            },
+          },
+          { type: "screen", screen: "profile" },
+        ),
+        responses: {
+          200: ok(
+            "Saved",
+            { type: "object", properties: { recorded: { type: "boolean" } } },
+            { recorded: true },
+          ),
+          400: errors(400, [VALIDATION, TOO_MANY]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/app/usage": {
+      post: {
+        tags: ["App"],
+        summary: "Report time spent in the app",
+        description:
+          "One session = the app in the foreground until it goes to the background. Create a `sessionId` when the app comes to the " +
+          "foreground, then send the running `durationSeconds` about every minute and once more on `AppLifecycleState.paused`. " +
+          "Repeats and out-of-order reports are safe: a session only ever grows, and only the growth is added to the member's total " +
+          "(shown in the dashboard's Members list). Failed reports can be retried later with the same values.",
+        security: [{ bearerAuth: [] }],
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["sessionId", "durationSeconds"],
+            properties: {
+              sessionId: { type: "string", minLength: 8, maxLength: 100 },
+              startedAt: {
+                type: "string",
+                format: "date-time",
+                description:
+                  "Optional and ignored: the server records when the session started (the phone's clock is never used)",
+              },
+              durationSeconds: { type: "integer", minimum: 0, maximum: 86400 },
+            },
+          },
+          {
+            sessionId: "6f1d8c2e-3b4a-4f5e-9d7c-1a2b3c4d5e6f",
+            startedAt: "2026-09-26T09:15:00.000Z",
+            durationSeconds: 245,
+          },
+        ),
+        responses: {
+          200: ok(
+            "Saved",
+            {
+              type: "object",
+              properties: {
+                sessionId: { type: "string" },
+                durationSeconds: { type: "integer" },
+                totalSeconds: {
+                  type: "integer",
+                  description: "The member's total time in the app",
+                },
+              },
+            },
+            {
+              sessionId: "6f1d8c2e-3b4a-4f5e-9d7c-1a2b3c4d5e6f",
+              durationSeconds: 245,
+              totalSeconds: 5410,
+            },
+          ),
+          400: errors(400, [VALIDATION, BAD_JSON]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/devices": {
+      get: {
+        tags: ["Devices"],
+        summary: "List my devices",
+        description:
+          "The member's devices that can currently receive notifications, most recently seen first. The FCM token is never returned.",
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: ok(
+            "Devices",
+            { type: "array", items: { $ref: "#/components/schemas/Device" } },
+            [deviceExample],
+          ),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/notifications": {
+      get: {
+        tags: ["Notifications"],
+        summary: "The member's inbox",
+        description:
+          "Newest first, in the request's language. Every push notification is also saved here, so the app can show it later even if " +
+          "the push was missed. `unreadCount` is for the badge.",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "page",
+            in: "query",
+            schema: { type: "integer", minimum: 1, default: 1 },
+          },
+          {
+            name: "pageSize",
+            in: "query",
+            schema: { type: "integer", minimum: 1, maximum: 50, default: 20 },
+          },
+          {
+            name: "unreadOnly",
+            in: "query",
+            schema: { type: "boolean", default: false },
+          },
+        ],
+        responses: {
+          200: ok(
+            "Inbox page",
+            {
+              type: "object",
+              properties: {
+                items: {
+                  type: "array",
+                  items: { $ref: "#/components/schemas/InboxItem" },
+                },
+                total: { type: "integer" },
+                unreadCount: { type: "integer" },
+                page: { type: "integer" },
+                pageSize: { type: "integer" },
+              },
+            },
+            {
+              items: [inboxExample],
+              total: 1,
+              unreadCount: 1,
+              page: 1,
+              pageSize: 20,
+            },
+          ),
+          400: errors(400, [VALIDATION]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/notifications/{id}/read": {
+      post: {
+        tags: ["Notifications"],
+        summary: "Mark one notification read",
+        description:
+          "For example when the member opens it, or taps the push (its `data.notificationId`).",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          {
+            name: "id",
+            in: "path",
+            required: true,
+            schema: { type: "string", format: "uuid" },
+          },
+        ],
+        responses: {
+          200: ok(
+            "The notification, now read",
+            { $ref: "#/components/schemas/InboxItem" },
+            { ...inboxExample, read: true },
+          ),
+          400: errors(400, [
+            ["NOTIFICATION_NOT_FOUND", "No such notification for this member"],
+          ]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/notifications/read-all": {
+      post: {
+        tags: ["Notifications"],
+        summary: "Mark all notifications read",
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: ok(
+            "How many were marked",
+            { type: "object", properties: { markedRead: { type: "integer" } } },
+            { markedRead: 3 },
+          ),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/profile/phone": {
+      post: {
+        tags: ["Profile"],
+        summary: "Add or change my mobile number: send a code",
+        description:
+          "Sends a 6-digit code (valid 1 minute) to the NEW number by SMS. Nothing changes until it's confirmed " +
+          "with `POST /profile/phone/verify`. It must not belong to another member, nor be the current one (`CONTACT_UNCHANGED`).",
+        security: [{ bearerAuth: [] }],
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["phone"],
+            properties: { phone: { type: "string" } },
+          },
+          { phone: "+1 555 123 4567" },
+        ),
+        responses: {
+          200: ok("Code sent", CODE_SENT, {
+            ...codeSentExample,
+            channel: "sms",
+          }),
+          400: errors(400, [
+            ["PHONE_ALREADY_EXISTS", "Another member has it"],
+            ["CONTACT_UNCHANGED", "It's already on the account"],
+            VALIDATION,
+            TOO_MANY,
+          ]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/profile/phone/verify": {
+      post: {
+        tags: ["Profile"],
+        summary: "Confirm the new mobile number with its code",
+        description:
+          "The code sent to it; when right, it's saved on the account (verified) and the profile is returned.",
+        security: [{ bearerAuth: [] }],
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["phone", "code"],
+            properties: {
+              phone: { type: "string" },
+              code: { type: "string", pattern: "^\\d{6}$" },
+            },
+          },
+          { phone: "+1 555 123 4567", code: "482913" },
+        ),
+        responses: {
+          200: ok(
+            "The updated profile",
+            { $ref: "#/components/schemas/Profile" },
+            profileExample,
+          ),
+          400: errors(400, [
+            ["OTP_INVALID", "Wrong code (5 wrong tries erase it)"],
+            ["OTP_EXPIRED", "The code's minute is up: request a new one"],
+            VALIDATION,
+          ]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/profile/email": {
+      post: {
+        tags: ["Profile"],
+        summary: "Add or change my email: send a code",
+        description:
+          "Sends a 6-digit code (valid 1 minute) to the NEW email. Nothing changes until it's confirmed " +
+          "with `POST /profile/email/verify`. It must not belong to another member, nor be the current one (`CONTACT_UNCHANGED`).",
+        security: [{ bearerAuth: [] }],
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["email"],
+            properties: { email: { type: "string" } },
+          },
+          { email: "mona.new@example.com" },
+        ),
+        responses: {
+          200: ok("Code sent", CODE_SENT, {
+            ...codeSentExample,
+            channel: "email",
+          }),
+          400: errors(400, [
+            ["EMAIL_ALREADY_EXISTS", "Another member has it"],
+            ["CONTACT_UNCHANGED", "It's already on the account"],
+            VALIDATION,
+            TOO_MANY,
+          ]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/profile/email/verify": {
+      post: {
+        tags: ["Profile"],
+        summary: "Confirm the new email with its code",
+        description:
+          "The code sent to it; when right, it's saved on the account (verified) and the profile is returned.",
+        security: [{ bearerAuth: [] }],
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["email", "code"],
+            properties: {
+              email: { type: "string" },
+              code: { type: "string", pattern: "^\\d{6}$" },
+            },
+          },
+          { email: "mona.new@example.com", code: "482913" },
+        ),
+        responses: {
+          200: ok(
+            "The updated profile",
+            { $ref: "#/components/schemas/Profile" },
+            profileExample,
+          ),
+          400: errors(400, [
+            ["OTP_INVALID", "Wrong code (5 wrong tries erase it)"],
+            ["OTP_EXPIRED", "The code's minute is up: request a new one"],
+            VALIDATION,
+          ]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/profile": {
+      patch: {
+        tags: ["Profile"],
+        summary: "Update the name",
+        description:
+          "Changes the name right away. A new or changed **mobile number** (e.g. Google sign-ups adding theirs) or **email** is " +
+          "confirmed with a code first: `POST /profile/phone` → `POST /profile/phone/verify` (or `/profile/email` → `/profile/email/verify`). " +
+          "Sending a different `phone` here answers `PHONE_CHANGE_NEEDS_CODE`.",
+        security: [{ bearerAuth: [] }],
+        requestBody: jsonBody(
+          {
+            type: "object",
+            properties: {
+              name: { type: "string", minLength: 2, maxLength: 100 },
+              phone: {
+                type: "string",
+                description:
+                  "7–15 digits; spaces, dashes, brackets and a leading + are fine",
+              },
+            },
+          },
+          { name: "Mona Saeed", phone: "+1 555 123 4567" },
+        ),
+        responses: {
+          200: ok(
+            "The updated profile",
+            { $ref: "#/components/schemas/Profile" },
+            profileExample,
+          ),
+          400: errors(400, [
+            [
+              "PHONE_CHANGE_NEEDS_CODE",
+              "A new number is confirmed with a code: POST /profile/phone",
+            ],
+            VALIDATION,
+            BAD_JSON,
+          ]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+      delete: {
+        tags: ["Profile"],
+        summary: "Delete my account",
+        description:
+          "Deletes the member's account (for the app's \"Delete account\" option). The status becomes `deleted`; nothing is erased: the " +
+          "member can no longer sign in, every device is signed out and stops getting notifications, and the email / mobile " +
+          "number can be used for a new account. Send `confirm: true`; accounts with a password must also send it (Google-only " +
+          "accounts don't have one). Afterwards the app should delete its stored tokens and go to the sign-in screen.",
+        security: [{ bearerAuth: [] }],
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["confirm"],
+            properties: {
+              confirm: { type: "boolean", enum: [true] },
+              password: {
+                type: "string",
+                format: "password",
+                description:
+                  "Required when the profile has `hasPassword: true`",
+              },
+              reason: {
+                type: "string",
+                maxLength: 500,
+                description: "Optional: why they're leaving",
+              },
+            },
+          },
+          {
+            confirm: true,
+            password: "Secret123!",
+            reason: "I don't use it any more",
+          },
+        ),
+        responses: {
+          200: ok(
+            "Account deleted",
+            {
+              type: "object",
+              properties: { deleted: { type: "boolean", example: true } },
+            },
+            { deleted: true },
+          ),
+          400: errors(400, [
+            ["PASSWORD_REQUIRED", "The account has a password: send it"],
+            ["CURRENT_PASSWORD_INCORRECT", "Wrong password"],
+            VALIDATION,
+            BAD_JSON,
+            TOO_MANY,
+          ]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+      get: {
+        tags: ["Profile"],
+        summary: "Get the signed-in member's profile",
+        description:
+          "The member's details and account flags, and `legalPending`: Terms / Privacy versions to accept before anything else.",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ $ref: "#/components/parameters/AcceptLanguage" }],
+        responses: {
+          200: ok(
+            "The member",
+            { $ref: "#/components/schemas/Profile" },
+            { ...profileExample, legalPending: [] },
+          ),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/legal/{kind}": {
+      get: {
+        tags: ["Legal"],
+        summary: "The Terms of use or the Privacy policy",
+        description:
+          "The latest version, in the app's language. No sign-in needed; works in maintenance mode too.",
+        parameters: [
+          {
+            name: "kind",
+            in: "path",
+            required: true,
+            schema: { type: "string", enum: ["terms", "privacy"] },
+          },
+        ],
+        responses: {
+          200: ok(
+            "The document (`data` is null on failure)",
+            { $ref: "#/components/schemas/LegalDocument" },
+            legalExample,
+          ),
+          400: errors(400, [
+            [
+              "LEGAL_NOT_FOUND",
+              "Not terms / privacy, or nothing published yet",
+            ],
+          ]),
+        },
+      },
+    },
+    "/api/v1/legal/status": {
+      get: {
+        tags: ["Legal"],
+        summary: "What the member still has to accept",
+        description:
+          "The same as the profile's `legalPending`. Empty: nothing to do. Otherwise show each document and accept it.",
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: ok(
+            "To accept",
+            {
+              type: "object",
+              properties: {
+                pending: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      kind: { type: "string" },
+                      version: { type: "integer" },
+                    },
+                  },
+                },
+              },
+            },
+            { pending: [{ kind: "terms", version: 3 }] },
+          ),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/legal/accept": {
+      post: {
+        tags: ["Legal"],
+        summary: "Accept a Terms of use / Privacy policy version",
+        description:
+          "Send the `version` that was shown. Recorded with the platform, app version and time (the dashboard shows it on the " +
+          "member's page). Answers what's still pending.",
+        security: [{ bearerAuth: [] }],
+        requestBody: jsonBody(
+          {
+            type: "object",
+            required: ["kind", "version"],
+            properties: {
+              kind: { type: "string", enum: ["terms", "privacy"] },
+              version: { type: "integer", minimum: 1 },
+            },
+          },
+          { kind: "terms", version: 3 },
+        ),
+        responses: {
+          200: ok(
+            "Accepted",
+            {
+              type: "object",
+              properties: {
+                pending: { type: "array", items: { type: "object" } },
+              },
+            },
+            { pending: [] },
+          ),
+          400: errors(400, [
+            [
+              "LEGAL_VERSION_OUTDATED",
+              "A newer version was published: load it again and accept that one",
+            ],
+            VALIDATION,
+          ]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+  },
+};
+
+// Every endpoint accepts the device headers (the app's interceptor sends them on all requests), and
+// every endpoint except the app ones can answer APP_UPDATE_REQUIRED.
+const DEVICE_HEADERS = ["XAppVersion", "XPlatform", "XDeviceId"].map(
+  (name) => ({ $ref: `#/components/parameters/${name}` }),
+);
+const ACCEPT_LANGUAGE = { $ref: "#/components/parameters/AcceptLanguage" };
+const UPDATE_REQUIRED: [string, string] = [
+  "APP_UPDATE_REQUIRED",
+  "This app version is below the minimum: show the update screen",
+];
+const MAINTENANCE: [string, string] = [
+  "MAINTENANCE",
+  "Maintenance mode is on: show `message` (the team's, in the app's language) and try again later",
+];
+const NO_MAINTENANCE = new Set([
+  "/api/v1/app/version",
+  "/api/v1/app/errors",
+  "/api/v1/legal/{kind}",
+]);
+
+type Response = {
+  description: string;
+  content?: {
+    "application/json": {
+      examples?: Record<string, { value: { code: string; message: string } }>;
+    };
+  };
+};
+type Operation = { parameters?: object[]; responses: Record<string, Response> };
+
+/** The [code, message] pairs an errors() response lists. */
+const codesOf = (response?: Response): [string, string][] =>
+  Object.values(response?.content?.["application/json"].examples ?? {}).map(
+    ({ value }) => [value.code, value.message],
+  );
+
+for (const [path, operations] of Object.entries(openApiSpec.paths)) {
+  for (const [method, operation] of Object.entries(operations) as [
+    string,
+    Operation,
+  ][]) {
+    const own = (operation.parameters ?? []).filter(
+      (p) => (p as { $ref?: string }).$ref !== ACCEPT_LANGUAGE.$ref,
+    );
+    operation.parameters = [...own, ...DEVICE_HEADERS, ACCEPT_LANGUAGE];
+    const codes = [
+      ...codesOf(operation.responses[400]),
+      ...(path.startsWith("/api/v1/app/") || path.startsWith("/api/v1/legal/{")
+        ? []
+        : [UPDATE_REQUIRED]),
+      ...(NO_MAINTENANCE.has(path) ? [] : [MAINTENANCE]),
+    ];
+    if (!codes.length) continue;
+    if (method === "get") {
+      // GET failures come back as HTTP 200 with success: false (documented on the 200 response)
+      delete operation.responses[400];
+      operation.responses[200].description +=
+        `\n\n**On failure:** HTTP 200 with \`{ "success": false, "data": <empty>, "message", "code" }\`. Codes:\n\n` +
+        codes.map(([code, message]) => `- \`${code}\` — ${message}`).join("\n");
+    } else {
+      operation.responses[400] = errors(400, codes);
+    }
+  }
+}

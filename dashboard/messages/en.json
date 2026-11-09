@@ -1,0 +1,1294 @@
+{
+  "meta": {
+    "title": "Cleany",
+    "description": "Cleany admin dashboard"
+  },
+  "nav": {
+    "label": "Main navigation",
+    "collapse": "Collapse sidebar",
+    "expand": "Expand sidebar",
+    "logOut": "Log Out",
+    "titles": {
+      "overview": "Overview",
+      "accountSecurity": "Two-step verification"
+    },
+    "badge": "{count, plural, one {# new feedback} other {# new feedback}}",
+    "groups": {
+      "platform": "Platform",
+      "content": "Content",
+      "admin": "Admin",
+      "superAdmin": "Super Admin",
+      "system": "System"
+    },
+    "items": {
+      "overview": "Overview",
+      "members": "Customers",
+      "feedback": "Feedback",
+      "notifications": "Notifications",
+      "support": "Help & Support",
+      "legal": "Legal pages",
+      "admins": "Admins",
+      "roles": "Roles",
+      "permissions": "Permissions",
+      "appVersions": "App versions",
+      "maintenance": "Maintenance",
+      "jobs": "Background jobs",
+      "settings": "Settings",
+      "auditLog": "Audit log",
+      "errorLogs": "Error logs"
+    }
+  },
+  "common": {
+    "loading": "Loading…",
+    "retry": "Try again",
+    "cancel": "Cancel",
+    "close": "Close",
+    "discard": "Discard changes",
+    "saveChanges": "Save changes",
+    "actions": "Actions",
+    "previous": "Previous page",
+    "next": "Next page",
+    "pagination": "Showing {from}–{to} of {total}",
+    "paginationLabel": "Pages",
+    "rowsPerPage": "Rows per page",
+    "goToPage": "Page {page}",
+    "switchLanguage": "عربي",
+    "openMenu": "Open menu",
+    "signOut": "Sign out",
+    "notifications": "Notifications",
+    "filters": {
+      "button": "Filters",
+      "clear": "Clear filters",
+      "show": "Show filters",
+      "hide": "Hide filters"
+    },
+    "sort": {
+      "ascending": "Sort by {column}, ascending",
+      "descending": "Sort by {column}, descending"
+    },
+    "breadcrumb": "Breadcrumb",
+    "dragToReorder": "Drag to reorder",
+    "save": "Save",
+    "backTo": "Back to {name}",
+    "confirm": "Confirm",
+    "searchList": "Search…",
+    "noMatches": "No matches",
+    "exportCsv": "Export CSV"
+  },
+  "auth": {
+    "title": "Sign in",
+    "subtitle": "Use your admin email to sign in.",
+    "email": "Email",
+    "password": "Password",
+    "signIn": "Sign in",
+    "brandLine": "Your app users, admins and settings in one place.",
+    "brandSub": "Available in English and Arabic.",
+    "sessionExpired": "Your session ended. Sign in again to continue.",
+    "forgotLink": "Forgot password?",
+    "backToSignIn": "Back to sign in",
+    "newPassword": "New password",
+    "confirmPassword": "Confirm new password",
+    "accountMenu": "Account menu",
+    "forgot": {
+      "title": "Forgot your password?",
+      "subtitle": "Enter your admin email and we'll send you a link to choose a new password.",
+      "submit": "Send reset link",
+      "sentTitle": "Check your email",
+      "sent": "If {email} belongs to an active admin account, a reset link is on its way. It works once, for 30 minutes. Check your spam folder if it doesn't arrive."
+    },
+    "reset": {
+      "title": "Choose a new password",
+      "subtitle": "Enter a new password for your dashboard account.",
+      "submit": "Save new password",
+      "doneTitle": "Password changed",
+      "done": "Your password has been changed and you've been signed out on every device. Sign in with your new password.",
+      "invalidTitle": "This link doesn't work",
+      "invalid": "It has expired, was already used, or a newer link was sent. Ask for a new one.",
+      "requestNew": "Send a new link"
+    },
+    "changePassword": {
+      "menu": "Change password",
+      "title": "Change password",
+      "description": "You'll stay signed in here. Other devices and browsers will be signed out.",
+      "current": "Current password",
+      "submit": "Change password",
+      "done": "Password changed. Other sessions have been signed out."
+    },
+    "rules": {
+      "length": "8 to 72 characters",
+      "upper": "An uppercase letter",
+      "lower": "A lowercase letter",
+      "number": "A number",
+      "symbol": "A symbol, e.g. ! @ # ?",
+      "met": "(done)",
+      "notMet": "(missing)"
+    },
+    "invite": {
+      "title": "Welcome to Cleany",
+      "subtitle": "Set a password to activate your admin account.",
+      "submit": "Activate my account",
+      "doneTitle": "Your account is ready",
+      "done": "Sign in with your email and the password you just set.",
+      "invalidTitle": "This invitation doesn't work",
+      "invalid": "It has expired, was already used, or a newer invitation was sent. Ask the admin who invited you to resend it, or use \"Send a new link\" with your email."
+    },
+    "twoFactor": {
+      "title": "Two-step verification",
+      "hint": "Enter the 6-digit code from your authenticator app.",
+      "backupHint": "Enter one of the backup codes you saved. Each works once.",
+      "codeLabel": "Code",
+      "backupLabel": "Backup code",
+      "verify": "Verify",
+      "useBackup": "Use a backup code",
+      "useApp": "Use the authenticator app",
+      "back": "Back to sign in",
+      "backupUsed": "Backup code used. {count, plural, =0 {None left: make new ones in Two-step verification.} one {# left.} other {# left.}}"
+    }
+  },
+  "validation": {
+    "required": "This field is required.",
+    "email": "Enter a valid email address.",
+    "passwordMin": "Password must be at least {min} characters.",
+    "min": "Must be at least {min}.",
+    "max": "Must be {max} or less.",
+    "phone": "Enter a valid mobile number (7–15 digits).",
+    "maxLength": "Use {max} characters or fewer.",
+    "passwordMismatch": "The passwords don't match.",
+    "weakPassword": "Use a stronger password (see the checklist)."
+  },
+  "errors": {
+    "UNKNOWN_ERROR": "Something went wrong. Try again in a moment.",
+    "NETWORK_ERROR": "Can't reach the server. Check your connection and try again.",
+    "INVALID_RESPONSE": "The server sent an unexpected response.",
+    "INTERNAL_SERVER_ERROR": "The server hit an error. Try again in a moment.",
+    "VALIDATION_ERROR": "Some fields are invalid. Check them and try again.",
+    "INVALID_REQUEST": "This request isn't supported.",
+    "INVALID_CREDENTIALS": "Email or password is incorrect.",
+    "ACCOUNT_SUSPENDED": "This account is suspended. Contact an administrator.",
+    "INVALID_EMAIL": "Enter a valid email address.",
+    "EMAIL_ALREADY_EXISTS": "A user with this email already exists.",
+    "USER_NOT_FOUND": "This user no longer exists.",
+    "ROLE_NOT_FOUND": "This role no longer exists.",
+    "ACTION_NOT_ALLOWED": "You can't do that here.",
+    "PERMISSION_DENIED": "You don't have permission to do that.",
+    "AUTH_REQUIRED": "Sign in to continue.",
+    "TOKEN_INVALID": "Your session isn't valid. Sign in again.",
+    "TOKEN_EXPIRED": "Your session ended. Sign in again.",
+    "TOO_MANY_ATTEMPTS": "Too many sign-in attempts. Wait a few minutes and try again.",
+    "MEMBER_EMAIL_EXISTS": "A member with this email is already registered.",
+    "MEMBER_PHONE_EXISTS": "A member with this mobile number is already registered.",
+    "MEMBER_NOT_FOUND": "This member doesn't exist.",
+    "ROUTE_NOT_FOUND": "This request isn’t supported.",
+    "DATABASE_UNAVAILABLE": "The server can’t reach its database. Try again in a moment.",
+    "MEMBER_SUSPENDED": "This member is suspended. Reactivate them first.",
+    "MEMBER_DEACTIVATED": "This member has been deactivated. Reactivate them first.",
+    "MEMBER_CANNOT_RECEIVE": "Suspended and deactivated members don't receive notifications.",
+    "NOTIFICATION_NOT_FOUND": "Message not found.",
+    "CURRENT_PASSWORD_INCORRECT": "Current password is incorrect.",
+    "WEAK_PASSWORD": "Use a stronger password (see the checklist).",
+    "RESET_LINK_INVALID": "This link has expired or was already used. Ask for a new one.",
+    "EMAIL_OR_PHONE_REQUIRED": "Enter an email or a mobile number.",
+    "INVITE_LINK_INVALID": "This invitation has expired or was already used. Ask for a new one.",
+    "MEMBER_DELETED": "This member deleted their account in the app. They can register again with the same email or number.",
+    "TWO_FACTOR_NOT_ENABLED": "Two-factor authentication is already off for this member.",
+    "ERROR_LOG_NOT_FOUND": "This error log wasn't found.",
+    "ROLE_IN_USE": "Admins have this role. Give them another role first.",
+    "ROLE_PROTECTED": "The Super Admin role can't be changed.",
+    "FILE_NOT_IMAGE": "This file isn't a picture we can use. Upload a JPG, PNG or WebP.",
+    "IMAGE_TOO_SMALL": "The picture is too small. Use one at least 200 × 200 pixels.",
+    "FILE_TOO_LARGE": "The picture is too big. The limit is 10 MB.",
+    "FILE_REQUIRED": "Choose a picture.",
+    "GALLERY_FULL": "Up to 10 pictures. Remove one first.",
+    "ATTACHMENT_NOT_FOUND": "This picture was already removed.",
+    "ATTACHMENT_OWNER_NOT_FOUND": "What this picture is for doesn't exist anymore.",
+    "FEEDBACK_NOT_FOUND": "This feedback doesn't exist anymore.",
+    "FILE_NOT_ALLOWED": "This kind of file can't be uploaded here.",
+    "HELP_ARTICLE_NOT_FOUND": "This help article doesn't exist anymore.",
+    "JOB_NOT_FOUND": "There's no job with this name.",
+    "JOB_RUNNING": "This job is running right now. Try again in a moment.",
+    "LEGAL_NOT_FOUND": "This version doesn't exist.",
+    "NOTIFICATION_TYPE_INACTIVE": "This notification type is turned off.",
+    "NOTIFICATION_TYPE_NOT_FOUND": "This notification type doesn't exist.",
+    "NOT_FOUND": "Not found.",
+    "SECTION_NOT_FOUND": "This section doesn't exist.",
+    "TWO_FACTOR_ALREADY_ON": "Two-step verification is already on.",
+    "TWO_FACTOR_CHALLENGE_EXPIRED": "That took too long. Sign in again.",
+    "TWO_FACTOR_CODE_INVALID": "That code isn't right. Check the time on your phone and try again.",
+    "TWO_FACTOR_LOCKED": "Too many wrong codes. Try again in 15 minutes.",
+    "TWO_FACTOR_SETUP_FIRST": "Start the setup first.",
+    "TWO_FACTOR_SETUP_REQUIRED": "Turn on two-step verification to continue.",
+    "TWO_FACTOR_UNAVAILABLE": "Two-step verification isn't set up on this server.",
+    "PASSWORD_UNCHANGED": "The new password must be different from the current one."
+  },
+  "users": {
+    "title": "Admins",
+    "description": "Invite admins, assign their roles and control who can sign in to the dashboard.",
+    "inviteButton": "Invite admin",
+    "searchPlaceholder": "Search by name or email",
+    "allRoles": "All roles",
+    "allStatuses": "All",
+    "loadFailed": "Admins didn't load",
+    "empty": "No admins yet",
+    "emptyHint": "Invite the first admin to get started.",
+    "emptyFiltered": "No admins match these filters",
+    "emptyFilteredHint": "Change the search or filters to see more admins.",
+    "clearFilters": "Clear filters",
+    "never": "Never",
+    "suspend": "Suspend",
+    "reactivate": "Reactivate",
+    "suspended": "{name} is suspended",
+    "reactivated": "{name} is active again",
+    "status": {
+      "active": "Active",
+      "invited": "Invited",
+      "suspended": "Suspended"
+    },
+    "fields": {
+      "name": "Name",
+      "email": "Email",
+      "role": "Role",
+      "status": "Status",
+      "lastLogin": "Last sign-in"
+    },
+    "invite": {
+      "title": "Invite admin",
+      "description": "They'll get an email with a link to set their password (valid 48 hours).",
+      "chooseRole": "Choose a role",
+      "submit": "Send invite",
+      "sent": "Invitation emailed to {email}",
+      "notConfigured": "{email} was invited, but email isn't set up on the server, so no invitation was sent. Use Resend invite once email works.",
+      "failed": "{email} was invited, but the invitation email couldn't be sent. Try Resend invite.",
+      "tooltip": "Email them a link to set their own password"
+    },
+    "resendInvite": "Resend invite",
+    "resendInviteTooltip": "Email a new link to set their password (the old link stops working)",
+    "edit": {
+      "button": "Edit {name}",
+      "title": "Edit admin",
+      "description": "Correct their name or the email they sign in with.",
+      "invitedHint": "Changing the email sends the invitation to the new address; the old link stops working.",
+      "saved": "{name} was updated"
+    },
+    "add": {
+      "button": "Add admin",
+      "tooltip": "Create an admin with a password you choose; they can sign in right away (no email)",
+      "title": "Add admin",
+      "description": "They can sign in right away with this email and password. Nothing is emailed.",
+      "submit": "Add admin",
+      "shareHint": "Share the password with them privately. They can change it any time from their name at the top right → Change password.",
+      "done": "{name} can now sign in with {email} and the password you set."
+    },
+    "setPassword": {
+      "button": "Set a new password for {name}",
+      "title": "New password for {name}",
+      "description": "They'll be signed out everywhere and must sign in with this password.",
+      "submit": "Set password",
+      "done": "{name}'s password was changed. They've been signed out everywhere.",
+      "doneActivated": "{name} can now sign in with this password (their invitation is no longer needed)."
+    },
+    "statusTooltips": {
+      "all": "Every admin",
+      "active": "Can sign in to the dashboard",
+      "invited": "Invited, but hasn't set a password yet",
+      "suspended": "Can't sign in until reactivated"
+    },
+    "twoFactorOn": "Two-step verification is on",
+    "resetTwoFactor": {
+      "button": "Turn off two-step verification for {name}",
+      "tooltip": "Turn off two-step verification",
+      "title": "Turn off two-step verification for {name}?",
+      "description": "Only do this after checking it's really them (for example, they lost their phone and backup codes). They sign in with their password only and can turn it on again.",
+      "confirm": "Turn off",
+      "done": "Two-step verification turned off for {name}"
+    }
+  },
+  "roles": {
+    "title": "Roles",
+    "description": "Each admin has one role. A role decides which permissions they get.",
+    "editPermissions": "Edit permissions",
+    "viewPermissions": "View permissions",
+    "loadFailed": "Roles didn't load",
+    "columns": {
+      "role": "Role",
+      "users": "Admins",
+      "permissions": "Permissions",
+      "status": "Status"
+    },
+    "active": "Active",
+    "inactive": "Inactive",
+    "empty": "No active roles",
+    "emptyHint": "Add a role, then choose its permissions on the Permissions page.",
+    "emptyInactive": "No inactive roles",
+    "emptyInactiveHint": "Roles you deactivate appear here, and can be activated again.",
+    "system": "Built-in role",
+    "systemLocked": "Built-in, can't be changed",
+    "allPermissions": "All",
+    "activated": "{name} is active again",
+    "editLabel": "Edit {name}",
+    "deactivateLabel": "Deactivate {name}",
+    "activateLabel": "Activate {name}",
+    "deleteLabel": "Delete {name}",
+    "inUse": "{count, plural, one {# admin has} other {# admins have}} this role. Give them another role on the Admins page first.",
+    "fields": {
+      "nameEn": "Name (English)",
+      "nameAr": "Name (Arabic)",
+      "descriptionEn": "Description (English)",
+      "descriptionAr": "Description (Arabic)",
+      "copyFrom": "Start with the permissions of",
+      "copyFromHint": "Optional. You can change the permissions later on the Permissions page.",
+      "copyNone": "No permissions (choose them later)",
+      "isActive": "Active: can be given to admins"
+    },
+    "add": {
+      "button": "Add role",
+      "title": "Add role",
+      "description": "A role groups permissions; each admin has one.",
+      "submit": "Add role",
+      "saved": "{name} added"
+    },
+    "editDialog": {
+      "title": "Edit {name}",
+      "submit": "Save changes",
+      "saved": "{name} saved"
+    },
+    "deactivateDialog": {
+      "title": "Deactivate {name}?",
+      "body": "It can't be given to admins while it's inactive. Its permissions are kept, and you can activate it again at any time.",
+      "submit": "Deactivate",
+      "done": "{name} deactivated"
+    },
+    "deleteDialog": {
+      "title": "Delete {name}?",
+      "body": "It disappears from the dashboard and can't be given to admins. It's kept in the database for the record.",
+      "submit": "Delete",
+      "done": "{name} deleted"
+    }
+  },
+  "permissions": {
+    "title": "Permissions",
+    "description": "Choose what each role can do. Changes apply the next time users sign in.",
+    "readOnly": "What each role can do. You can view these but not change them.",
+    "loadFailed": "Permissions didn't load",
+    "saved": "Permissions saved",
+    "lockedHint": "Super admin always has every permission.",
+    "columns": {
+      "permission": "Permission"
+    },
+    "groups": {
+      "users": "Admins",
+      "roles": "Roles",
+      "members": "Customers",
+      "notifications": "Notifications",
+      "feedback": "Feedback",
+      "content": "Content",
+      "settings": "Settings",
+      "system": "System"
+    }
+  },
+  "settings": {
+    "title": "Settings",
+    "description": "Organization details and defaults for everyone.",
+    "general": "General",
+    "loadFailed": "Settings didn't load",
+    "saved": "Settings saved",
+    "fields": {
+      "organizationName": "Organization name",
+      "supportEmail": "Support email",
+      "defaultLocale": "Default language",
+      "sessionTimeout": "Session length (minutes)",
+      "requireAdminTwoFactor": "Every admin must use two-step verification"
+    },
+    "hints": {
+      "defaultLocale": "Used for new users and outgoing emails.",
+      "sessionTimeout": "Between 15 and 1440 minutes.",
+      "requireAdminTwoFactor": "Admins without it are asked to set it up (with an authenticator app) before they can use the dashboard.",
+      "superAdminOnly": "Only the super admin can change this."
+    }
+  },
+  "notFound": {
+    "title": "Page not found",
+    "description": "The link may be old or mistyped.",
+    "back": "Go to overview"
+  },
+  "forbidden": {
+    "title": "You don't have access to this page",
+    "description": "Ask an admin with permission to manage roles to give your role access.",
+    "superAdminOnly": "Only the Super Admin can open this page."
+  },
+  "brand": {
+    "name": "Cleany",
+    "tagline": "Admin Dashboard"
+  },
+  "comingSoon": {
+    "title": "{section} isn't available yet",
+    "description": "This section is next in line to be built."
+  },
+  "members": {
+    "fields": {
+      "name": "Full name",
+      "email": "Email",
+      "phone": "Mobile number",
+      "status": "Status"
+    },
+    "edit": {
+      "title": "Edit member",
+      "description": "Email and mobile number must not belong to another member.",
+      "submit": "Save changes",
+      "saved": "{name} updated"
+    },
+    "title": "Customers",
+    "description": "Everyone who has an account in the app, and members added by admins.",
+    "allStatuses": "All statuses",
+    "allSources": "All sources",
+    "loadFailed": "Members didn't load",
+    "empty": "No members yet",
+    "emptyHint": "Members appear here when they sign up in the app or an admin adds them.",
+    "emptyFiltered": "No members match these filters",
+    "clearFilters": "Clear filters",
+    "tempPasswordPending": "Still on temporary password",
+    "status": {
+      "active": "Active",
+      "suspended": "Suspended",
+      "deactivated": "Deactivated",
+      "deleted": "Deleted"
+    },
+    "source": {
+      "mobile_app": "Mobile app",
+      "admin": "Added by admin"
+    },
+    "columns": {
+      "member": "Member",
+      "status": "Status",
+      "source": "Joined via",
+      "joined": "Joined",
+      "lastActive": "Last active",
+      "timeOnApp": "Time on app"
+    },
+    "filters": {
+      "dateFrom": "Joined from",
+      "dateTo": "Joined to",
+      "search": "Search",
+      "searchHint": "Name, email or mobile number"
+    },
+    "statusChangedBy": "by {name} · {date}",
+    "actions": {
+      "editShort": "Edit",
+      "edit": "Edit {name}",
+      "suspend": "Suspend",
+      "suspendLabel": "Suspend {name}",
+      "reactivate": "Reactivate",
+      "reactivateLabel": "Reactivate {name}",
+      "deactivate": "Deactivate",
+      "deactivateLabel": "Deactivate {name}",
+      "changeStatus": "Change status",
+      "changeStatusLabel": "Change status of {name}",
+      "twoFactorOff": "Turn off two-factor",
+      "twoFactorOffLabel": "Turn off two-factor for {name}"
+    },
+    "statusDialog": {
+      "suspend": {
+        "title": "Suspend {name}?",
+        "body": "{name} won't be able to sign in until you reactivate them. Their details stay as they are.",
+        "submit": "Suspend",
+        "done": "{name} suspended"
+      },
+      "deactivate": {
+        "title": "Deactivate {name}?",
+        "body": "{name} won't be able to sign in. Nothing is deleted: the record is kept (filter by Deactivated to see it), and their email and mobile number stay reserved for them. You can reactivate them later.",
+        "submit": "Deactivate",
+        "done": "{name} deactivated"
+      },
+      "reactivate": {
+        "title": "Reactivate {name}?",
+        "body": "{name} will be able to sign in again.",
+        "submit": "Reactivate",
+        "done": "{name} reactivated"
+      },
+      "activate": {
+        "title": "Activate {name}?",
+        "body": "{name} will be active and can sign in.",
+        "submit": "Activate",
+        "done": "{name} activated"
+      }
+    },
+    "all": "All",
+    "activity": {
+      "never": "Never",
+      "now": "Active now",
+      "underAMinute": "< 1 min",
+      "timeOnAppHelp": "Total time the member has had the app open, as reported by the app."
+    },
+    "emailOrPhone": "Enter an email or a mobile number.",
+    "closedByMember": "deleted in the app · {date}",
+    "changeStatus": {
+      "title": "Change status of {name}",
+      "current": "Current status:",
+      "newStatus": "New status",
+      "hints": {
+        "active": "Can sign in and use the app.",
+        "suspended": "Temporarily blocked: can't sign in until made active again.",
+        "deactivated": "Can't sign in. Nothing is deleted; email and mobile number stay reserved."
+      },
+      "nothing": "No other status can be set for this member.",
+      "submit": "Change status",
+      "done": "{name} is now {status}"
+    },
+    "twoFactor": {
+      "on": "Two-factor authentication is on",
+      "title": "Turn off two-factor for {name}?",
+      "body": "Only do this after checking it's really {name} (for example, they lost their phone and backup codes). They'll sign in to the app without an authenticator code, and their backup codes stop working. They can turn it on again from Profile › Security.",
+      "submit": "Turn off",
+      "done": "Two-factor authentication turned off for {name}"
+    },
+    "segments": {
+      "label": "Groups:",
+      "message": "Send a message to “{group}”",
+      "inactive": {
+        "label": "Inactive 30+ days",
+        "hint": "Active members who haven't used the app for 30 days or more: a good group for a “we miss you” message."
+      },
+      "new": {
+        "label": "New this week",
+        "hint": "Members who joined in the last 7 days: welcome them."
+      }
+    },
+    "detail": {
+      "title": "Member",
+      "back": "Back to Members",
+      "notFound": "This member doesn't exist",
+      "loadFailed": "Couldn't load this member",
+      "details": "Details",
+      "joined": "Joined",
+      "source": "Joined through",
+      "lastActive": "Last active",
+      "never": "Never",
+      "timeOnApp": "Time on app",
+      "minutes": "min",
+      "twoFactor": "Two-step sign-in",
+      "on": "On",
+      "off": "Off",
+      "linked": "Linked sign-in",
+      "verified": "Verified",
+      "notificationsOff": "Notifications turned off",
+      "none": "None",
+      "statusChanged": "Status changed",
+      "closeReason": "Reason for closing",
+      "legalTitle": "Terms & privacy",
+      "legal": {
+        "terms": "Terms of use",
+        "privacy": "Privacy policy"
+      },
+      "acceptedVersion": "Accepted v{version} on {date}",
+      "latestIs": "latest is v{version}",
+      "notAccepted": "Not accepted yet",
+      "numbers": "In numbers",
+      "notifications": "Notifications",
+      "unread": "{count} unread",
+      "signIns": "Sign-ins",
+      "devices": "Devices",
+      "sessions": "App sessions",
+      "feedback": "Feedback",
+      "tabsLabel": "Member history",
+      "tabs": {
+        "devices": "Sign-ins & devices",
+        "activity": "Activity",
+        "legal": "Terms accepted"
+      },
+      "sections": {
+        "signIns": "Sign-ins",
+        "devices": "Devices",
+        "sessions": "App sessions",
+        "activity": "What they opened",
+        "notifications": "Notifications",
+        "feedback": "Feedback",
+        "legal": "Terms & privacy accepted"
+      },
+      "empty": {
+        "signIns": "No sign-ins yet.",
+        "devices": "No devices yet.",
+        "sessions": "No app sessions yet.",
+        "activity": "No activity yet.",
+        "notifications": "No notifications yet.",
+        "feedback": "No feedback sent.",
+        "legal": "Nothing accepted yet."
+      },
+      "columns": {
+        "when": "When",
+        "method": "Method",
+        "result": "Result",
+        "device": "Device",
+        "appVersion": "App version",
+        "ip": "IP",
+        "platform": "Platform",
+        "push": "Push",
+        "status": "Status",
+        "lastSeen": "Last seen",
+        "duration": "Duration",
+        "what": "What",
+        "detail": "Detail",
+        "title": "Notification",
+        "email": "Email",
+        "read": "Read",
+        "kind": "Kind",
+        "message": "Message",
+        "reviewed": "Reviewed",
+        "document": "Document",
+        "version": "Version"
+      },
+      "signInMethods": {
+        "password": "Password",
+        "google": "Google",
+        "apple": "Apple",
+        "register": "Signed up",
+        "otp": "Code by SMS"
+      },
+      "inactiveReasons": {
+        "logout": "Signed out",
+        "signed_out": "Signed out",
+        "token_moved": "Another account on this device",
+        "token_invalid": "Push token expired",
+        "account_closed": "Account closed"
+      },
+      "pushStatus": {
+        "pending": "Pending",
+        "sent": "Sent",
+        "partial": "Partly sent",
+        "failed": "Failed",
+        "no_device": "No device",
+        "not_configured": "Push not set up"
+      },
+      "emailStatus": {
+        "sent": "Sent",
+        "failed": "Failed",
+        "no_email": "No email",
+        "not_configured": "Email not set up",
+        "skipped": "Not sent"
+      },
+      "unreadShort": "Not read",
+      "success": "Signed in",
+      "failed": "Failed",
+      "activeDevice": "Active",
+      "durationMinutes": "{minutes} min",
+      "yes": "Yes",
+      "no": "No"
+    }
+  },
+  "notificationsPage": {
+    "title": "Notifications",
+    "description": "Send messages to members' phones. Each message also goes to their in-app inbox.",
+    "pushNotConfigured": "Push notifications aren't set up yet (no Firebase service-account key on the server). Messages are saved to members' in-app inbox only, until the key is added.",
+    "compose": {
+      "title": "New message",
+      "description": "Write it in both languages: each member gets it in their app's language.",
+      "titleEn": "Title (English)",
+      "titleAr": "Title (Arabic)",
+      "bodyEn": "Message (English)",
+      "bodyAr": "Message (Arabic)",
+      "audience": "Send to",
+      "member": "Member",
+      "memberSearch": "Search by name, email or mobile number",
+      "noMemberFound": "No member found",
+      "clearMember": "Choose another member",
+      "chooseMember": "Choose the member to send to.",
+      "noRecipients": "No members match this audience (suspended and deactivated members don't receive messages).",
+      "send": "Send",
+      "sendTooltip": "Review and send the message",
+      "sent": "{count, plural, one {Sent to # member} other {Sent to # members}}",
+      "type": "Send as",
+      "typeHint": "Members who switched this type off in the app won't get it.",
+      "segment": "Group",
+      "chooseSegment": "Choose a group"
+    },
+    "audience": {
+      "all": "All members",
+      "member": "One member",
+      "memberNamed": "{name}",
+      "segment": "A group of members",
+      "segmentNamed": "Group: {name}"
+    },
+    "confirm": {
+      "title": "Send this message?",
+      "body": "{count, plural, one {It goes to # member's phone and in-app inbox.} other {It goes to # members' phones and in-app inbox.}}",
+      "bodyInboxOnly": "{count, plural, one {It goes to # member's in-app inbox (push isn't set up yet).} other {It goes to # members' in-app inbox (push isn't set up yet).}}",
+      "cancel": "Cancel",
+      "send": "{count, plural, one {Send to # member} other {Send to # members}}",
+      "skipped": "{count, plural, one {# member has} other {# members have}} this type switched off and won't get it."
+    },
+    "history": {
+      "title": "Sent messages",
+      "description": "Newest first. Automatic notifications (account messages) aren't listed here.",
+      "loadFailed": "Couldn't load sent messages",
+      "empty": "No messages sent yet",
+      "sending": "Sending…",
+      "pushed": "{count, plural, one {# reached by push} other {# reached by push}}",
+      "noDevice": "{count, plural, other {# in the inbox only}}",
+      "failed": "{count, plural, one {# not delivered} other {# not delivered}}",
+      "columns": {
+        "sent": "Sent",
+        "message": "Message",
+        "audience": "Audience",
+        "recipients": "Recipients",
+        "delivery": "Delivery",
+        "sentBy": "Sent by"
+      },
+      "openMessage": "Open message: {title}"
+    },
+    "detail": {
+      "pageTitle": "Sent message",
+      "back": "Back to sent messages",
+      "backTooltip": "Return to the list where you left it",
+      "english": "English",
+      "arabic": "Arabic",
+      "details": "Details",
+      "sentAt": "Sent",
+      "sentBy": "Sent by",
+      "audience": "Audience",
+      "recipients": "Recipients",
+      "delivery": "Delivery",
+      "finishedAt": "Delivery finished",
+      "notFound": "This message doesn't exist",
+      "loadFailed": "Couldn't load the message"
+    },
+    "types": {
+      "title": "Notification types",
+      "description": "Switch each type on or off for everyone. Members can turn the ones marked \"Members choose\" off in the app's Notifications settings; \"On for new members\" is where they start.",
+      "descriptionReadOnly": "Which notifications are sent. Only the super admin can change them.",
+      "loadFailed": "Couldn't load the notification types",
+      "on": "On",
+      "off": "Off",
+      "membersChoose": "Members choose",
+      "alwaysSent": "Always sent",
+      "send": "Send",
+      "sendLabel": "Send {name}",
+      "defaultOn": "On for new members",
+      "defaultLabel": "{name} on for members who haven't chosen",
+      "turnedOff": "{count, plural, one {# member turned it off} other {# members turned it off}}",
+      "turnedOnToast": "{name} is on",
+      "turnedOffToast": "{name} is off: it won't be sent",
+      "defaultSaved": "{name} saved",
+      "editLabel": "Edit {name}",
+      "editTitle": "Edit {name}",
+      "nameEn": "Name (English)",
+      "nameAr": "Name (Arabic)",
+      "descriptionEn": "Description (English)",
+      "descriptionAr": "Description (Arabic)",
+      "nameRequired": "Enter the name in both languages",
+      "saved": "{name} saved"
+    },
+    "test": {
+      "title": "Test push",
+      "description": "Sends a test notification to one member's phones right away (not saved in their inbox) and shows what Firebase answered for each phone. Use your own member account to check push works.",
+      "member": "Member",
+      "send": "Send test",
+      "notConfigured": "Push isn't set up on the server (no Firebase key): nothing was sent.",
+      "noDevices": "This member has no phone that can get notifications: open the app signed in and allow notifications.",
+      "app": "app {version}",
+      "lastSeen": "Last used {date}",
+      "outcome": {
+        "sent": "Sent: it should appear on the phone now",
+        "invalid_token": "Not delivered: the app was uninstalled or its token expired (this phone is switched off)",
+        "failed": "Not delivered: Firebase refused it"
+      }
+    }
+  },
+  "phoneInput": {
+    "countryCode": "Country code",
+    "search": "Search country or code",
+    "noMatch": "No country found"
+  },
+  "errorLogs": {
+    "title": "Error Logs",
+    "description": "Every error the Mobile API and Dashboard API returned, and every error or crash the app reported — newest first. Click one for the full details.",
+    "all": "All",
+    "anonymous": "Not signed in",
+    "loadFailed": "Error logs didn't load",
+    "empty": "No errors logged",
+    "emptyHint": "Errors from the APIs and the app appear here as they happen.",
+    "emptyFiltered": "No errors match these filters",
+    "clearFilters": "Clear filters",
+    "openLabel": "Open error {code}",
+    "summary": {
+      "total": "Errors, last 24 h",
+      "critical": "Critical",
+      "errors": "Errors",
+      "serverErrors": "Server errors (5xx)",
+      "codeBugs": "Code bugs",
+      "appCrashes": "App crashes",
+      "topCodes": "Most frequent (24 h):"
+    },
+    "fields": {
+      "occurredAt": "When",
+      "severity": "Severity",
+      "category": "Category",
+      "code": "Code",
+      "error": "Error",
+      "source": "Source",
+      "endpoint": "Endpoint",
+      "query": "Query",
+      "statusCode": "HTTP status",
+      "apiVersion": "API version",
+      "who": "Who",
+      "member": "Member",
+      "admin": "Admin",
+      "ip": "IP address",
+      "locale": "Language",
+      "device": "Device",
+      "platform": "Platform",
+      "appVersion": "App version",
+      "osVersion": "OS version",
+      "deviceModel": "Device model",
+      "deviceId": "Device ID",
+      "userAgent": "User agent",
+      "detail": "Internal detail",
+      "stack": "Stack trace",
+      "context": "Context",
+      "id": "Log ID"
+    },
+    "filters": {
+      "any": "Any",
+      "search": "Search (message, code, endpoint, detail)",
+      "who": "Member or admin (name, email, phone)",
+      "dateFrom": "From",
+      "dateTo": "To"
+    },
+    "sources": {
+      "mobile_api": "Mobile API",
+      "dashboard_api": "Dashboard API",
+      "mobile_app": "Mobile app"
+    },
+    "severities": {
+      "info": "Info",
+      "warning": "Warning",
+      "error": "Error",
+      "critical": "Critical"
+    },
+    "categories": {
+      "validation": "Invalid input",
+      "business": "Rule",
+      "not_found": "Not found",
+      "auth": "Sign-in / token",
+      "rate_limit": "Too many attempts",
+      "outdated_app": "Outdated app",
+      "database": "Database",
+      "external_service": "External service",
+      "code_bug": "Code bug",
+      "client_crash": "App crash",
+      "client_error": "App error",
+      "slow_request": "Slow request"
+    },
+    "platforms": {
+      "android": "Android",
+      "ios": "iOS",
+      "web": "Web"
+    },
+    "detail": {
+      "title": "Error details",
+      "request": "Request",
+      "who": "Who",
+      "device": "Device and app",
+      "anonymous": "Not signed in.",
+      "copy": "Copy all",
+      "copied": "Copied",
+      "copyFailed": "Couldn't copy"
+    }
+  },
+  "pictures": {
+    "choose": "Choose picture",
+    "change": "Change",
+    "remove": "Remove",
+    "undo": "Undo",
+    "add": "Add pictures",
+    "hint": "JPG, PNG or WebP, up to 10 MB. It's resized for the app automatically.",
+    "notImage": "Choose a picture (JPG, PNG or WebP).",
+    "tooLarge": "The picture is too big. The limit is 10 MB.",
+    "galleryFull": "Up to {max} pictures.",
+    "saveFailed": "Saved, but the picture didn't upload: {reason}"
+  },
+  "support": {
+    "title": "Help & Support",
+    "description": "What members see under Help & Support in the app: the questions, and the Contact Support screen.",
+    "loadFailed": "Couldn't load Help & Support",
+    "questions": {
+      "title": "Questions",
+      "description": "In the app's order (drag to reorder). Hidden ones aren't shown in the app.",
+      "add": "Add question",
+      "empty": "No questions yet",
+      "hidden": "Hidden",
+      "showLabel": "Show \"{question}\" in the app",
+      "up": "Move \"{question}\" up",
+      "down": "Move \"{question}\" down",
+      "editLabel": "Edit \"{question}\"",
+      "deleteLabel": "Delete \"{question}\"",
+      "dragLabel": "Drag \"{question}\" to reorder",
+      "addTitle": "Add a question",
+      "editTitle": "Edit question",
+      "questionEn": "Question (English)",
+      "questionAr": "Question (Arabic)",
+      "answerEn": "Answer (English)",
+      "answerAr": "Answer (Arabic)",
+      "isActive": "Show in the app",
+      "required": "Write the question and the answer in both languages",
+      "added": "Question added",
+      "saved": "Question saved",
+      "deleteTitle": "Delete this question?",
+      "deleteText": "It disappears from the app (it's kept in the database).",
+      "delete": "Delete",
+      "deleted": "Question deleted"
+    },
+    "contact": {
+      "title": "Contact Support screen",
+      "description": "Shown when a member taps \"Contact Support\".",
+      "email": "Support email",
+      "emailHint": "Used by \"Write an Email\" and \"Copy address\".",
+      "titleEn": "Title (English)",
+      "titleAr": "Title (Arabic)",
+      "textEn": "Text (English)",
+      "textAr": "Text (Arabic)",
+      "tipsEn": "\"For a faster reply\" tips (English)",
+      "tipsAr": "\"For a faster reply\" tips (Arabic)",
+      "addTip": "Add tip",
+      "tip": "Tip {n}",
+      "removeTip": "Remove tip {n}",
+      "emailInvalid": "Enter a valid email",
+      "titleRequired": "Write the title in both languages",
+      "saved": "Contact Support saved"
+    }
+  },
+  "confirm": {
+    "activate": "Activate",
+    "deactivate": "Deactivate",
+    "settings": {
+      "title": "Save the settings?",
+      "description": "These settings apply to the whole dashboard and app."
+    },
+    "permissions": {
+      "title": "Save the permissions?",
+      "description": "Admins with these roles get or lose access straight away."
+    },
+    "adminSuspend": {
+      "title": "Suspend {name}?",
+      "description": "They're signed out and can't sign in until reactivated.",
+      "button": "Suspend"
+    },
+    "adminReactivate": {
+      "title": "Reactivate {name}?",
+      "description": "They can sign in to the dashboard again.",
+      "button": "Reactivate"
+    }
+  },
+  "feedback": {
+    "title": "Feedback",
+    "description": "Ideas and reports members send from the app. One-way: they don't need a reply; mark them reviewed once read.",
+    "loadFailed": "Couldn't load the messages",
+    "search": "Search subject, message, member or FB-number",
+    "app": {
+      "title": "Feedback",
+      "views": {
+        "new": "New",
+        "reviewed": "Reviewed",
+        "all": "All"
+      },
+      "search": "Search message or member",
+      "allTypes": "All kinds",
+      "allPlatforms": "iOS and Android",
+      "types": {
+        "issue": "Issue",
+        "improvement": "Improvement",
+        "general": "General"
+      },
+      "columns": {
+        "type": "Kind",
+        "message": "Message",
+        "member": "Member",
+        "from": "Sent from",
+        "received": "Received",
+        "reviewed": "Reviewed"
+      },
+      "loadFailed": "Couldn't load the feedback",
+      "empty": "No feedback here.",
+      "emptyNew": "All caught up: no new feedback.",
+      "markReviewed": "Mark reviewed",
+      "markPage": "Mark all on this page reviewed",
+      "marked": "Marked reviewed",
+      "markedMany": "{count, plural, one {# marked reviewed} other {# marked reviewed}}",
+      "unmarked": "Back in New",
+      "reviewed": "Reviewed",
+      "reviewedBy": "{name}",
+      "undo": "Not reviewed (back to New)",
+      "dialog": {
+        "title": "Feedback",
+        "received": "Received",
+        "status": "Review",
+        "notReviewed": "Not reviewed yet",
+        "platform": "Platform",
+        "appVersion": "App version",
+        "phone": "Phone",
+        "language": "App language"
+      }
+    },
+    "views": {
+      "all": "All",
+      "needsReply": "Needs reply",
+      "unread": "Unread",
+      "mine": "Mine",
+      "new": "New",
+      "in_progress": "In progress",
+      "waiting_member": "Waiting for member",
+      "resolved": "Resolved",
+      "closed": "Closed"
+    },
+    "appVersionLabel": "app"
+  },
+  "appVersions": {
+    "title": "App versions",
+    "description": "When a new version of the app is out in the App Store or Play Store, set it here. The app checks this when it opens: older than the minimum must update, older than the latest sees “Update available”. It reaches the apps within half a minute.",
+    "loadFailed": "Couldn't load the app versions",
+    "savedBy": "Set by {name} · {when}",
+    "notSaved": "Not set here yet",
+    "notSavedHint": "Until this is saved once, the Mobile API's server settings are used for this platform.",
+    "save": "Save",
+    "saved": "{platform} versions saved. The app gets them within half a minute.",
+    "fields": {
+      "latest": "Latest version",
+      "min": "Minimum version",
+      "storeUrl": "Store link",
+      "messageEn": "Note with the update (English)",
+      "messageAr": "Note with the update (Arabic)"
+    },
+    "hints": {
+      "latest": "The newest version in the store. Older apps see “Update available” and can carry on.",
+      "min": "Older apps must update before they can be used. Leave empty to let every version in.",
+      "store": {
+        "android": "The app's Google Play page.",
+        "ios": "The app's App Store page."
+      },
+      "message": "Optional, up to 300 characters: what's new or why to update."
+    },
+    "impact": {
+      "mustUpdate": "Older than {version}: {devices, plural, one {# phone} other {# phones}} ({members, plural, one {# member} other {# members}}). They'll have to update before using the app.",
+      "noneOlder": "No phone runs a version older than {version}.",
+      "canUpdate": "{devices, plural, one {# phone} other {# phones}} will see “Update available” ({version})."
+    },
+    "errors": {
+      "version": "Use numbers and dots, like 2.4.1",
+      "minAfterLatest": "The minimum can't be newer than the latest version",
+      "storeUrl": "A full link starting with https://",
+      "message": "Up to 300 characters"
+    },
+    "confirm": {
+      "title": "Save the {platform} versions?",
+      "blocks": "Older than {version}: {devices, plural, one {# phone} other {# phones}} ({members, plural, one {# member} other {# members}}). They won't be able to use the app until they update. This reaches the apps within half a minute.",
+      "blocksNone": "Apps older than {version} will have to update. No phone runs one right now.",
+      "plain": "The app gets the new versions within half a minute."
+    },
+    "usage": {
+      "title": "Phones by app version (last 90 days)",
+      "empty": "No phones have used the app in the last 90 days.",
+      "version": "Version",
+      "devices": "Phones",
+      "members": "Members",
+      "lastSeen": "Last used",
+      "state": "Status",
+      "unknown": "Not reported"
+    },
+    "states": {
+      "mustUpdate": "Must update",
+      "canUpdate": "Can update",
+      "upToDate": "Up to date"
+    },
+    "history": {
+      "title": "Changes",
+      "empty": "No changes yet.",
+      "when": "When",
+      "platform": "Platform",
+      "by": "By"
+    }
+  },
+  "theme": {
+    "label": "Theme: {theme}",
+    "system": "Same as this device",
+    "light": "Light",
+    "dark": "Dark"
+  },
+  "overview": {
+    "greeting": "Hello, {name}",
+    "description": "What's happening in the app today.",
+    "loadFailed": "Couldn't load the overview",
+    "tiles": {
+      "members": "Customers",
+      "membersSub": "{today} active today · {week} new this week",
+      "activeMonth": "Active this month",
+      "activeMonthSub": "Used the app in the last 30 days",
+      "feedback": "New feedback",
+      "feedbackSub": "Not marked reviewed yet",
+      "errors": "Errors (24 h)",
+      "errorsSub": "{slow} slow requests · {crashes} app crashes",
+      "admins": "Admins",
+      "adminsSub": "{invited} invited, not joined yet"
+    },
+    "signups": {
+      "title": "New members, last 30 days",
+      "total": "{count, plural, =0 {none} one {# in total} other {# in total}}",
+      "label": "New members"
+    },
+    "recent": {
+      "title": "Recent changes",
+      "all": "See all",
+      "system": "System"
+    }
+  },
+  "appScreens": {
+    "home": "Home",
+    "notifications": "Notifications",
+    "profile": "Profile",
+    "edit-profile": "Edit profile",
+    "settings": "Settings",
+    "support": "Help & support",
+    "legal": "Terms & privacy",
+    "feedback": "Send feedback"
+  },
+  "account": {
+    "menu": "Two-step verification",
+    "title": "Two-step verification",
+    "description": "Sign in with your password and a code from an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, 1Password…).",
+    "required": "Two-step verification is required for every admin. Turn it on to keep using the dashboard.",
+    "twoFactor": "Two-step verification",
+    "on": "On",
+    "off": "Off",
+    "onText": "Each sign-in asks for a code from your authenticator app.",
+    "offText": "Only your password protects your account. Turn this on so a stolen password isn't enough.",
+    "codesLeft": "{count, plural, =0 {No backup codes left: make new ones.} one {# backup code left.} other {# backup codes left.}}",
+    "turnOn": "Turn on",
+    "turnOff": "Turn off",
+    "newCodes": "New backup codes",
+    "turnOffText": "Enter your password to turn off two-step verification.",
+    "newCodesText": "Enter your password. The old backup codes stop working.",
+    "password": "Your password",
+    "step1": "Install an authenticator app on your phone.",
+    "step2": "Scan this QR code with it (or type the key).",
+    "step3": "Enter the 6-digit code it shows.",
+    "qrAlt": "QR code for the authenticator app",
+    "manual": "Can't scan? Type this key:",
+    "codeLabel": "6-digit code",
+    "confirm": "Turn on",
+    "turnedOn": "Two-step verification is on",
+    "turnedOff": "Two-step verification is off",
+    "codesTitle": "Save your backup codes",
+    "codesText": "If you lose your phone, each code signs you in once. They're shown only now: copy or download them and keep them somewhere safe.",
+    "codesFileTitle": "Backup codes (each works once)",
+    "copy": "Copy",
+    "copied": "Copied",
+    "download": "Download",
+    "savedThem": "I've saved them"
+  },
+  "maintenance": {
+    "title": "Maintenance",
+    "description": "Pause the app while you work on it: the app shows your message instead of its screens. The dashboard keeps working.",
+    "loadFailed": "Couldn't load maintenance mode",
+    "status": "Maintenance mode",
+    "active": "On: the app is paused",
+    "inactive": "Off",
+    "changed": "Last changed by {name} · {when}",
+    "messageEn": "Message in the app (English)",
+    "messageAr": "Message in the app (Arabic)",
+    "messageHint": "Optional. Leave empty for the default message.",
+    "until": "Back by",
+    "untilHint": "Optional. The app shows it; maintenance turns off by itself at this time.",
+    "turnOn": "Turn on maintenance",
+    "turnOff": "Turn off maintenance",
+    "update": "Update message",
+    "on": "Maintenance is on",
+    "off": "Maintenance is off: the app works again",
+    "confirmOn": {
+      "title": "Pause the app?",
+      "body": "Within 15 seconds, everyone using the app sees the maintenance message and can't use it until you turn this off."
+    },
+    "confirmOff": {
+      "title": "Turn off maintenance?",
+      "body": "The app works again for everyone within 15 seconds."
+    }
+  },
+  "jobs": {
+    "title": "Background jobs",
+    "description": "Tasks the server runs on its own, on a schedule. Run one now to test it.",
+    "loadFailed": "Couldn't load the jobs",
+    "disabled": "Background jobs are turned off on this server (JOBS=off). Run now still works.",
+    "columns": {
+      "job": "Job",
+      "every": "Runs",
+      "lastRun": "Last run",
+      "result": "Result",
+      "lastSuccess": "Last success"
+    },
+    "everyMinutes": "{count, plural, one {Every minute} other {Every # minutes}}",
+    "everyHours": "{count, plural, one {Every hour} other {Every # hours}}",
+    "everyDays": "{count, plural, one {Every day} other {Every # days}}",
+    "manual": "run by hand",
+    "never": "Not run yet",
+    "status": {
+      "running": "Running",
+      "succeeded": "Succeeded",
+      "failed": "Failed"
+    },
+    "failed24h": "{count, plural, one {# failure} other {# failures}} in 24 hours",
+    "runNow": "Run now",
+    "ran": "{name} ran"
+  },
+  "auditLog": {
+    "title": "Audit log",
+    "description": "Who changed what in the dashboard, newest first. Open a row to see before and after.",
+    "loadFailed": "Couldn't load the audit log",
+    "search": "Search by summary or admin",
+    "allActions": "All actions",
+    "from": "From",
+    "to": "To",
+    "empty": "Nothing recorded yet.",
+    "system": "System",
+    "details": "Show details",
+    "field": "Field",
+    "before": "Before",
+    "after": "After",
+    "columns": {
+      "when": "When",
+      "by": "By",
+      "action": "Action",
+      "summary": "Summary"
+    }
+  },
+  "legal": {
+    "title": "Legal pages",
+    "description": "The Terms of use and the Privacy policy shown in the app. Saving publishes a new version; every version is kept.",
+    "loadFailed": "Couldn't load the legal pages",
+    "kinds": {
+      "terms": "Terms of use",
+      "privacy": "Privacy policy"
+    },
+    "version": "Version {version}",
+    "publishedBy": "Published by {name} on {when}",
+    "accepted": "{count, plural, =0 {no one accepted yet} one {# member accepted} other {# members accepted}}",
+    "titleEn": "Title (English)",
+    "titleAr": "Title (Arabic)",
+    "bodyEn": "Text (English)",
+    "bodyAr": "Text (Arabic)",
+    "bodyHint": "Plain text. A blank line starts a new paragraph.",
+    "requiresAcceptance": "Members accept again",
+    "requiresAcceptanceHint": "Members who accepted an older version are asked to accept this one the next time they open the app. Turn off for small fixes like typos.",
+    "publish": "Publish version {version}",
+    "published": "Version {version} published",
+    "confirm": {
+      "title": "Publish version {version}?",
+      "acceptAgain": "The app shows it right away, and members are asked to accept it again.",
+      "noAccept": "The app shows it right away. Members aren't asked to accept it again."
+    },
+    "versions": "All versions",
+    "columns": {
+      "version": "Version",
+      "published": "Published",
+      "by": "By",
+      "accepted": "Accepted by",
+      "acceptAgain": "Accept again"
+    },
+    "yes": "Yes",
+    "no": "No"
+  }
+}

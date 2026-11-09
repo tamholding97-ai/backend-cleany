@@ -1,0 +1,21 @@
+node_modules/
+.next/
+.next-*/
+out/
+build/
+coverage/
+.env
+.env.local
+.env.*.local
+.env.production
+*.log
+.DS_Store
+.vscode/
+.idea/
+*.tsbuildinfo
+
+# Uploaded files (pictures) in development; on the server they live outside the code folder
+/uploads/
+
+# Members' private card photos (local development)
+uploads-private/

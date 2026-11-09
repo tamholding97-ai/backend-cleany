@@ -1,0 +1,157 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens: components only reference these names, so palette changes happen here (the project
+ * generator sets the brand colours from project.yaml). Not "inline", so the dark theme below can
+ * switch them at runtime.
+ */
+@theme {
+  --color-ink: #1b2a35;            /* primary text */
+  --color-muted: #6b7178;          /* secondary text */
+  --color-paper: #f2e9da;          /* warm app background */
+  --color-topbar: #fdfaf4;         /* header strip */
+  --color-surface: #fffdf9;        /* panels */
+  --color-line: #ece2d1;           /* borders, dividers */
+
+  --color-brand: #80612f;          /* teal: actions, chart, active states */
+  --color-brand-strong: #664e26;
+  --color-brand-soft: #f0ece6;
+  --color-brand-bright: #977d54;   /* hero gradient end */
+
+  --color-sidebar-from: #6d5228;
+  --color-sidebar-to: #46351a;
+
+  --color-gold: #c9a86a;           /* amber accent: logo, premium, revenue */
+  --color-gold-bright: #d7be8f;
+  --color-gold-soft: #f7f2e9;
+
+  --color-danger: #df4636;
+  --color-danger-soft: #fdebe8;
+  --color-success: #1f9254;
+  --color-success-soft: #e3f5ea;
+  --color-warning: #b86d05;
+  --color-warning-soft: #fdf1d9;
+
+  --font-sans: var(--font-nunito), var(--font-tajawal), ui-sans-serif, system-ui, sans-serif;
+  --font-arabic: var(--font-tajawal), var(--font-nunito), ui-sans-serif, system-ui, sans-serif;
+
+  --radius-panel: 16px;
+  --radius-control: 10px;
+}
+
+/* Dark theme: chosen in the top bar (data-theme="dark"), or the computer's setting when nothing was
+   chosen (no data-theme). data-theme="light" keeps it light (also when dark mode is off for the project). */
+:root[data-theme="dark"] {
+  --color-ink: #e6edf1;
+  --color-muted: #9aa8b2;
+  --color-paper: #0e161b;
+  --color-topbar: #121c22;
+  --color-surface: #16222a;
+  --color-line: #26353f;
+
+  --color-brand: #998159;
+  --color-brand-strong: #b09d7e;
+  --color-brand-soft: #2b2920;
+  --color-brand-bright: #a6906d;
+
+  --color-sidebar-from: #3a2c15;
+  --color-sidebar-to: #20180c;
+
+  --color-gold-soft: #37362c;
+
+  --color-danger: #f0705f;
+  --color-danger-soft: #3b1c18;
+  --color-success: #4cc283;
+  --color-success-soft: #123020;
+  --color-warning: #e3a23b;
+  --color-warning-soft: #3a2a10;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --color-ink: #e6edf1;
+    --color-muted: #9aa8b2;
+    --color-paper: #0e161b;
+    --color-topbar: #121c22;
+    --color-surface: #16222a;
+    --color-line: #26353f;
+
+    --color-brand: #998159;
+    --color-brand-strong: #b09d7e;
+    --color-brand-soft: #2b2920;
+    --color-brand-bright: #a6906d;
+
+    --color-sidebar-from: #3a2c15;
+    --color-sidebar-to: #20180c;
+
+    --color-gold-soft: #37362c;
+
+    --color-danger: #f0705f;
+    --color-danger-soft: #3b1c18;
+    --color-success: #4cc283;
+    --color-success-soft: #123020;
+    --color-warning: #e3a23b;
+    --color-warning-soft: #3a2a10;
+    color-scheme: dark;
+  }
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    @apply bg-paper text-ink font-sans text-[14px] leading-6;
+  }
+  html[lang="ar"] body {
+    font-family: var(--font-arabic);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-brand);
+    outline-offset: 2px;
+  }
+  /* Everything clickable shows a pointer (Tailwind v4 leaves buttons with the default arrow) */
+  button,
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"],
+  a[href],
+  select,
+  summary,
+  label[for],
+  input[type="checkbox"],
+  input[type="radio"],
+  input[type="date"],
+  input[type="file"] {
+    cursor: pointer;
+  }
+  button:disabled,
+  [aria-disabled="true"],
+  select:disabled,
+  input:disabled {
+    cursor: not-allowed;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@layer utilities {
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(255 255 255 / 0.25) transparent;
+  }
+  /* Still scrolls (wheel, touch, keyboard), without a scrollbar: e.g. a row of tabs */
+  .scrollbar-none {
+    scrollbar-width: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+}

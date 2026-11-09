@@ -1,0 +1,88 @@
+# On every push and pull request: lint and type checks, then both APIs built and started against a
+# fresh PostgreSQL, and their end-to-end tests run. The generator drops the steps for apps a project
+# doesn't have.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app
+          POSTGRES_DB: app_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U app" --health-interval 5s --health-timeout 5s --health-retries 10
+
+    env:
+      DATABASE_URL: postgres://app:app@localhost:5432/app_test
+      JWT_SECRET: ci-only-secret-that-is-at-least-32-characters-long
+      SEED_SUPER_ADMIN_EMAIL: owner@example.com
+      SEED_ADMIN_PASSWORD: Ci-Admin-Pass-123!
+      TWO_FACTOR_ENCRYPTION_KEY: 0000000000000000000000000000000000000000000000000000000000000000
+      API_DOCS: "on"
+      JOBS: "off"
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Lint and type checks
+        run: npm run check
+
+      - name: Database
+        run: |
+          npm run db:migrate
+          npm run db:seed
+
+      - name: Website build
+        run: npm run build:website
+
+      - name: Dashboard API
+        run: |
+          npm run build:api
+          (cd dashboard-api && npx next start -p 4000 > ../dashboard-api.log 2>&1 &)
+          for i in $(seq 1 60); do curl -s -o /dev/null http://localhost:4000/api/v1/health && break; sleep 1; done
+
+      - name: Dashboard API tests
+        run: npm run test:api
+        env:
+          API_URL: http://localhost:4000
+          TEST_EMAIL: owner@example.com
+          TEST_PASSWORD: Ci-Admin-Pass-123!
+
+      - name: Mobile API
+        run: |
+          npm run build:mobile
+          (cd mobile-api && SMS_PROVIDER=webhook SMS_WEBHOOK_URL=http://127.0.0.1:4199/sms npx next start -p 4100 > ../mobile-api.log 2>&1 &)
+          for i in $(seq 1 60); do curl -s -o /dev/null http://localhost:4100/api/v1/app/version && break; sleep 1; done
+
+      - name: Mobile API tests
+        run: npm run test:mobile
+        env:
+          API_URL: http://localhost:4100
+          TEST_SMS_PORT: "4199"
+
+      - name: API logs
+        if: failure()
+        run: tail -n 200 *.log

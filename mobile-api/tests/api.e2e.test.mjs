@@ -1,0 +1,184 @@
+// End-to-end tests against a running Mobile API and a migrated, seeded database.
+//
+// Sign-up codes go by SMS to a catcher this file starts, so run the API with
+//   SMS_PROVIDER=webhook SMS_WEBHOOK_URL=http://127.0.0.1:<TEST_SMS_PORT>/sms
+// and then
+//   API_URL=http://localhost:4130 TEST_SMS_PORT=4199 npm test
+//
+// They create members (and delete one), so point them at a disposable database.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import http from "node:http";
+import { after, before, describe, test } from "node:test";
+
+const API_URL = (process.env.API_URL || "http://localhost:4130").replace(/\/$/, "");
+const SMS_PORT = Number(process.env.TEST_SMS_PORT) || 4199;
+const DEVICE = { "X-Device-Id": randomUUID(), "X-Platform": "android", "X-App-Version": "1.0.0" };
+
+async function call(method, path, { token, body, lang = "en" } = {}) {
+  const res = await fetch(`${API_URL}${path}`, {
+    method,
+    headers: { "Content-Type": "application/json", "Accept-Language": lang, ...DEVICE, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  return { status: res.status, body: text ? JSON.parse(text) : null };
+}
+
+const expectError = (res, status, code) => {
+  assert.equal(res.status, status, JSON.stringify(res.body));
+  assert.equal(res.body.success, false);
+  assert.equal(res.body.code, code, JSON.stringify(res.body));
+};
+const data = (res, status = 200) => {
+  assert.equal(res.status, status, JSON.stringify(res.body));
+  assert.equal(res.body.success, true, JSON.stringify(res.body));
+  return res.body.data;
+};
+
+// ---------------------------------------------------------------- SMS catcher
+const sms = [];
+let server;
+before(async () => {
+  server = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => (raw += c));
+    req.on("end", () => {
+      sms.push(JSON.parse(raw));
+      res.writeHead(200, { "Content-Type": "application/json" }).end("{}");
+    });
+  });
+  await new Promise((resolve) => server.listen(SMS_PORT, "127.0.0.1", resolve));
+});
+after(() => server?.close());
+
+/** The 6-digit code in the latest SMS to this number */
+async function codeSentTo(phone) {
+  const digits = phone.replace(/\D/g, "");
+  for (let i = 0; i < 50; i++) {
+    const msg = sms.findLast((m) => String(m.to).replace(/\D/g, "") === digits);
+    if (msg) return msg.message.match(/\b\d{6}\b/)[0];
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`no SMS to ${phone}: run the API with SMS_PROVIDER=webhook SMS_WEBHOOK_URL=http://127.0.0.1:${SMS_PORT}/sms`);
+}
+
+const uniquePhone = () => `+1555${String(Date.now()).slice(-7)}`;
+const PASSWORD = "Secret-123!";
+
+describe("public", () => {
+  test("unknown routes answer ROUTE_NOT_FOUND in the envelope", async () => {
+    expectError(await call("POST", "/api/v1/nope"), 400, "ROUTE_NOT_FOUND");
+  });
+
+  test("app version check", async () => {
+    const v = data(await call("GET", "/api/v1/app/version"));
+    assert.equal(v.platform, "android");
+    assert.equal(typeof v.updateRequired, "boolean");
+  });
+
+  test("the Terms of use, in English and Arabic", async () => {
+    const en = data(await call("GET", "/api/v1/legal/terms"));
+    assert.equal(en.kind, "terms");
+    assert.ok(en.version >= 1);
+    const ar = data(await call("GET", "/api/v1/legal/terms", { lang: "ar" }));
+    assert.equal(ar.version, en.version);
+    assert.notEqual(ar.title, en.title);
+  });
+
+  test("errors come back in the app's language", async () => {
+    const ar = await call("POST", "/api/v1/auth/login", { body: { phone: "+15550000000", password: "Wrong-123!" }, lang: "ar" });
+    assert.equal(ar.body.code, "INVALID_CREDENTIALS");
+    assert.match(ar.body.message, /[؀-ۿ]/);
+  });
+
+  test("Sign in with Apple answers its own code when it isn't set up", async (t) => {
+    const res = await call("POST", "/api/v1/auth/apple", { body: { identityToken: "x".repeat(40) } });
+    if (res.body.code !== "APPLE_SIGN_IN_DISABLED") return t.skip("Apple is set up on this API");
+    expectError(res, 400, "APPLE_SIGN_IN_DISABLED");
+  });
+
+  test("no token is a 401 AUTH_REQUIRED", async () => {
+    expectError(await call("GET", "/api/v1/profile"), 401, "AUTH_REQUIRED");
+  });
+});
+
+describe("a member, from sign-up to deleting the account", () => {
+  const phone = uniquePhone();
+  let tokens;
+  let legal;
+
+  test("sign up by mobile number, accepting the latest terms", async () => {
+    legal = {
+      terms: data(await call("GET", "/api/v1/legal/terms")).version,
+      privacy: data(await call("GET", "/api/v1/legal/privacy")).version,
+    };
+    const sent = data(await call("POST", "/api/v1/auth/register", { body: { name: "Test Member", phone, password: PASSWORD, acceptedLegal: legal } }));
+    assert.equal(sent.channel, "sms");
+    const code = await codeSentTo(phone);
+    expectError(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: code === "000000" ? "111111" : "000000" } }), 400, "OTP_INVALID");
+    tokens = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code } }), 201);
+    assert.ok(tokens.accessToken && tokens.refreshToken);
+    assert.equal(tokens.member.status, "active");
+    assert.equal(tokens.member.phoneVerified, true);
+  });
+
+  test("an old terms version is refused at sign-up", async () => {
+    if (legal.terms < 2) return;
+    expectError(
+      await call("POST", "/api/v1/auth/register", { body: { name: "Old Terms", phone: uniquePhone(), password: PASSWORD, acceptedLegal: { terms: legal.terms - 1 } } }),
+      400,
+      "LEGAL_VERSION_OUTDATED",
+    );
+  });
+
+  test("the profile: nothing left to accept", async () => {
+    const me = data(await call("GET", "/api/v1/profile", { token: tokens.accessToken }));
+    assert.equal(me.name, "Test Member");
+    assert.deepEqual(me.legalPending, []);
+    assert.deepEqual(data(await call("GET", "/api/v1/legal/status", { token: tokens.accessToken })), { pending: [] });
+  });
+
+  test("refresh rotates the refresh token; the old one is refused", async () => {
+    const next = data(await call("POST", "/api/v1/auth/refresh", { body: { refreshToken: tokens.refreshToken } }));
+    assert.notEqual(next.refreshToken, tokens.refreshToken);
+    assert.ok(next.serverTime);
+    expectError(await call("POST", "/api/v1/auth/refresh", { body: { refreshToken: tokens.refreshToken } }), 401, "REFRESH_TOKEN_REUSED");
+    // the reuse ended that sign-in: sign in again with the password
+    tokens = data(await call("POST", "/api/v1/auth/login", { body: { phone, password: PASSWORD } }));
+  });
+
+  test("a wrong password", async () => {
+    expectError(await call("POST", "/api/v1/auth/login", { body: { phone, password: "Wrong-123!" } }), 400, "INVALID_CREDENTIALS");
+  });
+
+  test("feedback, activity and time in the app", async () => {
+    const fb = data(await call("POST", "/api/v1/feedback", { token: tokens.accessToken, body: { type: "improvement", message: "A test idea from the e2e tests." } }));
+    assert.equal(fb.received, true);
+    const screen = data(await call("POST", "/api/v1/app/activity", { token: tokens.accessToken, body: { type: "screen", screen: "profile" } }));
+    assert.equal(screen.recorded, true);
+    const event = data(await call("POST", "/api/v1/app/activity", { token: tokens.accessToken, body: { type: "event", name: "test_event", detail: "e2e" } }));
+    assert.equal(event.recorded, true);
+    expectError(await call("POST", "/api/v1/app/activity", { token: tokens.accessToken, body: { type: "event", name: "screen" } }), 400, "VALIDATION_ERROR");
+    const usage = data(await call("POST", "/api/v1/app/usage", { token: tokens.accessToken, body: { sessionId: randomUUID(), durationSeconds: 90 } }));
+    assert.ok(usage.totalSeconds >= 90);
+  });
+
+  test("the inbox and notification switches", async () => {
+    const inbox = data(await call("GET", "/api/v1/notifications", { token: tokens.accessToken }));
+    assert.ok(Array.isArray(inbox.items));
+    const switches = data(await call("GET", "/api/v1/notifications/settings", { token: tokens.accessToken }));
+    assert.ok(switches.items.every((s) => s.key !== "account"), "account can't be turned off");
+  });
+
+  test("accepting an outdated legal version is refused", async () => {
+    expectError(await call("POST", "/api/v1/legal/accept", { token: tokens.accessToken, body: { kind: "terms", version: legal.terms + 100 } }), 400, "LEGAL_VERSION_OUTDATED");
+  });
+
+  test("delete the account: signing in no longer works", async () => {
+    const res = data(await call("DELETE", "/api/v1/profile", { token: tokens.accessToken, body: { confirm: true, password: PASSWORD } }));
+    assert.equal(res.deleted, true);
+    const again = await call("POST", "/api/v1/auth/login", { body: { phone, password: PASSWORD } });
+    assert.equal(again.body.success, false);
+  });
+});

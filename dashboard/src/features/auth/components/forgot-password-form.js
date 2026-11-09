@@ -1,0 +1,72 @@
+"use client";
+
+import { useState } from "react";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useMutation } from "@tanstack/react-query";
+import { MailCheck } from "lucide-react";
+import { useTranslations } from "next-intl";
+import { z } from "zod";
+import { Button } from "@/components/ui/button";
+import { Field } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { useErrorMessage } from "@/hooks/use-error-message";
+import { Link } from "@/i18n/navigation";
+import { authService } from "@/services/auth.service";
+
+export function ForgotPasswordForm() {
+  const t = useTranslations();
+  const errorMessage = useErrorMessage();
+  const [sentTo, setSentTo] = useState(null);
+  const send = useMutation({ mutationFn: ({ email }) => authService.forgotPassword(email) });
+
+  const schema = z.object({ email: z.string().trim().min(1, t("validation.required")).email(t("validation.email")) });
+  const {
+    register,
+    handleSubmit,
+    setError,
+    formState: { errors },
+  } = useForm({ resolver: zodResolver(schema), defaultValues: { email: "" } });
+
+  const onSubmit = (values) =>
+    send.mutate(values, {
+      onSuccess: () => setSentTo(values.email),
+      onError: (error) => setError("root", { message: errorMessage(error) }),
+    });
+
+  if (sentTo) {
+    return (
+      <div className="flex flex-col gap-4">
+        <div className="flex gap-3 rounded-[var(--radius-control)] border border-line bg-paper/60 p-4 text-sm">
+          <MailCheck className="mt-0.5 size-5 shrink-0 text-brand" aria-hidden />
+          <div>
+            <p className="font-semibold">{t("auth.forgot.sentTitle")}</p>
+            <p className="mt-1 text-muted">{t("auth.forgot.sent", { email: sentTo })}</p>
+          </div>
+        </div>
+        <Link href="/login" className="text-center text-sm font-medium text-brand hover:underline">
+          {t("auth.backToSignIn")}
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={handleSubmit(onSubmit)} noValidate className="flex flex-col gap-4">
+      <Field label={t("auth.email")} htmlFor="forgot-email" error={errors.email?.message}>
+        <Input id="forgot-email" type="email" dir="ltr" autoComplete="email" aria-invalid={!!errors.email} {...register("email")} />
+      </Field>
+      {errors.root && (
+        <p role="alert" className="rounded-[var(--radius-control)] bg-danger-soft px-3 py-2 text-sm text-danger">
+          {errors.root.message}
+        </p>
+      )}
+      <Button type="submit" loading={send.isPending} className="mt-2 w-full">
+        {t("auth.forgot.submit")}
+      </Button>
+      <Link href="/login" className="text-center text-sm font-medium text-brand hover:underline">
+        {t("auth.backToSignIn")}
+      </Link>
+    </form>
+  );
+}

@@ -1,0 +1,164 @@
+{
+  "meta": {
+    "title": "Cleany",
+    "description": "Cleany's platform in Qatar, in English and Arabic. Customers book cleaning, maintenance and repair services from Cleany or a checked partner company in the app or on cleany.qa; Cleany's team runs everything from the main dashboard; partner companies run their orders, team, services and wallet from their own dashboard and the Team app."
+  },
+  "brand": {
+    "name": "Cleany",
+    "tagline": "Your tagline goes here"
+  },
+  "nav": {
+    "home": "Home",
+    "about": "About",
+    "services": "Services",
+    "faq": "FAQ",
+    "contact": "Contact",
+    "privacy": "Privacy policy",
+    "terms": "Terms of use",
+    "menu": "Menu",
+    "close": "Close menu",
+    "language": "العربية",
+    "skip": "Skip to content"
+  },
+  "home": {
+    "eyebrow": "Welcome",
+    "title": "A clear headline that says what you do",
+    "subtitle": "One or two sentences on who it's for and why they should choose you. Keep it short and specific.",
+    "primary": "Contact us",
+    "secondary": "Our services",
+    "highlightsTitle": "Why choose us",
+    "highlights": [
+      {
+        "title": "Experienced team",
+        "text": "Years of work behind every project, and people who care about the details."
+      },
+      {
+        "title": "Fast and reliable",
+        "text": "Clear timelines, quick answers, and work delivered when we say it will be."
+      },
+      {
+        "title": "Fair prices",
+        "text": "Simple pricing with no surprises, agreed before we start."
+      }
+    ],
+    "ctaTitle": "Ready to talk?",
+    "ctaText": "Tell us what you need and we'll get back to you within one working day."
+  },
+  "about": {
+    "title": "About us",
+    "intro": "Who we are, what we do, and what we believe in.",
+    "story": "Tell your story here: how the business started, what it does today, and what makes it different. Two or three short paragraphs are enough.\n\nAdd a second paragraph about your team, your values or your customers.",
+    "valuesTitle": "What we value",
+    "values": [
+      {
+        "title": "Quality",
+        "text": "We do it properly, or not at all."
+      },
+      {
+        "title": "Honesty",
+        "text": "Clear prices, clear promises, kept."
+      },
+      {
+        "title": "Care",
+        "text": "Every customer is treated like our only one."
+      }
+    ]
+  },
+  "services": {
+    "title": "Our services",
+    "intro": "What we offer. Each one can link to the Contact page.",
+    "items": [
+      {
+        "title": "First service",
+        "text": "A short description of the service and who it's for."
+      },
+      {
+        "title": "Second service",
+        "text": "A short description of the service and who it's for."
+      },
+      {
+        "title": "Third service",
+        "text": "A short description of the service and who it's for."
+      },
+      {
+        "title": "Fourth service",
+        "text": "A short description of the service and who it's for."
+      }
+    ],
+    "ask": "Ask about this"
+  },
+  "faq": {
+    "title": "Frequently asked questions",
+    "intro": "Can't find your answer? Contact us.",
+    "items": [
+      {
+        "q": "How do I get started?",
+        "a": "Contact us through the form, by phone or on WhatsApp, and we'll take it from there."
+      },
+      {
+        "q": "What are your opening hours?",
+        "a": "See the Contact page for our hours and address."
+      },
+      {
+        "q": "How quickly do you reply?",
+        "a": "Usually within one working day."
+      }
+    ]
+  },
+  "contact": {
+    "title": "Contact us",
+    "intro": "Send us a message, call, or chat on WhatsApp. We usually reply within one working day.",
+    "address": "Marina Twins Tower A, Floor 23, No. 234, Lusail, Doha, Qatar",
+    "hours": "10:00 am – 6:30 pm",
+    "labels": {
+      "email": "Email",
+      "phone": "Phone",
+      "whatsapp": "WhatsApp",
+      "address": "Address",
+      "hours": "Opening hours"
+    },
+    "whatsappText": "Hello, I have a question.",
+    "chat": "Chat on WhatsApp",
+    "directions": "Get directions",
+    "mapTitle": "Our location on Google Maps",
+    "form": {
+      "title": "Send us a message",
+      "name": "Your name",
+      "email": "Email",
+      "phone": "Phone (optional)",
+      "message": "Message",
+      "send": "Send message",
+      "sending": "Sending…",
+      "sent": "Thank you! Your message was sent. We'll get back to you soon.",
+      "failed": "Your message couldn't be sent. Please try again, or contact us by phone or WhatsApp.",
+      "tooMany": "Too many messages from here. Please try again in a few minutes.",
+      "required": "Please fill this in.",
+      "invalidEmail": "Please enter a valid email address.",
+      "tooShort": "Please write a little more (at least 10 characters)."
+    }
+  },
+  "privacy": {
+    "title": "Privacy policy",
+    "updated": "Last updated: {date}",
+    "body": "Replace this text with your privacy policy before the website goes live.\n\nExplain what information you collect (for example through the contact form), why, how long you keep it, and how people can ask you to delete it."
+  },
+  "terms": {
+    "title": "Terms of use",
+    "updated": "Last updated: {date}",
+    "body": "Replace this text with your terms of use before the website goes live."
+  },
+  "notFound": {
+    "title": "Page not found",
+    "text": "The page you're looking for doesn't exist or has moved.",
+    "home": "Back to the home page"
+  },
+  "footer": {
+    "rights": "© {year} {company} · All rights reserved.",
+    "follow": "Follow us",
+    "contact": "Contact",
+    "links": "Links"
+  },
+  "whatsapp": {
+    "label": "Chat with us on WhatsApp"
+  }
+}
