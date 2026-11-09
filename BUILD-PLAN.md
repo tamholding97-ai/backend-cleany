@@ -19,19 +19,18 @@ screen is rebuilt here, backed by the APIs and PostgreSQL.
 ```
 cleany.qa ............ website ───────────────┐
 customer app ......... iOS · Android · web ───┴──> App API ────────┐
-admin.cleany.qa ...... Cleany's dashboard ───────> Dashboard API ──┼──> PostgreSQL (one database)
-partner.cleany.qa .... companies' dashboard ──┬──> Companies API ──┘
+admin.cleany.qa ...... Cleany's team ──────────> Dashboard API ──┼──> PostgreSQL (one database)
+admin.cleany.qa ...... partner companies ─────┬──> Companies API ──┘
 Team app ............. companies' phones ─────┘
 ```
 
 | Folder | What | Local |
 | --- | --- | --- |
 | `website/` | cleany.qa (Next.js) | :3031 |
-| `dashboard/` | Cleany's main dashboard (admin.cleany.qa) | :3030 |
-| `partner-dashboard/` | the companies' dashboard (partner.cleany.qa) | :3032 |
+| `dashboard/` | the dashboard (admin.cleany.qa): Cleany's team, and the partner companies under `/company` | :3030 |
 | `dashboard-api/` | Dashboard API: Cleany's team (api.cleany.qa) | :4030 |
 | `mobile-api/` | App API: the customer app, and the website's booking form and partner application (app-api.cleany.qa) | :4130 |
-| `partner-api/` | Companies API: the companies' dashboard and the Team app (partner-api.cleany.qa) | :4230 |
+| `partner-api/` | Companies API: the dashboard's company pages and the Team app (partner-api.cleany.qa) | :4230 |
 | `packages/server/` | the base's shared server code (database, errors, mail, passwords…) | |
 | `packages/rules/` (`@cleany/rules`) | Cleany's rules, used by all three APIs: the booking kit, the partner kit, statuses, money | |
 | `database/` | PostgreSQL migrations and seeds (one database, `cleany`) | :5432 |
@@ -42,9 +41,18 @@ and a customer only their own bookings.
 ## Decisions (9 November 2026)
 
 - **Three APIs, one database**, as above. Business rules live once, in `packages/rules` (`@cleany/rules`).
-- **Addresses:** each dashboard has its own: **admin.cleany.qa** (Cleany's team) and **partner.cleany.qa**
-  (the companies). cleany.qa is the website only, so its partner page can be cleany.qa/partner.
-- **Company accounts** are shared by the companies' dashboard and the Team app. The first account of a company
+- **One dashboard for everyone: admin.cleany.qa.** One sign-in page with a switch, **Company | Cleany team**
+  (the browser remembers the last one). Cleany's team sees the main menu, limited by role; a partner company
+  sees its own menu under `/company/…` (owner: all of it; manager: all but the logins and the wallet's money).
+  Behind it the two kinds of accounts stay apart: the team signs in through the Dashboard API, companies
+  through the Companies API (also the Team app's). cleany.qa is the website only, so its partner page can be
+  cleany.qa/partner.
+- **Tenants:** each partner company is a tenant in one shared database: everything that is a company's
+  (logins, team, services, orders and everything on them, reviews, wallet) carries its `company_id`, and the
+  Companies API answers only for the signed-in company. Shared: categories, areas, rules and fees, customers,
+  app and website content. **Row-level security** in PostgreSQL is added with Orders and Wallet, so the
+  database itself refuses another company's rows.
+- **Company accounts** are shared by the dashboard's company pages and the Team app. The first account of a company
   is its **Owner**; the owner invites colleagues as **Owner** or **Manager** (a manager does everything except
   the wallet's money actions and the logins). The same logins sign in to the Team app.
 - **Field staff** (cleaners, technicians) have no login for now: they are the company's team members, the
@@ -99,7 +107,7 @@ inquiries, visitors, reports), **Partnerships** (applications, companies, wallet
 (wallets, refunds, reports), **Editor** (website, customer-app content, help and legal). Permissions are
 ticked on the Permissions page; the defaults are in `database/seeds/004_cleany_permissions.sql`.
 
-## Companies' dashboard (partner.cleany.qa)
+## Company pages (admin.cleany.qa/company)
 
 | Page | Who |
 | --- | --- |
@@ -144,20 +152,20 @@ One section at a time, as in the base's README "Adding a feature": migration →
 `packages/rules` → the API module(s) (Dashboard API for Cleany's team; Companies API when companies use it;
 App API when the app or the website does), each with its permission, `audit(...)` and OpenAPI line →
 permission keys in `database/seeds/004_cleany_permissions.sql` → the dashboard page(s) (service, hooks,
-components, page, menu item, texts in both languages) and the companies' dashboard pages → API tests.
+components, page, menu item, texts in both languages) and the company pages (`/company/…`) → API tests.
 Then `npm run check`, the tests, a look in English and Arabic, light and dark, at phone width, and a commit to
 `dev`. Pages not built yet show "Coming soon".
 
-When **Bookings** is built, the screens both dashboards use (the order page, the quotation steps) and the
-`components/ui` they share move into one package (`packages/ui`) instead of being copied.
+Screens both sides use (the order page, the quotation steps) are written once and shared by Cleany's pages and
+the company pages.
 
 ## Phase 0: the setup (9 November 2026)
 
 - Made from project-base with `specs/cleany/cleany.yaml`: website, main dashboard, Dashboard API, App API,
   database, deploy files.
 - Added: the Companies API (sign-up with the email code, sign-in, refresh, forgot / reset password, the
-  account with the activation checklist, devices, notices) and the companies' dashboard (sign-in, sign-up with
-  the code, Getting started, the full menu).
+  account with the activation checklist, devices, notices) and the dashboard's company pages (the shared
+  sign-in page, sign-up with the code, Getting started, the full menu).
 - `packages/rules` (`@cleany/rules`): the booking kit and the partner kit taken from the prototype, statuses, money helpers.
 - The core database above, the Cleany catalogue seed (Cleany as company no. 1, the 11 categories and their
   types, areas, settings), the roles and their permissions, and demo data (`npm run db:seed:demo`: Sidra,
@@ -168,7 +176,7 @@ When **Bookings** is built, the screens both dashboards use (the order page, the
 
 1. **Services & pricing:** categories and their types (photos, English and Arabic, on/off, order), the booking
    form and rates (the kit), offers and discounts, areas and hours. App API: the config and the kit.
-2. **Partners:** the application (the website's partner page, the companies' dashboard, the Team app), review,
+2. **Partners:** the application (the website's partner page, the company pages, the Team app), review,
    request information, approve or decline, the agreement (terms, signed online, verified), companies
    (profile and services reviewed and published, activate, suspend, reinstate, commission). Companies'
    dashboard: Getting started, Company profile, Services & prices, Account (users and invitations).

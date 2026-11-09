@@ -1,7 +1,7 @@
 // PM2 processes for a Hostinger VPS: `pm2 start deploy/hostinger/ecosystem.config.cjs` from the repo root.
 // One instance each (fork mode): the rate limiters live in memory, and the Dashboard API runs the
 // background jobs itself. The ports are only inside the server (nginx: nginx.conf); on your computer
-// the apps use 3031 / 3030 / 3032 / 4030 / 4130 / 4230 instead. Each app reads its own .env.production (never committed). Apps the project
+// the apps use 3031 / 3030 / 4030 / 4130 / 4230 instead. Each app reads its own .env.production (never committed). Apps the project
 // doesn't have are skipped.
 const { existsSync } = require("node:fs");
 
@@ -21,8 +21,7 @@ const app = (name, dir, port) => ({
 module.exports = {
   apps: [
     app("cleany-website", "website", 3001), // cleany.qa
-    app("cleany-dashboard", "dashboard", 3000), // admin.cleany.qa
-    app("cleany-partner-dashboard", "partner-dashboard", 3002), // partner.cleany.qa
+    app("cleany-dashboard", "dashboard", 3000), // admin.cleany.qa (Cleany's team and the partner companies)
     app("cleany-dashboard-api", "dashboard-api", 4000), // api.cleany.qa
     app("cleany-mobile-api", "mobile-api", 4100), // app-api.cleany.qa (the App API)
     app("cleany-partner-api", "partner-api", 4200), // partner-api.cleany.qa (the Companies API)

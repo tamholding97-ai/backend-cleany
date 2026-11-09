@@ -1,7 +1,7 @@
 import { getTranslations, setRequestLocale } from "next-intl/server";
-import { GuestOnly } from "@/features/auth/components/auth-guard";
 import { AuthScreen } from "@/features/auth/components/auth-screen";
-import { LoginForm } from "@/features/auth/components/login-form";
+import { SignInSwitch } from "@/features/auth/components/sign-in-switch";
+import { SignedOutOnly } from "@/features/auth/components/signed-out-only";
 
 export async function generateMetadata({ params }) {
   const { locale } = await params;
@@ -9,16 +9,18 @@ export async function generateMetadata({ params }) {
   return { title: t("signIn") };
 }
 
-export default async function LoginPage({ params }) {
+// One sign-in page for Cleany's team and partner companies: /<locale>/login, ?as=company or ?as=team
+export default async function LoginPage({ params, searchParams }) {
   const { locale } = await params;
   setRequestLocale(locale);
+  const { as } = await searchParams;
   const t = await getTranslations("auth");
 
   return (
-    <GuestOnly>
+    <SignedOutOnly>
       <AuthScreen title={t("title")} subtitle={t("subtitle")}>
-        <LoginForm />
+        <SignInSwitch initial={as === "team" || as === "company" ? as : undefined} />
       </AuthScreen>
-    </GuestOnly>
+    </SignedOutOnly>
   );
 }

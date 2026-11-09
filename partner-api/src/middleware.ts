@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-// Runs before every /api request: secure headers, and CORS for the companies' dashboard (a browser only
+// Runs before every /api request: secure headers, and CORS for the dashboard (a browser only
 // lets a page call the API when the API allows the page's address). Allowed addresses: CORS_ORIGINS,
 // comma-separated (e.g. https://cleany.qa); never "*", since the dashboard sends a bearer token. The Team
 // app isn't a browser and doesn't need it. The Swagger UI page gets a CSP that lets it load its assets.

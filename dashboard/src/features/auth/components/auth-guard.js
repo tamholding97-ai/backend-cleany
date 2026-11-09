@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { useTranslations } from "next-intl";
 import { usePathname, useRouter } from "@/i18n/navigation";
 import { FullScreenSpinner } from "@/components/ui/spinner";
-import { useAuth } from "../auth-provider";
+import { TEAM_SIGN_IN, useAuth } from "../auth-provider";
 
 // While Settings require two-step verification and this admin hasn't set it up, only this page opens
 const SETUP_PAGE = "/account/security";
@@ -17,7 +17,7 @@ export function AuthGuard({ children }) {
   const mustSetUp = status === "authenticated" && user?.twoFactorSetupRequired && pathname !== SETUP_PAGE;
 
   useEffect(() => {
-    if (status === "unauthenticated") router.replace("/login");
+    if (status === "unauthenticated") router.replace(TEAM_SIGN_IN);
     else if (mustSetUp) router.replace(SETUP_PAGE);
   }, [status, mustSetUp, router]);
 

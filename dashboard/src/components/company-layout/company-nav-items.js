@@ -1,0 +1,54 @@
+import { CalendarDays, ChartColumn, ClipboardList, FileText, KeyRound, LayoutGrid, Rocket, Sparkles, Star, Store, UserCog, UsersRound, Wallet } from "lucide-react";
+
+// A partner company's menu, under /company (BUILD-PLAN.md lists every page).
+// `group` -> messages company.nav.groups.<group>, `key` -> messages company.nav.items.<key>
+// `ownerOnly` -> only the company's owner sees it (managers do everything else)
+// `untilActive` -> shown until Cleany activates the company (Getting started)
+// Pages not built yet show "Coming soon" until their section is built.
+export const COMPANY_NAV_GROUPS = [
+  {
+    group: "main",
+    items: [
+      { key: "gettingStarted", href: "/company/getting-started", icon: Rocket, untilActive: true },
+      { key: "overview", href: "/company", icon: LayoutGrid },
+    ],
+  },
+  {
+    group: "work",
+    items: [
+      { key: "orders", href: "/company/orders", icon: ClipboardList },
+      { key: "schedule", href: "/company/schedule", icon: CalendarDays },
+      { key: "team", href: "/company/team", icon: UsersRound },
+    ],
+  },
+  {
+    group: "company",
+    items: [
+      { key: "services", href: "/company/services", icon: Sparkles },
+      { key: "profile", href: "/company/profile", icon: Store },
+      { key: "reviews", href: "/company/reviews", icon: Star },
+    ],
+  },
+  {
+    group: "money",
+    items: [
+      { key: "wallet", href: "/company/wallet", icon: Wallet },
+      { key: "reports", href: "/company/reports", icon: ChartColumn },
+    ],
+  },
+  {
+    group: "account",
+    items: [
+      { key: "users", href: "/company/users", icon: UserCog, ownerOnly: true },
+      { key: "documents", href: "/company/documents", icon: FileText },
+      { key: "security", href: "/company/security", icon: KeyRound },
+    ],
+  },
+];
+
+const ALL_ROUTES = COMPANY_NAV_GROUPS.flatMap((g) => g.items);
+
+/** The menu item a page belongs to. The Overview (/company) only matches itself: every page starts with it. */
+export function findCompanyRoute(pathname) {
+  return ALL_ROUTES.find((r) => pathname === r.href || (r.href !== "/company" && pathname.startsWith(`${r.href}/`)));
+}

@@ -10,7 +10,7 @@ cd "$(dirname "$0")/../.."
 
 # The apps this project has
 APPS=()
-for app in website dashboard partner-dashboard dashboard-api mobile-api partner-api; do [ -f "$app/package.json" ] && APPS+=("$app"); done
+for app in website dashboard dashboard-api mobile-api partner-api; do [ -f "$app/package.json" ] && APPS+=("$app"); done
 
 for app in "${APPS[@]}"; do
   [ -f "$app/.env.production" ] || { echo "Missing $app/.env.production (see deploy/hostinger/README.md)"; exit 1; }

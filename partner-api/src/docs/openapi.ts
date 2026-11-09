@@ -138,7 +138,7 @@ const ROUTES: RouteDoc[] = [
     access: "public",
     summary: "Email a link to choose a new password",
     body: { email: "ops@sidra.qa" },
-    description: "Always `{ ok: true }`. The link (the companies' dashboard's /reset-password?token=…) works for 3 days, once.",
+    description: "Always `{ ok: true }`. The link (the dashboard's /company/reset-password?token=…) works for 3 days, once.",
     example: { ok: true },
     errors: [["TOO_MANY_ATTEMPTS", "3 links an hour"]],
   },
@@ -276,7 +276,7 @@ export const openApiSpec = {
     title: `${APP_NAME.en} Companies API`,
     version: "1.0.0",
     description: [
-      "The API of the companies' dashboard (partner.cleany.qa) and the Team app: partner companies' logins, and (as the",
+      "The API of the dashboard's company pages (admin.cleany.qa/company) and the Team app: partner companies' logins, and (as the",
       "sections are built) their orders, team, services, profile and wallet. Every answer uses the same envelope:",
       "",
       '- Success: `{ "success": true, "data": … }` (HTTP 200, or 201 when something is made).',

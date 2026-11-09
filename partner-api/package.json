@@ -28,5 +28,5 @@
     "@types/react": "^19.1.0",
     "typescript": "^5.8.3"
   },
-  "description": "The Companies API: the companies' dashboard and the Team app"
+  "description": "The Companies API: the dashboard's company pages and the Team app"
 }

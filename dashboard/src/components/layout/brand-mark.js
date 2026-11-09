@@ -12,15 +12,15 @@ export function BrandBadge({ className }) {
 
 /**
  * The Cleany wordmark in champagne (the logo's shape filled with the champagne gradient, never blue) and,
- * under it, what this is. `compact`: the sparkle only.
+ * under it, what this is (`tagline`, or messages brand.tagline). `compact`: the sparkle only.
  */
-export function BrandMark({ className, inverted = false, compact = false }) {
+export function BrandMark({ className, inverted = false, compact = false, tagline }) {
   const t = useTranslations("brand");
   if (compact) return <BrandBadge className={className} />;
   return (
     <span className={cn("inline-flex flex-col items-start gap-0.5", className)}>
       <span role="img" aria-label={t("name")} className="cleany-wordmark h-9" />
-      <span className={cn("ps-1 text-[11px] font-semibold uppercase tracking-[0.14em]", inverted ? "text-white/55" : "text-muted")}>{t("tagline")}</span>
+      <span className={cn("ps-1 text-[11px] font-semibold uppercase tracking-[0.14em]", inverted ? "text-white/55" : "text-muted")}>{tagline ?? t("tagline")}</span>
     </span>
   );
 }

@@ -1,28 +1,27 @@
 # Deploying Cleany on a Hostinger VPS
 
-Everything (the website, the two dashboards, the three APIs and PostgreSQL) runs on one Hostinger **VPS**. nginx sits in front with free HTTPS certificates from Let's Encrypt.
+Everything (the website, the dashboard, the three APIs and PostgreSQL) runs on one Hostinger **VPS**. nginx sits in front with free HTTPS certificates from Let's Encrypt.
 
 ```
 cleany.qa               ─┐                 ┌─ website               127.0.0.1:3001
-admin.cleany.qa          │                 ├─ main dashboard        127.0.0.1:3000
-partner.cleany.qa        ├─ nginx (HTTPS) ─┼─ companies' dashboard  127.0.0.1:3002
+admin.cleany.qa          ├─ nginx (HTTPS) ─┼─ dashboard             127.0.0.1:3000
 api.cleany.qa            │                 ├─ Dashboard API         127.0.0.1:4000 ─┐
 app-api.cleany.qa        │                 ├─ App API               127.0.0.1:4100 ─┼─ PostgreSQL 127.0.0.1:5432
 partner-api.cleany.qa   ─┘                 └─ Companies API         127.0.0.1:4200 ─┘
 ```
 
-These ports are only inside the server; on your computer the same apps use 3031 / 3030 / 3032 / 4030 / 4130 / 4230. The three APIs share the one database.
+These ports are only inside the server; on your computer the same apps use 3031 / 3030 / 4030 / 4130 / 4230. The three APIs share the one database. Cleany's team and the partner companies both use admin.cleany.qa: the team through the Dashboard API, companies through the Companies API.
 
 ## Which Hostinger plan
 
 - **Use a VPS, not shared "Web hosting".** The Business and Cloud web-hosting plans can run a Node.js app, but not this one: it needs several Node.js apps, PostgreSQL (those plans only connect to external databases), background jobs inside the Dashboard API, and root access.
-- **KVM 2** (2 vCPU, 8 GB RAM, 100 GB NVMe) is the right start: it builds and runs all six apps and PostgreSQL comfortably. KVM 1 (4 GB) works for testing but is tight while building. Move to KVM 4 later if needed; Hostinger upgrades in place.
+- **KVM 2** (2 vCPU, 8 GB RAM, 100 GB NVMe) is the right start: it builds and runs all five apps and PostgreSQL comfortably. KVM 1 (4 GB) works for testing but is tight while building. Move to KVM 4 later if needed; Hostinger upgrades in place.
 - Pick the data-centre closest to Qatar, choose the **Ubuntu 24.04** template, and turn on Hostinger's **weekly backups** (the deploy script also takes a database backup before every migration).
 - Promotional prices are for the first term; renewals cost more.
 
 ## 1. DNS
 
-In your domain's DNS (Hostinger hPanel → Domains → DNS, or wherever the domain is), add **A records** pointing at the VPS IP: `@` and `www` (the website), `admin` and `partner` (the two dashboards), `api`, `app-api` and `partner-api`. Add `app` only if the customer app gets a web version.
+In your domain's DNS (Hostinger hPanel → Domains → DNS, or wherever the domain is), add **A records** pointing at the VPS IP: `@` and `www` (the website), `admin` (the dashboard), `api`, `app-api` and `partner-api`. Add `app` only if the customer app gets a web version.
 
 ## 2. Server setup (once, as root)
 
@@ -44,7 +43,6 @@ git clone git@github.com:your-account/cleany.git ~/cleany
 cd ~/cleany
 cp website/.env.example website/.env.production
 cp dashboard/.env.example dashboard/.env.production
-cp partner-dashboard/.env.example partner-dashboard/.env.production
 cp dashboard-api/.env.example dashboard-api/.env.production
 cp mobile-api/.env.example mobile-api/.env.production
 cp partner-api/.env.example partner-api/.env.production
@@ -62,7 +60,7 @@ Fill them in (`nano dashboard-api/.env.production`, etc.):
 | | `CONTACT_TO`, `SMTP_*`, `MAIL_FROM` | where the contact form's messages go, and your mail server |
 | | `NEXT_PUBLIC_GA_ID` | optional: Google Analytics (baked in at build time) |
 | `dashboard/.env.production` | `NEXT_PUBLIC_API_URL` | `https://api.cleany.qa` (baked in at build time) |
-| `partner-dashboard/.env.production` | `NEXT_PUBLIC_API_URL` | `https://partner-api.cleany.qa` (baked in at build time) |
+| | `NEXT_PUBLIC_COMPANY_API_URL` | `https://partner-api.cleany.qa` (the partner companies sign in through it; baked in at build time) |
 | `dashboard-api/.env.production` | `JWT_SECRET` | `openssl rand -base64 48` |
 | | `CORS_ORIGINS` | `https://admin.cleany.qa` |
 | | `DASHBOARD_URL` | `https://admin.cleany.qa` (links in "forgot password" and invitation emails) |
@@ -83,8 +81,8 @@ Fill them in (`nano dashboard-api/.env.production`, etc.):
 | | `MEDIA_BASE_URL` | the same `https://api.cleany.qa/media` |
 | `partner-api/.env.production` (the Companies API) | `JWT_SECRET` | a **third, different** `openssl rand -base64 48` |
 | | `SMTP_*`, `MAIL_FROM` | **required**: companies' sign-up codes and password links are emailed |
-| | `PARTNER_DASHBOARD_URL` | `https://partner.cleany.qa` (links in the emails) |
-| | `CORS_ORIGINS` | `https://partner.cleany.qa` |
+| | `DASHBOARD_URL` | `https://admin.cleany.qa` (links in the emails open its company pages) |
+| | `CORS_ORIGINS` | `https://admin.cleany.qa` |
 | | `MAIL_CATCHER_URL` | empty (only for the tests) |
 | | `API_DOCS` | `off` unless you want Swagger public |
 | | `MEDIA_BASE_URL` | the same `https://api.cleany.qa/media` |
@@ -108,7 +106,7 @@ cp /home/cleany/cleany/deploy/hostinger/nginx.conf /etc/nginx/sites-available/cl
 ln -s /etc/nginx/sites-available/cleany /etc/nginx/sites-enabled/
 rm -f /etc/nginx/sites-enabled/default
 nginx -t && systemctl reload nginx
-certbot --nginx -d cleany.qa -d www.cleany.qa -d admin.cleany.qa -d partner.cleany.qa -d api.cleany.qa -d app-api.cleany.qa -d partner-api.cleany.qa
+certbot --nginx -d cleany.qa -d www.cleany.qa -d admin.cleany.qa -d api.cleany.qa -d app-api.cleany.qa -d partner-api.cleany.qa
 ```
 
 Certbot adds HTTPS and renews the certificates automatically. Until the customer app has a web version, take the `app.cleany.qa` block out of the file (or leave it: without its DNS record nothing reaches it, just don't pass it to certbot).
@@ -118,8 +116,7 @@ The config also limits requests per client address before they reach the apps: 2
 ## 6. Check
 
 - `https://cleany.qa` → the website.
-- `https://admin.cleany.qa` → sign in with the seeded super admin.
-- `https://partner.cleany.qa` → create a company account with a real email: the code arrives by email.
+- `https://admin.cleany.qa` → **Cleany team**: sign in with the seeded super admin. **Company**: create a company account with a real email; the code arrives by email.
 - `https://api.cleany.qa/api/v1/health`, `https://app-api.cleany.qa/api/v1/app/version` and `https://partner-api.cleany.qa/api/v1/health` answer JSON.
 - `pm2 status` shows every app `online`; `pm2 logs` shows errors; `api_error_logs` in the database has the details (its `source` says which API).
 - `https://api.cleany.qa/api/docs`, `https://app-api.cleany.qa/api/docs` and `https://partner-api.cleany.qa/api/docs` only answer with `API_DOCS=on`.

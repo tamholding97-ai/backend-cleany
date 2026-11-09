@@ -27,7 +27,8 @@ const devExtra = (value: string, what: string, email: string) => {
   return what === "code" ? { devCode: value } : { devLink: value };
 };
 
-const dashboardUrl = (lang: string, path: string) => `${env().PARTNER_DASHBOARD_URL.replace(/\/$/, "")}/${lang}${path}`;
+// Links in emails open the dashboard (admin.cleany.qa), where companies sign in too
+const dashboardUrl = (lang: string, path: string) => `${env().DASHBOARD_URL.replace(/\/$/, "")}/${lang}${path}`;
 
 interface Origin {
   ip: string;
@@ -63,7 +64,7 @@ export async function register(input: { email: string; password: string; lang: "
   const existing = await repo.findUserByEmail(input.email);
   if (existing) {
     // The same answer as a new sign-up; the owner of the email is told instead
-    await sendMail(accountExistsEmail(input.email, dashboardUrl(existing.lang, "/login"), existing.lang));
+    await sendMail(accountExistsEmail(input.email, dashboardUrl(existing.lang, "/login?as=company"), existing.lang));
     return { verify: true, email: input.email, signup: handle, expiresInMinutes: SIGNUP_CODE_MINUTES };
   }
 
@@ -205,7 +206,7 @@ export async function forgotPassword(input: { email: string }, origin: Origin) {
   // The same answer whether or not the email has a login
   if (!user || user.status === "suspended") return { ok: true };
   const token = await repo.createLinkToken(user.id, "reset", RESET_LINK_DAYS);
-  const link = dashboardUrl(user.lang, `/reset-password?token=${encodeURIComponent(token)}`);
+  const link = dashboardUrl(user.lang, `/company/reset-password?token=${encodeURIComponent(token)}`);
   await sendMail(resetLinkEmail(user.email, link, RESET_LINK_DAYS, user.lang));
   return { ok: true, ...devExtra(link, "link", user.email) };
 }

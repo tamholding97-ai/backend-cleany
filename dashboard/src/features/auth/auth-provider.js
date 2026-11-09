@@ -6,10 +6,14 @@ import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 import { useRouter } from "@/i18n/navigation";
 import { UNAUTHORIZED_EVENT } from "@/lib/api-client";
+import { clearCompanyTokens } from "@/lib/company-token";
 import { clearToken, getToken, setToken } from "@/lib/token";
 import { authService } from "@/services/auth.service";
 
 const AuthContext = createContext(null);
+
+/** The sign-in page with the Cleany team side chosen (partner companies sign in on the same page) */
+export const TEAM_SIGN_IN = { pathname: "/login", query: { as: "team" } };
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
@@ -47,7 +51,7 @@ export function AuthProvider({ children }) {
     setUser(null);
     setStatus("unauthenticated");
     queryClient.clear();
-    router.replace("/login");
+    router.replace(TEAM_SIGN_IN);
   }, [queryClient, router]);
 
   // The dashboard re-authenticates on 401 instead of refreshing silently (see dashboard/README.md §4)
@@ -61,6 +65,8 @@ export function AuthProvider({ children }) {
   }, [logout, t]);
 
   const signedIn = useCallback(async (accessToken) => {
+    // One sign-in per browser: a company login signed in here before is signed out
+    clearCompanyTokens();
     setToken(accessToken);
     const me = await authService.me();
     setUser(me);

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "sonner";
 import { AuthProvider } from "@/features/auth/auth-provider";
+import { CompanyAuthProvider } from "@/features/company-auth/company-auth-provider";
 
 export function Providers({ children, dir = "ltr" }) {
   const [queryClient] = useState(
@@ -22,7 +23,10 @@ export function Providers({ children, dir = "ltr" }) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <AuthProvider>{children}</AuthProvider>
+      {/* Cleany's team and partner companies sign in to the same dashboard, each with its own API */}
+      <AuthProvider>
+        <CompanyAuthProvider>{children}</CompanyAuthProvider>
+      </AuthProvider>
       <Toaster dir={dir} position={dir === "rtl" ? "bottom-left" : "bottom-right"} richColors closeButton />
     </QueryClientProvider>
   );

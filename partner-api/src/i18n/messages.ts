@@ -1,6 +1,6 @@
 import type { Locale } from "@/config/constants";
 
-// Everything the Companies API says to the companies' dashboard and the Team app, in English and Arabic
+// Everything the Companies API says to the dashboard's company pages and the Team app, in English and Arabic
 // (Accept-Language). The clients branch on `code`; `message` is ready to show.
 
 type Text = { en: string; ar: string };

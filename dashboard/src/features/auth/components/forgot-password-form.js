@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { useErrorMessage } from "@/hooks/use-error-message";
 import { Link } from "@/i18n/navigation";
 import { authService } from "@/services/auth.service";
+import { TEAM_SIGN_IN } from "../auth-provider";
 
 export function ForgotPasswordForm() {
   const t = useTranslations();
@@ -44,7 +45,7 @@ export function ForgotPasswordForm() {
             <p className="mt-1 text-muted">{t("auth.forgot.sent", { email: sentTo })}</p>
           </div>
         </div>
-        <Link href="/login" className="text-center text-sm font-medium text-brand hover:underline">
+        <Link href={TEAM_SIGN_IN} className="text-center text-sm font-medium text-brand hover:underline">
           {t("auth.backToSignIn")}
         </Link>
       </div>
@@ -64,7 +65,7 @@ export function ForgotPasswordForm() {
       <Button type="submit" loading={send.isPending} className="mt-2 w-full">
         {t("auth.forgot.submit")}
       </Button>
-      <Link href="/login" className="text-center text-sm font-medium text-brand hover:underline">
+      <Link href={TEAM_SIGN_IN} className="text-center text-sm font-medium text-brand hover:underline">
         {t("auth.backToSignIn")}
       </Link>
     </form>

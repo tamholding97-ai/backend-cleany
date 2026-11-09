@@ -15,6 +15,7 @@ import { Link } from "@/i18n/navigation";
 import { clearToken } from "@/lib/token";
 import { authService } from "@/services/auth.service";
 import { newPasswordField, PasswordRules } from "./password-rules";
+import { TEAM_SIGN_IN } from "../auth-provider";
 
 function Notice({ icon: Icon, tone, title, children }) {
   return (
@@ -71,7 +72,7 @@ export function ResetPasswordForm({ token, mode = "reset" }) {
         <Notice icon={CircleCheck} tone="text-success" title={t(`${k}.doneTitle`)}>
           {t(`${k}.done`)}
         </Notice>
-        <Link href="/login" className="inline-flex h-10 items-center justify-center rounded-[var(--radius-control)] btn-champ text-sm font-semibold text-[#1e1914]">
+        <Link href={TEAM_SIGN_IN} className="inline-flex h-10 items-center justify-center rounded-[var(--radius-control)] btn-champ text-sm font-semibold text-[#1e1914]">
           {t("auth.signIn")}
         </Link>
       </div>
@@ -87,7 +88,7 @@ export function ResetPasswordForm({ token, mode = "reset" }) {
         <Link href="/forgot-password" className="inline-flex h-10 items-center justify-center rounded-[var(--radius-control)] btn-champ text-sm font-semibold text-[#1e1914]">
           {t("auth.reset.requestNew")}
         </Link>
-        <Link href="/login" className="text-center text-sm font-medium text-brand hover:underline">
+        <Link href={TEAM_SIGN_IN} className="text-center text-sm font-medium text-brand hover:underline">
           {t("auth.backToSignIn")}
         </Link>
       </div>

@@ -5,11 +5,15 @@ import { Hammer } from "lucide-react";
 import { PageHeader } from "@/components/layout/page-header";
 import { Panel } from "@/components/ui/panel";
 
-/** A page whose section isn't built yet: what it will do, from messages comingSoonDetails.<navKey> */
-export function ComingSoon({ navKey }) {
+/**
+ * A page whose section isn't built yet: what it will do, from messages comingSoonDetails.<navKey>.
+ * `area="company"`: a company's page (messages company.nav.items / company.comingSoonDetails).
+ */
+export function ComingSoon({ navKey, area }) {
   const t = useTranslations();
-  const section = t(`nav.items.${navKey}`);
-  const details = t.has(`comingSoonDetails.${navKey}`) ? t(`comingSoonDetails.${navKey}`) : null;
+  const prefix = area === "company" ? "company." : "";
+  const section = t(`${prefix}nav.items.${navKey}`);
+  const details = t.has(`${prefix}comingSoonDetails.${navKey}`) ? t(`${prefix}comingSoonDetails.${navKey}`) : null;
   return (
     <>
       <PageHeader title={section} />

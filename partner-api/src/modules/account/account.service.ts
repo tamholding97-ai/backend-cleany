@@ -3,7 +3,7 @@ import { toNumber } from "@cleany/rules/money";
 import { queryOne } from "@/lib/db";
 import { toIso } from "@/utils/validation";
 
-// The signed-in login and its company, as the companies' dashboard and the Team app show them: who you
+// The signed-in login and its company, as the dashboard's company pages and the Team app show them: who you
 // are, your company, where it stands (the activation checklist) and whether customers can see it.
 
 interface AccountRow {

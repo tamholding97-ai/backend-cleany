@@ -39,9 +39,9 @@ const schema = z.object({
   MAIL_FROM: z.string().trim().default(`${APP_NAME.en} <noreply@example.com>`),
   // Development and tests only: every email is also posted here as JSON ({ to, subject, text })
   MAIL_CATCHER_URL: z.preprocess(blankToUndefined, z.string().url().optional()),
-  // The companies' dashboard's address, for the links in emails (password reset, invitations)
-  PARTNER_DASHBOARD_URL: z.preprocess(blankToUndefined, z.string().trim().url().default("http://localhost:3032")),
-  // Browser origins allowed to call this API: the companies' dashboard (e.g. https://cleany.qa)
+  // The dashboard's address (companies sign in there too), for the links in emails (password reset, invitations)
+  DASHBOARD_URL: z.preprocess(blankToUndefined, z.string().trim().url().default("http://localhost:3030")),
+  // Browser origins allowed to call this API: the dashboard (e.g. https://admin.cleany.qa)
   CORS_ORIGINS: z.string().optional(),
   // Public address of uploaded pictures (the same value as the Dashboard API's MEDIA_BASE_URL)
   MEDIA_BASE_URL: z.preprocess(blankToUndefined, z.string().trim().url().default("http://localhost:4030/media")),

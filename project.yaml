@@ -1,11 +1,11 @@
-# Cleany: the cleany.qa website, Cleany's main dashboard (admin.cleany.qa), the companies' dashboard
-# (partner.cleany.qa) and the APIs behind the customer app and the Team app. Made from project-base:
+# Cleany: the cleany.qa website, the dashboard at admin.cleany.qa (Cleany's team and its partner companies,
+# each with its own sign-in) and the APIs behind the customer app and the Team app. Made from project-base:
 #
 #   /new-project specs/cleany/cleany.yaml
 #
 # The generator makes the website, the main dashboard, the Dashboard API and the App API (mobile-api).
-# The Companies API (partner-api) and the companies' dashboard (partner-dashboard) are added after it,
-# from the base's own apps (see BUILD-PLAN.md, next to this file, for the whole plan and the order of work).
+# The Companies API (partner-api) and the dashboard's company pages (/company) are added after it, from the
+# base's own apps (see BUILD-PLAN.md, next to this file, for the whole plan and the order of work).
 # The spec for every screen: the app prototype v1.8 and the website design, copied into the project's
 # prototype/ folder; their written specs are in the project's docs/ folder.
 
@@ -113,14 +113,14 @@ payments: none               # a card gateway licensed in Qatar is chosen later
 
 domains:
   website: cleany.qa
-  dashboard: admin.cleany.qa    # the companies' dashboard: partner.cleany.qa
+  dashboard: admin.cleany.qa    # Cleany's team and the partner companies (their pages under /company)
   dashboardApi: api.cleany.qa
   mobileApi: app-api.cleany.qa   # the Companies API: partner-api.cleany.qa
 
 deploy: hostinger-vps
 
 # Next to TAM Real Estate (3000s), TAM v2 (3010s) and SayndTech (3020s) on the same computer.
-# The companies' dashboard runs on 3032 and the Companies API on 4230.
+# The Companies API runs on 4230.
 ports:
   website: 3031
   dashboard: 3030
@@ -148,7 +148,7 @@ notes: |
   cleany-website-dashboard-v4.md (what the earlier PHP dashboard does). The prototypes' code is not
   shipped: every screen is rebuilt here, backed by the APIs and PostgreSQL.
 
-  Decisions of 9 Nov 2026 are in BUILD-PLAN.md: three APIs on one database; the companies' dashboard and
-  the Team app share company accounts; Cleany is company no. 1 on the same order engine; order fees from
+  Decisions of 9 Nov 2026 are in BUILD-PLAN.md: three APIs on one database; one dashboard for Cleany's
+  team and the partner companies; the company pages and the Team app share company accounts; Cleany is company no. 1 on the same order engine; order fees from
   the companies' wallets (no packages); online payments for partner orders credited to their wallets and
   paid out on the agreement's settlement days; every "to confirm" value is a dashboard setting.

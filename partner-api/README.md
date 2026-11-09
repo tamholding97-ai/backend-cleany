@@ -1,6 +1,6 @@
 # Companies API
 
-The API of the companies' dashboard (`partner-dashboard/`, partner.cleany.qa) and the Team app: partner
+The API of the dashboard's company pages (`dashboard/`, admin.cleany.qa/company) and the Team app: partner
 companies' logins and, as the sections are built, their orders, team, services, profile and wallet (Next.js
 route handlers, TypeScript, PostgreSQL). It was made from the Mobile API's skeleton; every endpoint is listed
 at **http://localhost:4230/api/docs** (Swagger, outside production).
@@ -21,7 +21,7 @@ Settings: [.env.example](.env.example) (copy to `.env.local`; `JWT_SECRET` must 
   that started a sign-up can finish it (its `signup` handle); 15 minutes, 5 tries, 3 codes a day.
 - **Sign-in** (`/auth/login`), **refresh** (rotation: an old refresh token used again ends the sign-in),
   **sign-out** (this sign-in or everywhere, effective at once), **forgot / reset password** (a link to the
-  companies' dashboard, 3 days, once).
+  dashboard's company pages, 3 days, once).
 - **The account** (`/me`): the login (owner or manager), its company, the activation checklist (applied ·
   documents · agreement · funded · activated, from `@cleany/rules/statuses`) and whether customers can see it.
 - **Devices** (the Team app's push tokens) and **notices** (the company's inbox).

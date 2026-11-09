@@ -1,8 +1,7 @@
 // npm run check: the quick checks before a commit, for the apps this project has.
 //   packages/rules     type check (Cleany's shared rules)
 //   website            lint
-//   dashboard          lint (the main dashboard, admin.cleany.qa)
-//   partner-dashboard  lint (the companies' dashboard, partner.cleany.qa)
+//   dashboard          lint (the dashboard, admin.cleany.qa: Cleany's team and the partner companies)
 //   dashboard-api      type check
 //   mobile-api         type check (the App API)
 //   partner-api        type check (the Companies API)
@@ -11,12 +10,11 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 
 const build = process.argv.includes("--build");
-const APPS = ["website", "dashboard", "partner-dashboard", "dashboard-api", "mobile-api", "partner-api"];
+const APPS = ["website", "dashboard", "dashboard-api", "mobile-api", "partner-api"];
 const steps = [
   ["packages/rules", "typecheck"],
   ["website", "lint"],
   ["dashboard", "lint"],
-  ["partner-dashboard", "lint"],
   ["dashboard-api", "typecheck"],
   ["mobile-api", "typecheck"],
   ["partner-api", "typecheck"],

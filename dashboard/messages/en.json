@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Cleany",
-    "description": "Cleany's main dashboard"
+    "description": "Cleany's dashboard, for its team and its partner companies"
   },
   "nav": {
     "label": "Main navigation",
@@ -106,12 +106,12 @@
   },
   "auth": {
     "title": "Sign in",
-    "subtitle": "Sign in with your Cleany team email.",
+    "subtitle": "Cleany's team and partner companies sign in here.",
     "email": "Email",
     "password": "Password",
     "signIn": "Sign in",
     "brandLine": "Your home.",
-    "brandSub": "Bookings, partner companies, wallets, the app and the website, in English and Arabic.",
+    "brandSub": "For Cleany's team and its partner companies: bookings, teams, services and wallets, in English and Arabic.",
     "sessionExpired": "Your session ended. Sign in again to continue.",
     "forgotLink": "Forgot password?",
     "backToSignIn": "Back to sign in",
@@ -174,7 +174,14 @@
       "backupUsed": "Backup code used. {count, plural, =0 {None left: make new ones in Two-step verification.} one {# left.} other {# left.}}"
     },
     "brandEyebrow": "Cleany · Qatar",
-    "brandLine2": "Our responsibility."
+    "brandLine2": "Our responsibility.",
+    "as": {
+      "label": "Sign in as",
+      "company": "Company",
+      "team": "Cleany team",
+      "companyHint": "For partner companies: your orders, team, services and wallet.",
+      "teamHint": "For Cleany's team: sign in with your Cleany email."
+    }
   },
   "validation": {
     "required": "This field is required.",
@@ -457,7 +464,7 @@
   },
   "brand": {
     "name": "Cleany",
-    "tagline": "Main dashboard"
+    "tagline": "Dashboard"
   },
   "comingSoon": {
     "title": "{section} is coming next",
@@ -1356,5 +1363,238 @@
     "inquiries": "Messages from the website and company profile downloads.",
     "visitors": "Who visits cleany.qa, counted without cookies.",
     "reports": "Bookings, revenue, payments, order fees, payouts and how each company performs, by month."
+  },
+  "company": {
+    "brand": {
+      "tagline": "For companies"
+    },
+    "nav": {
+      "label": "Main navigation",
+      "collapse": "Collapse sidebar",
+      "expand": "Expand sidebar",
+      "logOut": "Log Out",
+      "titles": {},
+      "badge": "{count} new",
+      "groups": {
+        "main": "Your company",
+        "work": "Work",
+        "company": "On Cleany",
+        "money": "Money",
+        "account": "Account"
+      },
+      "items": {
+        "gettingStarted": "Getting started",
+        "overview": "Overview",
+        "security": "Password & sign-in",
+        "orders": "Orders",
+        "schedule": "Schedule",
+        "team": "Team",
+        "services": "Services & prices",
+        "profile": "Company profile",
+        "reviews": "Reviews",
+        "wallet": "Wallet",
+        "reports": "Reports",
+        "users": "Users",
+        "documents": "Documents & agreement"
+      }
+    },
+    "roles": {
+      "owner": "Owner",
+      "manager": "Manager"
+    },
+    "auth": {
+      "email": "Email",
+      "password": "Password",
+      "signIn": "Sign in",
+      "sessionExpired": "You were signed out. Sign in again to continue.",
+      "forgotLink": "Forgot password?",
+      "backToSignIn": "Back to sign in",
+      "newPassword": "New password",
+      "confirmPassword": "Confirm new password",
+      "accountMenu": "Account menu",
+      "signup": {
+        "title": "Create a company account",
+        "subtitle": "Start with your email. Next, you send your company's application.",
+        "language": "Language for emails",
+        "submit": "Create account",
+        "haveAccount": "Already have an account?",
+        "newHere": "New to Cleany?",
+        "newHereSub": "Create a company account, then apply to become a partner.",
+        "create": "Create a company account"
+      },
+      "verify": {
+        "sent": "We sent a 6-digit code to {email}. It works for {minutes} minutes.",
+        "code": "Code",
+        "sixDigits": "Enter the 6-digit code.",
+        "submit": "Confirm email",
+        "resend": "Send a new code",
+        "resent": "A new code is on its way",
+        "otherEmail": "Use another email",
+        "devHint": "Development: the code is {code} (tap to fill it in)"
+      },
+      "forgot": {
+        "title": "Forgot your password?",
+        "subtitle": "Enter your login's email and we'll send you a link to choose a new password.",
+        "submit": "Send the link",
+        "sentTitle": "Check your email",
+        "sent": "If {email} has a company login, a link is on its way. It works once, for 3 days. Check your spam folder if it doesn't arrive.",
+        "devHint": "Development: open the link"
+      },
+      "reset": {
+        "title": "Choose a new password",
+        "subtitle": "Enter a new password for your company login.",
+        "submit": "Save new password",
+        "doneTitle": "Password changed",
+        "done": "Your password has been changed and every other sign-in has ended.",
+        "invalidTitle": "This link doesn't work",
+        "invalid": "It has expired, was already used, or a newer link was sent. Ask for a new one.",
+        "requestNew": "Send a new link"
+      },
+      "rules": {
+        "length": "8 to 200 characters",
+        "letter": "A letter",
+        "number": "A number",
+        "met": "(done)",
+        "notMet": "(missing)"
+      }
+    },
+    "validation": {
+      "weakPassword": "Use 8 to 200 characters with a letter and a number."
+    },
+    "forbidden": {
+      "title": "Only the owner can open this page",
+      "description": "Ask your company's owner.",
+      "ownerOnly": "Ask your company's owner: only the owner manages the logins and the wallet's money."
+    },
+    "errors": {
+      "UNKNOWN_ERROR": "Something went wrong. Try again in a moment.",
+      "NETWORK_ERROR": "Can't reach the server. Check your connection and try again.",
+      "INVALID_RESPONSE": "The server sent an unexpected response.",
+      "INTERNAL_SERVER_ERROR": "The server hit an error. Try again in a moment.",
+      "VALIDATION_ERROR": "Some fields are invalid. Check them and try again.",
+      "INVALID_REQUEST": "This request isn't supported.",
+      "ROUTE_NOT_FOUND": "This request isn't supported.",
+      "AUTH_REQUIRED": "Sign in to continue.",
+      "TOKEN_INVALID": "Your session isn't valid. Sign in again.",
+      "TOKEN_EXPIRED": "Your session ended. Sign in again.",
+      "SESSION_ENDED": "You were signed out. Sign in again.",
+      "INVALID_CREDENTIALS": "Email or password is incorrect.",
+      "ACCOUNT_SUSPENDED": "This login is suspended. Contact your company's owner or Cleany.",
+      "TOO_MANY_ATTEMPTS": "Too many attempts. Wait a few minutes and try again.",
+      "WEAK_PASSWORD": "Use 8 to 200 characters with a letter and a number.",
+      "BAD_CODE": "That code isn't right. Check it and try again.",
+      "CODE_EXPIRED": "That code has expired. Ask for a new one.",
+      "BAD_LINK": "This link has expired or was already used. Ask for a new one.",
+      "EMAIL_UNVERIFIED": "Confirm your email first: we sent you a new code.",
+      "OWNER_ONLY": "Only your company's owner can do this.",
+      "WRONG_PASSWORD": "Your current password isn't right."
+    },
+    "unnamed": "Your company",
+    "partnerStatus": {
+      "draft": "Not sent yet",
+      "submitted": "Application submitted",
+      "under_review": "Under review",
+      "info_required": "Information needed",
+      "approved": "Approved",
+      "contract_sent": "Agreement sent",
+      "contract_submitted": "Agreement signed",
+      "contract_review": "Agreement being checked",
+      "corrections_required": "Corrections needed",
+      "contract_verified": "Agreement verified",
+      "profile_creation": "Building your profile",
+      "profile_review": "Profile under review",
+      "active": "Active partner",
+      "declined": "Declined"
+    },
+    "accountStatus": {
+      "pending": "Waiting for activation",
+      "active": "Active",
+      "suspended": "Suspended"
+    },
+    "overview": {
+      "hello": "Hello, {name}",
+      "description": "Your company on Cleany at a glance.",
+      "visible": "Customers can see you",
+      "notVisible": "Not shown to customers yet",
+      "balance": "Wallet",
+      "balanceSub": "Your balance with Cleany",
+      "pendingDeposits": "{count, plural, one {# transfer} other {# transfers}} waiting for Cleany to check",
+      "fee": "Order fee",
+      "feeSub": "Of each order's value, from your wallet",
+      "notices": "Notices",
+      "noticesSub": "Unread, in the bell",
+      "nextTitle": "Coming next",
+      "next": "Orders, your team, your services and the wallet's history arrive here section by section."
+    },
+    "gettingStarted": {
+      "title": "Getting started",
+      "short": "What's left before customers can book you.",
+      "open": "See the steps",
+      "description": "Four steps, then Cleany activates your company and customers can find you in the app.",
+      "steps": "Your steps",
+      "yourCompany": "Your company",
+      "ref": "Reference",
+      "application": "Application",
+      "account": "Account",
+      "state": {
+        "pending": "Follow the steps in order; we'll email you at each one.",
+        "ready": "Everything is in place: Cleany will activate your company shortly.",
+        "active": "Your company is active.",
+        "suspended": "Your account is suspended. Contact Cleany.",
+        "declined": "Your application was declined. You can apply again."
+      },
+      "howTitle": "How it works",
+      "how": "Send your company's application with your CR certificate. Once your documents are approved, sign the Cleany Partnership Agreement online. Add the activation amount to your wallet by bank transfer. Then Cleany activates your account and publishes your profile. Each order a customer books with you takes the commission in your agreement from your wallet."
+    },
+    "checklist": {
+      "applied": {
+        "title": "Send your application",
+        "todo": "Your company's details, services and documents (the CR certificate is required).",
+        "done": "Application sent."
+      },
+      "documents": {
+        "title": "Documents approved",
+        "todo": "Cleany's partnerships team reviews your documents.",
+        "done": "Your documents were approved."
+      },
+      "agreement": {
+        "title": "Agreement signed and verified",
+        "todo": "Sign the Cleany Partnership Agreement online; Cleany checks and verifies it.",
+        "done": "Your agreement is verified."
+      },
+      "funded": {
+        "title": "Wallet funded with {amount}",
+        "todo": "Add {needed} by bank transfer, with the slip.",
+        "done": "The activation amount is in your wallet."
+      },
+      "activated": {
+        "title": "Activated by Cleany",
+        "todo": "A person at Cleany activates your company when everything is in place.",
+        "done": "Your company is active."
+      }
+    },
+    "security": {
+      "description": "Signed in as {email}.",
+      "changeTitle": "Change your password",
+      "changeSub": "Every other sign-in of this login ends.",
+      "current": "Current password",
+      "save": "Save new password",
+      "changed": "Password changed.",
+      "everywhereTitle": "Sign out everywhere",
+      "everywhereSub": "Ends every sign-in of this login, in this browser and the Team app.",
+      "everywhere": "Sign out everywhere"
+    },
+    "comingSoonDetails": {
+      "orders": "Your customers' bookings in Upcoming, Active and Past: accept (and confirm the arrival time inside the customer's time of day), assign your team, on the way, arrived, start, the checklist, finish and the payment collected. Quoted requests step by step: the initial quotation, the site visit, the inspection and the final quotation. Cancellation requests to accept or decline.",
+      "schedule": "Your jobs and site visits by day and by team member.",
+      "team": "Your cleaners and technicians: the services they're trained for, their shifts and days off, so the right people are assigned.",
+      "services": "Your services in English and Arabic: the category, the description, a photo, the price (per hour, fixed, from, or by quotation), the minimum hours and whether it's available. Cleany reviews them before they show in the app.",
+      "profile": "How customers see you: your name, tagline and about in English and Arabic, logo, cover, areas, working hours, emergency call-outs and contact details; send it for review, then publish your changes.",
+      "reviews": "What customers say about your visits: ratings and comments.",
+      "wallet": "Your balance and how it works: add funds by bank transfer with the slip, the order fee taken from each order, online payments credited and paid out, refunds, the history by month and a receipt for each movement.",
+      "reports": "Your orders, revenue and order fees by month.",
+      "users": "Your company's logins: invite colleagues as Owner or Manager, change their role, suspend or remove them.",
+      "documents": "Your application's documents and your Cleany Partnership Agreement."
+    }
   }
 }

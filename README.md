@@ -1,9 +1,9 @@
 # Cleany
 
 Cleany's platform in Qatar, in English and Arabic. Customers book cleaning, maintenance and repair
-services from Cleany or a checked partner company, in the app or on cleany.qa; Cleany's team runs
-everything from the main dashboard; partner companies run their orders, team, services and wallet from
-their own dashboard and the Team app.
+services from Cleany or a checked partner company, in the app or on cleany.qa. Cleany's team and the
+partner companies share one dashboard, admin.cleany.qa, each with its own sign-in and menu: the team runs
+everything; a company runs its own orders, team, services and wallet there and in the Team app.
 
 Made from the project base with [project.yaml](project.yaml); **[BUILD-PLAN.md](BUILD-PLAN.md)** has the
 decisions, every menu and page, and the order the sections are built in. The designs it follows are in
@@ -12,11 +12,10 @@ decisions, every menu and page, and the order the sections are built in. The des
 ```
                      on your computer        on the server
 website/             :3031                   cleany.qa                  the public website
-dashboard/           :3030                   admin.cleany.qa            the main dashboard (Cleany's team)
-partner-dashboard/   :3032                   partner.cleany.qa          the companies' dashboard
-dashboard-api/       :4030                   api.cleany.qa              Dashboard API (the main dashboard)
+dashboard/           :3030                   admin.cleany.qa            the dashboard: Cleany's team, and partner companies under /company
+dashboard-api/       :4030                   api.cleany.qa              Dashboard API (Cleany's team)
 mobile-api/          :4130                   app-api.cleany.qa          App API (the customer app, the website's forms)
-partner-api/         :4230                   partner-api.cleany.qa      Companies API (companies' dashboard, Team app)
+partner-api/         :4230                   partner-api.cleany.qa      Companies API (the company pages, the Team app)
 packages/server/     shared server code: database, errors, responses, mail, passwords, rate limits
 packages/rules/      Cleany's rules (@cleany/rules): the booking kit, the partner kit, statuses, money
 database/            PostgreSQL migrations, seeds and the runner (one database, `cleany`)
@@ -24,7 +23,8 @@ deploy/              Hostinger VPS: setup, nginx, PM2, deploy script and guide
 ```
 
 The three APIs share one PostgreSQL database; each has its own sign-in and tokens, so a company only
-reaches its own data and a customer only their own. Each dashboard talks only to its own API.
+reaches its own data and a customer only their own. In the dashboard, Cleany's team talks to the Dashboard
+API and a signed-in company to the Companies API; one browser holds one sign-in at a time.
 
 ## Where it stands
 
@@ -33,12 +33,14 @@ reaches its own data and a customer only their own. Each dashboard talks only to
   bookings (statuses, quotations, site visits, assignments, payments, cancellations), reviews and the
   wallet ledger, with Cleany's services, areas and settings filled in from the prototype's kits.
 - Roles (Super admin, Admin, Operations, Sales, Partnerships, Finance, Editor) and Cleany's permissions.
-- The main dashboard in the Cleany look, English / Arabic, light / dark, with the whole menu: the base's
-  pages work (Overview, Members, Notifications, Admins, Roles, Settings, Audit and Error logs…) and every
-  Cleany page shows what it will do until its section is built.
-- The companies' dashboard: sign-up with an email code, sign-in, forgot / reset password, Overview,
-  Getting started (the activation steps), Password & sign-in, and the rest of the menu.
-- The Companies API behind it (sign-up, sessions with refresh tokens, the account, devices, notices).
+- The dashboard in the Cleany look, English / Arabic, light / dark, with one sign-in page and a switch:
+  **Company | Cleany team**.
+  - Cleany's team: the whole menu; the base's pages work (Overview, Members, Notifications, Admins, Roles,
+    Settings, Audit and Error logs…) and every Cleany page shows what it will do until its section is built.
+  - A partner company (`/company`): sign-up with an email code, sign-in, forgot / reset password, Overview,
+    Getting started (the activation steps), Password & sign-in, and the rest of its menu.
+- The Companies API behind the company pages (sign-up, sessions with refresh tokens, the account, devices,
+  notices).
 
 **Next, one section at a time:** Services & pricing → Partners → Team & schedule → Bookings → Wallets →
 Customers & reviews → Customer app → Cleany Shop → Website → Reports → Go live (BUILD-PLAN.md).
@@ -59,7 +61,7 @@ CREATE DATABASE cleany OWNER cleany;
 three APIs three different `JWT_SECRET`s (`node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"`).
 
 ```powershell
-foreach ($app in "website","dashboard","partner-dashboard","dashboard-api","mobile-api","partner-api") {
+foreach ($app in "website","dashboard","dashboard-api","mobile-api","partner-api") {
   if (-not (Test-Path "$app\.env.local")) { Copy-Item "$app\.env.example" "$app\.env.local" }
 }
 ```
@@ -74,37 +76,38 @@ if you like. Leave `SEED_ADMIN_PASSWORD` empty and the seed makes a strong passw
 npm install
 npm run db:migrate
 npm run db:seed        # roles, permissions, Cleany's services and settings, the super admin (password printed once)
-npm run db:seed:demo   # sample companies to try the companies' dashboard (development only)
+npm run db:seed:demo   # sample companies to try the company pages (development only)
 ```
 
 **4. Start what you need**, each in its own terminal:
 
 ```powershell
-npm run dev:api                # Dashboard API          http://localhost:4030  (Swagger: /api/docs)
-npm run dev:dashboard          # main dashboard         http://localhost:3030
-npm run dev:partner            # Companies API          http://localhost:4230  (Swagger: /api/docs)
-npm run dev:partner-dashboard  # companies' dashboard   http://localhost:3032
-npm run dev:mobile             # App API                http://localhost:4130
-npm run dev:website            # website                http://localhost:3031
+npm run dev:api          # Dashboard API   http://localhost:4030  (Swagger: /api/docs)
+npm run dev:partner      # Companies API   http://localhost:4230  (Swagger: /api/docs)
+npm run dev:dashboard    # the dashboard   http://localhost:3030
+npm run dev:mobile       # App API         http://localhost:4130
+npm run dev:website      # website         http://localhost:3031
 ```
 
-- **Main dashboard:** sign in with the super admin's email and the printed password.
-- **Companies' dashboard:** with the sample data, password `cleany123`: `ops@sidra.qa` (owner of an active
-  company), `desk@sidra.qa` (a manager), `hello@marjan.qa` (a company still being activated). Or create a
-  company account: without a mail server, the email code shows on the screen.
+At http://localhost:3030:
+
+- **Cleany team:** sign in with the super admin's email and the printed password.
+- **Company:** with the sample data, password `cleany123`: `ops@sidra.qa` (owner of an active company),
+  `desk@sidra.qa` (a manager), `hello@marjan.qa` (a company still being activated). Or create a company
+  account: without a mail server, the email code shows on the screen.
 
 ## Commands
 
 | Command | |
 | --- | --- |
-| `npm run check` | The rules' type check, the website's and both dashboards' lint, the three APIs' type checks (`npm run check -- --build` also builds) |
+| `npm run check` | The rules' type check, the website's and the dashboard's lint, the three APIs' type checks (`npm run check -- --build` also builds) |
 | `npm run test:api` / `test:mobile` / `test:partner` | End-to-end tests against a running API (how: the top of each `tests/api.e2e.test.mjs`) |
 | `npm run db:migrate` / `db:rollback` / `db:status` | Database migrations |
 | `npm run db:seed` / `db:seed:demo` / `db:reset` | Seeds (safe to run again) / sample companies / start the database over (development) |
-| `npm run build:<app>` | Production builds: `website`, `dashboard`, `partner-dashboard`, `api`, `mobile`, `partner` |
+| `npm run build:<app>` | Production builds: `website`, `dashboard`, `api`, `mobile`, `partner` |
 
 GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs the checks, builds the website
-and both dashboards, and runs the three APIs' tests on every push.
+and the dashboard, and runs the three APIs' tests on every push.
 
 ## Adding a feature
 
@@ -117,15 +120,16 @@ and both dashboards, and runs the three APIs' tests on every push.
    `packages/server/` (see their READMEs), never copied into each.
 3. **Permissions:** add the key in `database/seeds/004_cleany_permissions.sql` (and the role defaults).
 4. **Dashboard:** a service in `src/services/`, hooks and components in `src/features/<feature>/`, the page
-   in `src/app/[locale]/(dashboard)/` (replacing its Coming soon), the menu item in
-   `src/components/layout/nav-items.js`, texts in `messages/en.json` and `messages/ar.json`.
+   in `src/app/[locale]/(dashboard)/` for Cleany's team or `src/app/[locale]/(company)/company/` for a
+   company (replacing its Coming soon), the menu item in `src/components/layout/nav-items.js` or
+   `src/components/company-layout/company-nav-items.js`, texts in `messages/en.json` and `messages/ar.json`
+   (a company's under `company.`).
 5. **Tests:** a few cases in the API's `tests/api.e2e.test.mjs`.
 
-Details per app: [dashboard](dashboard/README.md), [partner-dashboard](partner-dashboard/README.md),
-[dashboard-api](dashboard-api/README.md), [mobile-api](mobile-api/README.md),
+Details per app: [dashboard](dashboard/README.md), [dashboard-api](dashboard-api/README.md), [mobile-api](mobile-api/README.md),
 [partner-api](partner-api/README.md), [database](database/README.md), [packages/rules](packages/rules/README.md).
 
 ## Deploying
 
 [deploy/hostinger/README.md](deploy/hostinger/README.md): one VPS with nginx, HTTPS, PM2 and PostgreSQL;
-`deploy.sh` backs up the database, migrates, builds and restarts all six apps.
+`deploy.sh` backs up the database, migrates, builds and restarts all five apps.

@@ -1,4 +1,4 @@
-# On every push and pull request: lint and type checks, the website and both dashboards built, then the
+# On every push and pull request: lint and type checks, the website and the dashboard built, then the
 # three APIs built and started against a fresh PostgreSQL (with the sample companies), and their
 # end-to-end tests run.
 name: CI
@@ -59,10 +59,8 @@ jobs:
       - name: Website build
         run: npm run build:website
 
-      - name: Dashboards build
-        run: |
-          npm run build:dashboard
-          npm run build:partner-dashboard
+      - name: Dashboard build
+        run: npm run build:dashboard
 
       - name: Dashboard API
         run: |

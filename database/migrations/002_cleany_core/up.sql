@@ -135,7 +135,7 @@ CREATE TABLE companies (
   -- Kept equal to the wallet's balance by wallet_tx's trigger (the ledger is the truth)
   wallet_balance     NUMERIC(12,2) NOT NULL DEFAULT 0,
   lang               TEXT NOT NULL DEFAULT 'en' CHECK (lang IN ('en', 'ar')),
-  -- cleany · website (applied on cleany.qa) · team_app (signed up in the Team app or the companies' dashboard) · dashboard
+  -- cleany · website (applied on cleany.qa) · team_app (signed up in the Team app or the dashboard's company pages) · dashboard
   source             TEXT NOT NULL DEFAULT 'team_app' CHECK (source IN ('cleany', 'website', 'team_app', 'dashboard')),
   created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -148,7 +148,7 @@ CREATE INDEX idx_companies_contact_email ON companies (lower(contact_email)) WHE
 CREATE TRIGGER companies_set_updated_at BEFORE UPDATE ON companies FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 CREATE SEQUENCE company_ref_seq START 1;
 
--- A company's logins (the companies' dashboard and the Team app): owner or manager. One email, one login.
+-- A company's logins (the dashboard's company pages and the Team app): owner or manager. One email, one login.
 CREATE TABLE company_users (
   id                   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   company_id           UUID NOT NULL REFERENCES companies(id) ON DELETE RESTRICT,
