@@ -1,6 +1,6 @@
-# On every push and pull request: lint and type checks, then both APIs built and started against a
-# fresh PostgreSQL, and their end-to-end tests run. The generator drops the steps for apps a project
-# doesn't have.
+# On every push and pull request: lint and type checks, the website and both dashboards built, then the
+# three APIs built and started against a fresh PostgreSQL (with the sample companies), and their
+# end-to-end tests run.
 name: CI
 
 on:
@@ -54,9 +54,15 @@ jobs:
         run: |
           npm run db:migrate
           npm run db:seed
+          npm run db:seed:demo
 
       - name: Website build
         run: npm run build:website
+
+      - name: Dashboards build
+        run: |
+          npm run build:dashboard
+          npm run build:partner-dashboard
 
       - name: Dashboard API
         run: |
@@ -71,17 +77,31 @@ jobs:
           TEST_EMAIL: owner@example.com
           TEST_PASSWORD: Ci-Admin-Pass-123!
 
-      - name: Mobile API
+      - name: App API (mobile-api)
         run: |
           npm run build:mobile
           (cd mobile-api && SMS_PROVIDER=webhook SMS_WEBHOOK_URL=http://127.0.0.1:4199/sms npx next start -p 4100 > ../mobile-api.log 2>&1 &)
           for i in $(seq 1 60); do curl -s -o /dev/null http://localhost:4100/api/v1/app/version && break; sleep 1; done
 
-      - name: Mobile API tests
+      - name: App API tests
         run: npm run test:mobile
         env:
           API_URL: http://localhost:4100
           TEST_SMS_PORT: "4199"
+
+      - name: Companies API (partner-api)
+        run: |
+          npm run build:partner
+          # The tests read the emailed codes from a catcher, which only a development server sends to
+          # (a production build never shows a code), so after the build check the tests run on `next dev`.
+          (cd partner-api && MAIL_CATCHER_URL=http://127.0.0.1:4299/mail npx next dev -p 4200 > ../partner-api.log 2>&1 &)
+          for i in $(seq 1 60); do curl -s -o /dev/null http://localhost:4200/api/v1/health && break; sleep 1; done
+
+      - name: Companies API tests
+        run: npm run test:partner
+        env:
+          API_URL: http://localhost:4200
+          TEST_MAIL_PORT: "4299"
 
       - name: API logs
         if: failure()

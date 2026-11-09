@@ -52,7 +52,7 @@ export function SegmentBar({ value, onChange }) {
       {value && can("notifications.send") && (
         <Link
           href={`/notifications?segment=${value}`}
-          className="bg-brand hover:bg-brand-strong ms-auto inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-semibold text-white transition-colors"
+          className="bg-brand hover:bg-brand-strong ms-auto inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-semibold text-on-brand transition-colors"
         >
           <BellRing className="size-3.5" aria-hidden />
           {t("message", { group: t(`${value}.label`) })}

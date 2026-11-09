@@ -10,7 +10,7 @@ cd "$(dirname "$0")/../.."
 
 # The apps this project has
 APPS=()
-for app in website dashboard dashboard-api mobile-api; do [ -f "$app/package.json" ] && APPS+=("$app"); done
+for app in website dashboard partner-dashboard dashboard-api mobile-api partner-api; do [ -f "$app/package.json" ] && APPS+=("$app"); done
 
 for app in "${APPS[@]}"; do
   [ -f "$app/.env.production" ] || { echo "Missing $app/.env.production (see deploy/hostinger/README.md)"; exit 1; }
@@ -25,7 +25,7 @@ git pull --ff-only origin "$BRANCH"
 npm ci
 
 # With an API (and so a database): a database backup before every migration (kept 14 days)
-API_APP=$(for app in dashboard-api mobile-api; do [ -f "$app/.env.production" ] && echo "$app" && break; done)
+API_APP=$(for app in dashboard-api mobile-api partner-api; do [ -f "$app/.env.production" ] && echo "$app" && break; done)
 if [ -n "$API_APP" ]; then
   DB_URL=$(grep '^DATABASE_URL=' "$API_APP/.env.production" | cut -d= -f2-)
   mkdir -p ~/backups

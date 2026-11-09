@@ -1,0 +1,19 @@
+{
+  "name": "@cleany/rules",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cleany's business rules, shared by the three APIs: the booking kit, the partner kit, statuses and money",
+  "exports": {
+    "./*": "./src/*.ts",
+    "./booking-kit.json": "./src/booking-kit.json",
+    "./partner-kit.json": "./src/partner-kit.json"
+  },
+  "scripts": {
+    "catalogue-seed": "node scripts/catalogue-seed.mjs",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3"
+  }
+}

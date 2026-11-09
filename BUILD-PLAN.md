@@ -1,0 +1,199 @@
+# Cleany: build plan
+
+Cleany's platform in Qatar: the website, Cleany's main dashboard, the companies' own dashboard and the APIs
+behind the customer app and the Team app (partner companies), in English and Arabic.
+
+The spec for every screen is in `prototype/`:
+- `prototype/app/index.html`: the Cleany app prototype v1.8 (open it on a computer). The customer app, the
+  Team app for partner companies, and on the right the "dashboard controls" that show what the main dashboard
+  sets. Its written spec, with every endpoint, status, rule and setting, is `docs/cleany-app-v1.8.md`.
+- `prototype/website/index.html`: the website design (one page, English and Arabic).
+- `docs/cleany-website-dashboard-v4.md`: what the earlier PHP dashboard on cleany.qa does (booking requests,
+  partner program, wallets), useful wording and flows.
+
+The prototypes are the spec for layout, fields, statuses, wording and look. Their code is not shipped: every
+screen is rebuilt here, backed by the APIs and PostgreSQL.
+
+## How it fits together
+
+```
+cleany.qa ............ website ───────────────┐
+customer app ......... iOS · Android · web ───┴──> App API ────────┐
+cleany.qa/admin ...... Cleany's dashboard ───────> Dashboard API ──┼──> PostgreSQL (one database)
+cleany.qa/partner .... companies' dashboard ──┬──> Companies API ──┘
+Team app ............. companies' phones ─────┘
+```
+
+| Folder | What | Local |
+| --- | --- | --- |
+| `website/` | cleany.qa (Next.js) | :3031 |
+| `dashboard/` | Cleany's main dashboard, base path `/admin` | :3030 |
+| `partner-dashboard/` | the companies' dashboard, base path `/partner` | :3032 |
+| `dashboard-api/` | Dashboard API: Cleany's team (api.cleany.qa) | :4030 |
+| `mobile-api/` | App API: the customer app, and the website's booking form and partner application (app-api.cleany.qa) | :4130 |
+| `partner-api/` | Companies API: the companies' dashboard and the Team app (partner-api.cleany.qa) | :4230 |
+| `packages/server/` | the base's shared server code (database, errors, mail, passwords…) | |
+| `packages/rules/` (`@cleany/rules`) | Cleany's rules, used by all three APIs: the booking kit, the partner kit, statuses, money | |
+| `database/` | PostgreSQL migrations and seeds (one database, `cleany`) | :5432 |
+
+Each audience has its own API and its own tokens, so a company can only reach its own orders, team and wallet,
+and a customer only their own bookings.
+
+## Decisions (9 November 2026)
+
+- **Three APIs, one database**, as above. Business rules live once, in `packages/rules` (`@cleany/rules`).
+- **Company accounts** are shared by the companies' dashboard and the Team app. The first account of a company
+  is its **Owner**; the owner invites colleagues as **Owner** or **Manager** (a manager does everything except
+  the wallet's money actions and the logins). The same logins sign in to the Team app.
+- **Field staff** (cleaners, technicians) have no login for now: they are the company's team members, the
+  office assigns them and runs the job steps (on the way, arrived, start, checklist, finish). A staff app can
+  come later.
+- **Cleany is company no. 1** (`companies.kind = 'cleany'`): its own team, no wallet, no order fees. Its orders
+  run on the same order engine as the partners'; Cleany's operations staff work them in the main dashboard
+  (Operations), which also sees, and can step into, every partner order.
+- **Order fees (v1.8, no packages):** each order a customer books with a partner takes the commission in the
+  company's agreement (15 % by default) from its wallet when the order arrives; a request priced by quotation is
+  charged when the customer accepts the final quotation. A cancelled or unfulfilled order gives the fee back. An
+  order may take the balance below zero. A company shows in the app while it is published, active and its
+  balance is above zero.
+- **Partner orders paid online** go through Cleany's payment gateway: the amount is credited to the company's
+  wallet (`order_payment`) and paid out on the agreement's settlement days (14 by default) as `payout` rows,
+  with a Payouts list for Finance. Cash and card-to-the-team payments stay with the company.
+- **Every value v1.8 left "to confirm"** (the fee, the free 45-minute site visit, the 3-day final quotation,
+  delivery fees, rates, times of day) is a dashboard setting (`platform_settings`), defaulting to the
+  prototype's value, so none of them blocks the build.
+- **Website:** built from the design, with the six-step booking form (shared with the app) instead of the
+  WhatsApp request form, and the partner application at cleany.qa/partner. The WhatsApp button stays.
+- **Hosting:** a Hostinger VPS (KVM 2) at go-live (`deploy/hostinger/README.md`). Real records in the current
+  PHP dashboard, if any, are imported then.
+- **Look:** the champagne Cleany wordmark (the logo as a mask filled with the champagne gradient, never blue),
+  the app's champagne sparkle as the icon, Bricolage Grotesque and Instrument Sans (English), Alexandria and IBM
+  Plex Sans Arabic (Arabic). Light mode in the website's paper and sand, dark mode in the app's night; the side
+  menu is night in both. English and Arabic are complete versions (`/admin/en`, `/admin/ar`).
+- **The super admin** seeded locally is `admin@cleany.qa` (a placeholder): set `SEED_SUPER_ADMIN_EMAIL` to the
+  real address in `dashboard-api/.env.production` before seeding the server.
+
+## Main dashboard (cleany.qa/admin)
+
+| Group | Page (address · permission) |
+| --- | --- |
+| | Overview (`/dashboard`) |
+| Operations | Bookings (`/bookings` · `bookings.view`) · Schedule (`/schedule` · `schedule.view`) · Cleany team (`/team` · `team.view`) · Cancellation requests (`/cancellations` · `bookings.view`) · Support requests (`/support-requests` · `supportRequests.manage`) |
+| Customers | Customers (`/members` · `members.view`) · Reviews (`/reviews` · `reviews.manage`) · Feedback (`/feedback` · `feedback.manage`) |
+| Partners | Applications (`/applications` · `applications.view`) · Companies (`/companies` · `companies.view`) · Wallets (`/wallets` · `wallets.view`) |
+| Services & pricing | Categories & services (`/services` · `catalogue.view`) · Booking form & rates (`/booking-form` · `catalogue.view`) · Offers & discounts (`/offers` · `offers.manage`) · Areas & hours (`/areas` · `catalogue.view`) |
+| Cleany Shop | Products & stock (`/shop/products` · `shop.view`) · Shop orders (`/shop/orders` · `shopOrders.manage`) · Delivery & drivers (`/shop/delivery` · `shop.view`) |
+| Customer app | Home & pop-up (`/app-home` · `appContent.manage`) · Offers & news (`/app-news` · `appContent.manage`) · Notifications (`/notifications` · `notifications.send`) · Help & support (`/support` · `support.manage`) · Legal pages (`/legal` · `support.manage`) |
+| Website | Website content (`/website` · `website.manage`) · Inquiries & leads (`/inquiries` · `inquiries.manage`) · Visitors (`/visitors` · `visitors.view`) |
+| Reports | Reports (`/reports` · `reports.view`) |
+| Admin | Admins · Roles · Permissions (the base's) |
+| Super admin | App versions · Maintenance · Background jobs (the base's) |
+| System | Settings · Audit log · Error logs (the base's) |
+
+Roles: **Super Admin** (everything), **Admin** (everything but the Super admin section), **Operations**
+(bookings, schedule, Cleany team, support requests, reviews, shop orders), **Sales** (bookings, customers,
+inquiries, visitors, reports), **Partnerships** (applications, companies, wallets to view), **Finance**
+(wallets, refunds, reports), **Editor** (website, customer-app content, help and legal). Permissions are
+ticked on the Permissions page; the defaults are in `database/seeds/004_cleany_permissions.sql`.
+
+## Companies' dashboard (cleany.qa/partner)
+
+| Page | Who |
+| --- | --- |
+| Getting started (until the company is activated): the application and documents, the agreement signed online, funding the wallet with the activation amount, and the checklist Documents approved · Agreement verified · Wallet funded · Activated by Cleany | Owner, Manager |
+| Overview: new orders to accept, today's jobs, quotations to send, balance, "visible on Cleany", rating | Owner, Manager |
+| Orders: Upcoming · Active · Past; accept, assign the team, on the way → finish, payment collected; quoted requests step by step; cancellation requests | Owner, Manager |
+| Schedule: jobs and site visits by team member | Owner, Manager |
+| Team: cleaners and technicians, what they're trained for, shifts and days off | Owner, Manager |
+| Services & prices; Company profile: English and Arabic, photos, prices, areas, hours; send for review, publish changes | Owner, Manager |
+| Wallet: balance, add funds by bank transfer with the slip, order fees, order payments and payouts, refunds, history by month, receipts | Owner (money actions), Manager (view) |
+| Reviews · Reports | Owner, Manager |
+| Account: users and invitations (owner only), documents and agreement, language, password | Owner, Manager |
+
+The same pages, in the Team app's own layout, use the same Companies API endpoints.
+
+## The data
+
+`database/migrations/002_cleany_core` (setup) holds what everything else builds on:
+- **Catalogue:** `service_categories` (the booking kit's 11), `service_types` (their types, Cleany's rates and
+  minimum hours), `service_areas`.
+- **Companies:** `companies` (Cleany first; partner and account status, commission, settlement days, profile),
+  `company_users` (Owner / Manager) with `company_user_sessions`, `company_user_codes` (sign-up codes),
+  `company_user_tokens` (password resets and invitations), `company_user_devices` (Team app push),
+  `company_notices` (the companies' inbox), `company_staff` (team members, no login), `company_services`.
+- **Customers:** the base's `members` (shown as Customers) and `customer_addresses`.
+- **Bookings:** `bookings` (one visit: company, customer or the website's contact details, one category,
+  property, address, time of day and exact arrival, team size, hours, the kit's answers, prices, payment,
+  status), `booking_lines` (the service types in the visit), `booking_events` (the timeline: every status and
+  action, by whom), `booking_quotes` (initial and final quotations, kept apart), `booking_site_visits` (the
+  visit and the inspection), `booking_assignments` (team members on the job), `booking_payments`,
+  `cancellation_requests`, `reviews`.
+- **Wallets:** `wallet_tx`, the ledger: deposits, order fees, order payments, payouts, refunds, adjustments.
+  The balance is the sum of the rows that count (successful or refunded).
+- **Settings:** `platform_settings` (key → JSON): booking rules, wallet, fees, app home and pop-up, shop.
+
+Each later section adds its own migration: partner applications and agreements, support requests, offers and
+news, the shop, website content, inquiries and visitors.
+
+## How to work through it
+
+One section at a time, as in the base's README "Adding a feature": migration → the rules in
+`packages/rules` → the API module(s) (Dashboard API for Cleany's team; Companies API when companies use it;
+App API when the app or the website does), each with its permission, `audit(...)` and OpenAPI line →
+permission keys in `database/seeds/004_cleany_permissions.sql` → the dashboard page(s) (service, hooks,
+components, page, menu item, texts in both languages) and the companies' dashboard pages → API tests.
+Then `npm run check`, the tests, a look in English and Arabic, light and dark, at phone width, and a commit to
+`dev`. Pages not built yet show "Coming soon".
+
+When **Bookings** is built, the screens both dashboards use (the order page, the quotation steps) and the
+`components/ui` they share move into one package (`packages/ui`) instead of being copied.
+
+## Phase 0: the setup (9 November 2026)
+
+- Made from project-base with `specs/cleany/cleany.yaml`: website, main dashboard, Dashboard API, App API,
+  database, deploy files.
+- Added: the Companies API (sign-up with the email code, sign-in, refresh, forgot / reset password, the
+  account with the activation checklist, devices, notices) and the companies' dashboard (sign-in, sign-up with
+  the code, Getting started, the full menu).
+- `packages/rules` (`@cleany/rules`): the booking kit and the partner kit taken from the prototype, statuses, money helpers.
+- The core database above, the Cleany catalogue seed (Cleany as company no. 1, the 11 categories and their
+  types, areas, settings), the roles and their permissions, and demo data (`npm run db:seed:demo`: Sidra,
+  active, and Marjan, waiting for activation).
+- Both dashboards in the Cleany look with their full menus.
+
+## Sections, in this order
+
+1. **Services & pricing:** categories and their types (photos, English and Arabic, on/off, order), the booking
+   form and rates (the kit), offers and discounts, areas and hours. App API: the config and the kit.
+2. **Partners:** the application (cleany.qa/partner, the companies' dashboard and the Team app), review,
+   request information, approve or decline, the agreement (terms, signed online, verified), companies
+   (profile and services reviewed and published, activate, suspend, reinstate, commission). Companies'
+   dashboard: Getting started, Company profile, Services & prices, Account (users and invitations).
+3. **Team & schedule:** Cleany's team and each company's team; shifts, days off, skills; the schedules.
+4. **Bookings:** the order engine, from the website's form and the app: estimate or quotation, initial
+   quotation → site visit → inspection → final quotation, the exact arrival time, assigning a trained team,
+   the job steps and checklist, payments (cash, card to the team, payment link, online), reschedule,
+   cancellation requests, unable to fulfil, notifications. In both dashboards, and the App API.
+5. **Wallets:** bank-transfer deposits with the slip, confirm or reject, order fees and their refunds, order
+   payments and payouts, adjustments, receipts, monthly reports, wallet settings, low-balance notices.
+6. **Customers & reviews:** customers, addresses, their bookings and payments; reviews and moderation;
+   support requests; feedback.
+7. **Customer app:** Home & pop-up (categories, next free times), Offers & news, Notifications, Help & legal,
+   App versions; the rest of the App API.
+8. **Cleany Shop:** products and stock, the cart and checkout endpoints, orders, delivery windows, fees, free
+   delivery, drivers, tracking.
+9. **Website:** the design in English and Arabic, the booking form at /book, the partner application, the
+   content editor (draft → Publish), inquiries and company profile downloads, visitors without cookies.
+10. **Reports:** bookings, revenue, payments, order fees, payouts, companies.
+11. **Go live:** the VPS, domains and HTTPS, email, an SMS gateway, a card gateway, Firebase, Google Maps, the
+    import of real records, and the apps connected to the App API and the Companies API.
+
+## Connections to choose (each has a stand-in until then)
+
+| | Until it's chosen |
+| --- | --- |
+| Card payments: a gateway licensed in Qatar (hosted page, webhooks, refunds by API) | Online payment off; wallets funded by bank transfer |
+| SMS: a Qatar gateway with a registered sender name | Codes written to the App API's log |
+| Email: Hostinger mail (`no-reply@cleany.qa`) | Emails written to the log |
+| Push: Firebase (customer app and Team app) | Inbox only |
+| Maps: Google Maps (address pin, delivery tracking) | Address fields and a Google Maps link |

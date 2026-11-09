@@ -1,0 +1,39 @@
+// The companies' dashboard's sign-in: a short access token (15 minutes) in a cookie, and the refresh token
+// that replaces it (30 days from the last use, replaced on every refresh) in this browser's storage. Their
+// own names and the /partner path: Cleany's dashboard on the same domain keeps its own sign-in.
+const TOKEN_KEY = "cleany_partner_token";
+const REFRESH_KEY = "cleany_partner_refresh";
+const COOKIE_PATH = "/partner";
+const MAX_AGE_SECONDS = 60 * 60 * 24;
+
+export function getToken() {
+  if (typeof document === "undefined") return null;
+  const match = document.cookie.match(new RegExp(`(?:^|; )${TOKEN_KEY}=([^;]*)`));
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+export function getRefreshToken() {
+  try {
+    return window.localStorage.getItem(REFRESH_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps a sign-in: { accessToken, refreshToken } (the refresh token only when the API sends a new one) */
+export function setTokens({ accessToken, refreshToken }) {
+  const secure = window.location.protocol === "https:" ? "; secure" : "";
+  document.cookie = `${TOKEN_KEY}=${encodeURIComponent(accessToken)}; path=${COOKIE_PATH}; max-age=${MAX_AGE_SECONDS}; samesite=lax${secure}`;
+  if (refreshToken) {
+    try {
+      window.localStorage.setItem(REFRESH_KEY, refreshToken);
+    } catch {}
+  }
+}
+
+export function clearToken() {
+  document.cookie = `${TOKEN_KEY}=; path=${COOKIE_PATH}; max-age=0; samesite=lax`;
+  try {
+    window.localStorage.removeItem(REFRESH_KEY);
+  } catch {}
+}

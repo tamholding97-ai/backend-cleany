@@ -71,7 +71,7 @@ export function ResetPasswordForm({ token, mode = "reset" }) {
         <Notice icon={CircleCheck} tone="text-success" title={t(`${k}.doneTitle`)}>
           {t(`${k}.done`)}
         </Notice>
-        <Link href="/login" className="inline-flex h-10 items-center justify-center rounded-[var(--radius-control)] bg-brand text-sm font-medium text-white hover:bg-brand-strong">
+        <Link href="/login" className="inline-flex h-10 items-center justify-center rounded-[var(--radius-control)] btn-champ text-sm font-semibold text-[#1e1914]">
           {t("auth.signIn")}
         </Link>
       </div>
@@ -84,7 +84,7 @@ export function ResetPasswordForm({ token, mode = "reset" }) {
         <Notice icon={LinkIcon} tone="text-danger" title={t(`${k}.invalidTitle`)}>
           {t(`${k}.invalid`)}
         </Notice>
-        <Link href="/forgot-password" className="inline-flex h-10 items-center justify-center rounded-[var(--radius-control)] bg-brand text-sm font-medium text-white hover:bg-brand-strong">
+        <Link href="/forgot-password" className="inline-flex h-10 items-center justify-center rounded-[var(--radius-control)] btn-champ text-sm font-semibold text-[#1e1914]">
           {t("auth.reset.requestNew")}
         </Link>
         <Link href="/login" className="text-center text-sm font-medium text-brand hover:underline">

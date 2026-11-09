@@ -47,7 +47,7 @@ export function UserMenu() {
       >
         <Avatar name={user?.name} variant="solid" />
         <div className="hidden text-start leading-tight sm:block">
-          <p className="text-[13px] font-bold">{shortName(user?.name, locale)}</p>
+          <p className="text-[13px] font-bold"><bdi>{shortName(user?.name, locale)}</bdi></p>
           <p className="text-xs text-muted">{user?.role?.name}</p>
         </div>
         <ChevronDown className="size-4 text-muted" aria-hidden />
@@ -56,7 +56,7 @@ export function UserMenu() {
       {open && (
         <div id={menuId} role="menu" className="absolute end-0 top-full z-40 mt-2 w-64 rounded-xl border border-line bg-surface p-1.5 shadow-lg">
           <div className="border-b border-line px-3 pb-2.5 pt-1.5">
-            <p className="truncate text-[13px] font-bold">{user?.name}</p>
+            <p className="truncate text-[13px] font-bold"><bdi>{user?.name}</bdi></p>
             <p className="truncate text-xs text-muted" dir="ltr">{user?.email}</p>
           </div>
           <div className="pt-1.5">

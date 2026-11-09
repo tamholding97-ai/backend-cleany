@@ -54,7 +54,7 @@ export function Sidebar({ open, collapsed, onToggleCollapse, onNavigate }) {
             {compact ? (
               <div className="mx-auto my-3 hidden h-px w-8 bg-white/15 lg:block" aria-hidden />
             ) : null}
-            <p className={cn("px-3 pb-1.5 pt-2 text-[11px] font-bold uppercase tracking-[0.08em] text-white/45", compact && "lg:hidden")}>
+            <p className={cn("px-3 pb-1.5 pt-2 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-gold/60", compact && "lg:hidden")}>
               {t(`groups.${group}`)}
             </p>
             <ul className="flex flex-col gap-0.5">
@@ -72,8 +72,8 @@ export function Sidebar({ open, collapsed, onToggleCollapse, onNavigate }) {
                       className={cn(
                         "flex h-9 items-center gap-3 rounded-xl px-3 text-[13.5px] font-semibold transition-colors",
                         active
-                          ? "bg-white/15 text-white ring-1 ring-white/25"
-                          : "text-white/85 hover:bg-white/8 hover:text-white",
+                          ? "bg-white/[0.07] text-gold-bright ring-1 ring-gold/30"
+                          : "text-white/75 hover:bg-white/5 hover:text-white",
                         compact && "lg:justify-center lg:px-0",
                       )}
                     >
@@ -83,7 +83,7 @@ export function Sidebar({ open, collapsed, onToggleCollapse, onNavigate }) {
                       </span>
                       <span className={cn("truncate", compact && "lg:sr-only")}>{label}</span>
                       {count > 0 && (
-                        <span className={cn("bg-gold ms-auto rounded-full px-1.5 text-[11px] leading-5 font-bold text-white tabular-nums", compact && "lg:hidden")} aria-label={t("badge", { count })}>
+                        <span className={cn("bg-gold ms-auto rounded-full px-1.5 text-[11px] leading-5 font-bold text-[#1e1914] tabular-nums", compact && "lg:hidden")} aria-label={t("badge", { count })}>
                           {count > 99 ? "99+" : count}
                         </span>
                       )}

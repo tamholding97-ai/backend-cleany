@@ -19,7 +19,7 @@ export function StatusTabs({ label, options, value, onChange }) {
             onClick={() => onChange(option.value)}
             className={cn(
               "h-8 rounded-full px-3.5 text-[13px] font-semibold transition-colors",
-              value === option.value ? "bg-brand text-white" : "text-muted hover:bg-paper",
+              value === option.value ? "bg-brand text-on-brand" : "text-muted hover:bg-paper",
             )}
           >
             {option.label}

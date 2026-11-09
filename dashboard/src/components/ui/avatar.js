@@ -3,7 +3,7 @@ import { initials } from "@/lib/initials";
 
 const VARIANTS = {
   soft: "bg-brand-soft text-brand-strong",
-  solid: "bg-brand text-white",
+  solid: "bg-brand text-on-brand",
 };
 
 export function Avatar({ name, className, variant = "soft" }) {

@@ -1,0 +1,91 @@
+import { activationChecklist, isVisible, type AccountStatus, type CompanyRole, type PartnerStatus } from "@cleany/rules/statuses";
+import { toNumber } from "@cleany/rules/money";
+import { queryOne } from "@/lib/db";
+import { toIso } from "@/utils/validation";
+
+// The signed-in login and its company, as the companies' dashboard and the Team app show them: who you
+// are, your company, where it stands (the activation checklist) and whether customers can see it.
+
+interface AccountRow {
+  user_id: string;
+  email: string;
+  name: string;
+  phone: string | null;
+  role: CompanyRole;
+  user_lang: "en" | "ar";
+  company_id: string;
+  kind: "cleany" | "partner";
+  ref: string;
+  legal_name: string;
+  name_en: string;
+  name_ar: string;
+  partner_status: PartnerStatus;
+  partner_status_at: Date | null;
+  account_status: AccountStatus;
+  activated_at: Date | null;
+  suspended_at: Date | null;
+  suspend_reason: string | null;
+  commission_pct: string;
+  settlement_days: number;
+  profile_status: string;
+  wallet_balance: string;
+  company_lang: "en" | "ar";
+  company_created_at: Date;
+  activation_amount: number | null;
+  unread: string;
+  pending_deposits: string;
+}
+
+export async function loadAccount(userId: string) {
+  const r = await queryOne<AccountRow>(
+    `SELECT u.id AS user_id, u.email, u.name, u.phone, u.role, u.lang AS user_lang,
+            c.id AS company_id, c.kind, c.ref, c.legal_name, c.name_en, c.name_ar, c.partner_status, c.partner_status_at,
+            c.account_status, c.activated_at, c.suspended_at, c.suspend_reason, c.commission_pct, c.settlement_days,
+            c.profile_status, c.wallet_balance, c.lang AS company_lang, c.created_at AS company_created_at,
+            (SELECT (value->>'activation_amount')::numeric FROM platform_settings WHERE key = 'wallet') AS activation_amount,
+            (SELECT count(*) FROM company_notices n WHERE n.company_id = c.id AND n.read_at IS NULL) AS unread,
+            (SELECT count(*) FROM wallet_tx t WHERE t.company_id = c.id AND t.kind = 'deposit' AND t.status = 'pending') AS pending_deposits
+       FROM company_users u
+       JOIN companies c ON c.id = u.company_id
+      WHERE u.id = $1`,
+    [userId],
+  );
+  if (!r) return null;
+  const balance = toNumber(r.wallet_balance) ?? 0;
+  const activationAmount = Number(r.activation_amount ?? 500);
+  return {
+    user: { id: r.user_id, email: r.email, name: r.name, phone: r.phone, role: r.role, lang: r.user_lang },
+    company: {
+      id: r.company_id,
+      kind: r.kind,
+      ref: r.ref,
+      legalName: r.legal_name,
+      nameEn: r.name_en,
+      nameAr: r.name_ar,
+      partnerStatus: r.partner_status,
+      partnerStatusAt: toIso(r.partner_status_at),
+      accountStatus: r.account_status,
+      activatedAt: toIso(r.activated_at),
+      suspendedAt: toIso(r.suspended_at),
+      suspendReason: r.suspend_reason,
+      commissionPct: toNumber(r.commission_pct),
+      settlementDays: r.settlement_days,
+      profileStatus: r.profile_status,
+      balance,
+      lang: r.company_lang,
+      createdAt: toIso(r.company_created_at),
+    },
+    checklist: activationChecklist({
+      partnerStatus: r.partner_status,
+      accountStatus: r.account_status,
+      activatedAt: r.activated_at,
+      balance,
+      activationAmount,
+    }),
+    visible: r.kind === "cleany" || isVisible({ partnerStatus: r.partner_status, accountStatus: r.account_status, balance }),
+    unreadNotices: Number(r.unread),
+    pendingDeposits: Number(r.pending_deposits),
+  };
+}
+
+export type Account = NonNullable<Awaited<ReturnType<typeof loadAccount>>>;

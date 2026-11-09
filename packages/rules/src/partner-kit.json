@@ -1,0 +1,627 @@
+{
+  "version": 1,
+  "stages": [
+    {
+      "n": 1,
+      "en": "Application submitted",
+      "ar": "تقديم الطلب"
+    },
+    {
+      "n": 2,
+      "en": "Application under review",
+      "ar": "مراجعة الطلب"
+    },
+    {
+      "n": 3,
+      "en": "Application approved",
+      "ar": "الموافقة على الطلب"
+    },
+    {
+      "n": 4,
+      "en": "Contract sent",
+      "ar": "إرسال العقد"
+    },
+    {
+      "n": 5,
+      "en": "Contract signed & submitted",
+      "ar": "توقيع العقد وتقديمه"
+    },
+    {
+      "n": 6,
+      "en": "Contract under verification",
+      "ar": "التحقق من العقد"
+    },
+    {
+      "n": 7,
+      "en": "Contract verified",
+      "ar": "اعتماد العقد"
+    },
+    {
+      "n": 8,
+      "en": "Partner profile creation",
+      "ar": "إنشاء ملف الشريك"
+    },
+    {
+      "n": 9,
+      "en": "Partner profile review",
+      "ar": "مراجعة ملف الشريك"
+    },
+    {
+      "n": 10,
+      "en": "Active partner",
+      "ar": "شريك فعّال"
+    }
+  ],
+  "statuses": {
+    "submitted": {
+      "stage": 1,
+      "tone": "new",
+      "en": "Application submitted",
+      "ar": "تم تقديم الطلب",
+      "info_en": "We've received your application. Our partnerships team will start reviewing it shortly.",
+      "info_ar": "استلمنا طلبك، وسيبدأ فريق الشراكات مراجعته قريبًا."
+    },
+    "under_review": {
+      "stage": 2,
+      "tone": "review",
+      "en": "Under review",
+      "ar": "قيد المراجعة",
+      "info_en": "Our partnerships team is reviewing your company details and documents.",
+      "info_ar": "يراجع فريق الشراكات بيانات شركتك ومستنداتها."
+    },
+    "info_required": {
+      "stage": 2,
+      "tone": "warn",
+      "en": "Additional information required",
+      "ar": "مطلوب معلومات إضافية",
+      "info_en": "We need a little more information before we can continue. Read the message from our team and reply below.",
+      "info_ar": "نحتاج إلى بعض المعلومات الإضافية قبل المتابعة. اقرأ رسالة فريقنا ثم أرسل ردّك أدناه."
+    },
+    "approved": {
+      "stage": 3,
+      "tone": "good",
+      "en": "Approved – contract pending",
+      "ar": "تمت الموافقة – بانتظار العقد",
+      "info_en": "Your application has been approved. We're preparing your Cleany Partnership Agreement and will send it to you shortly.",
+      "info_ar": "تمت الموافقة على طلبك، ونعمل على إعداد اتفاقية الشراكة مع كليني وسنرسلها إليك قريبًا."
+    },
+    "contract_sent": {
+      "stage": 4,
+      "tone": "action",
+      "en": "Contract sent – ready to sign",
+      "ar": "تم إرسال العقد – جاهز للتوقيع",
+      "info_en": "Your partnership agreement is ready. Review it, complete the details and sign it online.",
+      "info_ar": "اتفاقية الشراكة جاهزة. راجعها وأكمل البيانات المطلوبة ووقّعها إلكترونيًا."
+    },
+    "contract_submitted": {
+      "stage": 5,
+      "tone": "review",
+      "en": "Contract submitted – pending Cleany verification",
+      "ar": "تم تقديم العقد – بانتظار تحقق كليني",
+      "info_en": "Thank you for signing. Our team will verify the agreement and let you know.",
+      "info_ar": "شكرًا لتوقيعك. سيتحقق فريقنا من الاتفاقية ويبلغك بالنتيجة."
+    },
+    "contract_review": {
+      "stage": 6,
+      "tone": "review",
+      "en": "Contract under verification",
+      "ar": "العقد قيد التحقق",
+      "info_en": "We're checking the signed agreement and your details.",
+      "info_ar": "نتحقق الآن من الاتفاقية الموقّعة ومن بياناتك."
+    },
+    "corrections_required": {
+      "stage": 5,
+      "tone": "warn",
+      "en": "Contract corrections required",
+      "ar": "مطلوب تصحيح العقد",
+      "info_en": "Some details in the agreement need to be corrected. Read the message from our team, then update the details and sign again.",
+      "info_ar": "تحتاج بعض بيانات الاتفاقية إلى تصحيح. اقرأ رسالة فريقنا ثم حدّث البيانات ووقّع من جديد."
+    },
+    "contract_verified": {
+      "stage": 7,
+      "tone": "good",
+      "en": "Contract verified – ready for onboarding",
+      "ar": "تم التحقق من العقد – جاهز للانضمام",
+      "info_en": "Your agreement is verified. We're preparing your company profile on the Cleany app.",
+      "info_ar": "تم التحقق من الاتفاقية، ونجهّز الآن ملف شركتك على تطبيق كليني."
+    },
+    "profile_creation": {
+      "stage": 8,
+      "tone": "review",
+      "en": "Partner profile creation",
+      "ar": "إنشاء ملف الشريك",
+      "info_en": "Our team is setting up your company profile, services and prices on the app.",
+      "info_ar": "يُعدّ فريقنا ملف شركتك وخدماتها وأسعارها على التطبيق."
+    },
+    "profile_review": {
+      "stage": 9,
+      "tone": "review",
+      "en": "Partner profile review",
+      "ar": "مراجعة ملف الشريك",
+      "info_en": "We're doing a final check of your profile before it goes live on the app.",
+      "info_ar": "نجري مراجعة أخيرة لملفك قبل نشره على التطبيق."
+    },
+    "active": {
+      "stage": 10,
+      "tone": "good",
+      "en": "Active partner",
+      "ar": "شريك فعّال",
+      "info_en": "Your company is live on the Cleany app. Customers can now discover and book your services.",
+      "info_ar": "شركتك متاحة الآن على تطبيق كليني، ويمكن للعملاء اكتشاف خدماتك وحجزها."
+    },
+    "declined": {
+      "stage": 0,
+      "tone": "bad",
+      "en": "Declined",
+      "ar": "لم تتم الموافقة",
+      "info_en": "We're unable to approve your application at this time.",
+      "info_ar": "نعتذر، لم نتمكن من الموافقة على طلبك في الوقت الحالي."
+    }
+  },
+  "categories": [
+    {
+      "k": "residential_cleaning",
+      "en": "Residential Cleaning",
+      "ar": "التنظيف السكني"
+    },
+    {
+      "k": "commercial_cleaning",
+      "en": "Commercial Cleaning",
+      "ar": "التنظيف التجاري"
+    },
+    {
+      "k": "deep_cleaning",
+      "en": "Deep Cleaning",
+      "ar": "التنظيف العميق"
+    },
+    {
+      "k": "building_maintenance",
+      "en": "Building Maintenance",
+      "ar": "صيانة المباني"
+    },
+    {
+      "k": "plumbing",
+      "en": "Plumbing",
+      "ar": "السباكة"
+    },
+    {
+      "k": "electrical",
+      "en": "Electrical Services",
+      "ar": "الخدمات الكهربائية"
+    },
+    {
+      "k": "hvac",
+      "en": "Air Conditioning (HVAC)",
+      "ar": "التكييف والتبريد (HVAC)"
+    },
+    {
+      "k": "pest_control",
+      "en": "Pest Control",
+      "ar": "مكافحة الحشرات"
+    },
+    {
+      "k": "landscaping",
+      "en": "Landscaping",
+      "ar": "تنسيق الحدائق"
+    },
+    {
+      "k": "facility_management",
+      "en": "Facility Management",
+      "ar": "إدارة المرافق"
+    },
+    {
+      "k": "technical_support",
+      "en": "Technical Support",
+      "ar": "الدعم الفني"
+    },
+    {
+      "k": "other",
+      "en": "Other Services",
+      "ar": "خدمات أخرى"
+    }
+  ],
+  "company_types": [
+    {
+      "k": "wll",
+      "en": "W.L.L. (limited liability company)",
+      "ar": "ذ.م.م (شركة ذات مسؤولية محدودة)"
+    },
+    {
+      "k": "spc",
+      "en": "Single person company (S.P.C.)",
+      "ar": "شركة الشخص الواحد"
+    },
+    {
+      "k": "sole",
+      "en": "Sole proprietorship",
+      "ar": "مؤسسة فردية"
+    },
+    {
+      "k": "branch",
+      "en": "Branch of a foreign company",
+      "ar": "فرع شركة أجنبية"
+    },
+    {
+      "k": "qfc",
+      "en": "QFC-registered company",
+      "ar": "شركة مسجلة في مركز قطر للمال"
+    },
+    {
+      "k": "other",
+      "en": "Other",
+      "ar": "أخرى"
+    }
+  ],
+  "cities": [
+    {
+      "k": "doha",
+      "en": "Doha",
+      "ar": "الدوحة"
+    },
+    {
+      "k": "lusail",
+      "en": "Lusail",
+      "ar": "لوسيل"
+    },
+    {
+      "k": "al_rayyan",
+      "en": "Al Rayyan",
+      "ar": "الريان"
+    },
+    {
+      "k": "al_wakrah",
+      "en": "Al Wakrah",
+      "ar": "الوكرة"
+    },
+    {
+      "k": "al_daayen",
+      "en": "Al Daayen",
+      "ar": "الضعاين"
+    },
+    {
+      "k": "umm_salal",
+      "en": "Umm Salal",
+      "ar": "أم صلال"
+    },
+    {
+      "k": "al_khor",
+      "en": "Al Khor",
+      "ar": "الخور"
+    },
+    {
+      "k": "mesaieed",
+      "en": "Mesaieed",
+      "ar": "مسيعيد"
+    },
+    {
+      "k": "al_shamal",
+      "en": "Al Shamal",
+      "ar": "الشمال"
+    },
+    {
+      "k": "dukhan",
+      "en": "Dukhan",
+      "ar": "دخان"
+    },
+    {
+      "k": "other",
+      "en": "Other",
+      "ar": "أخرى"
+    }
+  ],
+  "areas": [
+    {
+      "k": "all_qatar",
+      "en": "All of Qatar",
+      "ar": "جميع مناطق قطر"
+    },
+    {
+      "k": "doha",
+      "en": "Doha",
+      "ar": "الدوحة"
+    },
+    {
+      "k": "west_bay",
+      "en": "West Bay",
+      "ar": "الخليج الغربي"
+    },
+    {
+      "k": "the_pearl",
+      "en": "The Pearl",
+      "ar": "اللؤلؤة"
+    },
+    {
+      "k": "lusail",
+      "en": "Lusail",
+      "ar": "لوسيل"
+    },
+    {
+      "k": "al_rayyan",
+      "en": "Al Rayyan",
+      "ar": "الريان"
+    },
+    {
+      "k": "al_wakrah",
+      "en": "Al Wakrah",
+      "ar": "الوكرة"
+    },
+    {
+      "k": "al_daayen",
+      "en": "Al Daayen",
+      "ar": "الضعاين"
+    },
+    {
+      "k": "umm_salal",
+      "en": "Umm Salal",
+      "ar": "أم صلال"
+    },
+    {
+      "k": "al_khor",
+      "en": "Al Khor",
+      "ar": "الخور"
+    },
+    {
+      "k": "industrial_area",
+      "en": "Industrial Area",
+      "ar": "المنطقة الصناعية"
+    },
+    {
+      "k": "mesaieed",
+      "en": "Mesaieed",
+      "ar": "مسيعيد"
+    }
+  ],
+  "employees": [
+    {
+      "k": "1_10",
+      "en": "1–10",
+      "ar": "1–10"
+    },
+    {
+      "k": "11_50",
+      "en": "11–50",
+      "ar": "11–50"
+    },
+    {
+      "k": "51_200",
+      "en": "51–200",
+      "ar": "51–200"
+    },
+    {
+      "k": "201_500",
+      "en": "201–500",
+      "ar": "201–500"
+    },
+    {
+      "k": "500_plus",
+      "en": "More than 500",
+      "ar": "أكثر من 500"
+    }
+  ],
+  "days": [
+    {
+      "k": "sun_thu",
+      "en": "Sunday to Thursday",
+      "ar": "من الأحد إلى الخميس"
+    },
+    {
+      "k": "sat_thu",
+      "en": "Saturday to Thursday",
+      "ar": "من السبت إلى الخميس"
+    },
+    {
+      "k": "all_week",
+      "en": "Every day",
+      "ar": "طوال أيام الأسبوع"
+    }
+  ],
+  "emergency": [
+    {
+      "k": "24_7",
+      "en": "Yes, 24/7",
+      "ar": "نعم، على مدار الساعة"
+    },
+    {
+      "k": "limited",
+      "en": "Yes, at set hours",
+      "ar": "نعم، في ساعات محددة"
+    },
+    {
+      "k": "no",
+      "en": "No",
+      "ar": "لا"
+    }
+  ],
+  "doc_kinds": [
+    {
+      "k": "cr",
+      "required": true,
+      "multiple": false,
+      "en": "Commercial Registration certificate",
+      "ar": "شهادة السجل التجاري"
+    },
+    {
+      "k": "profile",
+      "required": false,
+      "multiple": false,
+      "en": "Company profile",
+      "ar": "الملف التعريفي للشركة"
+    },
+    {
+      "k": "license",
+      "required": false,
+      "multiple": true,
+      "en": "Licenses or certifications",
+      "ar": "التراخيص أو الشهادات"
+    },
+    {
+      "k": "other",
+      "required": false,
+      "multiple": true,
+      "en": "Other supporting documents",
+      "ar": "مستندات داعمة أخرى"
+    }
+  ],
+  "upload": {
+    "max_mb": 10,
+    "max_files": 12,
+    "types": [
+      "pdf",
+      "jpg",
+      "jpeg",
+      "png",
+      "webp"
+    ]
+  },
+  "terms_default": {
+    "commission_pct": 15,
+    "payment_days": 14,
+    "notice_days": 30,
+    "term_months": 12
+  },
+  "team": {
+    "email": "partners@cleany.qa",
+    "phone": "+974 3133 3973"
+  },
+  "cleany_party": {
+    "en": "Cleany Facility Services W.L.L., Marina Twins Tower A, Floor 23, No. 234, Lusail, Qatar",
+    "ar": "شركة كليني لخدمات المرافق ذ.م.م، برج مارينا توينز A، الطابق 23، رقم 234، لوسيل، قطر"
+  },
+  "contract": {
+    "version": 1,
+    "title": {
+      "en": "Cleany Partnership Agreement",
+      "ar": "اتفاقية شراكة كليني"
+    },
+    "parties": {
+      "en": "This agreement is made on {date} between {cleany} (\"Cleany\") and {company}, Commercial Registration No. {cr}, of {address} (\"the Partner\").",
+      "ar": "حُررت هذه الاتفاقية بتاريخ {date} بين {cleany} («كليني») و{company}، سجل تجاري رقم {cr}، وعنوانها {address} («الشريك»)."
+    },
+    "clauses": [
+      {
+        "h": {
+          "en": "Purpose",
+          "ar": "الغرض"
+        },
+        "p": {
+          "en": "Cleany lists the Partner's services on the Cleany app so that customers in Qatar can discover and book them. Cleany provides the platform, the bookings, customer communication and, where applicable, payment collection. The Partner performs the services.",
+          "ar": "تعرض كليني خدمات الشريك على تطبيق كليني ليتمكن العملاء في قطر من اكتشافها وحجزها. وتوفر كليني المنصة والحجوزات والتواصل مع العملاء، وتحصيل المدفوعات عند الاقتضاء، بينما يتولى الشريك تنفيذ الخدمات."
+        }
+      },
+      {
+        "h": {
+          "en": "Services and areas",
+          "ar": "الخدمات والمناطق"
+        },
+        "p": {
+          "en": "The Partner will provide the following services: {services}, in these areas: {areas}, as described in the partner profile approved by Cleany.",
+          "ar": "يقدم الشريك الخدمات التالية: {services}، في المناطق التالية: {areas}، وفق ما ورد في ملف الشريك المعتمد من كليني."
+        }
+      },
+      {
+        "h": {
+          "en": "Service standards",
+          "ar": "معايير الخدمة"
+        },
+        "p": {
+          "en": "The Partner will use trained and vetted staff, arrive on time, confirm or decline bookings within the response time set by Cleany, follow health and safety rules, and respect customers' property and privacy. Cleany may review service quality and customer ratings.",
+          "ar": "يلتزم الشريك بالاستعانة بموظفين مدرّبين ومؤهلين، والحضور في الموعد، وتأكيد الحجوزات أو الاعتذار عنها خلال المدة التي تحددها كليني، واتباع قواعد الصحة والسلامة، واحترام ممتلكات العملاء وخصوصيتهم. ويحق لكليني مراجعة جودة الخدمة وتقييمات العملاء."
+        }
+      },
+      {
+        "h": {
+          "en": "Bookings, rescheduling and cancellations",
+          "ar": "الحجوزات وتغيير المواعيد والإلغاء"
+        },
+        "p": {
+          "en": "Customers book through the Cleany app and may reschedule within Cleany's policy. Cancellation requests are sent to the Partner, who must accept or decline them promptly in line with the cancellation policy published in the app.",
+          "ar": "يحجز العملاء عبر تطبيق كليني ويمكنهم تغيير المواعيد وفق سياسة كليني. وتُرسل طلبات الإلغاء إلى الشريك الذي عليه قبولها أو رفضها دون تأخير وفق سياسة الإلغاء المنشورة في التطبيق."
+        }
+      },
+      {
+        "h": {
+          "en": "Prices and payments",
+          "ar": "الأسعار والمدفوعات"
+        },
+        "p": {
+          "en": "Prices are those agreed with Cleany and shown in the app. Customers may pay online, by card or cash to the Partner's team, or by payment link. Cleany keeps a commission of {commission}% of each completed booking and settles the balance with the Partner every {payment_days} days; payments collected by the Partner on site are included in the same statement.",
+          "ar": "تُعتمد الأسعار المتفق عليها مع كليني والمعروضة في التطبيق. ويمكن للعملاء الدفع إلكترونيًا أو بالبطاقة أو نقدًا لفريق الشريك أو عبر رابط دفع. وتحتفظ كليني بعمولة قدرها {commission}% من قيمة كل حجز مكتمل، وتسوّي الرصيد مع الشريك كل {payment_days} يومًا، وتُدرج المبالغ التي يحصّلها الشريك ميدانيًا في الكشف نفسه."
+        }
+      },
+      {
+        "h": {
+          "en": "Licences and insurance",
+          "ar": "التراخيص والتأمين"
+        },
+        "p": {
+          "en": "The Partner holds and keeps valid the commercial registration, licences, permits and insurance required by Qatari law for its services, and provides copies to Cleany on request.",
+          "ar": "يحتفظ الشريك بسجل تجاري وتراخيص وتصاريح وتأمين سارية وفق ما يتطلبه القانون القطري لخدماته، ويقدم نسخًا منها إلى كليني عند الطلب."
+        }
+      },
+      {
+        "h": {
+          "en": "Customer data and confidentiality",
+          "ar": "بيانات العملاء والسرية"
+        },
+        "p": {
+          "en": "The Partner uses customer data only to perform bookings, keeps it confidential and secure, and does not market directly to Cleany customers outside the Cleany platform.",
+          "ar": "يستخدم الشريك بيانات العملاء لتنفيذ الحجوزات فقط، ويحافظ على سريتها وأمنها، ولا يتواصل تسويقيًا مع عملاء كليني خارج منصة كليني."
+        }
+      },
+      {
+        "h": {
+          "en": "Brand and listing",
+          "ar": "العلامة التجارية والعرض"
+        },
+        "p": {
+          "en": "Cleany may show the Partner's name and logo in the app and in its marketing. While this agreement is in force, the Partner may describe itself as an \"Official Cleany Partner\".",
+          "ar": "يحق لكليني عرض اسم الشريك وشعاره في التطبيق وفي موادها التسويقية. ويحق للشريك وصف نفسه بأنه «شريك رسمي لكليني» طوال مدة سريان هذه الاتفاقية."
+        }
+      },
+      {
+        "h": {
+          "en": "Term and termination",
+          "ar": "المدة والإنهاء"
+        },
+        "p": {
+          "en": "This agreement starts on {start_date} for {term_months} months and renews automatically for the same period. Either party may end it with {notice_days} days' written notice. Cleany may suspend a listing immediately for serious quality, safety or legal issues.",
+          "ar": "تسري هذه الاتفاقية اعتبارًا من {start_date} لمدة {term_months} شهرًا، وتتجدد تلقائيًا لمدة مماثلة. ويحق لأي طرف إنهاؤها بإشعار كتابي قبل {notice_days} يومًا. ويحق لكليني إيقاف عرض الشريك فورًا في حال وجود مشكلات جسيمة تتعلق بالجودة أو السلامة أو القانون."
+        }
+      },
+      {
+        "h": {
+          "en": "Responsibility",
+          "ar": "المسؤولية"
+        },
+        "p": {
+          "en": "Each party is responsible for its own staff and work. The Partner is responsible for any loss or damage its team causes while performing services.",
+          "ar": "يتحمل كل طرف المسؤولية عن موظفيه وأعماله، ويتحمل الشريك المسؤولية عن أي خسارة أو ضرر يتسبب فيه فريقه أثناء تنفيذ الخدمات."
+        }
+      },
+      {
+        "h": {
+          "en": "Governing law",
+          "ar": "القانون الواجب التطبيق"
+        },
+        "p": {
+          "en": "This agreement is governed by the laws of the State of Qatar, and the courts of Qatar have jurisdiction over any dispute.",
+          "ar": "تخضع هذه الاتفاقية لقوانين دولة قطر، وتختص محاكم دولة قطر بالنظر في أي نزاع ينشأ عنها."
+        }
+      },
+      {
+        "h": {
+          "en": "Electronic signature",
+          "ar": "التوقيع الإلكتروني"
+        },
+        "p": {
+          "en": "The parties agree that this agreement is signed electronically and that the electronic signature, together with the record Cleany keeps of the signer, time and document, is valid evidence of acceptance.",
+          "ar": "يتفق الطرفان على توقيع هذه الاتفاقية إلكترونيًا، وعلى أن التوقيع الإلكتروني، مع السجل الذي تحتفظ به كليني عن الموقّع ووقت التوقيع والمستند، دليل صحيح على القبول."
+        }
+      }
+    ],
+    "sign_note": {
+      "en": "Cleany Facility Services W.L.L. countersigns this agreement when it verifies it.",
+      "ar": "توقّع كليني لخدمات المرافق ذ.م.م على هذه الاتفاقية عند اعتمادها."
+    }
+  }
+}

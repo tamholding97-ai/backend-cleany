@@ -1,0 +1,204 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens: components only reference these names, so palette changes happen here (the project
+ * generator sets the brand colours from project.yaml). Not "inline", so the dark theme below can
+ * switch them at runtime.
+ */
+@theme {
+  /* Cleany's colours, from the website and the app: ink on paper and sand, champagne gold, night */
+  --color-ink: #1e1914;            /* primary text */
+  --color-muted: #6b5f53;          /* secondary text */
+  --color-paper: #f4efe7;          /* app background (the website's paper and sand) */
+  --color-topbar: #fbf8f3;         /* header strip */
+  --color-surface: #fffdf9;        /* panels */
+  --color-line: #e6ddd0;           /* borders, dividers */
+
+  --color-brand: #80612f;          /* Cleany's gold ink: links, active states, charts */
+  --color-brand-strong: #664d25;
+  --color-brand-soft: #f3ecdf;
+  --color-brand-bright: #94713e;
+  --color-on-brand: #fffdf9;       /* text on a brand background */
+
+  --color-sidebar-from: #1d1712;   /* the side menu: night, in both themes */
+  --color-sidebar-to: #110d0a;
+
+  --color-gold: #c9a86a;           /* champagne: the logo, badges, highlights */
+  --color-gold-bright: #e1c99a;
+  --color-gold-soft: #f6eedc;
+
+  --color-danger: #b3261e;
+  --color-danger-soft: #fbe9e7;
+  --color-success: #2f7d4f;
+  --color-success-soft: #e4f3e9;
+  --color-warning: #a8650a;
+  --color-warning-soft: #fcf0d9;
+
+  --font-sans: var(--font-instrument), var(--font-plex-arabic), ui-sans-serif, system-ui, sans-serif;
+  --font-arabic: var(--font-plex-arabic), var(--font-instrument), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-bricolage), var(--font-alexandria), ui-sans-serif, system-ui, sans-serif;
+  --font-display-arabic: var(--font-alexandria), var(--font-bricolage), ui-sans-serif, system-ui, sans-serif;
+
+  --radius-panel: 18px;
+  --radius-control: 12px;
+}
+
+/* The champagne gradient (the website's buttons and logo) */
+:root {
+  --champ: linear-gradient(110deg, #94713e 0%, #bf9b5f 26%, #e1c99a 46%, #c29f63 64%, #8f6d3b 100%);
+  --champ-hover: linear-gradient(110deg, #a07c47 0%, #c9a66a 26%, #ebd6ad 46%, #cdaa6e 64%, #9a7843 100%);
+}
+
+/* Dark theme: chosen in the top bar (data-theme="dark"), or the computer's setting when nothing was
+   chosen (no data-theme). data-theme="light" keeps it light. The app's night and champagne. */
+:root[data-theme="dark"] {
+  --color-ink: #eae2d6;
+  --color-muted: #b7ab9d;
+  --color-paper: #120e0b;
+  --color-topbar: #17120e;
+  --color-surface: #1d1712;
+  --color-line: #33291f;
+
+  --color-brand: #d2b27a;
+  --color-brand-strong: #e1c99a;
+  --color-brand-soft: #2a2118;
+  --color-brand-bright: #c9a86a;
+  --color-on-brand: #17120e;
+
+  --color-sidebar-from: #17120e;
+  --color-sidebar-to: #0c0907;
+
+  --color-gold-soft: #2e2519;
+
+  --color-danger: #f08a7e;
+  --color-danger-soft: #3a1b17;
+  --color-success: #6cc690;
+  --color-success-soft: #13291c;
+  --color-warning: #e3a849;
+  --color-warning-soft: #33250f;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --color-ink: #eae2d6;
+    --color-muted: #b7ab9d;
+    --color-paper: #120e0b;
+    --color-topbar: #17120e;
+    --color-surface: #1d1712;
+    --color-line: #33291f;
+
+    --color-brand: #d2b27a;
+    --color-brand-strong: #e1c99a;
+    --color-brand-soft: #2a2118;
+    --color-brand-bright: #c9a86a;
+    --color-on-brand: #17120e;
+
+    --color-sidebar-from: #17120e;
+    --color-sidebar-to: #0c0907;
+
+    --color-gold-soft: #2e2519;
+
+    --color-danger: #f08a7e;
+    --color-danger-soft: #3a1b17;
+    --color-success: #6cc690;
+    --color-success-soft: #13291c;
+    --color-warning: #e3a849;
+    --color-warning-soft: #33250f;
+    color-scheme: dark;
+  }
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    @apply bg-paper text-ink font-sans text-[14px] leading-6;
+  }
+  html[lang="ar"] body {
+    font-family: var(--font-arabic);
+  }
+  /* Headings in the website's display faces: Bricolage Grotesque, and Alexandria in Arabic */
+  h1,
+  h2,
+  .font-display {
+    font-family: var(--font-display);
+    letter-spacing: -0.01em;
+  }
+  html[lang="ar"] h1,
+  html[lang="ar"] h2,
+  html[lang="ar"] .font-display {
+    font-family: var(--font-display-arabic);
+    letter-spacing: 0;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-brand);
+    outline-offset: 2px;
+  }
+  /* Everything clickable shows a pointer (Tailwind v4 leaves buttons with the default arrow) */
+  button,
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"],
+  a[href],
+  select,
+  summary,
+  label[for],
+  input[type="checkbox"],
+  input[type="radio"],
+  input[type="date"],
+  input[type="file"] {
+    cursor: pointer;
+  }
+  button:disabled,
+  [aria-disabled="true"],
+  select:disabled,
+  input:disabled {
+    cursor: not-allowed;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@layer utilities {
+  /* Cleany's champagne: primary buttons (not named bg-*, so tailwind-merge keeps it beside other classes) */
+  .btn-champ {
+    background-image: var(--champ);
+  }
+  .btn-champ:hover {
+    background-image: var(--champ-hover);
+  }
+  /* Champagne text */
+  .text-champ {
+    background-image: var(--champ);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  /* The Cleany wordmark: the logo's shape filled with the champagne gradient */
+  .cleany-wordmark {
+    display: inline-block;
+    aspect-ratio: 560 / 198;
+    background-image: var(--champ);
+    -webkit-mask: url("/partner/brand/cleany-mask.png") center / contain no-repeat;
+    mask: url("/partner/brand/cleany-mask.png") center / contain no-repeat;
+  }
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(255 255 255 / 0.25) transparent;
+  }
+  /* Still scrolls (wheel, touch, keyboard), without a scrollbar: e.g. a row of tabs */
+  .scrollbar-none {
+    scrollbar-width: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+}

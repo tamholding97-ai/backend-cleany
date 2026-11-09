@@ -1,23 +1,28 @@
 # Deploying Cleany on a Hostinger VPS
 
-Everything (dashboard, Dashboard API, Mobile API, PostgreSQL) runs on one Hostinger **VPS**. nginx sits in front with free HTTPS certificates from Let's Encrypt. A project without one of the apps skips its address, its `.env.production` and its nginx block (`deploy.sh` and PM2 only run the apps the project has).
+Everything (the website, the two dashboards, the three APIs and PostgreSQL) runs on one Hostinger **VPS**. nginx sits in front with free HTTPS certificates from Let's Encrypt.
 
 ```
-admin.example.com       ─┐                 ┌─ dashboard      127.0.0.1:3000
-api.cleany.qa         ─┼─ nginx (HTTPS) ─┼─ dashboard API  127.0.0.1:4000 ─┐
-app-api.cleany.qa  ─┘                 └─ mobile API     127.0.0.1:4100 ─┴─ PostgreSQL 127.0.0.1:5432
+cleany.qa               ─┐                 ┌─ website               127.0.0.1:3001
+cleany.qa/admin          │                 ├─ main dashboard        127.0.0.1:3000
+cleany.qa/partner        ├─ nginx (HTTPS) ─┼─ companies' dashboard  127.0.0.1:3002
+api.cleany.qa            │                 ├─ Dashboard API         127.0.0.1:4000 ─┐
+app-api.cleany.qa        │                 ├─ App API               127.0.0.1:4100 ─┼─ PostgreSQL 127.0.0.1:5432
+partner-api.cleany.qa   ─┘                 └─ Companies API         127.0.0.1:4200 ─┘
 ```
+
+These ports are only inside the server; on your computer the same apps use 3031 / 3030 / 3032 / 4030 / 4130 / 4230. The three APIs share the one database.
 
 ## Which Hostinger plan
 
 - **Use a VPS, not shared "Web hosting".** The Business and Cloud web-hosting plans can run a Node.js app, but not this one: it needs several Node.js apps, PostgreSQL (those plans only connect to external databases), background jobs inside the Dashboard API, and root access.
-- **KVM 2** (2 vCPU, 8 GB RAM, 100 GB NVMe) is the right start: it builds and runs all three apps and PostgreSQL comfortably. KVM 1 (4 GB) works for testing but is tight while building. Move to KVM 4 later if needed; Hostinger upgrades in place.
-- Pick the data-centre closest to your members, choose the **Ubuntu 24.04** template, and turn on Hostinger's **weekly backups** (the deploy script also takes a database backup before every migration).
+- **KVM 2** (2 vCPU, 8 GB RAM, 100 GB NVMe) is the right start: it builds and runs all six apps and PostgreSQL comfortably. KVM 1 (4 GB) works for testing but is tight while building. Move to KVM 4 later if needed; Hostinger upgrades in place.
+- Pick the data-centre closest to Qatar, choose the **Ubuntu 24.04** template, and turn on Hostinger's **weekly backups** (the deploy script also takes a database backup before every migration).
 - Promotional prices are for the first term; renewals cost more.
 
 ## 1. DNS
 
-In your domain's DNS (Hostinger hPanel → Domains → DNS, or wherever the domain is), add **A records** pointing at the VPS IP for each app the project has: `@` and `www` (the website), `admin`, `api`, `mobile-api`.
+In your domain's DNS (Hostinger hPanel → Domains → DNS, or wherever the domain is), add **A records** pointing at the VPS IP: `@` and `www` (the website and both dashboards), `api`, `app-api` and `partner-api`. Add `app` only if the customer app gets a web version.
 
 ## 2. Server setup (once, as root)
 
@@ -39,8 +44,10 @@ git clone git@github.com:your-account/cleany.git ~/cleany
 cd ~/cleany
 cp website/.env.example website/.env.production
 cp dashboard/.env.example dashboard/.env.production
+cp partner-dashboard/.env.example partner-dashboard/.env.production
 cp dashboard-api/.env.example dashboard-api/.env.production
 cp mobile-api/.env.example mobile-api/.env.production
+cp partner-api/.env.example partner-api/.env.production
 chmod 600 */.env.production
 ```
 
@@ -50,27 +57,35 @@ Fill them in (`nano dashboard-api/.env.production`, etc.):
 
 | File | Setting | Value |
 | --- | --- | --- |
-| `dashboard-api` and `mobile-api` | `DATABASE_URL` | from step 2 (the same database) |
+| `dashboard-api`, `mobile-api` and `partner-api` | `DATABASE_URL` | from step 2 (the same database) |
 | `website/.env.production` | `SITE_URL` | `https://cleany.qa` (the sitemap and sharing previews use it) |
 | | `CONTACT_TO`, `SMTP_*`, `MAIL_FROM` | where the contact form's messages go, and your mail server |
 | | `NEXT_PUBLIC_GA_ID` | optional: Google Analytics (baked in at build time) |
 | `dashboard/.env.production` | `NEXT_PUBLIC_API_URL` | `https://api.cleany.qa` (baked in at build time) |
+| `partner-dashboard/.env.production` | `NEXT_PUBLIC_API_URL` | `https://partner-api.cleany.qa` (baked in at build time) |
 | `dashboard-api/.env.production` | `JWT_SECRET` | `openssl rand -base64 48` |
-| | `CORS_ORIGINS` | `https://admin.example.com` |
-| | `DASHBOARD_URL` | `https://admin.example.com` (links in "forgot password" emails) |
+| | `CORS_ORIGINS` | `https://cleany.qa` (the main dashboard is at cleany.qa/admin) |
+| | `DASHBOARD_URL` | `https://cleany.qa/admin` (links in "forgot password" emails) |
 | | `SMTP_*`, `MAIL_FROM` | your mail provider (Hostinger email works: `smtp.hostinger.com`, port 465, `SMTP_SECURE=true`) |
 | | `FIREBASE_SERVICE_ACCOUNT_FILE` | `/home/cleany/secrets/firebase-service-account.json` (upload with `scp`, then `chmod 600`) |
 | | `FCM_ANDROID_CHANNEL_ID` | Optional: the Android notification channel id the app creates (e.g. `cleany_notifications`) |
 | | `TWO_FACTOR_ENCRYPTION_KEY` | `openssl rand -hex 32`: encrypts admins' two-step verification secrets (keep it: changing it turns off everyone's two-step verification) |
-| | `SEED_*` | first admin accounts (a strong `SEED_ADMIN_PASSWORD`, changed after first sign-in) |
+| | `SEED_*` | first admin accounts: **`SEED_SUPER_ADMIN_EMAIL` and `SEED_SUPER_ADMIN_NAME` are placeholders (admin@cleany.qa, Ayoub B.): put the real super admin's**, and a strong `SEED_ADMIN_PASSWORD`, changed after first sign-in |
 | | `STORAGE_DRIVER`, `UPLOADS_DIR`, `MEDIA_BASE_URL` | `local`, `/var/www/cleany-media`, `https://api.cleany.qa/media` (see **Images** below) |
-| `mobile-api/.env.production` | `JWT_SECRET` | a **different** `openssl rand -base64 48` |
+| `mobile-api/.env.production` (the App API) | `JWT_SECRET` | a **different** `openssl rand -base64 48` |
 | | `GOOGLE_CLIENT_IDS`, `APPLE_CLIENT_IDS` | the app's Google / Apple sign-in client ids (empty: that sign-in is off) |
 | | `SMTP_*`, `MAIL_FROM` | as in development. **Required for email sign-up**: the codes are emailed |
 | | `TWO_FACTOR_ENCRYPTION_KEY` | a **different** `openssl rand -hex 32` (members' two-step verification) |
 | | `CORS_ORIGINS` | only when the app has a web version: `https://app.cleany.qa` |
-| | `SMS_PROVIDER=twilio`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_MESSAGING_SERVICE_SID` (or `TWILIO_FROM`) | SMS codes through Twilio; until set, SMS codes aren't sent: the app gets "code sent" and the code is in `pm2 logs cleany-mobile-api` (temporary) |
+| | `SMS_PROVIDER=twilio`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_MESSAGING_SERVICE_SID` (or `TWILIO_FROM`) | SMS codes through Twilio (or the Qatar provider chosen in the Customer app section); until set, SMS codes aren't sent: the app gets "code sent" and the code is in `pm2 logs cleany-mobile-api` (temporary) |
 | | `MIN_APP_VERSION_*`, `LATEST_APP_VERSION_*`, `STORE_URL_*` | optional: the dashboard's Super Admin → App versions replaces them once saved |
+| | `API_DOCS` | `off` unless you want Swagger public |
+| | `MEDIA_BASE_URL` | the same `https://api.cleany.qa/media` |
+| `partner-api/.env.production` (the Companies API) | `JWT_SECRET` | a **third, different** `openssl rand -base64 48` |
+| | `SMTP_*`, `MAIL_FROM` | **required**: companies' sign-up codes and password links are emailed |
+| | `PARTNER_DASHBOARD_URL` | `https://cleany.qa/partner` (links in the emails) |
+| | `CORS_ORIGINS` | `https://cleany.qa` (the companies' dashboard is at cleany.qa/partner) |
+| | `MAIL_CATCHER_URL` | empty (only for the tests) |
 | | `API_DOCS` | `off` unless you want Swagger public |
 | | `MEDIA_BASE_URL` | the same `https://api.cleany.qa/media` |
 
@@ -81,7 +96,7 @@ Never commit these files or the Firebase key.
 ```bash
 cd ~/cleany
 bash deploy/hostinger/deploy.sh main     # install, back up + migrate the DB, build, start
-NODE_ENV=production npm run db:seed      # first time only: creates the SEED_* admin accounts
+NODE_ENV=production npm run db:seed      # first time only: the SEED_* admin accounts, roles and permissions, Cleany's services and settings
 pm2 startup systemd -u cleany --hp /home/cleany   # prints one command: run it as root
 pm2 save
 ```
@@ -90,26 +105,25 @@ pm2 save
 
 ```bash
 cp /home/cleany/cleany/deploy/hostinger/nginx.conf /etc/nginx/sites-available/cleany
-sed -i 's/example\.com/yourdomain.com/g' /etc/nginx/sites-available/cleany
 ln -s /etc/nginx/sites-available/cleany /etc/nginx/sites-enabled/
 rm -f /etc/nginx/sites-enabled/default
 nginx -t && systemctl reload nginx
-# one -d per address the project has, e.g.:
-certbot --nginx -d yourdomain.com -d www.yourdomain.com -d admin.yourdomain.com -d api.yourdomain.com -d mobile-api.yourdomain.com
+certbot --nginx -d cleany.qa -d www.cleany.qa -d api.cleany.qa -d app-api.cleany.qa -d partner-api.cleany.qa
 ```
 
-Certbot adds HTTPS and renews the certificates automatically.
+Certbot adds HTTPS and renews the certificates automatically. Until the customer app has a web version, take the `app.cleany.qa` block out of the file (or leave it: without its DNS record nothing reaches it, just don't pass it to certbot).
 
 The config also limits requests per client address before they reach the apps: 20 a second (bursts of 60) in general and 2 a second (bursts of 10) on `/api/v1/auth/`. A flooding address gets HTTP 429 with `{ "success": false, "code": "TOO_MANY_REQUESTS" }`. The apps add their own limits per account, email and number. If real users ever hit 429 (many phones share one mobile-network address), raise `rate` / `burst` in the file and run `nginx -t && systemctl reload nginx`.
 
 ## 6. Check
 
-- `https://yourdomain.com` → the website; send the contact form once to check the email arrives.
-- `https://admin.yourdomain.com` → sign in with the seeded super admin.
-- `https://api.yourdomain.com/api/v1/health` and `https://mobile-api.yourdomain.com/api/v1/app/version` answer JSON.
-- `pm2 status` shows every app `online`; `pm2 logs` shows errors; `api_error_logs` in the database has the details.
-- `https://api.yourdomain.com/api/docs` / `https://mobile-api.yourdomain.com/api/docs` only answer with `API_DOCS=on`.
-- Give the Flutter app `https://mobile-api.yourdomain.com` as its base URL.
+- `https://cleany.qa` → the website.
+- `https://cleany.qa/admin` → sign in with the seeded super admin.
+- `https://cleany.qa/partner` → create a company account with a real email: the code arrives by email.
+- `https://api.cleany.qa/api/v1/health`, `https://app-api.cleany.qa/api/v1/app/version` and `https://partner-api.cleany.qa/api/v1/health` answer JSON.
+- `pm2 status` shows every app `online`; `pm2 logs` shows errors; `api_error_logs` in the database has the details (its `source` says which API).
+- `https://api.cleany.qa/api/docs`, `https://app-api.cleany.qa/api/docs` and `https://partner-api.cleany.qa/api/docs` only answer with `API_DOCS=on`.
+- The customer app's base URL is `https://app-api.cleany.qa`; the Team app's is `https://partner-api.cleany.qa`.
 
 ## Updating
 
@@ -143,8 +157,9 @@ sudo -u postgres psql -d postgres -c "
 Start a fresh measurement (e.g. after a deploy) with `sudo -u postgres psql -d postgres -c "SELECT pg_stat_statements_reset()"`.
 Slow queries are in `/var/log/postgresql/` (without their values, which can hold members' details).
 
-The Mobile API keeps what is the same for every member (legal pages, help, settings) in memory for
-`CACHE_SECONDS` (default 30): a change in the dashboard shows in the app within that time.
+The App API and the Companies API keep what is the same for everyone (legal pages, help, settings, the
+services list) in memory for `CACHE_SECONDS` (default 30): a change in the dashboard shows in the apps
+within that time.
 
 ## Images (pictures uploaded in the dashboard)
 
@@ -158,7 +173,7 @@ chown cleany:cleany /var/www/cleany-media
 chmod 755 /var/www/cleany-media
 ```
 
-Then in **both** `dashboard-api/.env.production` and `mobile-api/.env.production`:
+Then in all three APIs' `.env.production` (`dashboard-api`, `mobile-api`, `partner-api`):
 `MEDIA_BASE_URL=https://api.cleany.qa/media`, and in `dashboard-api/.env.production` also
 `STORAGE_DRIVER=local` and `UPLOADS_DIR=/var/www/cleany-media`. The folder is outside the code, so
 deploys never touch it.

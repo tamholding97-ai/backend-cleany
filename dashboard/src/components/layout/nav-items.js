@@ -1,29 +1,123 @@
-import { Bell, Bug, ClipboardList, FileText, IdCard, Inbox, KeyRound, LayoutGrid, LifeBuoy, LockKeyhole, Power, Settings, Smartphone, Timer, UserCog } from "lucide-react";
+import {
+  BadgePercent,
+  Bell,
+  Bug,
+  Building2,
+  CalendarCheck,
+  CalendarDays,
+  CalendarX,
+  ChartColumn,
+  ChartLine,
+  ClipboardList,
+  FileSignature,
+  FileText,
+  Globe,
+  Headset,
+  IdCard,
+  Inbox,
+  KeyRound,
+  LayoutGrid,
+  LayoutTemplate,
+  LifeBuoy,
+  ListChecks,
+  LockKeyhole,
+  Mail,
+  MapPin,
+  Megaphone,
+  Package,
+  Power,
+  Settings,
+  ShoppingBag,
+  Smartphone,
+  Sparkles,
+  Star,
+  Timer,
+  Truck,
+  UserCog,
+  UsersRound,
+  Wallet,
+} from "lucide-react";
 import { FEATURES } from "@/lib/features";
 
-// The sidebar. `group` -> messages nav.groups.<group>, `key` -> messages nav.items.<key>
+// The sidebar: Cleany's main dashboard (BUILD-PLAN.md lists every page and its permission).
+// `group` -> messages nav.groups.<group>, `key` -> messages nav.items.<key>
 // `permission` -> hidden unless the signed-in user has it (see useAuth().can)
 // `superAdmin` -> only the super admin role sees it (the Super Admin section)
 // `feature` -> hidden unless the project has it (lib/features)
 // `badge` -> a count next to it (see the sidebar)
-// A project adds its own group(s) here, usually after "platform".
+// Pages not built yet show "Coming soon" (components/layout/coming-soon.js) until their section is built.
 export const NAV_GROUPS = [
   {
-    group: "platform",
+    group: "main",
+    items: [{ key: "overview", href: "/dashboard", icon: LayoutGrid }],
+  },
+  {
+    // Bookings from the app and the website, Cleany's own team, and what customers ask for
+    group: "operations",
     items: [
-      { key: "overview", href: "/dashboard", icon: LayoutGrid },
-      { key: "members", href: "/members", icon: IdCard, permission: "members.view", feature: "appUsers" },
-      { key: "feedback", href: "/feedback", icon: Inbox, permission: "feedback.manage", feature: "feedback", badge: "feedback" },
-      { key: "notifications", href: "/notifications", icon: Bell, permission: "notifications.send", feature: "pushNotifications" },
+      { key: "bookings", href: "/bookings", icon: CalendarCheck, permission: "bookings.view" },
+      { key: "schedule", href: "/schedule", icon: CalendarDays, permission: "schedule.view" },
+      { key: "team", href: "/team", icon: UsersRound, permission: "team.view" },
+      { key: "cancellations", href: "/cancellations", icon: CalendarX, permission: "bookings.view" },
+      { key: "supportRequests", href: "/support-requests", icon: Headset, permission: "supportRequests.manage" },
     ],
   },
   {
-    // What the app shows that the team edits
-    group: "content",
+    group: "customers",
     items: [
+      { key: "members", href: "/members", icon: IdCard, permission: "members.view", feature: "appUsers" },
+      { key: "reviews", href: "/reviews", icon: Star, permission: "reviews.manage" },
+      { key: "feedback", href: "/feedback", icon: Inbox, permission: "feedback.manage", feature: "feedback", badge: "feedback" },
+    ],
+  },
+  {
+    // Partner companies: the program, their accounts and wallets
+    group: "partners",
+    items: [
+      { key: "applications", href: "/applications", icon: FileSignature, permission: "applications.view" },
+      { key: "companies", href: "/companies", icon: Building2, permission: "companies.view" },
+      { key: "wallets", href: "/wallets", icon: Wallet, permission: "wallets.view" },
+    ],
+  },
+  {
+    group: "catalogue",
+    items: [
+      { key: "services", href: "/services", icon: Sparkles, permission: "catalogue.view" },
+      { key: "bookingForm", href: "/booking-form", icon: ListChecks, permission: "catalogue.view" },
+      { key: "offers", href: "/offers", icon: BadgePercent, permission: "offers.manage" },
+      { key: "areas", href: "/areas", icon: MapPin, permission: "catalogue.view" },
+    ],
+  },
+  {
+    group: "shop",
+    items: [
+      { key: "shopProducts", href: "/shop/products", icon: Package, permission: "shop.view" },
+      { key: "shopOrders", href: "/shop/orders", icon: ShoppingBag, permission: "shopOrders.manage" },
+      { key: "shopDelivery", href: "/shop/delivery", icon: Truck, permission: "shop.view" },
+    ],
+  },
+  {
+    // What the customer app shows that the team edits
+    group: "customerApp",
+    items: [
+      { key: "appHome", href: "/app-home", icon: LayoutTemplate, permission: "appContent.manage" },
+      { key: "appNews", href: "/app-news", icon: Megaphone, permission: "appContent.manage" },
+      { key: "notifications", href: "/notifications", icon: Bell, permission: "notifications.send", feature: "pushNotifications" },
       { key: "support", href: "/support", icon: LifeBuoy, permission: "support.manage", feature: "appUsers" },
       { key: "legal", href: "/legal", icon: FileText, permission: "support.manage", feature: "appUsers" },
     ],
+  },
+  {
+    group: "website",
+    items: [
+      { key: "website", href: "/website", icon: Globe, permission: "website.manage" },
+      { key: "inquiries", href: "/inquiries", icon: Mail, permission: "inquiries.manage" },
+      { key: "visitors", href: "/visitors", icon: ChartLine, permission: "visitors.view" },
+    ],
+  },
+  {
+    group: "reports",
+    items: [{ key: "reports", href: "/reports", icon: ChartColumn, permission: "reports.view" }],
   },
   {
     group: "admin",

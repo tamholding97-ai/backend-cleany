@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Cleany",
-    "description": "Cleany admin dashboard"
+    "description": "Cleany's main dashboard"
   },
   "nav": {
     "label": "Main navigation",
@@ -14,9 +14,16 @@
     },
     "badge": "{count, plural, one {# new feedback} other {# new feedback}}",
     "groups": {
-      "platform": "Platform",
-      "content": "Content",
-      "admin": "Admin",
+      "main": "Main",
+      "operations": "Operations",
+      "customers": "Customers",
+      "partners": "Partners",
+      "catalogue": "Services & pricing",
+      "shop": "Cleany Shop",
+      "customerApp": "Customer app",
+      "website": "Website",
+      "reports": "Reports",
+      "admin": "Admin team",
       "superAdmin": "Super Admin",
       "system": "System"
     },
@@ -35,7 +42,29 @@
       "jobs": "Background jobs",
       "settings": "Settings",
       "auditLog": "Audit log",
-      "errorLogs": "Error logs"
+      "errorLogs": "Error logs",
+      "bookings": "Bookings",
+      "schedule": "Schedule",
+      "team": "Cleany team",
+      "cancellations": "Cancellation requests",
+      "supportRequests": "Support requests",
+      "reviews": "Reviews",
+      "applications": "Partner applications",
+      "companies": "Companies",
+      "wallets": "Wallets",
+      "services": "Categories & services",
+      "bookingForm": "Booking form & rates",
+      "offers": "Offers & discounts",
+      "areas": "Areas & hours",
+      "shopProducts": "Products & stock",
+      "shopOrders": "Shop orders",
+      "shopDelivery": "Delivery & drivers",
+      "appHome": "Home & pop-up",
+      "appNews": "Offers & news",
+      "website": "Website content",
+      "inquiries": "Inquiries & leads",
+      "visitors": "Visitors",
+      "reports": "Reports"
     }
   },
   "common": {
@@ -77,12 +106,12 @@
   },
   "auth": {
     "title": "Sign in",
-    "subtitle": "Use your admin email to sign in.",
+    "subtitle": "Sign in with your Cleany team email.",
     "email": "Email",
     "password": "Password",
     "signIn": "Sign in",
-    "brandLine": "Your app users, admins and settings in one place.",
-    "brandSub": "Available in English and Arabic.",
+    "brandLine": "Your home.",
+    "brandSub": "Bookings, partner companies, wallets, the app and the website, in English and Arabic.",
     "sessionExpired": "Your session ended. Sign in again to continue.",
     "forgotLink": "Forgot password?",
     "backToSignIn": "Back to sign in",
@@ -143,7 +172,9 @@
       "useApp": "Use the authenticator app",
       "back": "Back to sign in",
       "backupUsed": "Backup code used. {count, plural, =0 {None left: make new ones in Two-step verification.} one {# left.} other {# left.}}"
-    }
+    },
+    "brandEyebrow": "Cleany · Qatar",
+    "brandLine2": "Our responsibility."
   },
   "validation": {
     "required": "This field is required.",
@@ -382,7 +413,16 @@
       "feedback": "Feedback",
       "content": "Content",
       "settings": "Settings",
-      "system": "System"
+      "system": "System",
+      "bookings": "Bookings",
+      "team": "Cleany team",
+      "support": "Support",
+      "partners": "Partners",
+      "wallets": "Wallets",
+      "catalogue": "Services & pricing",
+      "shop": "Cleany Shop",
+      "website": "Website",
+      "reports": "Reports"
     }
   },
   "settings": {
@@ -417,11 +457,13 @@
   },
   "brand": {
     "name": "Cleany",
-    "tagline": "Admin Dashboard"
+    "tagline": "Main dashboard"
   },
   "comingSoon": {
-    "title": "{section} isn't available yet",
-    "description": "This section is next in line to be built."
+    "title": "{section} is coming next",
+    "description": "This page is built in its own section of the plan.",
+    "what": "What it will do",
+    "phase": "Planned"
   },
   "members": {
     "fields": {
@@ -1290,5 +1332,29 @@
     },
     "yes": "Yes",
     "no": "No"
+  },
+  "comingSoonDetails": {
+    "bookings": "Every booking and request from the app and the website, for Cleany and every partner: the arrival time, the team, the initial quotation, the site visit, the inspection and the final quotation, the job's steps, payments, rescheduling, cancelling and refunds.",
+    "schedule": "Visits and site visits by day and by team member, Cleany's team first.",
+    "team": "Cleany's own cleaners and technicians: the services they're trained for, their shifts and days off.",
+    "cancellations": "Customers' requests to cancel a partner's booking, the fee and the company's answer.",
+    "supportRequests": "What customers ask for from the app: open, in review, resolved.",
+    "reviews": "Customers' ratings of their visits: published, waiting for moderation or hidden.",
+    "applications": "Companies applying to join Cleany: their documents, questions back, approval, the agreement sent and signed online, and its verification.",
+    "companies": "Partner companies: their profile and services reviewed and published, activation, suspension, the order fee and how they perform.",
+    "wallets": "Companies' wallets: transfers to confirm, order fees, online payments paid out, adjustments, refunds and monthly reports.",
+    "services": "The 11 service categories and their types: names in English and Arabic, photos, on or off, the order.",
+    "bookingForm": "The six-step form's questions and Cleany's rates per worker-hour, minimum hours, materials and VAT.",
+    "offers": "The first booking, the morning time of day and the companies' own offers: one discount per visit, the largest.",
+    "areas": "Where Cleany works, the times of day, Fridays, holidays and how far ahead customers can book.",
+    "shopProducts": "The Cleany Collection: products in English and Arabic, prices, pictures, stock and best sellers.",
+    "shopOrders": "Orders by delivery day and time: packed, out for delivery, delivered, cancelled and refunded.",
+    "shopDelivery": "Delivery windows and fees, free delivery, drivers and their vans.",
+    "appHome": "Which categories the app's Home shows and in what order, and the next-free-times pop-up.",
+    "appNews": "The offers, news and tips behind the app's bell.",
+    "website": "Every section of cleany.qa in English and Arabic, edited as a draft and published.",
+    "inquiries": "Messages from the website and company profile downloads.",
+    "visitors": "Who visits cleany.qa, counted without cookies.",
+    "reports": "Bookings, revenue, payments, order fees, payouts and how each company performs, by month."
   }
 }

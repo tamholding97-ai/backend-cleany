@@ -10,7 +10,7 @@ export const buttonVariants = cva(
   {
     variants: {
       variant: {
-        primary: "bg-brand text-white hover:bg-brand-strong",
+        primary: "btn-champ text-[#1e1914] font-semibold shadow-[0_6px_18px_-10px_rgb(148_113_62/0.9)]",
         secondary: "border border-line bg-surface text-ink hover:bg-paper",
         ghost: "text-ink hover:bg-ink/5",
         danger: "bg-danger text-white hover:bg-danger/90",

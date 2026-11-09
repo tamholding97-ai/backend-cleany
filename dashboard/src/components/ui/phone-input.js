@@ -209,7 +209,6 @@ function CountryPicker({ value, onChange, onBlur, names, label, searchLabel, noM
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
-        aria-invalid={invalid || undefined}
         disabled={disabled}
         onClick={() => (open ? close() : setOpen(true))}
         onKeyDown={(event) => {
