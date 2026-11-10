@@ -26,6 +26,18 @@ foreach ($port in 3030, 3031, 4030, 4230) {
   if (Listening $port) { Fail "Something is already running on port $port (an earlier Cleany window?). Close it (or press Ctrl+C in it), then run this again." }
 }
 
+# Files the update no longer has (scripts\removed-files.txt): unzipping an update over the folder keeps them, and
+# an old page or route could still answer. -LiteralPath: paths like app\[locale]\... aren't patterns.
+$removed = Join-Path $root "scripts\removed-files.txt"
+if (Test-Path -LiteralPath $removed) {
+  foreach ($line in Get-Content -LiteralPath $removed) {
+    $path = $line.Trim()
+    if (-not $path -or $path.StartsWith("#") -or $path.Contains("..")) { continue }
+    $full = Join-Path $root $path
+    if (Test-Path -LiteralPath $full -PathType Leaf) { Remove-Item -LiteralPath $full -Force }
+  }
+}
+
 # 1. Node.js 20.9 or newer
 Step "Checking Node.js"
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Fail "Node.js isn't installed. Install the LTS version from https://nodejs.org, then run this again." }
