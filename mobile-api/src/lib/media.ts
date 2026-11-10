@@ -19,18 +19,18 @@ export interface MenuFile {
   url: string;
 }
 
-type OwnerType = "category" | "offer" | "partner" | "branch" | "member" | "card_type" | "promotion" | "location";
+type OwnerType = "category" | "offer" | "partner" | "branch" | "member" | "card_type" | "promotion" | "location" | "service_category" | "company_service";
 
 const mediaUrl = (key: string) => `${env().MEDIA_BASE_URL.replace(/\/$/, "")}/${key}`;
 
-/** ownerId -> { cover, logo, menu, gallery } for the active files of these owners. */
+/** ownerId -> { cover, logo, photo, menu, gallery } for the active files of these owners. */
 export async function picturesFor(ownerType: OwnerType, ownerIds: string[]) {
-  const out = new Map<string, { cover: Picture | null; logo: Picture | null; menu: MenuFile | null; gallery: Picture[]; card_front: Picture | null; card_back: Picture | null; card_front_overlay: Picture | null; card_back_overlay: Picture | null }>();
-  for (const id of ownerIds) out.set(id, { cover: null, logo: null, menu: null, gallery: [], card_front: null, card_back: null, card_front_overlay: null, card_back_overlay: null });
+  const out = new Map<string, { cover: Picture | null; logo: Picture | null; photo: Picture | null; menu: MenuFile | null; gallery: Picture[]; card_front: Picture | null; card_back: Picture | null; card_front_overlay: Picture | null; card_back_overlay: Picture | null }>();
+  for (const id of ownerIds) out.set(id, { cover: null, logo: null, photo: null, menu: null, gallery: [], card_front: null, card_back: null, card_front_overlay: null, card_back_overlay: null });
   if (ownerIds.length === 0) return out;
   const rows = await queryRows<{
     owner_id: string;
-    purpose: "cover" | "logo" | "gallery" | "menu" | "card_front" | "card_back" | "card_front_overlay" | "card_back_overlay";
+    purpose: "cover" | "logo" | "photo" | "gallery" | "menu" | "card_front" | "card_back" | "card_front_overlay" | "card_back_overlay";
     mime_type: string;
     storage_key: string;
     width: number | null;

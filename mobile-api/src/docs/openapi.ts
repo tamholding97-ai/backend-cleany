@@ -1627,6 +1627,124 @@ export const openApiSpec = {
         },
       },
     },
+    "/api/v1/catalog": {
+      get: {
+        tags: ["Services"],
+        summary: "The categories for Home, and what the booking form needs",
+        description:
+          "The categories Cleany's team switched on, in order, in the app's language. `providers`: how many companies customers can book " +
+          "in it now (Cleany included); `lowest`: the lowest hourly and starting prices shown in it, for \"From QAR 35 an hour\". " +
+          "`booking`: service hours, times of day, closed days, how many services fit one visit. `discounts`: one per visit, the largest, " +
+          "never on materials. No sign-in needed; cached for a short time (CACHE_SECONDS).",
+        responses: {
+          200: ok("The catalog", { type: "object" }, {
+            categories: [
+              {
+                key: "residential_cleaning",
+                family: "cleaning",
+                name: "Residential Cleaning",
+                description: "…",
+                icon: "home",
+                tint: "#b38446",
+                photo: { small: "…/residential_cleaning-small.webp", medium: "…", large: "…", width: 1600, height: 1067 },
+                photoPosition: "50% 40%",
+                pricing: "estimate",
+                providers: 3,
+                lowest: { hourly: 35, from: null },
+              },
+            ],
+            booking: {
+              hours: { sat: ["08:00", "20:00"], fri: ["13:00", "20:00"] },
+              windows: [{ k: "morning", from: "08:00", to: "12:00" }],
+              leadMinutes: 120,
+              daysAhead: 30,
+              closedDays: [{ day: "2026-12-18", name: "National Day" }],
+              maxTypes: 4,
+              maxTypeHours: 8,
+              maxVisitHours: 10,
+              vatRate: 0,
+            },
+            discounts: { firstBooking: { pct: 15 }, morning: { pct: 10, days: ["sun", "mon", "tue", "wed"], window: "morning" } },
+          }),
+        },
+      },
+    },
+    "/api/v1/catalog/{category}": {
+      get: {
+        tags: ["Services"],
+        summary: "A category: its services, and the companies customers can book in it",
+        description:
+          "`types`: the booking form's services. `providers`: Cleany first, then the partner companies showing in the category (approved " +
+          "services, switched on, and money in the company's wallet for the category), each with its own services and prices: hourly " +
+          "(per worker-hour), fixed (the visit), from (a starting price; a quotation follows) or quote.",
+        parameters: [{ name: "category", in: "path", required: true, schema: { type: "string" }, example: "residential_cleaning" }],
+        responses: {
+          200: ok("The category", { type: "object" }, {
+            category: { key: "residential_cleaning", name: "Residential Cleaning", pricing: "estimate", providers: 3, lowest: { hourly: 35, from: null } },
+            types: [{ key: "res_regular", name: "Regular home cleaning", description: "", icon: "broom", pricing: "estimate", minHours: 2 }],
+            providers: [
+              {
+                company: { id: "…", kind: "cleany", name: "Cleany", tagline: "", color: null },
+                materialsPerHour: 10,
+                services: [{ id: "…", typeKey: "res_regular", name: "Regular home cleaning", description: "", priceType: "hourly", price: 40, minHours: 2, photo: null }],
+              },
+            ],
+          }),
+          400: errors(400, [["CATEGORY_NOT_FOUND", "No such category, or it is switched off"]]),
+        },
+      },
+    },
+    "/api/v1/estimate": {
+      post: {
+        tags: ["Services"],
+        summary: "The price of a visit with one company",
+        description:
+          "Always calculated here (the dashboard's preview uses the same calculator). Cleany's prices when `companyId` is left out. " +
+          "`pricing: quote` when the visit is priced by quotation instead, with `quote` saying why: family (not cleaning), type (a service " +
+          "priced by quotation), mixed (some of each), big (longer than the longest visit), or the customer asked (`wantsQuote`). One " +
+          "discount, the largest: the first booking (signed-in customers with no booking yet), the morning time of day on its days. " +
+          "Sign-in optional: send the token to get the first-booking discount (a bad or old token answers 401).",
+        requestBody: jsonBody({ type: "object", required: ["category", "types"] }, {
+          companyId: "5a1d0000-0000-4000-8000-000000000001",
+          category: "residential_cleaning",
+          types: ["res_regular"],
+          rooms: 3,
+          bathrooms: 2,
+          size: 0,
+          workers: "auto",
+          hours: {},
+          materials: "company",
+          date: "2026-11-15",
+          window: "morning",
+          wantsQuote: false,
+        }),
+        responses: {
+          200: ok("The price", { type: "object" }, {
+            company: { id: "…", kind: "partner", name: "Sidra Cleaning Services" },
+            pricing: "estimate",
+            quote: null,
+            lines: [{ k: "res_regular", name: "Regular home cleaning", h: 2.5, n: 2, rate: 37, fixed: null, auto: true, min: 2, amount: 185 }],
+            workers: 2,
+            hours: 2.5,
+            services: 185,
+            materials: 60,
+            discount: { kind: "morning", pct: 10, amount: 18.5 },
+            vat: 0,
+            total: 226.5,
+            firstBooking: false,
+          }),
+          400: errors(400, [
+            VALIDATION,
+            BAD_JSON,
+            TOO_MANY,
+            ["COMPANY_NOT_FOUND", "No such company"],
+            ["SERVICE_NOT_OFFERED", "The company doesn't offer one of these services in this category now"],
+            ["TOO_MANY_SERVICES", "More services than one visit takes (booking.maxTypes)"],
+          ]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
     "/api/v1/support": {
       get: {
         tags: ["Help & Support"],

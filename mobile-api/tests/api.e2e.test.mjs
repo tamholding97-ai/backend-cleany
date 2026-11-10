@@ -103,6 +103,69 @@ describe("public", () => {
   });
 });
 
+describe("services and prices", () => {
+  // The demo data's partners (npm run db:seed:demo): Sidra and Najma show in Residential and Deep cleaning;
+  // Sidra's Office cleaning wallet is empty, so it doesn't show there
+  const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
+  const nextWeekday = (day) => {
+    const d = new Date(Date.now() + 2 * 86400_000);
+    while (d.getUTCDay() !== day) d.setUTCDate(d.getUTCDate() + 1);
+    return d.toISOString().slice(0, 10);
+  };
+
+  test("the catalog: categories with photos, who offers them and the booking rules", async () => {
+    const c = data(await call("GET", "/api/v1/catalog"));
+    const residential = c.categories.find((x) => x.key === "residential_cleaning");
+    assert.ok(residential.photo?.small);
+    assert.ok(residential.providers >= 3, "Cleany and the two partners");
+    assert.ok(residential.lowest.hourly > 0);
+    assert.ok(c.booking.windows.length === 3 && c.booking.maxTypes >= 1);
+    assert.ok(Array.isArray(c.booking.closedDays));
+    const ar = data(await call("GET", "/api/v1/catalog", { lang: "ar" }));
+    assert.match(ar.categories[0].name, /[؀-ۿ]/);
+  });
+
+  test("a category: its services and its companies, Cleany first", async () => {
+    const r = data(await call("GET", "/api/v1/catalog/residential_cleaning"));
+    assert.equal(r.category.key, "residential_cleaning");
+    assert.ok(r.types.some((t) => t.key === "res_regular"));
+    assert.equal(r.providers[0].company.kind, "cleany");
+    const sidra = r.providers.find((p) => p.company.id === SIDRA);
+    assert.ok(sidra.services.every((s) => s.price === null || s.price > 0));
+    const office = data(await call("GET", "/api/v1/catalog/office_cleaning"));
+    assert.equal(office.providers.some((p) => p.company.id === SIDRA), false, "an empty category wallet hides the company there");
+    expectError(await call("GET", "/api/v1/catalog/nope"), 200, "CATEGORY_NOT_FOUND");
+  });
+
+  test("the price: Cleany's by default, a partner's own, one discount and quotations", async () => {
+    const body = { category: "residential_cleaning", types: ["res_regular"], rooms: 3, bathrooms: 2 };
+    const cleany = data(await call("POST", "/api/v1/estimate", { body }));
+    assert.equal(cleany.company.kind, "cleany");
+    assert.equal(cleany.pricing, "estimate");
+    const [line] = cleany.lines;
+    assert.equal(line.amount, line.h * line.n * line.rate);
+    assert.ok(line.name);
+    assert.equal(cleany.total, cleany.services + cleany.materials);
+    assert.equal(cleany.firstBooking, false, "a guest gets no first-booking discount");
+
+    const morning = data(await call("POST", "/api/v1/estimate", { body: { ...body, companyId: SIDRA, date: nextWeekday(0), window: "morning", materials: "customer" } }));
+    assert.equal(morning.materials, 0);
+    assert.equal(morning.discount.kind, "morning");
+    assert.equal(morning.total, Math.round((morning.services - morning.discount.amount) * 100) / 100);
+    assert.notEqual(morning.lines[0].rate, line.rate, "each company sets its own price");
+
+    const mixed = data(await call("POST", "/api/v1/estimate", { body: { category: "deep_cleaning", types: ["deep_home", "deep_upholstery"] } }));
+    assert.equal(mixed.pricing, "quote");
+    assert.equal(mixed.quote, "mixed");
+    const asked = data(await call("POST", "/api/v1/estimate", { body: { ...body, wantsQuote: true } }));
+    assert.equal(asked.pricing, "quote");
+
+    expectError(await call("POST", "/api/v1/estimate", { body: { companyId: SIDRA, category: "office_cleaning", types: ["off_regular"] } }), 400, "SERVICE_NOT_OFFERED");
+    expectError(await call("POST", "/api/v1/estimate", { body: { ...body, types: ["deep_home"] } }), 400, "SERVICE_NOT_OFFERED");
+    expectError(await call("POST", "/api/v1/estimate", { body: { ...body, types: [] } }), 400, "VALIDATION_ERROR");
+  });
+});
+
 describe("a member, from sign-up to deleting the account", () => {
   const phone = uniquePhone();
   let tokens;
@@ -169,6 +232,14 @@ describe("a member, from sign-up to deleting the account", () => {
     assert.ok(Array.isArray(inbox.items));
     const switches = data(await call("GET", "/api/v1/notifications/settings", { token: tokens.accessToken }));
     assert.ok(switches.items.every((s) => s.key !== "account"), "account can't be turned off");
+  });
+
+  test("a first booking's price has its discount", async () => {
+    const est = data(await call("POST", "/api/v1/estimate", { token: tokens.accessToken, body: { category: "residential_cleaning", types: ["res_regular"], rooms: 2, bathrooms: 1 } }));
+    assert.equal(est.firstBooking, true);
+    assert.equal(est.discount.kind, "first");
+    assert.equal(est.discount.amount, Math.round(est.services * est.discount.pct) / 100);
+    expectError(await call("POST", "/api/v1/estimate", { token: "not-a-token", body: { category: "residential_cleaning", types: ["res_regular"] } }), 401, "TOKEN_INVALID");
   });
 
   test("accepting an outdated legal version is refused", async () => {

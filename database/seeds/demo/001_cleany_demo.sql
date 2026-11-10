@@ -1,6 +1,7 @@
 -- Sample partner companies for trying things out locally (npm run db:seed:demo; never in production).
 -- The same sample companies as the app prototype:
---   Sidra Cleaning Services: active and published, with a team, services and a wallet with order fees.
+--   Sidra Cleaning Services: active and published, with a team, its own prices, a service and a change waiting
+--     for Cleany's approval, and wallets: Residential and Deep cleaning funded, Office cleaning empty.
 --     Logins: ops@sidra.qa (owner) and desk@sidra.qa (manager), password cleany123
 --   Marjan Cleaning Services: new, documents approved, the agreement sent, an empty wallet.
 --     Login: hello@marjan.qa (owner), password cleany123
@@ -56,39 +57,67 @@ INSERT INTO company_staff (id, company_id, name, name_ar, phone, job_title, skil
    ARRAY['res_regular', 'res_move', 'off_regular', 'off_deep'], '{"days": ["sun", "mon", "tue", "wed", "thu"], "from": "12:00", "to": "20:00"}')
 ON CONFLICT (id) DO NOTHING;
 
--- Services and prices as customers see them
-INSERT INTO company_services (id, company_id, category_key, type_key, name_en, name_ar, description_en, description_ar, price_type, price, min_hours, sort_order) VALUES
+-- Services at each company's own prices. Sidra: four live services, a new one waiting for Cleany's approval
+-- (sofa cleaning) and a new name waiting on a live one (move-out cleaning). Najma: two live services.
+INSERT INTO company_services (id, company_id, category_key, type_key, name_en, name_ar, description_en, description_ar, price_type, price, min_hours, sort_order,
+                              review_status, pending_changes, submitted_at, reviewed_at, updated_by_type) VALUES
   ('5a1d0000-0000-4000-8003-000000000001', '5a1d0000-0000-4000-8000-000000000001', 'residential_cleaning', 'res_regular', 'Regular home cleaning', 'تنظيف منزلي دوري',
-   'Weekly or one-off cleaning of every room, kitchen and bathroom.', 'تنظيف أسبوعي أو لمرة واحدة لكل الغرف والمطبخ والحمامات.', 'hourly', 37, 2, 10),
+   'Weekly or one-off cleaning of every room, kitchen and bathroom.', 'تنظيف أسبوعي أو لمرة واحدة لكل الغرف والمطبخ والحمامات.', 'hourly', 37, 2, 10,
+   'approved', NULL, now() - interval '67 days', now() - interval '66 days', 'company_user'),
   ('5a1d0000-0000-4000-8003-000000000002', '5a1d0000-0000-4000-8000-000000000001', 'deep_cleaning', 'deep_home', 'Deep cleaning', 'التنظيف العميق',
-   'Top-to-bottom cleaning, inside cupboards, appliances and tiles.', 'تنظيف شامل من الأعلى إلى الأسفل، داخل الخزائن والأجهزة والبلاط.', 'hourly', 51, 3, 20),
+   'Top-to-bottom cleaning, inside cupboards, appliances and tiles.', 'تنظيف شامل من الأعلى إلى الأسفل، داخل الخزائن والأجهزة والبلاط.', 'hourly', 51, 3, 20,
+   'approved', NULL, now() - interval '67 days', now() - interval '66 days', 'company_user'),
   ('5a1d0000-0000-4000-8003-000000000003', '5a1d0000-0000-4000-8000-000000000001', 'residential_cleaning', 'res_move', 'Move-in / move-out cleaning', 'تنظيف الانتقال',
-   'An empty home made ready to hand over or move into.', 'تجهيز منزل فارغ للتسليم أو للسكن.', 'hourly', 53, 4, 30),
+   'An empty home made ready to hand over or move into.', 'تجهيز منزل فارغ للتسليم أو للسكن.', 'hourly', 53, 4, 30,
+   'approved', '{"nameEn": "Move-in / move-out deep clean", "nameAr": "تنظيف عميق عند الانتقال", "descriptionEn": "An empty home deep-cleaned, ready to hand over or move into: inside cupboards, appliances, windows and balconies.", "descriptionAr": "تنظيف عميق لمنزل فارغ جاهز للتسليم أو للسكن: داخل الخزائن والأجهزة والنوافذ والشرفات."}',
+   now() - interval '1 day', now() - interval '66 days', 'company_user'),
   ('5a1d0000-0000-4000-8003-000000000004', '5a1d0000-0000-4000-8000-000000000001', 'office_cleaning', 'off_regular', 'Office cleaning', 'تنظيف المكاتب',
-   'Desks, floors, kitchens and washrooms, before or after working hours.', 'المكاتب والأرضيات والمطابخ ودورات المياه قبل الدوام أو بعده.', 'hourly', 43, 2, 40),
+   'Desks, floors, kitchens and washrooms, before or after working hours.', 'المكاتب والأرضيات والمطابخ ودورات المياه قبل الدوام أو بعده.', 'hourly', 43, 2, 40,
+   'approved', NULL, now() - interval '67 days', now() - interval '66 days', 'company_user'),
+  ('5a1d0000-0000-4000-8003-000000000006', '5a1d0000-0000-4000-8000-000000000001', 'deep_cleaning', 'deep_upholstery', 'Sofa and carpet cleaning', 'تنظيف الكنب والسجاد',
+   'Sofas, mattresses and carpets shampooed and dried on the spot.', 'غسيل الكنب والمراتب والسجاد بالشامبو وتجفيفها في المكان.', 'from', 150, NULL, 50,
+   'pending', NULL, now() - interval '3 hours', NULL, 'company_user'),
   ('5a1d0000-0000-4000-8003-000000000005', '5a1d0000-0000-4000-8000-000000000003', 'residential_cleaning', 'res_regular', 'Regular home cleaning', 'تنظيف منزلي دوري',
-   '', '', 'hourly', 35, 2, 10)
+   '', '', 'hourly', 35, 2, 10, 'approved', NULL, now() - interval '28 days', now() - interval '28 days', 'admin'),
+  ('5a1d0000-0000-4000-8003-000000000007', '5a1d0000-0000-4000-8000-000000000003', 'deep_cleaning', 'deep_home', 'Deep home cleaning', 'تنظيف منزلي عميق',
+   '', '', 'hourly', 50, 3, 20, 'approved', NULL, now() - interval '28 days', now() - interval '28 days', 'admin')
 ON CONFLICT (id) DO NOTHING;
 
--- Wallets: Sidra's activation deposit, two months of order fees, a second deposit and a transfer waiting for
--- Cleany to check; Najma's activation deposit. (Order fees of past orders carry their reference in the note.)
-INSERT INTO wallet_tx (id, company_id, ref, kind, method, amount, status, order_total, pct, reference, note, created_by_type, decided_at, created_at) VALUES
-  ('5a1d0000-0000-4000-8004-000000000001', '5a1d0000-0000-4000-8000-000000000001', 'TX-2026-00001', 'deposit', 'bank_transfer', 500.00, 'successful', NULL, NULL, 'FT-26-104411', 'Activation amount', 'company_user', now() - interval '69 days', now() - interval '70 days'),
-  ('5a1d0000-0000-4000-8004-000000000002', '5a1d0000-0000-4000-8000-000000000001', 'TX-2026-00002', 'order_fee', 'wallet', -27.00, 'successful', 180.00, 15, NULL, 'CLN-39532 · Regular home cleaning', 'system', NULL, now() - interval '52 days'),
-  ('5a1d0000-0000-4000-8004-000000000003', '5a1d0000-0000-4000-8000-000000000001', 'TX-2026-00003', 'order_fee', 'wallet', -91.50, 'successful', 610.00, 15, NULL, 'CLN-39335 · Deep cleaning', 'system', NULL, now() - interval '41 days'),
-  ('5a1d0000-0000-4000-8004-000000000004', '5a1d0000-0000-4000-8000-000000000001', 'TX-2026-00004', 'deposit', 'bank_transfer', 500.00, 'successful', NULL, NULL, 'FT-26-112907', NULL, 'company_user', now() - interval '20 days', now() - interval '21 days'),
-  ('5a1d0000-0000-4000-8004-000000000005', '5a1d0000-0000-4000-8000-000000000001', 'TX-2026-00005', 'order_fee', 'wallet', -67.08, 'successful', 447.20, 15, NULL, 'CLN-40232 · Deep cleaning', 'system', NULL, now() - interval '3 days'),
-  ('5a1d0000-0000-4000-8004-000000000006', '5a1d0000-0000-4000-8000-000000000001', 'TX-2026-00006', 'deposit', 'bank_transfer', 200.00, 'pending', NULL, NULL, 'FT-26-118233', NULL, 'company_user', NULL, now() - interval '5 hours'),
-  ('5a1d0000-0000-4000-8004-000000000007', '5a1d0000-0000-4000-8000-000000000003', 'TX-2026-00007', 'deposit', 'bank_transfer', 750.00, 'successful', NULL, NULL, 'FT-26-109876', 'Activation amount', 'admin', now() - interval '29 days', now() - interval '30 days')
+UPDATE companies SET materials_per_hour = 12 WHERE id = '5a1d0000-0000-4000-8000-000000000001';
+
+-- Wallets: money comes into the main wallet and is moved to the categories the company works in; each order's
+-- fee comes from its category. Sidra: two deposits moved to Residential and Deep cleaning, order fees, a third
+-- transfer waiting for Cleany to check, and nothing in Office cleaning (so its office service doesn't show).
+-- Najma: its activation deposit, moved to its two categories. (Past orders carry their reference in the note.)
+INSERT INTO wallet_tx (id, company_id, ref, kind, method, amount, status, category_key, move_id, order_total, pct, reference, note, created_by_type, created_by, decided_at, created_at) VALUES
+  ('5a1d0000-0000-4000-8004-000000000001', '5a1d0000-0000-4000-8000-000000000001', 'TX-2026-00001', 'deposit', 'bank_transfer', 500.00, 'successful', NULL, NULL, NULL, NULL, 'FT-26-104411', 'Activation amount', 'company_user', '5a1d0000-0000-4000-8001-000000000001', now() - interval '69 days', now() - interval '70 days'),
+  ('5a1d0000-0000-4000-8004-000000000011', '5a1d0000-0000-4000-8000-000000000001', 'TX-2026-00002', 'move', 'wallet', -300.00, 'successful', NULL, '5a1d0000-0000-4000-8005-000000000001', NULL, NULL, NULL, NULL, 'company_user', '5a1d0000-0000-4000-8001-000000000001', NULL, now() - interval '68 days'),
+  ('5a1d0000-0000-4000-8004-000000000012', '5a1d0000-0000-4000-8000-000000000001', 'TX-2026-00003', 'move', 'wallet', 300.00, 'successful', 'residential_cleaning', '5a1d0000-0000-4000-8005-000000000001', NULL, NULL, NULL, NULL, 'company_user', '5a1d0000-0000-4000-8001-000000000001', NULL, now() - interval '68 days'),
+  ('5a1d0000-0000-4000-8004-000000000013', '5a1d0000-0000-4000-8000-000000000001', 'TX-2026-00004', 'move', 'wallet', -200.00, 'successful', NULL, '5a1d0000-0000-4000-8005-000000000002', NULL, NULL, NULL, NULL, 'company_user', '5a1d0000-0000-4000-8001-000000000001', NULL, now() - interval '68 days'),
+  ('5a1d0000-0000-4000-8004-000000000014', '5a1d0000-0000-4000-8000-000000000001', 'TX-2026-00005', 'move', 'wallet', 200.00, 'successful', 'deep_cleaning', '5a1d0000-0000-4000-8005-000000000002', NULL, NULL, NULL, NULL, 'company_user', '5a1d0000-0000-4000-8001-000000000001', NULL, now() - interval '68 days'),
+  ('5a1d0000-0000-4000-8004-000000000002', '5a1d0000-0000-4000-8000-000000000001', 'TX-2026-00006', 'order_fee', 'wallet', -27.00, 'successful', 'residential_cleaning', NULL, 180.00, 15, NULL, 'CLN-39532 · Regular home cleaning', 'system', NULL, NULL, now() - interval '52 days'),
+  ('5a1d0000-0000-4000-8004-000000000003', '5a1d0000-0000-4000-8000-000000000001', 'TX-2026-00007', 'order_fee', 'wallet', -91.50, 'successful', 'deep_cleaning', NULL, 610.00, 15, NULL, 'CLN-39335 · Deep cleaning', 'system', NULL, NULL, now() - interval '41 days'),
+  ('5a1d0000-0000-4000-8004-000000000004', '5a1d0000-0000-4000-8000-000000000001', 'TX-2026-00008', 'deposit', 'bank_transfer', 500.00, 'successful', NULL, NULL, NULL, NULL, 'FT-26-112907', NULL, 'company_user', '5a1d0000-0000-4000-8001-000000000001', now() - interval '20 days', now() - interval '21 days'),
+  ('5a1d0000-0000-4000-8004-000000000015', '5a1d0000-0000-4000-8000-000000000001', 'TX-2026-00009', 'move', 'wallet', -200.00, 'successful', NULL, '5a1d0000-0000-4000-8005-000000000003', NULL, NULL, NULL, NULL, 'company_user', '5a1d0000-0000-4000-8001-000000000001', NULL, now() - interval '20 days'),
+  ('5a1d0000-0000-4000-8004-000000000016', '5a1d0000-0000-4000-8000-000000000001', 'TX-2026-00010', 'move', 'wallet', 200.00, 'successful', 'deep_cleaning', '5a1d0000-0000-4000-8005-000000000003', NULL, NULL, NULL, NULL, 'company_user', '5a1d0000-0000-4000-8001-000000000001', NULL, now() - interval '20 days'),
+  ('5a1d0000-0000-4000-8004-000000000017', '5a1d0000-0000-4000-8000-000000000001', 'TX-2026-00011', 'move', 'wallet', -150.00, 'successful', NULL, '5a1d0000-0000-4000-8005-000000000004', NULL, NULL, NULL, NULL, 'company_user', '5a1d0000-0000-4000-8001-000000000001', NULL, now() - interval '20 days'),
+  ('5a1d0000-0000-4000-8004-000000000018', '5a1d0000-0000-4000-8000-000000000001', 'TX-2026-00012', 'move', 'wallet', 150.00, 'successful', 'residential_cleaning', '5a1d0000-0000-4000-8005-000000000004', NULL, NULL, NULL, NULL, 'company_user', '5a1d0000-0000-4000-8001-000000000001', NULL, now() - interval '20 days'),
+  ('5a1d0000-0000-4000-8004-000000000005', '5a1d0000-0000-4000-8000-000000000001', 'TX-2026-00013', 'order_fee', 'wallet', -67.08, 'successful', 'deep_cleaning', NULL, 447.20, 15, NULL, 'CLN-40232 · Deep cleaning', 'system', NULL, NULL, now() - interval '3 days'),
+  ('5a1d0000-0000-4000-8004-000000000006', '5a1d0000-0000-4000-8000-000000000001', 'TX-2026-00014', 'deposit', 'bank_transfer', 200.00, 'pending', NULL, NULL, NULL, NULL, 'FT-26-118233', NULL, 'company_user', '5a1d0000-0000-4000-8001-000000000001', NULL, now() - interval '5 hours'),
+  ('5a1d0000-0000-4000-8004-000000000007', '5a1d0000-0000-4000-8000-000000000003', 'TX-2026-00015', 'deposit', 'bank_transfer', 750.00, 'successful', NULL, NULL, NULL, NULL, 'FT-26-109876', 'Activation amount', 'admin', NULL, now() - interval '29 days', now() - interval '30 days'),
+  ('5a1d0000-0000-4000-8004-000000000019', '5a1d0000-0000-4000-8000-000000000003', 'TX-2026-00016', 'move', 'wallet', -500.00, 'successful', NULL, '5a1d0000-0000-4000-8005-000000000005', NULL, NULL, NULL, 'Moved by Cleany for the company', 'admin', NULL, NULL, now() - interval '29 days'),
+  ('5a1d0000-0000-4000-8004-000000000020', '5a1d0000-0000-4000-8000-000000000003', 'TX-2026-00017', 'move', 'wallet', 500.00, 'successful', 'residential_cleaning', '5a1d0000-0000-4000-8005-000000000005', NULL, NULL, NULL, 'Moved by Cleany for the company', 'admin', NULL, NULL, now() - interval '29 days'),
+  ('5a1d0000-0000-4000-8004-000000000021', '5a1d0000-0000-4000-8000-000000000003', 'TX-2026-00018', 'move', 'wallet', -250.00, 'successful', NULL, '5a1d0000-0000-4000-8005-000000000006', NULL, NULL, NULL, 'Moved by Cleany for the company', 'admin', NULL, NULL, now() - interval '29 days'),
+  ('5a1d0000-0000-4000-8004-000000000022', '5a1d0000-0000-4000-8000-000000000003', 'TX-2026-00019', 'move', 'wallet', 250.00, 'successful', 'deep_cleaning', '5a1d0000-0000-4000-8005-000000000006', NULL, NULL, NULL, 'Moved by Cleany for the company', 'admin', NULL, NULL, now() - interval '29 days')
 ON CONFLICT (id) DO NOTHING;
 
-SELECT setval('wallet_tx_ref_seq', GREATEST((SELECT last_value FROM wallet_tx_ref_seq), 7));
+SELECT setval('wallet_tx_ref_seq', GREATEST((SELECT last_value FROM wallet_tx_ref_seq), 19));
 
 -- A few notices in Sidra's inbox
 INSERT INTO company_notices (company_id, kind, title_en, title_ar, body_en, body_ar, data, created_at)
 SELECT '5a1d0000-0000-4000-8000-000000000001', v.kind, v.title_en, v.title_ar, v.body_en, v.body_ar, v.data::jsonb, now() - v.ago::interval
 FROM (VALUES
-  ('transfer_received', 'Transfer received for checking', 'استلمنا التحويل للمراجعة', 'QAR 200.00 · FT-26-118233. We''ll add it to your wallet once it reaches our account.', '200.00 ر.ق · FT-26-118233. سنضيفه إلى محفظتك عند وصوله إلى حسابنا.', '{"ref": "TX-2026-00006"}', '5 hours'),
-  ('order_charged', 'Order fee taken', 'تم خصم رسوم الطلب', 'CLN-40232 · 15% of QAR 447.20: QAR 67.08.', 'CLN-40232 · 15% من 447.20 ر.ق: 67.08 ر.ق.', '{"ref": "TX-2026-00005"}', '3 days')
+  ('transfer_received', 'Transfer received for checking', 'استلمنا التحويل للمراجعة', 'QAR 200.00 · FT-26-118233. We''ll add it to your wallet once it reaches our account.', '200.00 ر.ق · FT-26-118233. سنضيفه إلى محفظتك عند وصوله إلى حسابنا.', '{"ref": "TX-2026-00014"}', '5 hours'),
+  ('order_charged', 'Order fee taken', 'تم خصم رسوم الطلب', 'CLN-40232 · Deep cleaning · 15% of QAR 447.20: QAR 67.08.', 'CLN-40232 · التنظيف العميق · 15% من 447.20 ر.ق: 67.08 ر.ق.', '{"ref": "TX-2026-00013"}', '3 days')
 ) AS v (kind, title_en, title_ar, body_en, body_ar, data, ago)
 WHERE NOT EXISTS (SELECT 1 FROM company_notices n WHERE n.company_id = '5a1d0000-0000-4000-8000-000000000001');

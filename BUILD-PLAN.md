@@ -64,8 +64,8 @@ and a customer only their own bookings.
 - **Order fees (v1.8, no packages):** each order a customer books with a partner takes the commission in the
   company's agreement (15 % by default) from its wallet when the order arrives; a request priced by quotation is
   charged when the customer accepts the final quotation. A cancelled or unfulfilled order gives the fee back. An
-  order may take the balance below zero. A company shows in the app while it is published, active and its
-  balance is above zero.
+  order may take the balance below zero. (Since 10 November the fee comes from the order's category wallet and
+  a company shows where its category wallets hold money: see Services & pricing below.)
 - **Partner orders paid online** go through Cleany's payment gateway: the amount is credited to the company's
   wallet (`order_payment`) and paid out on the agreement's settlement days (14 by default) as `payout` rows,
   with a Payouts list for Finance. Cash and card-to-the-team payments stay with the company.
@@ -84,6 +84,32 @@ and a customer only their own bookings.
 - **The super admin** seeded locally is `admin@cleany.qa` (a placeholder): set `SEED_SUPER_ADMIN_EMAIL` to the
   real address in `dashboard-api/.env.production` before seeding the server.
 
+## Decisions: Services & pricing (10 November 2026)
+
+- **One catalogue, each company's own prices.** Cleany's team keeps the catalogue: the 11 categories and their
+  services, with how long each job takes (the time model: base + per room + per bathroom, or m² per
+  worker-hour; a minimum). No prices in it. Each company, **Cleany included (company no. 1)**, offers catalogue
+  services at its own prices: per worker-hour, fixed for the visit, "from" a starting price, or by quotation,
+  with its own minimum hours and its own price for cleaning materials. Only cleaning services with a time model
+  can be hourly or fixed; the others always go to a quotation. One price calculator for everyone
+  (`packages/rules/src/pricing.ts`): the app, the website and the dashboard's preview give the same price.
+- **Cleany's team reviews what customers read.** A partner's new service, or a new name or description on a live
+  one, waits on Services to review (Partners) until approved; customers keep seeing the live text meanwhile.
+  Prices and switching a service on or off go live at once. Turned down, the company sees why and can change
+  and send it again. Cleany's own services need no review. Partners' service photos come with Partners
+  (section 2), reviewed the same way.
+- **A wallet per category.** Each company has a main wallet, where money arrives (bank transfers Cleany
+  confirms), and a wallet for each category it works in. The owner moves money from the main wallet to a
+  category (or back, or between categories). A category is **open** while its wallet holds money: only then
+  do its services show in the app, and only then can the company change them (closed, the company's Services &
+  prices page shows it read-only with "Move money to open it"). Each order's fee comes from its category's
+  wallet. A company shows in the app while it is an active partner with an active account and at least one of
+  its services shows. Cleany needs no wallet: its categories are always open.
+- **The booking form's wording stays in the kit** (`packages/rules`); its numbers live in the dashboard: services
+  per visit, hours per service, the longest visit, rounding, VAT, team sizes, hours, times of day, how early and
+  how far ahead, **closed days** (public holidays) and the discounts (first booking, quiet mornings; one per
+  visit, the largest, never on materials).
+
 ## Main dashboard (admin.cleany.qa)
 
 | Group | Page (address · permission) |
@@ -91,8 +117,8 @@ and a customer only their own bookings.
 | | Overview (`/dashboard`) |
 | Operations | Bookings (`/bookings` · `bookings.view`) · Schedule (`/schedule` · `schedule.view`) · Cleany team (`/team` · `team.view`) · Cancellation requests (`/cancellations` · `bookings.view`) · Support requests (`/support-requests` · `supportRequests.manage`) |
 | Customers | Customers (`/members` · `members.view`) · Reviews (`/reviews` · `reviews.manage`) · Feedback (`/feedback` · `feedback.manage`) |
-| Partners | Applications (`/applications` · `applications.view`) · Companies (`/companies` · `companies.view`) · Wallets (`/wallets` · `wallets.view`) |
-| Services & pricing | Categories & services (`/services` · `catalogue.view`) · Booking form & rates (`/booking-form` · `catalogue.view`) · Offers & discounts (`/offers` · `offers.manage`) · Areas & hours (`/areas` · `catalogue.view`) |
+| Partners | Applications (`/applications` · `applications.view`) · Companies (`/companies` · `companies.view`) · Services to review (`/service-reviews` · `companies.view`, deciding `companies.manage`) · Wallets (`/wallets` · `wallets.view`) |
+| Services & pricing | Categories & services (`/services` · `catalogue.view`) · Cleany's services (`/cleany-services` · `catalogue.view`) · Booking form & rates (`/booking-form` · `catalogue.view`) · Offers & discounts (`/offers` · `offers.manage`) · Areas & hours (`/areas` · `catalogue.view`); changes need `catalogue.manage` |
 | Cleany Shop | Products & stock (`/shop/products` · `shop.view`) · Shop orders (`/shop/orders` · `shopOrders.manage`) · Delivery & drivers (`/shop/delivery` · `shop.view`) |
 | Customer app | Home & pop-up (`/app-home` · `appContent.manage`) · Offers & news (`/app-news` · `appContent.manage`) · Notifications (`/notifications` · `notifications.send`) · Help & support (`/support` · `support.manage`) · Legal pages (`/legal` · `support.manage`) |
 | Website | Website content (`/website` · `website.manage`) · Inquiries & leads (`/inquiries` · `inquiries.manage`) · Visitors (`/visitors` · `visitors.view`) |
@@ -116,7 +142,8 @@ ticked on the Permissions page; the defaults are in `database/seeds/004_cleany_p
 | Orders: Upcoming · Active · Past; accept, assign the team, on the way → finish, payment collected; quoted requests step by step; cancellation requests | Owner, Manager |
 | Schedule: jobs and site visits by team member | Owner, Manager |
 | Team: cleaners and technicians, what they're trained for, shifts and days off | Owner, Manager |
-| Services & prices; Company profile: English and Arabic, photos, prices, areas, hours; send for review, publish changes | Owner, Manager |
+| Services & prices: per category it works in, the wallet and whether it's open, the catalogue's services with the company's own name, description, price, minimum hours and on/off; new services and new text sent to Cleany; the materials price; moving money between the wallets (owner) | Owner, Manager |
+| Company profile: English and Arabic, photos, areas, hours; send for review, publish changes | Owner, Manager |
 | Wallet: balance, add funds by bank transfer with the slip, order fees, order payments and payouts, refunds, history by month, receipts | Owner (money actions), Manager (view) |
 | Reviews · Reports | Owner, Manager |
 | Account: users and invitations (owner only), documents and agreement, language, password | Owner, Manager |
@@ -126,12 +153,14 @@ The same pages, in the Team app's own layout, use the same Companies API endpoin
 ## The data
 
 `database/migrations/002_cleany_core` (setup) holds what everything else builds on:
-- **Catalogue:** `service_categories` (the booking kit's 11), `service_types` (their types, Cleany's rates and
-  minimum hours), `service_areas`.
+- **Catalogue:** `service_categories` (the booking kit's 11, with their colour and photo position; the photo is
+  an attachment), `service_types` (their services and the time model; no prices), `service_areas`,
+  `service_closed_days`.
 - **Companies:** `companies` (Cleany first; partner and account status, commission, settlement days, profile),
   `company_users` (Owner / Manager) with `company_user_sessions`, `company_user_codes` (sign-up codes),
   `company_user_tokens` (password resets and invitations), `company_user_devices` (Team app push),
-  `company_notices` (the companies' inbox), `company_staff` (team members, no login), `company_services`.
+  `company_notices` (the companies' inbox), `company_staff` (team members, no login), `company_services` (each
+  company's catalogue services at its own prices, with Cleany's review: `review_status`, `pending_changes`).
 - **Customers:** the base's `members` (shown as Customers) and `customer_addresses`.
 - **Bookings:** `bookings` (one visit: company, customer or the website's contact details, one category,
   property, address, time of day and exact arrival, team size, hours, the kit's answers, prices, payment,
@@ -139,8 +168,10 @@ The same pages, in the Team app's own layout, use the same Companies API endpoin
   action, by whom), `booking_quotes` (initial and final quotations, kept apart), `booking_site_visits` (the
   visit and the inspection), `booking_assignments` (team members on the job), `booking_payments`,
   `cancellation_requests`, `reviews`.
-- **Wallets:** `wallet_tx`, the ledger: deposits, order fees, order payments, payouts, refunds, adjustments.
-  The balance is the sum of the rows that count (successful or refunded).
+- **Wallets:** `wallet_tx`, the ledger: deposits, moves between a company's wallets, order fees, order
+  payments, payouts, refunds, adjustments; each row in the main wallet or a category's (`category_key`). The
+  balances are the sums of the rows that count (successful or refunded), kept by a trigger in
+  `company_wallets` (one row per wallet) and `companies.wallet_balance` (the total).
 - **Settings:** `platform_settings` (key → JSON): booking rules, wallet, fees, app home and pop-up, shop.
 
 Each later section adds its own migration: partner applications and agreements, support requests, offers and
@@ -172,21 +203,41 @@ the company pages.
   active, and Marjan, waiting for activation).
 - Both dashboards in the Cleany look with their full menus.
 
+## Section 1: Services & pricing (10 November 2026)
+
+- Migration `003_services_pricing` (the decisions above), the categories' photos from the design
+  (`006_category_photos.sql` and `database/seed-media`), Cleany's services at the kit's rates, demo services
+  and category wallets for Sidra and Najma.
+- `packages/rules`: the price calculator (`pricing.ts`), who shows where and the price checks (`catalog.ts`), the
+  booking and discount settings (`settings.ts`), with tests.
+- Dashboard API: the catalogue (categories, services, order, photos), areas, closed days, hours, the booking
+  form's rules, discounts, the price preview, Cleany's services, Services to review (each decision goes to the
+  company's inbox).
+- Companies API: Services & prices (offer, change, remove; the review rules), the materials price, the wallets
+  and moving money (owner); "visible to customers" now counts the services that show.
+- App API: the catalog (categories with photos, who offers what, the lowest prices, the booking form's
+  hours, closed days and discounts), a category's services and companies (Cleany first), and the estimate.
+- Dashboard: Categories & services, Cleany's services, Booking form & rates (with the preview), Offers &
+  discounts, Areas & hours, Services to review (with its badge); the company's Services & prices.
+- Tests: the calculator and the rules (19), and end to end in all three APIs, the review going from a company to the team
+  and back.
+
 ## Sections, in this order
 
-1. **Services & pricing:** categories and their types (photos, English and Arabic, on/off, order), the booking
-   form and rates (the kit), offers and discounts, areas and hours. App API: the config and the kit.
+1. **Services & pricing:** done (above).
 2. **Partners:** the application (the website's partner page, the company pages, the Team app), review,
    request information, approve or decline, the agreement (terms, signed online, verified), companies
-   (profile and services reviewed and published, activate, suspend, reinstate, commission). Company pages:
-   Getting started, Company profile, Services & prices, Account (users and invitations).
+   (profile and services reviewed and published, the categories they work in, activate, suspend, reinstate,
+   commission), partners' service photos (reviewed like their text). Company pages: Getting started, Company
+   profile, Account (users and invitations).
 3. **Team & schedule:** Cleany's team and each company's team; shifts, days off, skills; the schedules.
 4. **Bookings:** the order engine, from the website's form and the app: estimate or quotation, initial
    quotation → site visit → inspection → final quotation, the exact arrival time, assigning a trained team,
    the job steps and checklist, payments (cash, card to the team, payment link, online), reschedule,
    cancellation requests, unable to fulfil, notifications. On both sides of the dashboard, and the App API.
-5. **Wallets:** bank-transfer deposits with the slip, confirm or reject, order fees and their refunds, order
-   payments and payouts, adjustments, receipts, monthly reports, wallet settings, low-balance notices.
+5. **Wallets:** bank-transfer deposits with the slip, confirm or reject, order fees and their refunds (from and
+   to the category's wallet), order payments and payouts, adjustments, receipts, monthly reports, wallet
+   settings, low-balance notices (per category), the ledger on the company's Wallet page.
 6. **Customers & reviews:** customers, addresses, their bookings and payments; reviews and moderation;
    support requests; feedback.
 7. **Customer app:** Home & pop-up (categories, next free times), Offers & news, Notifications, Help & legal,

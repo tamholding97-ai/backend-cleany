@@ -10,7 +10,7 @@
 // database/, dashboard-api/, mobile-api/ (.env.production when NODE_ENV=production, .env.local otherwise),
 // so it works whichever apps the project has.
 import { randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import bcrypt from "bcryptjs";
@@ -132,6 +132,7 @@ async function seed({ demo = false } = {}) {
     await inTransaction(() => client.query(readFileSync(file, "utf8")));
     console.log(`  seeded  ${file.slice(databaseDir.length + 1)}`);
   }
+  copySeedMedia();
 
   // Starting accounts: the super admin (SEED_SUPER_ADMIN_*) and optionally an admin (SEED_ADMIN_*).
   // Without SEED_ADMIN_PASSWORD a strong password is made up and shown once, here.
@@ -155,6 +156,31 @@ async function seed({ demo = false } = {}) {
     await inTransaction(() => client.query(readFileSync(file, "utf8")));
     console.log(`  seeded  ${file.slice(databaseDir.length + 1)}`);
   }
+}
+
+// The pictures the seeds point at (database/seed-media: the catalogue's category photos) go into the
+// uploads folder the Dashboard API serves (UPLOADS_DIR, or uploads/ at the repo root). Files already there
+// are left alone.
+function copySeedMedia() {
+  const from = join(databaseDir, "seed-media");
+  if (!existsSync(from)) return;
+  const to = process.env.UPLOADS_DIR || join(projectDir, "uploads");
+  let copied = 0;
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const source = join(dir, entry.name);
+      if (entry.isDirectory()) walk(source);
+      else {
+        const target = join(to, source.slice(from.length + 1));
+        if (existsSync(target)) continue;
+        mkdirSync(dirname(target), { recursive: true });
+        copyFileSync(source, target);
+        copied += 1;
+      }
+    }
+  };
+  walk(from);
+  if (copied) console.log(`  copied  ${copied} pictures into ${to}`);
 }
 
 const [command, ...flags] = process.argv.slice(2);

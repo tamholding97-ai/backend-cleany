@@ -8,6 +8,7 @@ import {
   CalendarX,
   ChartColumn,
   ChartLine,
+  ClipboardCheck,
   ClipboardList,
   FileSignature,
   FileText,
@@ -31,6 +32,7 @@ import {
   Smartphone,
   Sparkles,
   Star,
+  Tags,
   Timer,
   Truck,
   UserCog,
@@ -76,6 +78,7 @@ export const NAV_GROUPS = [
     items: [
       { key: "applications", href: "/applications", icon: FileSignature, permission: "applications.view" },
       { key: "companies", href: "/companies", icon: Building2, permission: "companies.view" },
+      { key: "serviceReviews", href: "/service-reviews", icon: ClipboardCheck, permission: "companies.view", badge: "serviceReviews" },
       { key: "wallets", href: "/wallets", icon: Wallet, permission: "wallets.view" },
     ],
   },
@@ -83,6 +86,7 @@ export const NAV_GROUPS = [
     group: "catalogue",
     items: [
       { key: "services", href: "/services", icon: Sparkles, permission: "catalogue.view" },
+      { key: "cleanyServices", href: "/cleany-services", icon: Tags, permission: "catalogue.view" },
       { key: "bookingForm", href: "/booking-form", icon: ListChecks, permission: "catalogue.view" },
       { key: "offers", href: "/offers", icon: BadgePercent, permission: "offers.manage" },
       { key: "areas", href: "/areas", icon: MapPin, permission: "catalogue.view" },

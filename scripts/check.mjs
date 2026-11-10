@@ -1,5 +1,5 @@
 // npm run check: the quick checks before a commit, for the apps this project has.
-//   packages/rules     type check (Cleany's shared rules)
+//   packages/rules     type check and tests (Cleany's shared rules: the price calculator, who shows where)
 //   website            lint
 //   dashboard          lint (the dashboard, admin.cleany.qa: Cleany's team and the partner companies)
 //   dashboard-api      type check
@@ -13,6 +13,7 @@ const build = process.argv.includes("--build");
 const APPS = ["website", "dashboard", "dashboard-api", "mobile-api", "partner-api"];
 const steps = [
   ["packages/rules", "typecheck"],
+  ["packages/rules", "test"],
   ["website", "lint"],
   ["dashboard", "lint"],
   ["dashboard-api", "typecheck"],

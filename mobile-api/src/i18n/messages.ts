@@ -75,6 +75,10 @@ const ERRORS: Record<string, Text> = {
   LEGAL_NOT_FOUND: { en: "This page isn't available.", ar: "هذه الصفحة غير متاحة." },
   ROUTE_NOT_FOUND: { en: "This feature isn't available.", ar: "هذه الميزة غير متاحة." },
   NOT_FOUND: { en: "Not found.", ar: "غير موجود." },
+  CATEGORY_NOT_FOUND: { en: "This category isn't available.", ar: "هذه الفئة غير متاحة." },
+  COMPANY_NOT_FOUND: { en: "This company isn't available.", ar: "هذه الشركة غير متاحة." },
+  SERVICE_NOT_OFFERED: { en: "This company doesn't offer one of these services right now.", ar: "لا تقدّم هذه الشركة إحدى هذه الخدمات حاليًا." },
+  TOO_MANY_SERVICES: { en: "Choose fewer services for one visit.", ar: "اختر عددًا أقل من الخدمات للزيارة الواحدة." },
   INTERNAL_SERVER_ERROR: { en: "Something went wrong. Please try again.", ar: "حدث خطأ ما. يرجى المحاولة مجددًا." },
 };
 
@@ -97,6 +101,17 @@ const FIELDS: Record<string, Text> = {
   page: { en: "Page", ar: "الصفحة" },
   pageSize: { en: "Page size", ar: "حجم الصفحة" },
   message: { en: "Message", ar: "الرسالة" },
+  companyId: { en: "Company", ar: "الشركة" },
+  category: { en: "Category", ar: "الفئة" },
+  types: { en: "Services", ar: "الخدمات" },
+  rooms: { en: "Rooms", ar: "الغرف" },
+  bathrooms: { en: "Bathrooms", ar: "دورات المياه" },
+  size: { en: "Size", ar: "المساحة" },
+  workers: { en: "Team size", ar: "عدد العمال" },
+  hours: { en: "Hours", ar: "الساعات" },
+  materials: { en: "Cleaning materials", ar: "مواد التنظيف" },
+  date: { en: "Date", ar: "التاريخ" },
+  window: { en: "Time of day", ar: "وقت الزيارة" },
 };
 
 /** Messages for successful answers that carry one (two-factor authentication). */

@@ -10,6 +10,7 @@
     "test": "node --test \"tests/**/*.test.mjs\""
   },
   "dependencies": {
+    "@cleany/rules": "0.1.0",
     "@cleany/server": "0.1.0",
     "bcryptjs": "^3.0.2",
     "jose": "^6.0.12",

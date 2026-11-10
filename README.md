@@ -17,7 +17,7 @@ dashboard-api/       :4030                   api.cleany.qa              Dashboar
 mobile-api/          :4130                   app-api.cleany.qa          App API (the customer app, the website's forms)
 partner-api/         :4230                   partner-api.cleany.qa      Companies API (the company pages, the Team app)
 packages/server/     shared server code: database, errors, responses, mail, passwords, rate limits
-packages/rules/      Cleany's rules (@cleany/rules): the booking kit, the partner kit, statuses, money
+packages/rules/      Cleany's rules (@cleany/rules): the booking kit, the partner kit, statuses, money, the price calculator
 database/            PostgreSQL migrations, seeds and the runner (one database, `cleany`)
 deploy/              Hostinger VPS: setup, nginx, PM2, deploy script and guide
 ```
@@ -42,8 +42,17 @@ API and a signed-in company to the Companies API; one browser holds one sign-in 
 - The Companies API behind the company pages (sign-up, sessions with refresh tokens, the account, devices,
   notices).
 
-**Next, one section at a time:** Services & pricing → Partners → Team & schedule → Bookings → Wallets →
-Customers & reviews → Customer app → Cleany Shop → Website → Reports → Go live (BUILD-PLAN.md).
+**Section 1, Services & pricing (built):**
+- One catalogue kept by Cleany's team (categories with photos, their services with how long each job takes,
+  areas, service hours, times of day, closed days), the booking form's rules and the discounts.
+- Each company's own prices, Cleany's included; partners' new services and new text reviewed by the team
+  (Services to review); a wallet per category: a category's services show while its wallet holds money.
+- One price calculator for the app, the website and the dashboard's preview.
+- The App API's catalog and estimate; the company's Services & prices page with moving money between its
+  wallets.
+
+**Next, one section at a time:** Partners → Team & schedule → Bookings → Wallets → Customers & reviews →
+Customer app → Cleany Shop → Website → Reports → Go live (BUILD-PLAN.md).
 
 ## Run it locally (PowerShell)
 

@@ -22,14 +22,26 @@ migrations/001_base/          up.sql + down.sql: everything the base needs (admi
 migrations/002_cleany_core/   Cleany: settings, services, areas, companies and their logins, staff and
                               services, customer addresses, bookings and everything on them, reviews,
                               the wallet ledger (wallet_tx: its trigger keeps companies.wallet_balance)
-migrations/003_<feature>/     each change after that, in order (one per section, when it needs one)
+migrations/003_services_pricing/  Services & pricing: no prices in the catalogue (each company's own), the
+                              time model and icons, the categories' colour and photo position, closed days,
+                              companies' materials price, Cleany's review of companies' services, a wallet
+                              per category (wallet_tx.category_key, moves, company_wallets kept by the trigger)
+migrations/004_<feature>/     each change after that, in order (one per section, when it needs one)
 seeds/001_roles_permissions.sql
 seeds/002_settings.sql
 seeds/003_project_roles.sql        Operations, Sales, Partnerships, Finance, Editor
 seeds/004_cleany_permissions.sql   Cleany's permission keys and each role's defaults
 seeds/005_cleany_catalogue.sql     made from the booking kit: npm run catalogue-seed -w packages/rules
-seeds/demo/001_cleany_demo.sql     sample companies, logins (password cleany123) and wallet rows
+                                   (the catalogue, and Cleany's services at the kit's rates)
+seeds/006_category_photos.sql      the categories' photos (attachments rows for the files in seed-media/)
+seeds/demo/001_cleany_demo.sql     sample companies, logins (password cleany123), their services (one new,
+                                   one renamed, both waiting for review) and wallets (main and per category)
+seed-media/catalogue/seed/         the categories' photos from the design, as WebP in three sizes: copied into
+                                   the uploads folder (UPLOADS_DIR, default uploads/) by db:seed, if missing
 ```
+
+The photos come from the app prototype's own pictures (`prototype/app/index.html`):
+`node database/scripts/make-category-photos.mjs` makes them again, and `006_category_photos.sql` with them.
 
 ## Rules
 
@@ -43,3 +55,6 @@ seeds/demo/001_cleany_demo.sql     sample companies, logins (password cleany123)
 - Services, areas and the booking settings come from `packages/rules` (the prototype's kits): change the
   kit, then `npm run catalogue-seed -w packages/rules` writes `005_cleany_catalogue.sql` again. It only
   adds what's missing; once the dashboard edits them, the dashboard is where they change.
+- A company's wallet balances are never written directly: insert a `wallet_tx` row and the trigger keeps
+  `company_wallets` (each wallet) and `companies.wallet_balance` (the total). Lock the company's row
+  (`SELECT … FROM companies WHERE id = $1 FOR UPDATE`) before reading a balance you are about to spend.

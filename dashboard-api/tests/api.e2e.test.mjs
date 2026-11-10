@@ -189,6 +189,149 @@ describe("super admin", () => {
   });
 });
 
+describe("services & pricing", () => {
+  // The demo data's partners (npm run db:seed:demo)
+  const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
+  const nextWeekday = (day) => {
+    // The next given weekday (0 = Sunday) at least two days ahead, YYYY-MM-DD
+    const d = new Date(Date.now() + 2 * 86400_000);
+    while (d.getUTCDay() !== day) d.setUTCDate(d.getUTCDate() + 1);
+    return d.toISOString().slice(0, 10);
+  };
+
+  test("the catalogue: categories with photos, services and who offers them; no prices", async () => {
+    const { categories } = data(await call("GET", "/api/v1/catalogue", { token }));
+    const residential = categories.find((c) => c.key === "residential_cleaning");
+    assert.ok(residential, "the catalogue seed is loaded");
+    assert.match(residential.photo.urls.small, /residential_cleaning-small\.webp$/);
+    assert.match(residential.tint, /^#[0-9a-f]{6}$/);
+    assert.ok(residential.providers.cleanyServices >= 1);
+    const regular = residential.types.find((t) => t.key === "res_regular");
+    assert.equal(regular.pricing, "estimate");
+    assert.ok(regular.minHours > 0 && regular.baseHours !== null);
+    assert.equal(regular.rate, undefined, "prices are each company's own");
+  });
+
+  test("a category's look changes and changes back", async () => {
+    const { categories } = data(await call("GET", "/api/v1/catalogue", { token }));
+    const before = categories.find((c) => c.key === "plumbing");
+    const changed = data(await call("PATCH", "/api/v1/catalogue/categories/plumbing", { token, body: { tint: "#123456", photoPosition: "40% 60%" } }));
+    assert.equal(changed.tint, "#123456");
+    assert.equal(changed.photoPosition, "40% 60%");
+    expectError(await call("PATCH", "/api/v1/catalogue/categories/plumbing", { token, body: { tint: "red" } }), 400, "VALIDATION_ERROR");
+    data(await call("PATCH", "/api/v1/catalogue/categories/plumbing", { token, body: { tint: before.tint, photoPosition: before.photoPosition } }));
+  });
+
+  test("an estimated service needs the cleaning family and a time model", async () => {
+    expectError(await call("PATCH", "/api/v1/catalogue/types/pl_leak", { token, body: { pricing: "estimate", minHours: 2, baseHours: 1 } }), 400, "ESTIMATE_CLEANING_ONLY");
+    expectError(await call("PATCH", "/api/v1/catalogue/types/res_regular", { token, body: { baseHours: 0, roomHours: 0, bathHours: 0, sqmPerHour: 0 } }), 400, "TIME_MODEL_REQUIRED");
+  });
+
+  test("the booking form's rules: checked, saved and put back", async () => {
+    const rules = data(await call("GET", "/api/v1/catalogue/booking-rules", { token }));
+    expectError(await call("PUT", "/api/v1/catalogue/booking-rules", { token, body: { ...rules, autoWorkers: [[10, 2], [4, 1]] } }), 400, "VALIDATION_ERROR");
+    expectError(await call("PUT", "/api/v1/catalogue/booking-rules", { token, body: { ...rules, roundTo: 0.3 } }), 400, "VALIDATION_ERROR");
+    const saved = data(await call("PUT", "/api/v1/catalogue/booking-rules", { token, body: { ...rules, maxTypes: rules.maxTypes + 1 } }));
+    assert.equal(saved.maxTypes, rules.maxTypes + 1);
+    assert.deepEqual(data(await call("PUT", "/api/v1/catalogue/booking-rules", { token, body: rules })), rules);
+  });
+
+  test("hours: at least one day open", async () => {
+    const h = data(await call("GET", "/api/v1/catalogue/hours", { token }));
+    const closed = Object.fromEntries(Object.keys(h.hours).map((d) => [d, null]));
+    expectError(await call("PUT", "/api/v1/catalogue/hours", { token, body: { ...h, hours: closed } }), 400, "HOURS_ALL_CLOSED");
+    assert.deepEqual(data(await call("PUT", "/api/v1/catalogue/hours", { token, body: h })), h);
+  });
+
+  test("discounts: the morning one needs its days", async () => {
+    const d = data(await call("GET", "/api/v1/catalogue/discounts", { token }));
+    expectError(await call("PUT", "/api/v1/catalogue/discounts", { token, body: { ...d, morning: { ...d.morning, enabled: true, days: [] } } }), 400, "DISCOUNT_DAYS_REQUIRED");
+    assert.deepEqual(data(await call("PUT", "/api/v1/catalogue/discounts", { token, body: d })), d);
+  });
+
+  test("a closed day: added once, never in the past, removed", async () => {
+    const day = new Date(Date.now() + 300 * 86400_000).toISOString().slice(0, 10);
+    const added = data(await call("POST", "/api/v1/catalogue/closed-days", { token, body: { day, nameEn: "E2E holiday", nameAr: "عطلة" } }), 201).closedDay;
+    assert.equal(added.day, day);
+    try {
+      expectError(await call("POST", "/api/v1/catalogue/closed-days", { token, body: { day, nameEn: "Again" } }), 400, "DAY_TAKEN");
+      expectError(await call("POST", "/api/v1/catalogue/closed-days", { token, body: { day: "2020-01-01", nameEn: "Past" } }), 400, "DAY_PAST");
+      assert.ok(data(await call("GET", "/api/v1/catalogue/closed-days", { token })).closedDays.some((c) => c.id === added.id));
+      const renamed = data(await call("PUT", `/api/v1/catalogue/closed-days/${added.id}`, { token, body: { day, nameEn: "E2E holiday (moved)" } })).closedDay;
+      assert.equal(renamed.nameEn, "E2E holiday (moved)");
+    } finally {
+      data(await call("DELETE", `/api/v1/catalogue/closed-days/${added.id}`, { token }));
+    }
+  });
+
+  test("the price preview: Cleany's prices, a partner's, the morning discount and a quotation", async () => {
+    const body = { category: "residential_cleaning", types: ["res_regular"], rooms: 3, bathrooms: 2 };
+    const cleany = data(await call("POST", "/api/v1/catalogue/preview", { token, body }));
+    assert.equal(cleany.company.kind, "cleany");
+    assert.equal(cleany.pricing, "estimate");
+    const [line] = cleany.lines;
+    // worker-hours = base + rooms + bathrooms -> a team (auto), hours rounded up to half hours
+    assert.equal(line.amount, line.h * line.n * cleany.prices.res_regular.price);
+    assert.equal(cleany.materials, cleany.company.materialsPerHour * cleany.hours * cleany.workers);
+    assert.equal(cleany.total, cleany.services + cleany.materials);
+
+    const sidra = data(await call("POST", "/api/v1/catalogue/preview", { token, body: { ...body, companyId: SIDRA, date: nextWeekday(0), window: "morning" } }));
+    assert.equal(sidra.company.id, SIDRA);
+    assert.notEqual(sidra.prices.res_regular.price, cleany.prices.res_regular.price, "each company has its own price");
+    assert.equal(sidra.discount.kind, "morning");
+    assert.equal(sidra.discount.amount, Math.round(sidra.services * sidra.discount.pct) / 100);
+    assert.equal(sidra.total, Math.round((sidra.services + sidra.materials - sidra.discount.amount) * 100) / 100);
+
+    const quote = data(await call("POST", "/api/v1/catalogue/preview", { token, body: { category: "plumbing", types: ["pl_leak"] } }));
+    assert.equal(quote.pricing, "quote");
+    assert.equal(quote.quote, "family");
+    expectError(await call("POST", "/api/v1/catalogue/preview", { token, body: { ...body, types: ["pl_leak"] } }), 400, "SERVICE_TYPE_NOT_FOUND");
+  });
+
+  test("Cleany's services: prices change at once, checked against the service", async () => {
+    const list = data(await call("GET", "/api/v1/cleany-services", { token }));
+    const regular = list.categories.find((c) => c.key === "residential_cleaning").types.find((t) => t.key === "res_regular").service;
+    assert.equal(regular.reviewStatus, "approved");
+    const changed = data(await call("PATCH", `/api/v1/cleany-services/${regular.id}`, { token, body: { price: regular.price + 1.55 } }));
+    assert.equal(changed.price, regular.price + 1.55);
+    data(await call("PATCH", `/api/v1/cleany-services/${regular.id}`, { token, body: { price: regular.price } }));
+    expectError(await call("PATCH", `/api/v1/cleany-services/${regular.id}`, { token, body: { priceType: "fixed", price: null } }), 400, "PRICE_REQUIRED");
+    expectError(await call("POST", "/api/v1/cleany-services", { token, body: { typeKey: "res_regular", priceType: "hourly", price: 40 } }), 400, "SERVICE_EXISTS");
+
+    // A quotation service can show a starting price, never an hourly one
+    const leak = list.categories.find((c) => c.key === "plumbing").types.find((t) => t.key === "pl_leak").service;
+    expectError(await call("PATCH", `/api/v1/cleany-services/${leak.id}`, { token, body: { priceType: "hourly", price: 50 } }), 400, "PRICE_TYPE_NOT_AVAILABLE");
+
+    // Stop offering one, then offer it again
+    data(await call("DELETE", `/api/v1/cleany-services/${leak.id}`, { token }));
+    const again = data(await call("POST", "/api/v1/cleany-services", { token, body: { typeKey: "pl_leak", priceType: "from", price: 150 } }), 201);
+    assert.equal(again.reviewStatus, "approved");
+    assert.equal(again.nameEn, leak.nameEn, "the catalogue's name by default");
+    data(await call("PATCH", `/api/v1/cleany-services/${again.id}`, { token, body: { priceType: "quote" } }));
+
+    const m = list.company.materialsPerHour;
+    assert.equal(data(await call("PUT", "/api/v1/cleany-services/materials", { token, body: { materialsPerHour: m + 1 } })).materialsPerHour, m + 1);
+    data(await call("PUT", "/api/v1/cleany-services/materials", { token, body: { materialsPerHour: m } }));
+  });
+
+  test("services to review: the list and the checks (decisions are in the Companies API tests)", async () => {
+    const { reviews, counts } = data(await call("GET", "/api/v1/service-reviews", { token }));
+    assert.equal(counts.waiting, reviews.length);
+    for (const r of reviews) {
+      assert.ok(["new", "changes"].includes(r.kind));
+      assert.ok(r.company.nameEn && r.type.key && r.service.id);
+      if (r.kind === "changes") assert.ok(r.service.pendingChanges);
+    }
+    const approved = data(await call("GET", "/api/v1/cleany-services", { token })).categories[0].types[0].service;
+    expectError(await call("POST", `/api/v1/service-reviews/${approved.id}/approve`, { token, body: {} }), 400, "NOTHING_TO_REVIEW");
+    expectError(await call("POST", `/api/v1/service-reviews/${crypto.randomUUID()}/approve`, { token, body: {} }), 400, "SERVICE_NOT_FOUND");
+    if (reviews[0]) {
+      expectError(await call("POST", `/api/v1/service-reviews/${reviews[0].id}/reject`, { token, body: { note: " " } }), 400, "VALIDATION_ERROR");
+      expectError(await call("POST", `/api/v1/service-reviews/${reviews[0].id}/approve`, { token, body: { submittedAt: "2020-01-01T00:00:00.000Z" } }), 400, "REVIEW_CHANGED");
+    }
+  });
+});
+
 describe("two-step verification", () => {
   test("set up, sign in with a backup code, turn off", async (t) => {
     const setup = await call("POST", "/api/v1/auth/2fa/setup", { token });

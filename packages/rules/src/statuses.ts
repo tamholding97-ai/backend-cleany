@@ -134,19 +134,26 @@ export function activationChecklist(c: ChecklistInput) {
   };
 }
 
-/** A partner shows in the customer app while it is published, its account is active and its balance is above zero */
-export const isVisible = (c: { partnerStatus: PartnerStatus; accountStatus: AccountStatus; balance: number }) =>
-  c.partnerStatus === "active" && c.accountStatus === "active" && c.balance > 0;
+/**
+ * A partner shows in the customer app while it is published (an active partner), its account is active and at
+ * least one of its services shows (catalog.ts serviceShows: approved, switched on, in a category whose
+ * wallet holds money).
+ */
+export const isVisible = (c: { partnerStatus: PartnerStatus; accountStatus: AccountStatus; liveServices: number }) =>
+  c.partnerStatus === "active" && c.accountStatus === "active" && c.liveServices > 0;
 
 // ---------------------------------------------------------------- wallets
 
 /**
- * The wallet ledger (wallet_tx). Money in is positive, out negative:
- * deposit (+, bank transfer: pending until Cleany confirms it) · order_fee (−, the agreement's commission
- * when an order arrives) · order_payment (+, a partner order paid online through Cleany) · payout (−, paid
- * to the company's bank) · refund (± the opposite of the row it refunds) · adjustment (±, by Cleany, with a reason).
+ * The wallet ledger (wallet_tx). Each company has a main wallet and a wallet per category it works in
+ * (`category_key`, null = main). Money in is positive, out negative:
+ * deposit (+, main: bank transfer, pending until Cleany confirms it) · move (±, between the main wallet and a
+ * category: two rows, one out and one in) · order_fee (−, the category's wallet: the agreement's commission
+ * when an order arrives) · order_payment (+, main: a partner order paid online through Cleany) · payout (−,
+ * main: paid to the company's bank) · refund (± the opposite of the row it refunds, in the same wallet) ·
+ * adjustment (±, by Cleany, with a reason).
  */
-export const WALLET_KINDS = ["deposit", "order_fee", "order_payment", "payout", "refund", "adjustment"] as const;
+export const WALLET_KINDS = ["deposit", "move", "order_fee", "order_payment", "payout", "refund", "adjustment"] as const;
 export type WalletKind = (typeof WALLET_KINDS)[number];
 export const WALLET_METHODS = ["bank_transfer", "card", "online", "wallet", "admin"] as const;
 export const WALLET_STATUSES = ["pending", "successful", "failed", "refunded"] as const;

@@ -24,6 +24,20 @@ const ERRORS: Record<string, Text> = {
   ACCOUNT_SUSPENDED: { en: "This login is suspended. Please contact your company's owner or Cleany.", ar: "تسجيل الدخول هذا موقوف. يرجى التواصل مع مالك الشركة أو مع كليني." },
   OWNER_ONLY: { en: "Only the company's owner can do this.", ar: "لا يمكن القيام بهذا إلا لمالك الشركة." },
   WRONG_PASSWORD: { en: "Your current password isn't right.", ar: "كلمة المرور الحالية غير صحيحة." },
+  // Services & prices
+  SERVICE_NOT_FOUND: { en: "This service doesn't exist.", ar: "هذه الخدمة غير موجودة." },
+  SERVICE_TYPE_NOT_FOUND: { en: "This service isn't in Cleany's catalogue.", ar: "هذه الخدمة ليست في كتالوج كليني." },
+  SERVICE_EXISTS: { en: "You already offer this service.", ar: "أنت تقدّم هذه الخدمة بالفعل." },
+  CATEGORY_NOT_FOUND: { en: "This category doesn't exist.", ar: "هذه الفئة غير موجودة." },
+  CATEGORY_NOT_YOURS: { en: "Your company doesn't work in this category.", ar: "شركتك لا تعمل في هذه الفئة." },
+  CATEGORY_CLOSED: { en: "This category is closed: move money to its wallet to open it.", ar: "هذه الفئة مغلقة: حوّل مبلغًا إلى محفظتها لفتحها." },
+  PRICE_TYPE_NOT_AVAILABLE: { en: "This service is priced by quotation: choose a starting price or a quotation.", ar: "تُسعَّر هذه الخدمة بعرض سعر: اختر سعرًا يبدأ من، أو عرض سعر." },
+  PRICE_REQUIRED: { en: "Enter the price.", ar: "أدخل السعر." },
+  PRICE_RANGE: { en: "Enter a price from QAR 1 to 100,000.", ar: "أدخل سعرًا من 1 إلى 100,000 ر.ق." },
+  MIN_HOURS_RANGE: { en: "Minimum hours: 0.5 to 12, in quarter hours.", ar: "الحد الأدنى للساعات: من 0.5 إلى 12، بأرباع الساعة." },
+  // Wallets
+  NOT_ENOUGH_MONEY: { en: "There isn't that much money in this wallet.", ar: "لا يوجد هذا المبلغ في هذه المحفظة." },
+  WALLET_NOT_NEEDED: { en: "Cleany's categories are always open: there's no money to move.", ar: "فئات كليني مفتوحة دائمًا: لا حاجة إلى تحويل أي مبلغ." },
 };
 
 /** Field names, for "Field: Required" */
@@ -39,6 +53,20 @@ const FIELDS: Record<string, Text> = {
   refreshToken: { en: "Session", ar: "الجلسة" },
   currentPassword: { en: "Current password", ar: "كلمة المرور الحالية" },
   newPassword: { en: "New password", ar: "كلمة المرور الجديدة" },
+  typeKey: { en: "Service", ar: "الخدمة" },
+  nameEn: { en: "Name (English)", ar: "الاسم (بالإنجليزية)" },
+  nameAr: { en: "Name (Arabic)", ar: "الاسم (بالعربية)" },
+  descriptionEn: { en: "Description (English)", ar: "الوصف (بالإنجليزية)" },
+  descriptionAr: { en: "Description (Arabic)", ar: "الوصف (بالعربية)" },
+  priceType: { en: "Price type", ar: "نوع السعر" },
+  price: { en: "Price", ar: "السعر" },
+  minHours: { en: "Minimum hours", ar: "الحد الأدنى للساعات" },
+  isActive: { en: "On / off", ar: "تشغيل / إيقاف" },
+  materialsPerHour: { en: "Materials per hour", ar: "المواد لكل ساعة" },
+  from: { en: "From", ar: "من" },
+  to: { en: "To", ar: "إلى" },
+  amount: { en: "Amount", ar: "المبلغ" },
+  note: { en: "Note", ar: "ملاحظة" },
 };
 
 export function errorMessage(code: string, locale: Locale, fallback: string, validation?: { field?: string; missing?: boolean }) {

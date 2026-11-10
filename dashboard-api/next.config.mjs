@@ -5,7 +5,7 @@ const nextConfig = {
   // Lets a second instance (e.g. for tests) build into its own folder
   distDir: process.env.NEXT_DIST_DIR || ".next",
   // The shared server code is TypeScript source (packages/server)
-  transpilePackages: ["@cleany/server"],
+  transpilePackages: ["@cleany/server", "@cleany/rules"],
   serverExternalPackages: ["pg", "bcryptjs", "nodemailer", "sharp"],
 };
 

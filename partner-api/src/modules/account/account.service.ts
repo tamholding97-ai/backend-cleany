@@ -1,3 +1,4 @@
+import { SERVICE_JOINS, SERVICE_SHOWS } from "@cleany/rules/catalog";
 import { activationChecklist, isVisible, type AccountStatus, type CompanyRole, type PartnerStatus } from "@cleany/rules/statuses";
 import { toNumber } from "@cleany/rules/money";
 import { queryOne } from "@/lib/db";
@@ -34,6 +35,8 @@ interface AccountRow {
   activation_amount: number | null;
   unread: string;
   pending_deposits: string;
+  live_services: number;
+  open_categories: number;
 }
 
 export async function loadAccount(userId: string) {
@@ -44,7 +47,9 @@ export async function loadAccount(userId: string) {
             c.profile_status, c.wallet_balance, c.lang AS company_lang, c.created_at AS company_created_at,
             (SELECT (value->>'activation_amount')::numeric FROM platform_settings WHERE key = 'wallet') AS activation_amount,
             (SELECT count(*) FROM company_notices n WHERE n.company_id = c.id AND n.read_at IS NULL) AS unread,
-            (SELECT count(*) FROM wallet_tx t WHERE t.company_id = c.id AND t.kind = 'deposit' AND t.status = 'pending') AS pending_deposits
+            (SELECT count(*) FROM wallet_tx t WHERE t.company_id = c.id AND t.kind = 'deposit' AND t.status = 'pending') AS pending_deposits,
+            (SELECT count(*)::int FROM company_services s ${SERVICE_JOINS} WHERE s.company_id = u.company_id AND ${SERVICE_SHOWS}) AS live_services,
+            (SELECT count(*)::int FROM company_wallets w WHERE w.company_id = c.id AND w.category_key = ANY(c.categories) AND w.balance > 0) AS open_categories
        FROM company_users u
        JOIN companies c ON c.id = u.company_id
       WHERE u.id = $1`,
@@ -82,7 +87,11 @@ export async function loadAccount(userId: string) {
       balance,
       activationAmount,
     }),
-    visible: r.kind === "cleany" || isVisible({ partnerStatus: r.partner_status, accountStatus: r.account_status, balance }),
+    /** Customers can find the company in the app: at least one of its services shows */
+    visible: r.kind === "cleany" || isVisible({ partnerStatus: r.partner_status, accountStatus: r.account_status, liveServices: r.live_services }),
+    /** Services customers can book now, and categories whose wallet holds money */
+    liveServices: r.live_services,
+    openCategories: r.kind === "cleany" ? null : r.open_categories,
     unreadNotices: Number(r.unread),
     pendingDeposits: Number(r.pending_deposits),
   };

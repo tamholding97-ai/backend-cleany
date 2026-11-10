@@ -6,6 +6,7 @@ import { Link, usePathname } from "@/i18n/navigation";
 import { useAuth } from "@/features/auth/auth-provider";
 import { cn } from "@/lib/cn";
 import { FEATURES } from "@/lib/features";
+import { useServiceReviews } from "@/features/catalogue/hooks/use-catalogue";
 import { useAppFeedbackList } from "@/features/feedback/hooks/use-feedback";
 import { BrandMark } from "./brand-mark";
 import { NAV_GROUPS } from "./nav-items";
@@ -22,6 +23,9 @@ export function Sidebar({ open, collapsed, onToggleCollapse, onNavigate }) {
   // page, so marking one reviewed updates both)
   const { data: feedback } = useAppFeedbackList({ view: "new", page: 1, pageSize: 1 }, { enabled: FEATURES.feedback && can("feedback.manage") });
   badges.feedback = feedback?.counts.new ?? 0;
+  // Services to review: partners' new services and new text waiting for the team (the same query as the page)
+  const { data: reviews } = useServiceReviews({ enabled: can("companies.view") });
+  badges.serviceReviews = reviews?.counts.waiting ?? 0;
   const groups = NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter((item) => (item.superAdmin ? isSuperAdmin : can(item.permission))) })).filter(
     (g) => g.items.length > 0,
   );
@@ -83,7 +87,7 @@ export function Sidebar({ open, collapsed, onToggleCollapse, onNavigate }) {
                       </span>
                       <span className={cn("truncate", compact && "lg:sr-only")}>{label}</span>
                       {count > 0 && (
-                        <span className={cn("bg-gold ms-auto rounded-full px-1.5 text-[11px] leading-5 font-bold text-[#1e1914] tabular-nums", compact && "lg:hidden")} aria-label={t("badge", { count })}>
+                        <span className={cn("bg-gold ms-auto rounded-full px-1.5 text-[11px] leading-5 font-bold text-[#1e1914] tabular-nums", compact && "lg:hidden")} aria-label={t(`badges.${badge}`, { count })}>
                           {count > 99 ? "99+" : count}
                         </span>
                       )}
