@@ -20,6 +20,7 @@ packages/server/     shared server code: database, errors, responses, mail, pass
 packages/rules/      Cleany's rules (@cleany/rules): the booking kit, the partner kit, statuses, money, the price calculator
 database/            PostgreSQL migrations, seeds and the runner (one database, `cleany`)
 deploy/              Hostinger VPS: setup, nginx, PM2, deploy script and guide
+scripts/             npm run check, and run-local.ps1 (what run-local.cmd runs)
 ```
 
 The three APIs share one PostgreSQL database; each has its own sign-in and tokens, so a company only
@@ -53,6 +54,15 @@ API and a signed-in company to the Companies API; one browser holds one sign-in 
 
 **Next, one section at a time:** Partners → Team & schedule → Bookings → Wallets → Customers & reviews →
 Customer app → Cleany Shop → Website → Reports → Go live (BUILD-PLAN.md).
+
+## The quickest way (Windows)
+
+With Node.js 20.9+ and PostgreSQL (or Docker Desktop) installed, double-click **`run-local.cmd`**. The first
+time it installs the packages, creates the `cleany` database (PostgreSQL asks for its `postgres` password
+once), fills it in with Cleany's services and the sample companies (the super admin's password is printed
+once), then starts the Dashboard API, the Companies API and the dashboard, each in its own window, and opens
+http://localhost:3030. Later runs only update the database and start them again (close a window to stop that
+app). The steps it takes are below.
 
 ## Run it locally (PowerShell)
 
