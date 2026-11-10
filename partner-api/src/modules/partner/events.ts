@@ -2,11 +2,17 @@ import type { CompanyEventKind } from "@cleany/rules/partners";
 import { queryRows, type Queryable } from "@/lib/db";
 import { ok } from "@/lib/response";
 import { route } from "@/middleware/route";
-import type { AuthUser } from "@/modules/auth/auth.types";
 import { toIso } from "@/utils/validation";
 
 // The company's timeline (company_events): every step of its application, agreement, profile, account and
 // transfers, by whom, with the messages. The company sees all of it except Cleany's team's own notes.
+
+/** Who did it: a login, or an applicant without one (the website's partner page: no id) */
+export interface Actor {
+  id: string | null;
+  name: string;
+  email: string;
+}
 
 export interface EventInput {
   companyId: string;
@@ -15,8 +21,8 @@ export interface EventInput {
   data?: Record<string, unknown>;
 }
 
-/** Writes a step done by the signed-in login */
-export async function addEvent(q: Queryable, user: AuthUser, e: EventInput) {
+/** Writes a step done by the signed-in login, or by the applicant */
+export async function addEvent(q: Queryable, user: Actor, e: EventInput) {
   await q.query(
     `INSERT INTO company_events (company_id, kind, actor_type, actor_id, actor_name, message, data)
      VALUES ($1, $2, 'company_user', $3, $4, $5, $6)`,

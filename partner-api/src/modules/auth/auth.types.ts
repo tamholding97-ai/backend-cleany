@@ -32,10 +32,10 @@ export interface CompanyUserRow {
   lang: "en" | "ar";
 }
 
+/** A code request that confirms an applicant's email (company_signups) */
 export interface SignupRow {
   id: string;
   email: string;
-  password_hash: string;
   lang: "en" | "ar";
   code_hash: string;
   attempts: number;

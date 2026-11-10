@@ -6,6 +6,7 @@ import { AppError, Errors } from "@/lib/errors";
 import { ok } from "@/lib/response";
 import { route } from "@/middleware/route";
 import { trimOldActivity } from "@/modules/members/activity-retention";
+import { remindUnfinishedApplications } from "@/modules/partners/reminders";
 import { retryFailedPushes } from "@/modules/notifications/notifications.service";
 
 // Background jobs, run inside the Dashboard API (JOBS=on). Each job runs every `everyMinutes`, at most
@@ -28,6 +29,12 @@ export const JOBS: Job[] = [
     description: "Sends again the push notifications that failed or got stuck in the last 6 hours",
     everyMinutes: 10,
     run: retryFailedPushes,
+  },
+  {
+    name: "apply-reminders",
+    description: "Emails partner applications started on the website and left unsent for a day the link to finish them (once)",
+    everyMinutes: 60,
+    run: remindUnfinishedApplications,
   },
   {
     name: "activity-cleanup",

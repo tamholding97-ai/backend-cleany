@@ -1,4 +1,5 @@
-import { noticeBody, teamNotice, type CompanyNotice } from "@cleany/rules/partners";
+import { companyNotice, noticeBody, teamNotice, type CompanyNotice } from "@cleany/rules/partners";
+import { OWNER_LINK_DAYS, type OwnerLink } from "@cleany/server/company-owner";
 import { bilingualMail, type MailLang } from "@cleany/server/mail-layout";
 import { env } from "@/config/env";
 import { queryOne, queryRows, type Queryable } from "@/lib/db";
@@ -9,6 +10,9 @@ import { sendMail } from "@/lib/mailer";
 // Emails go out after the change is saved: call the function these return once the transaction has committed.
 
 const link = (lang: MailLang, path: string) => `${env().DASHBOARD_URL.replace(/\/$/, "")}/${lang}${path}`;
+/** The email's button: a dashboard page, or the website's (the application, before the company has a login) */
+const noticeLink = (lang: MailLang, l: CompanyNotice["link"]) =>
+  l.site === "website" ? `${env().WEBSITE_URL.replace(/\/$/, "")}/${lang}${l.path}` : link(lang, l.path);
 
 /** The company's notice in its bell (inside the transaction), and the emails to send once it is saved */
 export async function noticeCompany(q: Queryable, companyId: string, notice: CompanyNotice, data: Record<string, unknown> = {}) {
@@ -19,7 +23,7 @@ export async function noticeCompany(q: Queryable, companyId: string, notice: Com
   return () => emailCompany(companyId, notice);
 }
 
-/** The company's owners (its contact email when it has no login yet), each in their own language */
+/** The company's owners (its contact email before it has a login), each in their own language */
 async function emailCompany(companyId: string, notice: CompanyNotice) {
   const owners = await queryRows<{ email: string; lang: MailLang }>(
     `SELECT email, lang FROM company_users WHERE company_id = $1 AND role = 'owner' AND status = 'active'`,
@@ -37,14 +41,24 @@ async function emailCompany(companyId: string, notice: CompanyNotice) {
           `${notice.title.en} · ${notice.title.ar}`,
           r.email,
           {
-            en: { title: notice.title.en, lines: [notice.body.en], quote: notice.message ?? undefined, link: { href: link("en", notice.link.path), label: notice.link.label.en } },
-            ar: { title: notice.title.ar, lines: [notice.body.ar], quote: notice.message ?? undefined, link: { href: link("ar", notice.link.path), label: notice.link.label.ar } },
+            en: { title: notice.title.en, lines: [notice.body.en], quote: notice.message ?? undefined, link: { href: noticeLink("en", notice.link), label: notice.link.label.en } },
+            ar: { title: notice.title.ar, lines: [notice.body.ar], quote: notice.message ?? undefined, link: { href: noticeLink("ar", notice.link), label: notice.link.label.ar } },
           },
           r.lang,
         ),
       ),
     ),
   );
+}
+
+/** The link that sets the owner's password (the dashboard's accept-invite page) */
+export const welcomeLink = (owner: OwnerLink, lang: MailLang) => `${link(lang, companyNotice("welcome").link.path)}?token=${encodeURIComponent(owner.token)}`;
+
+/** Cleany approved the company: the welcome email, with the link to set its owner's password */
+export async function emailWelcome(owner: OwnerLink, message: string | null = null) {
+  const n = companyNotice("welcome", { message, days: OWNER_LINK_DAYS });
+  const part = (lang: MailLang) => ({ title: n.title[lang], lines: [n.body[lang]], quote: message ?? undefined, link: { href: welcomeLink(owner, lang), label: n.link.label[lang] } });
+  await sendMail(bilingualMail(`${n.title.en} · ${n.title.ar}`, owner.email, { en: part("en"), ar: part("ar") }, owner.lang));
 }
 
 /** Emails Cleany's team (Partners -> Applications -> Settings: who is told) about something a company did */

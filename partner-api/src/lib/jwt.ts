@@ -34,3 +34,34 @@ export async function verifyAccessToken(token: string) {
     throw Errors.tokenInvalid();
   }
 }
+
+// ---------------------------------------------------------------- applicants (no login)
+
+// After confirming their email with a code, applicants work on their application with this token: it names the
+// company only, and works on the /apply endpoints only (its own audience)
+const APPLICANT_AUDIENCE = "cleany-applicant";
+
+export async function signApplicantToken(companyId: string, email: string, hours: number) {
+  const expiresIn = hours * 60 * 60;
+  const token = await new SignJWT({ email })
+    .setProtectedHeader({ alg: "HS256" })
+    .setSubject(companyId)
+    .setIssuer(ISSUER)
+    .setAudience(APPLICANT_AUDIENCE)
+    .setIssuedAt()
+    .setExpirationTime(`${expiresIn}s`)
+    .sign(secret());
+  return { token, expiresIn };
+}
+
+/** Returns { companyId, email }, or throws 401 TOKEN_EXPIRED / TOKEN_INVALID. */
+export async function verifyApplicantToken(token: string) {
+  try {
+    const { payload } = await jwtVerify(token, secret(), { issuer: ISSUER, audience: APPLICANT_AUDIENCE, algorithms: ["HS256"] });
+    if (!payload.sub || typeof payload.email !== "string") throw Errors.tokenInvalid();
+    return { companyId: payload.sub, email: payload.email };
+  } catch (error) {
+    if (error instanceof joseErrors.JWTExpired) throw Errors.tokenExpired();
+    throw Errors.tokenInvalid();
+  }
+}

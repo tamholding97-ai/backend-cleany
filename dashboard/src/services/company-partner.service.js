@@ -12,15 +12,8 @@ const form = (fields) => {
 export const companyPartnerService = {
   // -> { categories, areas, companyTypes, cities, employees, days, emergency, documents, upload, team }
   options: () => companyFetch("/api/v1/application/options"),
-  // -> { status, stage, info, editable, canSubmit, application, documents, gaps, request, declined… }
+  // -> { status, stage, info, application, documents, gaps… } (as it was sent: it was filled in on the website)
   application: () => companyFetch("/api/v1/application"),
-  saveApplication: (body) => companyFetch("/api/v1/application", { method: "PUT", body }),
-  // -> the document { id, name, kind, mimeType, sizeBytes… }
-  uploadDocument: ({ kind, file }) => companyFetch("/api/v1/application/documents", { method: "POST", body: form({ kind, file }) }),
-  removeDocument: (id) => companyFetch(`/api/v1/application/documents/${id}`, { method: "DELETE" }),
-  submit: () => companyFetch("/api/v1/application/submit", { method: "POST", body: { consent: true } }),
-  // { message, documentIds }
-  reply: (body) => companyFetch("/api/v1/application/reply", { method: "POST", body }),
 
   // -> { partnerStatus, agreement: { status, terms, details, document, canSign… } | null, history }
   agreement: () => companyFetch("/api/v1/agreement"),

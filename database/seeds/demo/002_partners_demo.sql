@@ -2,13 +2,14 @@
 --   Sidra and Najma: their application, agreement (verified) and timeline; Sidra has a change to its published
 --     profile waiting for Cleany (a new tagline).
 --   Marjan: the agreement sent, ready to sign (hello@marjan.qa).
---   Rawda Technical Services: applied yesterday, waiting for review. Login hello@rawda.qa, password cleany123
---   Areej Pest Control: asked for its pest control licence. Login hello@areej.qa, password cleany123
+--   Rawda Technical Services: applied on the website yesterday, waiting for review (hello@rawda.qa)
+--   Areej Pest Control: asked for its pest control licence (hello@areej.qa). Applicants have no login: they
+--     open their application on the website's partner page with their email and the code sent to it.
 -- Each one's CR certificate is the same sample PDF (database/seed-media-private/demo, copied into the private
 -- uploads folder). Names, numbers and bank details are made up.
 -- Every statement only adds what's missing, so this file can run again on a database that has the sample data.
 
--- Rawda and Areej are CP-2026-0004 and -0005, unless companies that signed up on this computer took those
+-- Rawda and Areej are CP-2026-0004 and -0005, unless companies that applied on this computer took those
 -- numbers: then they get the next free ones
 SELECT setval('company_ref_seq', GREATEST((SELECT last_value FROM company_ref_seq), 5));
 
@@ -52,21 +53,16 @@ UPDATE companies
  WHERE id = '5a1d0000-0000-4000-8000-000000000001' AND profile_changes IS NULL AND profile_status = 'published'
    AND NOT EXISTS (SELECT 1 FROM company_events e WHERE e.company_id = '5a1d0000-0000-4000-8000-000000000001');
 
-INSERT INTO company_users (id, company_id, email, name, phone, role, status, password_hash, email_verified_at, lang, created_at) VALUES
-  ('5a1d0000-0000-4000-8001-000000000004', '5a1d0000-0000-4000-8000-000000000004', 'hello@rawda.qa', 'Khalid Al Marri', '+974 5512 0004', 'owner', 'active',
-   '$2b$12$yxld5D.8kzYEUy9XvfG94eQ8jEhuaixNhBJTQ7tIzsJnvot20QBby', now() - interval '2 days', 'en', now() - interval '2 days'),
-  ('5a1d0000-0000-4000-8001-000000000005', '5a1d0000-0000-4000-8000-000000000005', 'hello@areej.qa', 'Noura Al Sulaiti', '+974 5512 0005', 'owner', 'active',
-   '$2b$12$yxld5D.8kzYEUy9XvfG94eQ8jEhuaixNhBJTQ7tIzsJnvot20QBby', now() - interval '4 days', 'ar', now() - interval '4 days')
-ON CONFLICT (id) DO NOTHING;
+-- Rawda and Areej applied on the website: they have no login until Cleany approves them
 
 -- The documents: each company's CR certificate (one sample PDF), and Rawda's licence
 INSERT INTO attachments (id, owner_type, owner_id, purpose, original_name, mime_type, size_bytes, storage, storage_key, company_user_id, created_at) VALUES
   ('5a1d0000-0000-4000-8007-000000000001', 'company', '5a1d0000-0000-4000-8000-000000000001', 'doc_cr', 'Sidra CR certificate.pdf', 'application/pdf', 760, 'private_local', 'demo/cr-sample.pdf', '5a1d0000-0000-4000-8001-000000000001', now() - interval '75 days'),
   ('5a1d0000-0000-4000-8007-000000000002', 'company', '5a1d0000-0000-4000-8000-000000000002', 'doc_cr', 'Marjan CR.pdf', 'application/pdf', 760, 'private_local', 'demo/cr-sample.pdf', '5a1d0000-0000-4000-8001-000000000003', now() - interval '6 days'),
   ('5a1d0000-0000-4000-8007-000000000003', 'company', '5a1d0000-0000-4000-8000-000000000003', 'doc_cr', 'Najma commercial registration.pdf', 'application/pdf', 760, 'private_local', 'demo/cr-sample.pdf', NULL, now() - interval '40 days'),
-  ('5a1d0000-0000-4000-8007-000000000004', 'company', '5a1d0000-0000-4000-8000-000000000004', 'doc_cr', 'Rawda CR 2026.pdf', 'application/pdf', 760, 'private_local', 'demo/cr-sample.pdf', '5a1d0000-0000-4000-8001-000000000004', now() - interval '1 day'),
-  ('5a1d0000-0000-4000-8007-000000000005', 'company', '5a1d0000-0000-4000-8000-000000000004', 'doc_license', 'Rawda civil defence licence.pdf', 'application/pdf', 760, 'private_local', 'demo/cr-sample.pdf', '5a1d0000-0000-4000-8001-000000000004', now() - interval '1 day'),
-  ('5a1d0000-0000-4000-8007-000000000006', 'company', '5a1d0000-0000-4000-8000-000000000005', 'doc_cr', 'Areej CR.pdf', 'application/pdf', 760, 'private_local', 'demo/cr-sample.pdf', '5a1d0000-0000-4000-8001-000000000005', now() - interval '3 days')
+  ('5a1d0000-0000-4000-8007-000000000004', 'company', '5a1d0000-0000-4000-8000-000000000004', 'doc_cr', 'Rawda CR 2026.pdf', 'application/pdf', 760, 'private_local', 'demo/cr-sample.pdf', NULL, now() - interval '1 day'),
+  ('5a1d0000-0000-4000-8007-000000000005', 'company', '5a1d0000-0000-4000-8000-000000000004', 'doc_license', 'Rawda civil defence licence.pdf', 'application/pdf', 760, 'private_local', 'demo/cr-sample.pdf', NULL, now() - interval '1 day'),
+  ('5a1d0000-0000-4000-8007-000000000006', 'company', '5a1d0000-0000-4000-8000-000000000005', 'doc_cr', 'Areej CR.pdf', 'application/pdf', 760, 'private_local', 'demo/cr-sample.pdf', NULL, now() - interval '3 days')
 ON CONFLICT (id) DO NOTHING;
 
 -- The agreements: Sidra's and Najma's verified, Marjan's sent and waiting for its signature

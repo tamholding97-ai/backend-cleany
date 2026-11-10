@@ -1,12 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-// Runs before every /api request: secure headers, and CORS for the dashboard (a browser only
-// lets a page call the API when the API allows the page's address). Allowed addresses: CORS_ORIGINS,
-// comma-separated (e.g. https://cleany.qa); never "*", since the dashboard sends a bearer token. The Team
+// Runs before every /api request: secure headers, and CORS for the dashboard and the website's partner page (a
+// browser only lets a page call the API when the API allows the page's address). Allowed addresses: CORS_ORIGINS,
+// comma-separated (e.g. https://admin.cleany.qa), and WEBSITE_URL; never "*", since the pages send a bearer token. The Team
 // app isn't a browser and doesn't need it. The Swagger UI page gets a CSP that lets it load its assets.
 
-const allowedOrigins = (process.env.CORS_ORIGINS ?? "")
-  .split(",")
+// The website's partner page calls the API too (WEBSITE_URL; in development http://localhost:3031 when it isn't set)
+const website = process.env.WEBSITE_URL || (process.env.NODE_ENV === "production" ? "" : "http://localhost:3031");
+const allowedOrigins = [...(process.env.CORS_ORIGINS ?? "").split(","), website]
   .map((o) => o.trim().replace(/\/$/, ""))
   .filter(Boolean);
 

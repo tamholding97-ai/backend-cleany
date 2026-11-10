@@ -38,10 +38,11 @@ API and a signed-in company to the Companies API; one browser holds one sign-in 
   **Company | Cleany team**.
   - Cleany's team: the whole menu; the base's pages work (Overview, Members, Notifications, Admins, Roles,
     Settings, Audit and Error logs…) and every Cleany page shows what it will do until its section is built.
-  - A partner company (`/company`): sign-up with an email code, sign-in, forgot / reset password, Overview,
-    Getting started (the activation steps), Password & sign-in, and the rest of its menu.
-- The Companies API behind the company pages (sign-up, sessions with refresh tokens, the account, devices,
-  notices).
+  - A partner company (`/company`): sign-in, forgot / reset password, Overview, Getting started (the activation
+    steps), Password & sign-in, and the rest of its menu. There's no sign-up here: companies apply on the
+    website's partner page (`/partner`), and their login comes with Cleany's approval.
+- The Companies API behind the company pages and the partner page (applying with an email code, sessions with
+  refresh tokens, the account, devices, notices).
 
 **Section 1, Services & pricing (built):**
 - One catalogue kept by Cleany's team (categories with photos, their services with how long each job takes,
@@ -112,8 +113,11 @@ At http://localhost:3030:
 
 - **Cleany team:** sign in with the super admin's email and the printed password.
 - **Company:** with the sample data, password `cleany123`: `ops@sidra.qa` (owner of an active company),
-  `desk@sidra.qa` (a manager), `hello@marjan.qa` (a company still being activated). Or create a company
-  account: without a mail server, the email code shows on the screen.
+  `desk@sidra.qa` (a manager), `hello@marjan.qa` (a company still being activated).
+- **Applying as a new company:** on the website, http://localhost:3031/en/partner (run-local starts it). Without
+  a mail server the email code shows on the page; once the team approves the application, open it there again
+  and press **Send the link again**: the link to set the password shows on the page. Rawda and Areej (sample
+  applications) have no login: open them on the partner page with `hello@rawda.qa` / `hello@areej.qa`.
 
 ## Commands
 

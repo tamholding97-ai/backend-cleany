@@ -1,7 +1,8 @@
 import type { NextRequest } from "next/server";
 import type { Bilingual } from "@cleany/rules/kits";
-import { noticeBody, type CompanyEventKind, type CompanyNotice } from "@cleany/rules/partners";
+import { companyNotice, noticeBody, type CompanyEventKind, type CompanyNotice } from "@cleany/rules/partners";
 import type { AccountStatus, PartnerStatus } from "@cleany/rules/statuses";
+import { OWNER_LINK_DAYS, type OwnerLink } from "@cleany/server/company-owner";
 import { bilingualMail, type MailLang } from "@cleany/server/mail-layout";
 import { env } from "@/config/env";
 import { queryOne, queryRows, type Queryable } from "@/lib/db";
@@ -34,6 +35,7 @@ export interface CompanyRow {
   contact_title: string;
   contact_phone: string;
   contact_email: string;
+  contact_qid: string | null;
   categories: string[];
   services_other: string;
   areas: string[];
@@ -65,7 +67,7 @@ export interface CompanyRow {
 }
 
 const COLUMNS = `c.id, c.kind, c.ref, c.legal_name, c.name_en, c.name_ar, c.tagline_en, c.tagline_ar, c.about_en, c.about_ar, c.cr_number,
-  c.company_type, c.address, c.city, c.website, c.color, c.contact_name, c.contact_title, c.contact_phone, c.contact_email, c.categories,
+  c.company_type, c.address, c.city, c.website, c.color, c.contact_name, c.contact_title, c.contact_phone, c.contact_email, c.contact_qid, c.categories,
   c.services_other, c.areas, c.employees, c.hours, c.emergency, c.partner_status, c.partner_status_at, c.account_status, c.activated_at,
   a.name AS activated_by_name, c.suspended_at, c.suspend_reason, c.commission_pct, c.settlement_days, c.profile_status, c.profile_changes,
   c.profile_note, c.profile_sent_at, c.profile_reviewed_at, c.published_at, c.applied_at, c.submitted_at, c.consent_at, c.wallet_balance,
@@ -110,17 +112,35 @@ export async function addEvent(
 // ---------------------------------------------------------------- telling the company
 
 const dashboardLink = (lang: MailLang, path: string) => `${(env().DASHBOARD_URL ?? env().CORS_ORIGINS[0] ?? "").replace(/\/$/, "")}/${lang}${path}`;
+/** A page of the website (before its approval a company has no login: its application is on /{lang}/partner) */
+export const websiteLink = (lang: MailLang, path: string) => `${env().WEBSITE_URL.replace(/\/$/, "")}/${lang}${path}`;
+const noticeLink = (lang: MailLang, l: CompanyNotice["link"]) => (l.site === "website" ? websiteLink(lang, l.path) : dashboardLink(lang, l.path));
 
-/** The notice in the company's bell (inside the transaction), and the emails to send once it is saved */
-export async function noticeCompany(q: Queryable, companyId: string, notice: CompanyNotice, data: Record<string, unknown> = {}) {
+/**
+ * The notice in the company's bell (inside the transaction), and the emails to send once it is saved (none with
+ * `email: false`, when another email says it)
+ */
+export async function noticeCompany(q: Queryable, companyId: string, notice: CompanyNotice, data: Record<string, unknown> = {}, options: { email?: boolean } = {}) {
   await q.query(
     `INSERT INTO company_notices (company_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
     [companyId, notice.kind, notice.title.en, notice.title.ar, noticeBody(notice, "en"), noticeBody(notice, "ar"), JSON.stringify(data)],
   );
-  return () => emailCompany(companyId, notice);
+  return options.email === false ? null : () => emailCompany(companyId, notice);
 }
 
-/** The company's owners (its contact email when it has no login yet), each in their own language */
+/** Cleany approved the company: the welcome email, with the link that sets its owner's password */
+export async function emailWelcome(owner: OwnerLink, message: string | null) {
+  const n = companyNotice("welcome", { message, days: OWNER_LINK_DAYS });
+  const part = (lang: MailLang) => ({
+    title: n.title[lang],
+    lines: [n.body[lang]],
+    quote: message ?? undefined,
+    link: { href: `${dashboardLink(lang, n.link.path)}?token=${encodeURIComponent(owner.token)}`, label: n.link.label[lang] },
+  });
+  await sendMail(bilingualMail(`${n.title.en} · ${n.title.ar}`, owner.email, { en: part("en"), ar: part("ar") }, owner.lang));
+}
+
+/** The company's owners (its contact email before it has a login), each in their own language */
 async function emailCompany(companyId: string, notice: CompanyNotice) {
   let to = await queryRows<{ email: string; lang: MailLang }>(
     `SELECT email, lang FROM company_users WHERE company_id = $1 AND role = 'owner' AND status = 'active'`,
@@ -134,7 +154,7 @@ async function emailCompany(companyId: string, notice: CompanyNotice) {
     title: notice.title[lang],
     lines: [notice.body[lang]],
     quote: notice.message ?? undefined,
-    link: { href: dashboardLink(lang, notice.link.path), label: notice.link.label[lang] },
+    link: { href: noticeLink(lang, notice.link), label: notice.link.label[lang] },
   });
   await Promise.all(to.map((r) => sendMail(bilingualMail(`${notice.title.en} · ${notice.title.ar}`, r.email, { en: part("en"), ar: part("ar") }, r.lang))));
 }

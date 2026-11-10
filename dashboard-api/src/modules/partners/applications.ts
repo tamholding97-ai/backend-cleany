@@ -1,13 +1,14 @@
 import { z } from "zod";
 import { AGREEMENT_VERSION, APPLICATION_STAGE, canMove, companyNotice, WAITING_FOR_CLEANY, WAITING_FOR_COMPANY, type PartnerMove } from "@cleany/rules/partners";
 import type { PartnerStatus } from "@cleany/rules/statuses";
+import { ownerSetupLink } from "@cleany/server/company-owner";
 import { audit } from "@/lib/audit";
-import { queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
+import { isUniqueViolation, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { ok } from "@/lib/response";
 import { parseBody, parseQuery, route } from "@/middleware/route";
 import type { AuthUser } from "@/modules/auth/auth.types";
-import { addEvent, companyLabel, later, loadCompany, noticeCompany, wrongStep, type CompanyRow } from "./common";
+import { addEvent, companyLabel, emailWelcome, later, loadCompany, noticeCompany, wrongStep, type CompanyRow } from "./common";
 import { loadDetail, logosOf } from "./detail";
 
 // Partners -> Applications: companies that applied, until their agreement is verified. The team reviews the
@@ -140,7 +141,8 @@ export const startReviewRoute = route<{ id: string }>(
   { permission: "applications.manage" },
 );
 
-// POST /api/v1/companies/:id/request-info { message } -> the company: asked for more information (it replies from its dashboard)
+// POST /api/v1/companies/:id/request-info { message } -> the company: asked for more information (it replies on the
+// website's partner page: it has no login before the approval)
 export const requestInfoRoute = route<{ id: string }>(
   async ({ req, params, user }) => {
     const body = await parseBody(req, requestBody);
@@ -157,17 +159,30 @@ export const requestInfoRoute = route<{ id: string }>(
   { permission: "applications.manage" },
 );
 
-// POST /api/v1/companies/:id/approve { message? } -> the company: approved (its documents too); the agreement comes next
+// POST /api/v1/companies/:id/approve { message? } -> the company: approved (its documents too); the agreement comes next.
+// Its first login comes with it: the owner, from the contact person, gets the welcome email with a link to set the
+// password (a company that had logins, approved again, gets the usual email).
 export const approveRoute = route<{ id: string }>(
   async ({ req, params, user }) => {
     const body = await parseBody(req, optionalMessage);
+    const message = body.message || null;
     let label = "";
-    await step(params.id, "approve", async (c, tx) => {
-      label = companyLabel(c);
-      await setStatus(tx, c.id, "approved");
-      await addEvent(tx, user, { companyId: c.id, kind: "approved", message: body.message || null });
-      return noticeCompany(tx, c.id, companyNotice("approved", { message: body.message || null }));
-    });
+    try {
+      await step(params.id, "approve", async (c, tx) => {
+        label = companyLabel(c);
+        await setStatus(tx, c.id, "approved");
+        await addEvent(tx, user, { companyId: c.id, kind: "approved", message });
+        const owner = await ownerSetupLink(tx, c.id);
+        // The bell says "approved"; the email is the welcome when the owner's password is still to set
+        const email = await noticeCompany(tx, c.id, companyNotice("approved", { message }), {}, { email: !owner });
+        return owner ? () => emailWelcome(owner, message) : email;
+      });
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        throw new AppError("CONTACT_HAS_LOGIN", "The company's contact email already has a login at another company: it can't be this company's login too");
+      }
+      throw error;
+    }
     await audit(req, user.id, { action: "application.approve", entityType: "company", entityId: params.id, summary: label });
     return answer(params.id);
   },

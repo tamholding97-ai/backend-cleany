@@ -18,8 +18,9 @@ import { COMPANY_SIGN_IN, companyHomePath, useCompanyAuth } from "../company-aut
 import { newPasswordField, PasswordRules } from "./password-rules";
 
 /**
- * A colleague's invitation (Account -> Users): who invited them to which company, then their name and a password.
- * The link proves the email; once accepted they are signed in (the same login works in the Team app).
+ * A colleague's invitation (Account -> Users), or the owner's welcome when Cleany approved the company (its first
+ * login): who it's for, then the name and a password. The link proves the email; once accepted they are signed in
+ * (the same login works in the Team app).
  */
 export function AcceptInviteForm({ token }) {
   const t = useTranslations();
@@ -83,7 +84,7 @@ export function AcceptInviteForm({ token }) {
   return (
     <form onSubmit={handleSubmit(onSubmit)} noValidate className="flex flex-col gap-4">
       <p className="bg-brand-soft/50 rounded-[var(--radius-control)] px-4 py-3 text-sm">
-        {t(`${k}.who`, { inviter: inv.invitedBy || company, company, role: t(`company.users.roles.${inv.role}`) })}
+        {inv.welcome ? t(`${k}.welcome`, { company }) : t(`${k}.who`, { inviter: inv.invitedBy || company, company, role: t(`company.users.roles.${inv.role}`) })}
       </p>
       <Field label={t("company.auth.email")} htmlFor="inv-email">
         <Input id="inv-email" dir="ltr" value={inv.email} readOnly disabled />
@@ -104,7 +105,7 @@ export function AcceptInviteForm({ token }) {
         </p>
       )}
       <Button type="submit" loading={accept.isPending} className="mt-2 w-full">
-        {t(`${k}.submit`)}
+        {t(inv.welcome ? `${k}.submitWelcome` : `${k}.submit`)}
       </Button>
     </form>
   );

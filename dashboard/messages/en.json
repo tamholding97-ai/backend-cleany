@@ -304,7 +304,8 @@
     "ALREADY_DECIDED": "This transfer was already decided.",
     "IBAN_INVALID": "Check the IBAN: a Qatari IBAN has 29 characters and starts with QA.",
     "SWIFT_INVALID": "Check the SWIFT code: 8 or 11 letters and digits.",
-    "FILE_NOT_FOUND": "This file doesn't exist."
+    "FILE_NOT_FOUND": "This file doesn't exist.",
+    "CONTACT_HAS_LOGIN": "The company's contact email already has a login at another company, so it can't be this company's login too."
   },
   "users": {
     "title": "Admins",
@@ -1453,26 +1454,6 @@
       "newPassword": "New password",
       "confirmPassword": "Confirm new password",
       "accountMenu": "Account menu",
-      "signup": {
-        "title": "Create a company account",
-        "subtitle": "Start with your email. Next, you send your company's application.",
-        "language": "Language for emails",
-        "submit": "Create account",
-        "haveAccount": "Already have an account?",
-        "newHere": "New to Cleany?",
-        "newHereSub": "Create a company account, then apply to become a partner.",
-        "create": "Create a company account"
-      },
-      "verify": {
-        "sent": "We sent a 6-digit code to {email}. It works for {minutes} minutes.",
-        "code": "Code",
-        "sixDigits": "Enter the 6-digit code.",
-        "submit": "Confirm email",
-        "resend": "Send a new code",
-        "resent": "A new code is on its way",
-        "otherEmail": "Use another email",
-        "devHint": "Development: the code is {code} (tap to fill it in)"
-      },
       "forgot": {
         "title": "Forgot your password?",
         "subtitle": "Enter your login's email and we'll send you a link to choose a new password.",
@@ -1499,15 +1480,21 @@
         "notMet": "(missing)"
       },
       "invite": {
-        "title": "Join your company on Cleany",
+        "title": "Set up your Cleany login",
         "subtitle": "Choose your name and password.",
         "invalidTitle": "This invitation can't be used",
-        "invalid": "It has expired, was already used or was replaced. Ask your company's owner to send it again.",
+        "invalid": "It has expired, was already used or was replaced. Ask your company's owner to send it again. If you applied to Cleany, ask for a new link from your application on Cleany's website.",
         "who": "{inviter} invited you to {company} as {role}.",
         "name": "Your name",
         "password": "Choose a password",
         "confirm": "Confirm your password",
-        "submit": "Join"
+        "submit": "Join",
+        "welcome": "Welcome to Cleany! The application of {company} is approved. Choose your password to sign in to your company's dashboard.",
+        "submitWelcome": "Set my password"
+      },
+      "apply": {
+        "notPartner": "Not a Cleany partner yet?",
+        "link": "Apply on our website"
       }
     },
     "validation": {
@@ -1592,7 +1579,9 @@
       "BELOW_MINIMUM": "That's below the smallest amount you can add.",
       "ABOVE_MAXIMUM": "That's more than one transfer can add.",
       "TOO_MANY_PENDING": "Wait until Cleany has checked your transfers before sending another.",
-      "REFERENCE_REQUIRED": "Enter the bank's reference or attach the slip."
+      "REFERENCE_REQUIRED": "Enter the bank's reference or attach the slip.",
+      "NOT_APPROVED_YET": "Your company's application is still with Cleany. We'll email you a link to set your login once it's approved.",
+      "COMPANY_DECLINED": "Your company's application wasn't approved, so its logins can't sign in. You can apply again on Cleany's website."
     },
     "unnamed": "Your company",
     "partnerStatus": {
@@ -3213,6 +3202,7 @@
     "contactTitle": "Position",
     "contactPhone": "Mobile number",
     "contactEmail": "Email",
+    "contactQid": "Residence permit (QID)",
     "categories": "Categories",
     "servicesOther": "Other services",
     "areas": "Areas",

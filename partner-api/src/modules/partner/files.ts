@@ -8,8 +8,8 @@ import { AppError } from "@/lib/errors";
 import { MAX_UPLOAD_BYTES, processImage } from "@/lib/images";
 import { datedKey, getPrivate, mediaUrl, putObject, putPrivate, storageDriver } from "@/lib/storage";
 import { route } from "@/middleware/route";
-import type { AuthUser } from "@/modules/auth/auth.types";
 import { toIso } from "@/utils/validation";
+import type { Actor } from "./events";
 
 // The files a company uploads:
 //  - private (documents, its agreement's signature, transfer slips): kept as they are in PRIVATE_UPLOADS_DIR,
@@ -68,7 +68,8 @@ interface NewFile {
   ownerId: string;
   purpose: string;
   originalName: string;
-  user: AuthUser;
+  /** Who uploaded it (company_user_id: null for an applicant without a login) */
+  user: Actor;
 }
 
 /** A private file (a document, a slip): checked by its content and kept as it is. Returns its row. */

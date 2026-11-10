@@ -1,7 +1,7 @@
 import { env } from "@/config/env";
-import { INVITE_LINK_DAYS, LOGIN_LOCK_MINUTES, LOGIN_MAX_FAILURES, RESET_LINK_DAYS, SIGNUP_CODE_MINUTES, SIGNUP_CODE_TRIES, SIGNUP_SENDS_PER_DAY } from "@/config/constants";
+import { INVITE_LINK_DAYS, LOGIN_LOCK_MINUTES, LOGIN_MAX_FAILURES, RESET_LINK_DAYS } from "@/config/constants";
 import type { ClientInfo } from "@/lib/client-info";
-import { isUniqueViolation, withTransaction } from "@/lib/db";
+import { withTransaction } from "@/lib/db";
 import { AppError, Errors } from "@/lib/errors";
 import { signAccessToken } from "@/lib/jwt";
 import { isMailConfigured, sendMail } from "@/lib/mailer";
@@ -9,26 +9,32 @@ import { hashPassword, verifyPassword } from "@/lib/password";
 import { hitRateLimit } from "@/lib/rate-limit";
 import { loadAccount } from "@/modules/account/account.service";
 import * as repo from "./auth.repository";
-import { accountExistsEmail, resetLinkEmail, signupCodeEmail } from "./auth.emails";
+import { resetLinkEmail } from "./auth.emails";
 import type { Tokens } from "./auth.types";
 
-// Company logins: sign up (email + password, then the 6-digit code emailed to that address), sign in,
-// refresh, sign out, forgot / reset password. The rules of the Team app:
-//  - the answers never say whether an email already has a login (its owner gets an email instead);
-//  - only the device that started a sign-up can finish it (its `signup` handle), 15 minutes, 5 tries,
-//    3 codes a day; a new sign-up for the same email replaces the earlier one;
-//  - a company that applied on the website gets its new login linked when the code is right.
+// Company logins: sign in, refresh, sign out, forgot / reset password, invitations. There is no sign-up: a
+// company applies without a login (modules/partner/apply.ts) and gets its owner's login when Cleany approves it
+// (an emailed link to set the password, accepted like a colleague's invitation). Its logins sign in from then on,
+// unless it is declined. The answers never say whether an email has a login.
 
 const dev = () => process.env.NODE_ENV !== "production" && !isMailConfigured();
-/** In development without a mail server the code also comes back (and goes to the log), so sign-up works locally */
-const devExtra = (value: string, what: string, email: string) => {
+/** In development without a mail server the link also comes back (and goes to the log), so it works locally */
+export const devExtra = (value: string, what: "code" | "link", email: string) => {
   if (!dev()) return {};
   console.info(`[partner-api] (development) ${what} for ${email}: ${value}`);
   return what === "code" ? { devCode: value } : { devLink: value };
 };
 
 // Links in emails open the dashboard (admin.cleany.qa), where companies sign in too
-const dashboardUrl = (lang: string, path: string) => `${env().DASHBOARD_URL.replace(/\/$/, "")}/${lang}${path}`;
+export const dashboardUrl = (lang: string, path: string) => `${env().DASHBOARD_URL.replace(/\/$/, "")}/${lang}${path}`;
+
+/** Why the company's logins can't sign in now, or null (logins come with the approval; a declined company's stop) */
+async function companyRefusal(companyId: string) {
+  const reason = await repo.companyLoginRefusal(companyId);
+  if (reason === "not_approved") return new AppError("NOT_APPROVED_YET", "Your company's application is still with Cleany: you'll get an email to set your login once it's approved");
+  if (reason === "declined") return new AppError("COMPANY_DECLINED", "Your company's application wasn't approved, so its logins can't sign in");
+  return null;
+}
 
 interface Origin {
   ip: string;
@@ -54,68 +60,6 @@ async function signIn(userId: string, origin: Origin, q?: Parameters<typeof repo
   return tokens;
 }
 
-// ---------------------------------------------------------------- sign-up
-
-export async function register(input: { email: string; password: string; lang: "en" | "ar" }, origin: Origin) {
-  if (hitRateLimit(`register:ip:${origin.ip}`, 10, 60 * 60_000)) throw Errors.tooManyAttempts();
-  if ((await repo.codesSentToday(input.email)) >= SIGNUP_SENDS_PER_DAY) throw Errors.tooManyAttempts();
-
-  const handle = repo.newToken(32);
-  const existing = await repo.findUserByEmail(input.email);
-  if (existing) {
-    // The same answer as a new sign-up; the owner of the email is told instead
-    await sendMail(accountExistsEmail(input.email, dashboardUrl(existing.lang, "/login?as=company"), existing.lang));
-    return { verify: true, email: input.email, signup: handle, expiresInMinutes: SIGNUP_CODE_MINUTES };
-  }
-
-  const code = repo.newCode();
-  await repo.createSignup({ email: input.email, passwordHash: await hashPassword(input.password), lang: input.lang, handle, code, minutes: SIGNUP_CODE_MINUTES, ip: origin.ip });
-  await sendMail(signupCodeEmail(input.email, code, SIGNUP_CODE_MINUTES, input.lang));
-  return { verify: true, email: input.email, signup: handle, expiresInMinutes: SIGNUP_CODE_MINUTES, ...devExtra(code, "code", input.email) };
-}
-
-export async function resend(input: { email: string; signup: string }) {
-  const signup = await repo.findSignup(input.email, input.signup);
-  // Without the matching handle nothing happens (and the answer is the same)
-  if (!signup) return { ok: true };
-  if ((await repo.codesSentToday(input.email)) >= SIGNUP_SENDS_PER_DAY) throw Errors.tooManyAttempts();
-  const code = repo.newCode();
-  await repo.renewSignupCode(signup.id, code, SIGNUP_CODE_MINUTES);
-  await sendMail(signupCodeEmail(signup.email, code, SIGNUP_CODE_MINUTES, signup.lang));
-  return { ok: true, ...devExtra(code, "code", signup.email) };
-}
-
-export async function verify(input: { email: string; code: string; signup: string }, origin: Origin) {
-  if (hitRateLimit(`verify:ip:${origin.ip}`, 30, 15 * 60_000)) throw Errors.tooManyAttempts();
-  const signup = await repo.findSignup(input.email, input.signup);
-  if (!signup) throw Errors.badCode();
-  if (signup.attempts >= SIGNUP_CODE_TRIES) throw Errors.tooManyAttempts();
-  if (signup.expires_at <= new Date()) throw Errors.codeExpired();
-  if (repo.hashCode(signup.id, input.code) !== signup.code_hash) {
-    const attempts = await repo.countWrongCode(signup.id);
-    if (attempts >= SIGNUP_CODE_TRIES) throw Errors.tooManyAttempts();
-    throw Errors.badCode();
-  }
-
-  try {
-    return await withTransaction(async (client) => {
-      // A login made meanwhile with the same email (very rare) wins
-      if (await repo.findUserByEmail(signup.email, client)) throw Errors.badCode();
-      const company = await repo.findWebsiteApplication(signup.email, client);
-      // Where it came from: the Team app sends its platform; the dashboard's sign-up doesn't
-      const source = origin.client.platform ? "team_app" : "dashboard";
-      const companyId = company?.id ?? (await repo.createDraftCompany(signup.email, signup.lang, source, client));
-      const userId = await repo.createOwner({ companyId, email: signup.email, passwordHash: signup.password_hash, lang: signup.lang }, client);
-      await repo.markSignupVerified(signup.id, client);
-      const tokens = await signIn(userId, origin, client);
-      return { userId, tokens, linked: Boolean(company) };
-    }).then(async ({ userId, tokens, linked }) => ({ ...tokens, linkedToApplication: linked, account: await loadAccount(userId) }));
-  } catch (error) {
-    if (isUniqueViolation(error)) throw Errors.badCode();
-    throw error;
-  }
-}
-
 // ---------------------------------------------------------------- sign-in, refresh, sign-out
 
 export async function login(input: { email: string; password: string }, origin: Origin) {
@@ -123,19 +67,8 @@ export async function login(input: { email: string; password: string }, origin: 
     throw Errors.tooManyAttempts();
   }
   const user = await repo.findUserByEmail(input.email);
-
   if (!user) {
-    // Signed up but never entered the code: the right password sends a new code to the same screen
-    const pending = await repo.findPendingSignup(input.email);
-    if (pending && (await verifyPassword(input.password, pending.password_hash))) {
-      if ((await repo.codesSentToday(input.email)) >= SIGNUP_SENDS_PER_DAY) throw Errors.tooManyAttempts();
-      const handle = repo.newToken(32);
-      const code = repo.newCode();
-      await repo.reissueSignup(pending.id, handle, code, SIGNUP_CODE_MINUTES);
-      await sendMail(signupCodeEmail(pending.email, code, SIGNUP_CODE_MINUTES, pending.lang));
-      return { unverified: true as const, verify: true, email: pending.email, signup: handle, expiresInMinutes: SIGNUP_CODE_MINUTES, ...devExtra(code, "code", pending.email) };
-    }
-    if (!pending) await verifyPassword(input.password, null); // the same time either way
+    await verifyPassword(input.password, null); // the same time either way
     throw Errors.invalidCredentials();
   }
 
@@ -147,6 +80,9 @@ export async function login(input: { email: string; password: string }, origin: 
   }
   if (user.status === "suspended") throw new AppError("ACCOUNT_SUSPENDED", "This login is suspended");
   if (user.status !== "active") throw Errors.invalidCredentials();
+  // The password was right: the company's own reason can be said
+  const refusal = await companyRefusal(user.company_id);
+  if (refusal) throw refusal;
 
   await repo.recordLogin(user.id);
   const tokens = await signIn(user.id, origin);
@@ -167,7 +103,7 @@ export async function refresh(input: { refreshToken: string }, origin: Origin) {
     }
     if (session.expires_at <= new Date()) return { problem: "ended" };
     const user = await repo.findUserById(session.company_user_id, client);
-    if (!user || user.status !== "active") {
+    if (!user || user.status !== "active" || (await repo.companyLoginRefusal(user.company_id, client))) {
       await repo.revokeFamily(session.family_id, "account_blocked", client);
       return { problem: user?.status === "suspended" ? "suspended" : "ended" };
     }
@@ -205,8 +141,8 @@ export async function forgotPassword(input: { email: string }, origin: Origin) {
     throw Errors.tooManyAttempts();
   }
   const user = await repo.findUserByEmail(input.email);
-  // The same answer whether or not the email has a login
-  if (!user || user.status === "suspended") return { ok: true };
+  // The same answer whether or not the email has a login (or its company lets it in)
+  if (!user || user.status === "suspended" || (await repo.companyLoginRefusal(user.company_id))) return { ok: true };
   const token = await repo.createLinkToken(user.id, "reset", RESET_LINK_DAYS);
   const link = dashboardUrl(user.lang, `/company/reset-password?token=${encodeURIComponent(token)}`);
   await sendMail(resetLinkEmail(user.email, link, RESET_LINK_DAYS, user.lang));
@@ -222,6 +158,7 @@ export async function resetPassword(input: { token: string; password: string }, 
     if (!link) throw Errors.badLink();
     const user = await repo.findUserById(link.company_user_id, client);
     if (!user || user.status === "removed" || user.status === "suspended") throw Errors.badLink();
+    if (await repo.companyLoginRefusal(user.company_id, client)) throw Errors.badLink();
     await repo.setPassword(user.id, passwordHash, client);
     await repo.useLinkToken(link.id, client);
     await repo.revokeAllSessions(user.id, "password_changed", null, client);
@@ -231,7 +168,7 @@ export async function resetPassword(input: { token: string; password: string }, 
   return { ...tokens, account: await loadAccount(userId) };
 }
 
-// ---------------------------------------------------------------- invitations (Account -> Users)
+// ---------------------------------------------------------------- invitations (Account -> Users) and the owner's welcome
 
 /** How long invitation links last */
 export const INVITE_DAYS = INVITE_LINK_DAYS;
@@ -246,10 +183,12 @@ export async function invitation(token: string) {
     role: row.role,
     company: { ref: row.company_ref, nameEn: row.company_name_en, nameAr: row.company_name_ar },
     invitedBy: row.invited_by_name,
+    /** The company's first login, made when Cleany approved it (no one invited it): "Welcome to Cleany" */
+    welcome: row.role === "owner" && !row.invited_by,
   };
 }
 
-/** Accepts an invitation: the colleague's name and password, and signs in (the link proves the email) */
+/** Accepts an invitation (or the owner's welcome): the name and password, and signs in (the link proves the email) */
 export async function acceptInvite(input: { token: string; name: string; password: string }, origin: Origin) {
   if (hitRateLimit(`invite:ip:${origin.ip}`, 20, 15 * 60_000)) throw Errors.tooManyAttempts();
   const passwordHash = await hashPassword(input.password);
@@ -258,6 +197,7 @@ export async function acceptInvite(input: { token: string; name: string; passwor
     if (!link) throw Errors.badLink();
     const user = await repo.findUserById(link.company_user_id, client);
     if (!user || user.status !== "invited") throw Errors.badLink();
+    if (await repo.companyLoginRefusal(user.company_id, client)) throw Errors.badLink();
     await client.query(
       `UPDATE company_users SET name = $2, password_hash = $3, password_changed_at = now(), email_verified_at = now(), status = 'active' WHERE id = $1`,
       [user.id, input.name, passwordHash],

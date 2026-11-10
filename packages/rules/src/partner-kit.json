@@ -435,7 +435,7 @@
   "doc_kinds": [
     {
       "k": "cr",
-      "required": true,
+      "required": false,
       "multiple": false,
       "en": "Commercial Registration certificate",
       "ar": "شهادة السجل التجاري"

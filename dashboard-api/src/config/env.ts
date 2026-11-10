@@ -71,6 +71,9 @@ const schema = z.object({
   FCM_ANDROID_CHANNEL_ID: z.preprocess(blankToUndefined, z.string().trim().max(100).optional()),
   // The dashboard's address, for links in emails (password reset). Defaults to the first CORS origin.
   DASHBOARD_URL: z.preprocess(blankToUndefined, z.string().trim().url().optional()),
+  // The website's address (e.g. https://cleany.qa): before Cleany approves a company it has no login, so the
+  // emails about its application open its partner page there (/{lang}/partner)
+  WEBSITE_URL: z.preprocess(blankToUndefined, z.string().trim().url().default("http://localhost:3031")),
   // Optional link to the mobile app, included in welcome emails
   MEMBER_APP_URL: z.string().trim().url().optional().or(z.literal("")),
   // Uploaded files (pictures). "local" = the server's disk, in

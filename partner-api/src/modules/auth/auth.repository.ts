@@ -1,9 +1,12 @@
 import { createHash, createHmac, randomBytes, randomInt, randomUUID } from "node:crypto";
+import { BEFORE_APPROVAL } from "@cleany/rules/partners";
+import type { PartnerStatus } from "@cleany/rules/statuses";
 import { env } from "@/config/env";
 import { queryOne, queryRows, type Queryable, db } from "@/lib/db";
 import type { AuthUser, CompanyUserRow, SessionRow, SignupRow } from "./auth.types";
 
-// The SQL for sign-up, sign-in and sessions. Secrets (tokens, handles, codes) are only ever stored hashed.
+// The SQL for sign-in, sessions, emailed links, and the codes that confirm an applicant's email. Secrets (tokens,
+// handles, codes) are only ever stored hashed.
 
 /** sha256 of a random token (refresh tokens, sign-up handles, emailed links) */
 export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -80,7 +83,22 @@ export async function recordLogin(id: string) {
   await db.query(`UPDATE company_users SET failed_logins = 0, locked_until = NULL, last_login_at = now() WHERE id = $1`, [id]);
 }
 
-// ---------------------------------------------------------------- sign-ups (before the email is confirmed)
+/**
+ * Why the company's logins can't sign in, or null: logins come with Cleany's approval (not_approved before it),
+ * and stop when the company is declined. Cleany's own company always lets its logins in.
+ */
+export async function companyLoginRefusal(companyId: string, q: Queryable = db): Promise<"not_approved" | "declined" | null> {
+  const row = await queryOne<{ kind: string; partner_status: PartnerStatus }>(`SELECT kind, partner_status FROM companies WHERE id = $1 AND deleted_at IS NULL`, [companyId], q);
+  if (!row) return "declined";
+  if (row.kind !== "partner") return null;
+  if (row.partner_status === "declined") return "declined";
+  return BEFORE_APPROVAL.includes(row.partner_status) ? "not_approved" : null;
+}
+
+// ---------------------------------------------------------------- the codes that confirm an applicant's email
+
+// company_signups: one row per code request. Only the device that asked can use the code (its handle); a new
+// request for the same email replaces the earlier ones.
 
 /** How many codes this email was sent in the last 24 hours */
 export async function codesSentToday(email: string) {
@@ -91,37 +109,26 @@ export async function codesSentToday(email: string) {
   return Number(row?.n ?? 0);
 }
 
-/** A new sign-up for this email (the earlier ones stop working). Returns its id. */
-export async function createSignup(input: { email: string; passwordHash: string; lang: string; handle: string; code: string; minutes: number; ip: string }) {
+/** A new code for this email (the earlier ones stop working). Returns its id. */
+export async function createSignup(input: { email: string; lang: string; handle: string; code: string; minutes: number; ip: string }) {
   const id = randomUUID();
   await db.query(`UPDATE company_signups SET superseded_at = now() WHERE lower(email) = lower($1) AND verified_at IS NULL AND superseded_at IS NULL`, [input.email]);
   await db.query(
-    `INSERT INTO company_signups (id, email, password_hash, lang, handle_hash, code_hash, expires_at, requested_ip)
-     VALUES ($1, lower($2), $3, $4, $5, $6, now() + make_interval(mins => $7), $8)`,
-    [id, input.email, input.passwordHash, input.lang, hashToken(input.handle), hashCode(id, input.code), input.minutes, input.ip],
+    `INSERT INTO company_signups (id, email, lang, handle_hash, code_hash, expires_at, requested_ip)
+     VALUES ($1, lower($2), $3, $4, $5, now() + make_interval(mins => $6), $7)`,
+    [id, input.email, input.lang, hashToken(input.handle), hashCode(id, input.code), input.minutes, input.ip],
   );
   return id;
 }
 
-/** The live sign-up this device started (its handle), for this email */
+/** The live code request this device made (its handle), for this email */
 export function findSignup(email: string, handle: string, q: Queryable = db) {
   return queryOne<SignupRow>(
-    `SELECT id, email, password_hash, lang, code_hash, attempts, sends, expires_at, verified_at, superseded_at
+    `SELECT id, email, lang, code_hash, attempts, sends, expires_at, verified_at, superseded_at
        FROM company_signups
       WHERE handle_hash = $1 AND lower(email) = lower($2) AND verified_at IS NULL AND superseded_at IS NULL`,
     [hashToken(handle), email],
     q,
-  );
-}
-
-/** A sign-up waiting for its code (for "sign in before entering the code") */
-export function findPendingSignup(email: string) {
-  return queryOne<SignupRow>(
-    `SELECT id, email, password_hash, lang, code_hash, attempts, sends, expires_at, verified_at, superseded_at
-       FROM company_signups
-      WHERE lower(email) = lower($1) AND verified_at IS NULL AND superseded_at IS NULL AND created_at > now() - interval '7 days'
-      ORDER BY created_at DESC LIMIT 1`,
-    [email],
   );
 }
 
@@ -130,63 +137,12 @@ export async function countWrongCode(id: string) {
   return row?.attempts ?? 0;
 }
 
-/** A new code for the same sign-up */
+/** A new code for the same request */
 export async function renewSignupCode(id: string, code: string, minutes: number) {
   await db.query(
     `UPDATE company_signups SET code_hash = $2, attempts = 0, sends = sends + 1, expires_at = now() + make_interval(mins => $3) WHERE id = $1`,
     [id, hashCode(id, code), minutes],
   );
-}
-
-/** A new handle (and code) for a sign-up: when the login is tried before the code */
-export async function reissueSignup(id: string, handle: string, code: string, minutes: number) {
-  await db.query(
-    `UPDATE company_signups SET handle_hash = $2, code_hash = $3, attempts = 0, sends = sends + 1, expires_at = now() + make_interval(mins => $4) WHERE id = $1`,
-    [id, hashToken(handle), hashCode(id, code), minutes],
-  );
-}
-
-// ---------------------------------------------------------------- companies and logins made at sign-up
-
-/** A company that applied on the website with this email and has no login yet: the new login joins it */
-export function findWebsiteApplication(email: string, q: Queryable) {
-  return queryOne<{ id: string }>(
-    `SELECT c.id FROM companies c
-      WHERE lower(c.contact_email) = lower($1) AND c.kind = 'partner' AND c.deleted_at IS NULL
-        AND NOT EXISTS (SELECT 1 FROM company_users u WHERE u.company_id = c.id AND u.status <> 'removed')
-      ORDER BY c.created_at LIMIT 1`,
-    [email],
-    q,
-  );
-}
-
-/** A new partner company, still a draft (its application fills it in) */
-export async function createDraftCompany(email: string, lang: string, source: "dashboard" | "team_app", q: Queryable) {
-  const fees = await queryOne<{ value: { default_commission_pct?: number; default_settlement_days?: number } }>(
-    `SELECT value FROM platform_settings WHERE key = 'fees'`,
-    [],
-    q,
-  );
-  const row = await queryOne<{ id: string }>(
-    `INSERT INTO companies (kind, ref, contact_email, lang, source, commission_pct, settlement_days)
-     VALUES ('partner', 'CP-' || to_char(now() AT TIME ZONE 'Asia/Qatar', 'YYYY') || '-' || lpad(nextval('company_ref_seq')::text, 4, '0'),
-             lower($1), $2, $5, $3, $4)
-     RETURNING id`,
-    [email, lang, fees?.value.default_commission_pct ?? 15, fees?.value.default_settlement_days ?? 14, source],
-    q,
-  );
-  return row!.id;
-}
-
-export async function createOwner(input: { companyId: string; email: string; passwordHash: string; lang: string }, q: Queryable) {
-  const row = await queryOne<{ id: string }>(
-    `INSERT INTO company_users (company_id, email, role, status, password_hash, password_changed_at, email_verified_at, lang)
-     VALUES ($1, lower($2), 'owner', 'active', $3, now(), now(), $4)
-     RETURNING id`,
-    [input.companyId, input.email, input.passwordHash, input.lang],
-    q,
-  );
-  return row!.id;
 }
 
 export function markSignupVerified(id: string, q: Queryable) {
@@ -257,8 +213,17 @@ export function findLinkToken(token: string, kind: "reset" | "invite", q: Querya
 
 /** An invitation that can still be accepted, with its login, company and who sent it */
 export function findInvitation(token: string) {
-  return queryOne<{ email: string; name: string; role: "owner" | "manager"; company_ref: string; company_name_en: string; company_name_ar: string; invited_by_name: string | null }>(
-    `SELECT u.email, u.name, u.role, c.ref AS company_ref, c.name_en AS company_name_en, c.name_ar AS company_name_ar, i.name AS invited_by_name
+  return queryOne<{
+    email: string;
+    name: string;
+    role: "owner" | "manager";
+    company_ref: string;
+    company_name_en: string;
+    company_name_ar: string;
+    invited_by: string | null;
+    invited_by_name: string | null;
+  }>(
+    `SELECT u.email, u.name, u.role, c.ref AS company_ref, c.name_en AS company_name_en, c.name_ar AS company_name_ar, u.invited_by, i.name AS invited_by_name
        FROM company_user_tokens t
        JOIN company_users u ON u.id = t.company_user_id AND u.status = 'invited'
        JOIN companies c ON c.id = u.company_id

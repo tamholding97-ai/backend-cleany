@@ -1,12 +1,12 @@
 # Runs Cleany on this Windows computer, from the project folder:
 #   dashboard       http://localhost:3030   (Cleany's team, and the partner companies under /company)
+#   website         http://localhost:3031   (companies apply on its partner page: /en/partner)
 #   Dashboard API   http://localhost:4030
 #   Companies API   http://localhost:4230
 # Start it with run-local.cmd (double-click) or: powershell -ExecutionPolicy Bypass -File scripts\run-local.ps1
 # The first run installs the packages, creates the 'cleany' database (PostgreSQL asks for its 'postgres'
 # password once) and fills it in, with the sample companies; later runs only update it and start the apps, each
-# in its own window (close a window to stop that app). The website and the App API: npm run dev:website and
-# npm run dev:mobile, in their own windows.
+# in its own window (close a window to stop that app). The App API: npm run dev:mobile, in its own window.
 
 # "Continue": npm and psql write to stderr, which Windows PowerShell would otherwise treat as a failure; each
 # step checks the exit code instead.
@@ -22,7 +22,7 @@ function Listening($port) {
 }
 
 # 0. Not running already (a running app keeps files the update needs to replace)
-foreach ($port in 3030, 4030, 4230) {
+foreach ($port in 3030, 3031, 4030, 4230) {
   if (Listening $port) { Fail "Something is already running on port $port (an earlier Cleany window?). Close it (or press Ctrl+C in it), then run this again." }
 }
 
@@ -124,12 +124,13 @@ if ($created) {
   if ($LASTEXITCODE) { Fail "Loading the sample companies failed (see above)." }
 }
 
-# 5. The dashboard and its two APIs, each in its own window
-Step "Starting the Dashboard API, the Companies API and the dashboard"
+# 5. The dashboard, the website and the two APIs, each in its own window
+Step "Starting the Dashboard API, the Companies API, the dashboard and the website"
 $apps = @(
   @{ title = "Cleany Dashboard API :4030"; script = "dev:api" },
   @{ title = "Cleany Companies API :4230"; script = "dev:partner" },
-  @{ title = "Cleany dashboard :3030"; script = "dev:dashboard" }
+  @{ title = "Cleany dashboard :3030"; script = "dev:dashboard" },
+  @{ title = "Cleany website :3031"; script = "dev:website" }
 )
 foreach ($app in $apps) {
   $command = "Set-Location '$root'; `$host.UI.RawUI.WindowTitle = '$($app.title)'; npm run $($app.script)"
@@ -143,6 +144,7 @@ Start-Process "http://localhost:3030"
 $admin = (Get-Content "dashboard-api\.env.local" | Where-Object { $_ -match "^SEED_SUPER_ADMIN_EMAIL=" } | Select-Object -First 1) -replace "^SEED_SUPER_ADMIN_EMAIL=", ""
 Write-Host ""
 Write-Host "Dashboard: http://localhost:3030" -ForegroundColor Green
+Write-Host "Website, where companies apply (Become a partner): http://localhost:3031/en/partner" -ForegroundColor Green
 if ($created) {
   Write-Host "Cleany team: $admin, with the password printed above (write it down: it's shown only once)." -ForegroundColor Yellow
 } else {

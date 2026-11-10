@@ -4,6 +4,7 @@ import {
   applicationEditable,
   applicationGaps,
   canMove,
+  canSignIn,
   companyNotice,
   DOCUMENT_KINDS,
   DOCUMENT_LIMITS,
@@ -13,28 +14,28 @@ import {
 } from "@cleany/rules/partners";
 import { isUniqueViolation, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
 import { AppError } from "@/lib/errors";
-import { created, ok } from "@/lib/response";
-import { parseBody, route } from "@/middleware/route";
-import type { AuthUser } from "@/modules/auth/auth.types";
+import { ok } from "@/lib/response";
+import { route } from "@/middleware/route";
 import { normalizePhone, toIso } from "@/utils/validation";
-import { addEvent } from "./events";
+import { addEvent, type Actor } from "./events";
 import { assertKnown, assertPartner, loadCompany, wrongStep, type CompanyRow } from "./company";
-import { ATTACHMENT_COLUMNS, formFile, presentFile, readForm, removeCurrent, savePrivateFile, type AttachmentRow } from "./files";
+import { ATTACHMENT_COLUMNS, formFile, presentFile, removeCurrent, savePrivateFile, type AttachmentRow } from "./files";
 import { emailTeam, later, noticeCompany } from "./notify";
 
-// The company's application to the partner program (the Team app's "apply"; the dashboard's Getting started):
-// company, contact person, the catalogue's categories it works in, operations (areas, team size, days and hours,
-// emergency call-outs), documents (the CR certificate is required) and a final review with consent. It can be
-// saved as it is filled in and changed until it is sent, when Cleany's team asks for more information, and to
-// apply again after a decline. Sending it tells the company and Cleany's partnerships team.
+// The company's application to the partner program: company, contact person, the catalogue's categories it works
+// in, operations (areas, team size, days and hours, emergency call-outs), documents (all optional) and a final
+// review with consent. Before Cleany approves it the company has no login: the applicant fills it in on the
+// website's partner page or in the Team app (modules/partner/apply.ts), saved as it goes, and can change it until
+// it is sent, when Cleany's team asks for more information, and to apply again after a decline. Sending it tells
+// the company and Cleany's partnerships team. Signed-in companies (approved) read it here.
 
 const kitKeys = (list: Array<{ k: string }>) => list.map((o) => o.k) as [string, ...string[]];
 const say = (o: { en: string; ar: string }) => ({ en: o.en, ar: o.ar });
 
 // ---------------------------------------------------------------- what the form offers
 
-// GET /api/v1/application/options -> the categories and areas to pick from, the kit's lists, the documents and their limits
-export const optionsRoute = route(async () => {
+/** The categories and areas to pick from, the kit's lists, the documents and their limits */
+export async function applicationOptions() {
   const [categories, areas] = await Promise.all([
     queryRows<{ key: string; family: string; name_en: string; name_ar: string; description_en: string; description_ar: string }>(
       `SELECT key, family, name_en, name_ar, description_en, description_ar FROM service_categories WHERE is_active ORDER BY sort_order, key`,
@@ -42,7 +43,7 @@ export const optionsRoute = route(async () => {
     queryRows<{ key: string; name_en: string; name_ar: string }>(`SELECT key, name_en, name_ar FROM service_areas WHERE is_active ORDER BY sort_order, key`),
   ]);
   const kit = PARTNER_KIT;
-  return ok({
+  return {
     categories: categories.map((c) => ({ key: c.key, family: c.family, nameEn: c.name_en, nameAr: c.name_ar, descriptionEn: c.description_en, descriptionAr: c.description_ar })),
     areas: areas.map((a) => ({ key: a.key, nameEn: a.name_en, nameAr: a.name_ar })),
     companyTypes: kit.company_types.map((o) => ({ key: o.k, ...say(o) })),
@@ -53,8 +54,11 @@ export const optionsRoute = route(async () => {
     documents: kit.doc_kinds.map((d) => ({ kind: d.k, required: d.required, multiple: d.multiple, ...say(d) })),
     upload: DOCUMENT_LIMITS,
     team: kit.team,
-  });
-});
+  };
+}
+
+// GET /api/v1/application/options -> the same as GET /api/v1/apply/options, for a signed-in company
+export const optionsRoute = route(async () => ok(await applicationOptions()));
 
 // ---------------------------------------------------------------- the application as the company sees it
 
@@ -71,6 +75,7 @@ const fields = (c: CompanyRow): ApplicationFields => ({
   contactTitle: c.contact_title,
   contactPhone: c.contact_phone,
   contactEmail: c.contact_email,
+  contactQid: c.contact_qid ?? "",
   categories: c.categories,
   servicesOther: c.services_other,
   areas: c.areas,
@@ -98,13 +103,24 @@ async function lastMessage(companyId: string, kind: string) {
   return row ? { message: row.message, at: toIso(row.created_at) } : null;
 }
 
-async function loadApplication(user: AuthUser) {
-  const c = await loadCompany(user.companyId);
+/** The owner's login once Cleany approved the company: invited (the password isn't set yet) or active */
+async function ownerLogin(companyId: string) {
+  const row = await queryOne<{ status: "invited" | "active" }>(
+    `SELECT status FROM company_users WHERE company_id = $1 AND role = 'owner' AND status IN ('invited', 'active') ORDER BY (status = 'active') DESC LIMIT 1`,
+    [companyId],
+  );
+  return row?.status ?? null;
+}
+
+export async function loadApplication(companyId: string) {
+  const c = await loadCompany(companyId);
   const docs = await listDocuments(c.id);
   const editable = c.kind === "partner" && applicationEditable(c.partner_status);
   const documents = docs.map((d) => ({ ...presentFile(d), kind: documentKind(d.purpose), removable: editable }));
   const status = PARTNER_KIT.statuses[c.partner_status];
+  const approved = c.kind === "partner" && canSignIn(c.partner_status);
   return {
+    ref: c.ref,
     status: c.partner_status,
     statusAt: toIso(c.partner_status_at),
     /** The partner kit's stage (1–10; 0 when declined) and what it means for the company */
@@ -116,19 +132,21 @@ async function loadApplication(user: AuthUser) {
     canSubmit: c.kind === "partner" && canMove("submit", c.partner_status),
     application: fields(c),
     documents,
-    /** What's still missing before it can be sent: field names, and doc_cr for the CR certificate */
-    gaps: applicationGaps(fields(c), documents),
+    /** What's still missing before it can be sent: required fields, and optional ones in the wrong form */
+    gaps: applicationGaps(fields(c)),
     appliedAt: toIso(c.applied_at),
     submittedAt: toIso(c.submitted_at),
     /** Cleany's latest request for information (while info_required) */
     request: c.partner_status === "info_required" ? await lastMessage(c.id, "info_requested") : null,
     /** Why it was declined (while declined), when the team said */
     declined: c.partner_status === "declined" ? await lastMessage(c.id, "declined") : null,
+    /** Once approved: the owner's login, invited (the emailed link sets its password) or active (it signs in) */
+    login: approved ? await ownerLogin(c.id) : null,
   };
 }
 
-// GET /api/v1/application -> { status, stage, info, editable, canSubmit, application, documents, gaps, request, declined… }
-export const getRoute = route(async ({ user }) => ok(await loadApplication(user)));
+// GET /api/v1/application -> the application as it was sent (read only: companies sign in once it's approved)
+export const getRoute = route(async ({ user }) => ok(await loadApplication(user.companyId)));
 
 // ---------------------------------------------------------------- saving it
 
@@ -139,13 +157,13 @@ const phoneOrEmpty = z
   .max(30)
   .transform(normalizePhone)
   .refine((v) => v === "" || /^\+?\d{7,15}$/.test(v), "Invalid phone number");
-const emailOrEmpty = z.union([z.literal(""), z.string().trim().toLowerCase().max(200).email("Invalid email address")]);
 const websiteOrEmpty = z.union([z.literal(""), z.string().trim().max(200).regex(/^(https?:\/\/)?[\w.-]+\.[a-z]{2,}(\/\S*)?$/i, "Invalid website")]);
 const time = z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, "Use HH:MM");
 
 export const hoursSchema = z.object({ days: z.enum(kitKeys(PARTNER_KIT.days)).optional(), from: time.optional(), to: time.optional() });
 
-const saveBody = z
+/** Any of the application's fields (the contact email is the one the applicant confirmed: it isn't changed here) */
+export const saveBody = z
   .object({
     legalName: text(160),
     nameEn: text(120),
@@ -158,7 +176,8 @@ const saveBody = z
     contactName: text(100),
     contactTitle: text(80),
     contactPhone: phoneOrEmpty,
-    contactEmail: emailOrEmpty,
+    // Digits only (spaces are dropped); checked when sending (11 digits)
+    contactQid: text(20).transform((v) => v.replace(/\s+/g, "")),
     categories: z.array(text(60).min(1)).max(20),
     servicesOther: text(300),
     areas: z.array(text(60).min(1)).max(60),
@@ -181,7 +200,7 @@ const COLUMNS: Record<string, string> = {
   contactName: "contact_name",
   contactTitle: "contact_title",
   contactPhone: "contact_phone",
-  contactEmail: "contact_email",
+  contactQid: "contact_qid",
   categories: "categories",
   servicesOther: "services_other",
   areas: "areas",
@@ -190,21 +209,30 @@ const COLUMNS: Record<string, string> = {
   emergency: "emergency",
 };
 
-// PUT /api/v1/application { any of the application's fields } -> the application (saved as it is: nothing is sent)
-export const saveRoute = route(async ({ req, user }) => {
-  const body = await parseBody(req, saveBody);
+const locked = () => new AppError("APPLICATION_LOCKED", "Your application is with Cleany's team: it can't be changed now");
+
+/** Saves the fields given, as they are: nothing is sent */
+export async function saveApplication(companyId: string, body: z.infer<typeof saveBody>) {
   try {
     await withTransaction(async (tx) => {
-      const c = await loadCompany(user.companyId, tx, true);
+      const c = await loadCompany(companyId, tx, true);
       assertPartner(c);
-      if (!applicationEditable(c.partner_status)) throw new AppError("APPLICATION_LOCKED", "Your application is with Cleany's team: it can't be changed now");
+      if (!applicationEditable(c.partner_status)) throw locked();
       if (body.categories) await assertKnown("service_categories", body.categories, tx);
       if (body.areas) await assertKnown("service_areas", body.areas, tx);
       const sets: string[] = [];
       const values: unknown[] = [c.id];
       for (const [key, value] of Object.entries(body)) {
         if (value === undefined) continue;
-        values.push(key === "hours" ? JSON.stringify({ ...c.hours, ...(value as object) }) : key === "categories" || key === "areas" ? [...new Set(value as string[])] : key === "crNumber" ? (value as string) || null : value);
+        values.push(
+          key === "hours"
+            ? JSON.stringify({ ...c.hours, ...(value as object) })
+            : key === "categories" || key === "areas"
+              ? [...new Set(value as string[])]
+              : key === "crNumber" || key === "contactQid"
+                ? (value as string) || null
+                : value,
+        );
         sets.push(`${COLUMNS[key]} = $${values.length}`);
       }
       await tx.query(`UPDATE companies SET ${sets.join(", ")} WHERE id = $1`, values);
@@ -213,62 +241,60 @@ export const saveRoute = route(async ({ req, user }) => {
     if (isUniqueViolation(error)) throw new AppError("CR_TAKEN", "A company with this CR number already applied. Contact Cleany if it's yours.");
     throw error;
   }
-  return ok(await loadApplication(user));
-});
+}
 
 // ---------------------------------------------------------------- documents
 
 const kindSchema = z.enum(DOCUMENT_KINDS as [string, ...string[]]);
 
-// POST /api/v1/application/documents (multipart: kind = cr · profile · license · other, file: PDF, JPG, PNG or WebP up to 10 MB)
-//   -> 201 the document. The CR certificate and the company profile are one each (a new one replaces it); 12 at most.
-export const uploadDocumentRoute = route(async ({ req, user }) => {
-  const form = await readForm(req);
+/**
+ * A document (kind: cr · profile · license · other; a PDF, JPG, PNG or WebP up to 10 MB). The CR certificate and
+ * the company profile are one each (a new one replaces it); 12 at most.
+ */
+export async function addDocument(companyId: string, actor: Actor, form: FormData) {
   const kind = kindSchema.safeParse(String(form.get("kind") ?? ""));
   if (!kind.success) throw new AppError("VALIDATION_ERROR", `kind: ${DOCUMENT_KINDS.join(", ")}`);
   const file = formFile(form, "file", DOCUMENT_LIMITS.maxMb * 1024 * 1024);
   const body = Buffer.from(await file.arrayBuffer());
   const spec = PARTNER_KIT.doc_kinds.find((d) => d.k === kind.data)!;
   const row = await withTransaction(async (tx) => {
-    const c = await loadCompany(user.companyId, tx, true);
+    const c = await loadCompany(companyId, tx, true);
     assertPartner(c);
+    if (!applicationEditable(c.partner_status)) throw locked();
     const docs = await listDocuments(c.id, tx);
     const replacing = !spec.multiple && docs.some((d) => d.purpose === documentPurpose(kind.data));
     if (!replacing && docs.length >= DOCUMENT_LIMITS.maxFiles) throw new AppError("TOO_MANY_FILES", `Up to ${DOCUMENT_LIMITS.maxFiles} documents: remove one first`);
     if (!spec.multiple) await removeCurrent(tx, "company", c.id, documentPurpose(kind.data));
-    const saved = await savePrivateFile(tx, { name: file.name, body }, { ownerType: "company", ownerId: c.id, purpose: documentPurpose(kind.data), originalName: file.name, user }, `companies/${c.id}`);
-    await addEvent(tx, user, { companyId: c.id, kind: "document_added", data: { documentId: saved.id, kind: kind.data, name: saved.original_name } });
+    const saved = await savePrivateFile(tx, { name: file.name, body }, { ownerType: "company", ownerId: c.id, purpose: documentPurpose(kind.data), originalName: file.name, user: actor }, `companies/${c.id}`);
+    await addEvent(tx, actor, { companyId: c.id, kind: "document_added", data: { documentId: saved.id, kind: kind.data, name: saved.original_name } });
     return saved;
   });
-  return created({ ...presentFile(row), kind: kind.data, removable: true });
-});
+  return { ...presentFile(row), kind: kind.data, removable: true };
+}
 
-// DELETE /api/v1/application/documents/:id -> { id } (while the application can be changed)
-export const removeDocumentRoute = route<{ id: string }>(async ({ params, user }) => {
+/** Removes a document, while the application can be changed */
+export async function removeDocument(companyId: string, actor: Actor, id: string) {
   await withTransaction(async (tx) => {
-    const c = await loadCompany(user.companyId, tx, true);
-    if (!applicationEditable(c.partner_status)) throw new AppError("APPLICATION_LOCKED", "Your application is with Cleany's team: it can't be changed now");
-    const doc = (await listDocuments(c.id, tx)).find((d) => d.id === params.id);
+    const c = await loadCompany(companyId, tx, true);
+    if (!applicationEditable(c.partner_status)) throw locked();
+    const doc = (await listDocuments(c.id, tx)).find((d) => d.id === id);
     if (!doc) throw new AppError("DOCUMENT_NOT_FOUND", "This document doesn't exist");
     await tx.query(`UPDATE attachments SET status = 'removed', removed_at = now() WHERE id = $1`, [doc.id]);
-    await addEvent(tx, user, { companyId: c.id, kind: "document_removed", data: { documentId: doc.id, kind: documentKind(doc.purpose), name: doc.original_name } });
+    await addEvent(tx, actor, { companyId: c.id, kind: "document_removed", data: { documentId: doc.id, kind: documentKind(doc.purpose), name: doc.original_name } });
   });
-  return ok({ id: params.id });
-});
+}
 
 // ---------------------------------------------------------------- sending it
 
-const submitBody = z.object({ consent: z.literal(true, { errorMap: () => ({ message: "Agree to the terms to send your application" }) }) });
+export const submitBody = z.object({ consent: z.literal(true, { errorMap: () => ({ message: "Agree to the terms to send your application" }) }) });
 
-// POST /api/v1/application/submit { consent: true } -> the application (sent: Cleany's partnerships team reviews it)
-export const submitRoute = route(async ({ req, user }) => {
-  await parseBody(req, submitBody, { consent: "CONSENT_REQUIRED" });
+/** Sends it: Cleany's partnerships team reviews it (the company and the team are emailed) */
+export async function submitApplication(companyId: string, actor: Actor) {
   const out = await withTransaction(async (tx) => {
-    const c = await loadCompany(user.companyId, tx, true);
+    const c = await loadCompany(companyId, tx, true);
     assertPartner(c);
     if (!canMove("submit", c.partner_status)) throw wrongStep();
-    const docs = (await listDocuments(c.id, tx)).map((d) => ({ kind: documentKind(d.purpose) }));
-    const gaps = applicationGaps(fields(c), docs);
+    const gaps = applicationGaps(fields(c));
     if (gaps.length) throw new AppError("APPLICATION_INCOMPLETE", `Still missing: ${gaps.join(", ")}`);
     const again = c.partner_status === "declined";
     await tx.query(
@@ -276,32 +302,32 @@ export const submitRoute = route(async ({ req, user }) => {
        WHERE id = $1`,
       [c.id],
     );
-    await addEvent(tx, user, { companyId: c.id, kind: again ? "reapplied" : "applied" });
+    await addEvent(tx, actor, { companyId: c.id, kind: again ? "reapplied" : "applied" });
     const email = await noticeCompany(tx, c.id, companyNotice("applied"));
     return { c, email };
   });
   later(out.email, () => emailTeam("applied", { companyId: out.c.id, company: out.c.name_en || out.c.legal_name, ref: out.c.ref }));
-  return ok(await loadApplication(user));
-});
+}
 
-const replyBody = z.object({
+export const replyBody = z.object({
   message: z.string().trim().min(1, "Write your reply").max(2000),
   /** The documents added for this reply (already uploaded) */
   documentIds: z.array(z.string().uuid()).max(DOCUMENT_LIMITS.maxFiles).default([]),
 });
 
-// POST /api/v1/application/reply { message, documentIds? } -> the application (back with Cleany's team)
-export const replyRoute = route(async ({ req, user }) => {
-  const body = await parseBody(req, replyBody);
+/** Answers Cleany's request for information: back with Cleany's team */
+export async function replyToCleany(companyId: string, actor: Actor, body: z.infer<typeof replyBody>) {
   const out = await withTransaction(async (tx) => {
-    const c = await loadCompany(user.companyId, tx, true);
+    const c = await loadCompany(companyId, tx, true);
     assertPartner(c);
     if (!canMove("reply", c.partner_status)) throw wrongStep();
+    const gaps = applicationGaps(fields(c));
+    if (gaps.length) throw new AppError("APPLICATION_INCOMPLETE", `Still missing: ${gaps.join(", ")}`);
     const docs = await listDocuments(c.id, tx);
     const attached = docs.filter((d) => body.documentIds.includes(d.id));
     if (attached.length !== new Set(body.documentIds).size) throw new AppError("DOCUMENT_NOT_FOUND", "One of these documents doesn't exist");
     await tx.query(`UPDATE companies SET partner_status = 'under_review', partner_status_at = now() WHERE id = $1`, [c.id]);
-    await addEvent(tx, user, {
+    await addEvent(tx, actor, {
       companyId: c.id,
       kind: "info_replied",
       message: body.message,
@@ -310,5 +336,4 @@ export const replyRoute = route(async ({ req, user }) => {
     return c;
   });
   later(() => emailTeam("info_replied", { companyId: out.id, company: out.name_en || out.legal_name, ref: out.ref, message: body.message }));
-  return ok(await loadApplication(user));
-});
+}

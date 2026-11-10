@@ -52,9 +52,16 @@ and a customer only their own bookings.
   Companies API answers only for the signed-in company. Shared: categories, areas, rules and fees, customers,
   app and website content. **Row-level security** in PostgreSQL is added with Orders and Wallet, so the
   database itself refuses another company's rows.
+- **Applying, and logins (decided with Partners):** there is no sign-up on admin.cleany.qa. A company applies on the
+  website's partner page (cleany.qa/partner) or in the Team app, without a login: its email, confirmed with a
+  code, opens its application (saved as it goes, from any device), its answers to Cleany's questions, and a new
+  application after a decline; an unsent application gets one reminder email after a day. The CR number, the
+  contact person's residence permit (QID) and every document are optional. Its first login comes with Cleany's
+  approval: the owner, from the contact person, gets a "Welcome to Cleany" email with a link to set the password
+  (7 days; the partner page sends a new one). A declined company's logins stop.
 - **Company accounts** are shared by the dashboard's company pages and the Team app. The first account of a company
-  is its **Owner**; the owner invites colleagues as **Owner** or **Manager** (a manager does everything except
-  the wallet's money actions and the logins). The same logins sign in to the Team app.
+  is its **Owner** (made by the approval); the owner invites colleagues as **Owner** or **Manager** (a manager does
+  everything except the wallet's money actions and the logins). The same logins sign in to the Team app.
 - **Field staff** (cleaners, technicians) have no login for now: they are the company's team members, the
   office assigns them and runs the job steps (on the way, arrived, start, checklist, finish). A staff app can
   come later.

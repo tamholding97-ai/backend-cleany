@@ -97,6 +97,16 @@ export const COMPANY_STAGE: readonly PartnerStatus[] = ["contract_verified", "pr
 
 /** The company can change its application and its documents: before sending it, when asked, or to apply again */
 export const applicationEditable = (s: PartnerStatus) => s === "draft" || s === "info_required" || s === "declined";
+
+/**
+ * Logins come with the approval. Before it, a company has none: it applies, and answers Cleany's questions, on
+ * the website (cleany.qa/partner) or in the Team app, with its email confirmed by a code. Approving it makes its
+ * owner's login (an emailed link to set the password); its logins sign in from then on, unless it is declined.
+ */
+export const BEFORE_APPROVAL: readonly PartnerStatus[] = ["draft", "submitted", "under_review", "info_required"];
+export const canSignIn = (s: PartnerStatus) => !BEFORE_APPROVAL.includes(s) && s !== "declined";
+/** Where the website's application (without a login) applies: before the approval, and declined (to apply again) */
+export const isApplying = (s: PartnerStatus) => BEFORE_APPROVAL.includes(s) || s === "declined";
 /** The company's profile can be edited once its agreement is verified */
 export const profileEditable = (s: PartnerStatus) => (COMPANY_STAGE as readonly string[]).includes(s);
 
@@ -123,6 +133,8 @@ export interface ApplicationFields {
   contactTitle: string;
   contactPhone: string;
   contactEmail: string;
+  /** The contact person's residence permit (QID) number: 11 digits, optional */
+  contactQid: string;
   /** service_categories.key */
   categories: string[];
   servicesOther: string;
@@ -133,11 +145,13 @@ export interface ApplicationFields {
   emergency: string | null;
 }
 
-/** What the application asks for, in the form's order (contactTitle, website, nameAr and servicesOther are optional) */
+/**
+ * What the application asks for, in the form's order. Optional: the CR number and the QID (checked when given),
+ * contactTitle, website, nameAr, servicesOther, and every document.
+ */
 export const APPLICATION_REQUIRED = [
   "legalName",
   "nameEn",
-  "crNumber",
   "companyType",
   "address",
   "city",
@@ -150,17 +164,20 @@ export const APPLICATION_REQUIRED = [
   "hours",
   "emergency",
 ] as const;
-export type ApplicationGap = (typeof APPLICATION_REQUIRED)[number] | "doc_cr";
+/** A required field that is empty, or an optional one given in the wrong form (crNumber, contactQid) */
+export type ApplicationGap = (typeof APPLICATION_REQUIRED)[number] | "crNumber" | "contactQid";
 
 /** A Qatari CR number: digits, with a branch after a slash (123456/1) */
 export const CR_NUMBER = /^[0-9]{3,12}(\/[0-9]{1,4})?$/;
+/** A Qatari residence permit (QID) number: 11 digits */
+export const QID = /^[0-9]{11}$/;
 const TIME = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 
 export const hoursComplete = (h: Hours | null | undefined) =>
   Boolean(h?.days && PARTNER_KIT.days.some((d) => d.k === h.days) && h.from && h.to && TIME.test(h.from) && TIME.test(h.to) && h.from < h.to);
 
-/** What an application still needs before it can be sent: its required fields, and the CR certificate */
-export function applicationGaps(a: ApplicationFields, documents: Array<{ kind: string }>): ApplicationGap[] {
+/** What an application still needs before it can be sent: its required fields, and the optional ones in their form */
+export function applicationGaps(a: ApplicationFields): ApplicationGap[] {
   const gaps: ApplicationGap[] = [];
   for (const field of APPLICATION_REQUIRED) {
     const value = a[field];
@@ -168,8 +185,10 @@ export function applicationGaps(a: ApplicationFields, documents: Array<{ kind: s
       field === "hours" ? !hoursComplete(a.hours) : Array.isArray(value) ? value.length === 0 : value === null || value === undefined || String(value).trim() === "";
     if (missing) gaps.push(field);
   }
-  if (!gaps.includes("crNumber") && !CR_NUMBER.test(a.crNumber.trim())) gaps.push("crNumber");
-  if (!documents.some((d) => d.kind === "cr")) gaps.push("doc_cr");
+  const cr = (a.crNumber ?? "").trim();
+  if (cr && !CR_NUMBER.test(cr)) gaps.push("crNumber");
+  const qid = (a.contactQid ?? "").trim();
+  if (qid && !QID.test(qid)) gaps.push("contactQid");
   return gaps;
 }
 
@@ -376,11 +395,18 @@ export interface CompanyNotice {
   body: Bilingual;
   /** A message from Cleany's team, as it was written (shown quoted) */
   message?: string | null;
-  /** The company page it opens (/company/…), with the email's button */
-  link: { path: string; label: Bilingual };
+  /**
+   * The page the email's button opens: a company page of the dashboard (/company/…), or with `site: "website"` a
+   * page of the website (before the approval the company has no login: its application is on cleany.qa/partner)
+   */
+  link: { path: string; label: Bilingual; site?: "website" };
 }
 
 const GETTING_STARTED = { path: "/company/getting-started", label: { en: "Open Getting started", ar: "فتح صفحة البدء" } };
+const APPLICATION = { path: "/partner", site: "website" as const, label: { en: "Open your application", ar: "فتح طلبك" } };
+const REPLY = { path: "/partner", site: "website" as const, label: { en: "Reply to Cleany", ar: "الرد على كليني" } };
+/** The owner's first login: the sender adds the link's token (?token=…) */
+const SET_PASSWORD = { path: "/company/accept-invite", label: { en: "Set my password", ar: "تعيين كلمة المرور" } };
 const DOCUMENTS = { path: "/company/documents", label: { en: "Open the agreement", ar: "فتح الاتفاقية" } };
 const PROFILE = { path: "/company/profile", label: { en: "Open your profile", ar: "فتح ملف الشركة" } };
 const WALLET = { path: "/company/wallet", label: { en: "Open your wallet", ar: "فتح المحفظة" } };
@@ -397,6 +423,8 @@ type NoticeValues = {
   categories?: Bilingual[];
   /** reinstated: back to active (it was activated before) or to waiting for activation */
   active?: boolean;
+  /** welcome: how many days the link to set the password works */
+  days?: number;
 };
 
 /** What the company reads in its bell and its email at each step, in English and Arabic */
@@ -410,22 +438,47 @@ export function companyNotice(kind: string, v: NoticeValues = {}): CompanyNotice
         kind,
         title: { en: "Application received", ar: "استلمنا طلبك" },
         body: {
-          en: "Thank you for applying to become a Cleany partner. Our partnerships team will review your application and documents, and email you at each step.",
-          ar: "شكرًا لتقديمك طلب الانضمام إلى شركاء كليني. سيراجع فريق الشراكات طلبك ومستنداتك، وسنراسلك عند كل خطوة.",
+          en: "Thank you for applying to become a Cleany partner. Our partnerships team will review your application and email you at each step.",
+          ar: "شكرًا لتقديمك طلب الانضمام إلى شركاء كليني. سيراجع فريق الشراكات طلبك، وسنراسلك عند كل خطوة.",
         },
-        link: GETTING_STARTED,
+        link: APPLICATION,
       };
     case "info_requested":
       return {
         kind,
         title: { en: "We need a little more information", ar: "نحتاج إلى بعض المعلومات الإضافية" },
         body: {
-          en: "Read the message from Cleany's partnerships team and reply from Getting started.",
-          ar: "اقرأ رسالة فريق الشراكات في كليني وأرسل ردّك من صفحة البدء.",
+          en: "Read the message from Cleany's partnerships team, then reply on Cleany's website: open your application and confirm your email with the code we send you.",
+          ar: "اقرأ رسالة فريق الشراكات في كليني، ثم أرسل ردّك على موقع كليني: افتح طلبك وأكّد بريدك الإلكتروني بالرمز الذي نرسله إليك.",
         },
         message,
-        link: GETTING_STARTED,
+        link: REPLY,
       };
+    case "apply_reminder":
+      // An application started on the website a day ago and not sent (emailed once; not in the bell)
+      return {
+        kind,
+        title: { en: "Your Cleany application is waiting", ar: "طلبك في كليني بانتظارك" },
+        body: {
+          en: "You started an application to become a Cleany partner but haven't sent it yet. Your answers are saved: open your application, confirm your email with the code we send you, and finish it.",
+          ar: "بدأت طلب الانضمام إلى شركاء كليني لكنك لم ترسله بعد. إجاباتك محفوظة: افتح طلبك، وأكّد بريدك الإلكتروني بالرمز الذي نرسله إليك، ثم أكمله.",
+        },
+        link: { ...APPLICATION, label: { en: "Finish my application", ar: "إكمال طلبي" } },
+      };
+    case "welcome": {
+      // The approval's email when the company has no login yet (its bell keeps "approved")
+      const days = v.days ?? 7;
+      return {
+        kind,
+        title: { en: "Welcome to Cleany: your application is approved", ar: "مرحبًا بك في كليني: تمت الموافقة على طلبك" },
+        body: {
+          en: `Set your password to sign in to your Cleany dashboard, where you'll sign the Cleany Partnership Agreement (we'll send it to you shortly) and set up your company. The link works for ${days} days: if it runs out, ask for a new one from your application on Cleany's website.`,
+          ar: `عيّن كلمة المرور لتسجيل الدخول إلى لوحة تحكم كليني، حيث ستوقّع اتفاقية الشراكة مع كليني (سنرسلها إليك قريبًا) وتُعدّ ملف شركتك. يعمل الرابط لمدة ${days} أيام، وإذا انتهت صلاحيته يمكنك طلب رابط جديد من طلبك على موقع كليني.`,
+        },
+        message,
+        link: SET_PASSWORD,
+      };
+    }
     case "approved":
       return {
         kind,
@@ -442,11 +495,11 @@ export function companyNotice(kind: string, v: NoticeValues = {}): CompanyNotice
         kind,
         title: { en: "Your application wasn't approved", ar: "لم تتم الموافقة على طلبك" },
         body: {
-          en: "We're unable to approve your application at this time. You can update it and apply again from Getting started.",
-          ar: "نعتذر، لم نتمكن من الموافقة على طلبك في الوقت الحالي. يمكنك تحديثه والتقديم من جديد من صفحة البدء.",
+          en: "We're unable to approve your application at this time. You can update it and apply again on Cleany's website.",
+          ar: "نعتذر، لم نتمكن من الموافقة على طلبك في الوقت الحالي. يمكنك تحديثه والتقديم من جديد على موقع كليني.",
         },
         message,
-        link: GETTING_STARTED,
+        link: APPLICATION,
       };
     case "agreement_sent":
       return {

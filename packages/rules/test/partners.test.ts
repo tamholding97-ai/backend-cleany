@@ -4,11 +4,13 @@ import {
   agreementDocument,
   applicationGaps,
   canMove,
+  canSignIn,
   companyNotice,
   COMPANY_EVENT_KINDS,
   depositProblem,
   formatDay,
   formatIban,
+  isApplying,
   isQatarIban,
   isSwift,
   normalizeIban,
@@ -33,6 +35,7 @@ const application: ApplicationFields = {
   contactTitle: "",
   contactPhone: "+97455120004",
   contactEmail: "hello@rawda.qa",
+  contactQid: "",
   categories: ["ac_maintenance"],
   servicesOther: "",
   areas: ["al_waab"],
@@ -40,8 +43,6 @@ const application: ApplicationFields = {
   hours: { days: "sat_thu", from: "07:00", to: "19:00" },
   emergency: "24_7",
 };
-const cr = [{ kind: "cr" }];
-
 describe("the steps of the partner program", () => {
   test("each step starts only from its statuses", () => {
     assert.equal(canMove("submit", "draft"), true);
@@ -68,26 +69,52 @@ describe("the steps of the partner program", () => {
 });
 
 describe("an application", () => {
-  test("complete, with the CR certificate", () => {
-    assert.deepEqual(applicationGaps(application, cr), []);
+  test("complete", () => {
+    assert.deepEqual(applicationGaps(application), []);
   });
 
-  test("the CR certificate is required", () => {
-    assert.deepEqual(applicationGaps(application, [{ kind: "license" }]), ["doc_cr"]);
+  test("the CR number, the QID and the documents are optional", () => {
+    assert.deepEqual(applicationGaps({ ...application, crNumber: "", contactQid: "" }), []);
   });
 
   test("missing fields, in the form's order", () => {
-    const gaps = applicationGaps({ ...application, legalName: " ", categories: [], hours: { days: "sat_thu", from: "19:00", to: "07:00" }, emergency: null }, cr);
+    const gaps = applicationGaps({ ...application, legalName: " ", categories: [], hours: { days: "sat_thu", from: "19:00", to: "07:00" }, emergency: null });
     assert.deepEqual(gaps, ["legalName", "categories", "hours", "emergency"]);
   });
 
-  test("a CR number is digits, with a branch after a slash", () => {
-    assert.deepEqual(applicationGaps({ ...application, crNumber: "154321/2" }, cr), []);
-    assert.deepEqual(applicationGaps({ ...application, crNumber: "CR-1" }, cr), ["crNumber"]);
+  test("a CR number, when given, is digits with a branch after a slash", () => {
+    assert.deepEqual(applicationGaps({ ...application, crNumber: "154321/2" }), []);
+    assert.deepEqual(applicationGaps({ ...application, crNumber: "CR-1" }), ["crNumber"]);
+  });
+
+  test("a QID, when given, is 11 digits", () => {
+    assert.deepEqual(applicationGaps({ ...application, contactQid: "28763400123" }), []);
+    assert.deepEqual(applicationGaps({ ...application, contactQid: "2876340012" }), ["contactQid"]);
   });
 
   test("days must be the kit's", () => {
-    assert.deepEqual(applicationGaps({ ...application, hours: { days: "mon_fri", from: "08:00", to: "17:00" } }, cr), ["hours"]);
+    assert.deepEqual(applicationGaps({ ...application, hours: { days: "mon_fri", from: "08:00", to: "17:00" } }), ["hours"]);
+  });
+});
+
+describe("logins come with the approval", () => {
+  test("a company signs in once approved, and not when declined", () => {
+    for (const s of ["draft", "submitted", "under_review", "info_required", "declined"] as const) assert.equal(canSignIn(s), false, s);
+    for (const s of ["approved", "contract_sent", "contract_verified", "profile_review", "active"] as const) assert.equal(canSignIn(s), true, s);
+  });
+
+  test("before the approval, and declined, it applies on the website", () => {
+    assert.equal(isApplying("info_required"), true);
+    assert.equal(isApplying("declined"), true);
+    assert.equal(isApplying("approved"), false);
+  });
+
+  test("the emails before the approval open the website; the welcome sets the password", () => {
+    for (const kind of ["applied", "info_requested", "declined", "apply_reminder"]) assert.equal(companyNotice(kind).link.site, "website", kind);
+    const welcome = companyNotice("welcome", { days: 7 });
+    assert.equal(welcome.link.path, "/company/accept-invite");
+    assert.equal(welcome.link.site, undefined);
+    assert.match(welcome.body.en, /7 days/);
   });
 });
 
@@ -195,6 +222,8 @@ describe("what the company and the team are told", () => {
     "applied",
     "info_requested",
     "approved",
+    "welcome",
+    "apply_reminder",
     "declined",
     "agreement_sent",
     "agreement_corrections",
@@ -218,7 +247,8 @@ describe("what the company and the team are told", () => {
       const n = companyNotice(kind, { amount: 500, balance: 500, reference: "FT-1", commissionPct: 15, settlementDays: 14, categories: [{ en: "Plumbing", ar: "السباكة" }] });
       assert.equal(n.kind, kind);
       for (const text of [n.title.en, n.title.ar, n.body.en, n.body.ar, n.link.label.en, n.link.label.ar]) assert.ok(text.trim(), kind);
-      assert.match(n.link.path, /^\/company/);
+      // A dashboard page, or the website's application before the company has a login
+      assert.match(n.link.path, n.link.site === "website" ? /^\/partner$/ : /^\/company/);
       assert.doesNotMatch(n.body.ar, /QAR/, "Arabic amounts use ر.ق");
     }
   });

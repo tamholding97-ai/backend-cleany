@@ -1,7 +1,7 @@
 import { CONTACT, pageOn } from "@/config/site";
 
 /** The site's pages in menu order (Home first); the off ones are left out. */
-export const MENU = ["home", "about", "services", "faq", "contact"].filter(pageOn);
+export const MENU = ["home", "about", "services", "faq", "contact", "partner"].filter(pageOn);
 export const LEGAL = ["privacy", "terms"].filter(pageOn);
 export const hrefOf = (key) => (key === "home" ? "/" : `/${key}`);
 

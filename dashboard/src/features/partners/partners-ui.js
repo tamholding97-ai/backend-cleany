@@ -73,8 +73,8 @@ export function fileSize(bytes, locale) {
 /** The company's logo, or its initials on its colour */
 export function CompanyLogo({ src, name, color, className }) {
   if (src) {
-    // eslint-disable-next-line @next/next/no-img-element -- uploaded pictures come from the API's media address
     return (
+      // eslint-disable-next-line @next/next/no-img-element -- uploaded pictures come from the API's media address
       <img
         src={src}
         alt=""

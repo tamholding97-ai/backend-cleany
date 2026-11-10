@@ -188,6 +188,7 @@ export async function loadDetail(companyId: string) {
     contactTitle: c.contact_title,
     contactPhone: c.contact_phone,
     contactEmail: c.contact_email,
+    contactQid: c.contact_qid ?? "",
     categories: c.categories,
     servicesOther: c.services_other,
     areas: c.areas,
@@ -260,7 +261,7 @@ export async function loadDetail(companyId: string) {
     application: {
       fields: applicationFields,
       documents,
-      gaps: applicationGaps(applicationFields, documents),
+      gaps: applicationGaps(applicationFields),
       /** The latest request for information, the company's latest reply, and why it was declined */
       request: request("info_requested"),
       reply: request("info_replied"),

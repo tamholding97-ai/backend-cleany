@@ -41,7 +41,10 @@ const schema = z.object({
   MAIL_CATCHER_URL: z.preprocess(blankToUndefined, z.string().url().optional()),
   // The dashboard's address (companies sign in there too), for the links in emails (password reset, invitations)
   DASHBOARD_URL: z.preprocess(blankToUndefined, z.string().trim().url().default("http://localhost:3030")),
-  // Browser origins allowed to call this API: the dashboard (e.g. https://admin.cleany.qa)
+  // The website's address (e.g. https://cleany.qa): companies apply on its partner page (/{lang}/partner), which
+  // calls this API (it is allowed like CORS_ORIGINS), and the emails before the approval link there
+  WEBSITE_URL: z.preprocess(blankToUndefined, z.string().trim().url().default("http://localhost:3031")),
+  // Browser origins allowed to call this API: the dashboard (e.g. https://admin.cleany.qa); WEBSITE_URL too
   CORS_ORIGINS: z.string().optional(),
   // Uploaded files, the same folders as the Dashboard API's: pictures (companies' logos and covers, service
   // photos) in UPLOADS_DIR, public at MEDIA_BASE_URL; private files (documents, signatures, transfer slips) in

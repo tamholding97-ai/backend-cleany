@@ -13,6 +13,7 @@
     "services": "Services",
     "faq": "FAQ",
     "contact": "Contact",
+    "partner": "Become a partner",
     "privacy": "Privacy policy",
     "terms": "Terms of use",
     "menu": "Menu",
@@ -135,6 +136,197 @@
       "required": "Please fill this in.",
       "invalidEmail": "Please enter a valid email address.",
       "tooShort": "Please write a little more (at least 10 characters)."
+    }
+  },
+  "partner": {
+    "title": "Become a Cleany partner",
+    "intro": "Cleaning and maintenance companies in Qatar: join Cleany and get bookings from customers in the Cleany app. Apply here. Your login to Cleany's partner dashboard comes once we approve your application.",
+    "how": {
+      "title": "How it works",
+      "steps": [
+        {
+          "title": "Apply",
+          "text": "Tell us about your company, the services you offer and where you work. Your answers are saved as you go."
+        },
+        {
+          "title": "We review it",
+          "text": "Our partnerships team checks your application and may ask you for more information. We email you at each step."
+        },
+        {
+          "title": "Sign the agreement",
+          "text": "Once approved, you set your password and sign the Cleany Partnership Agreement online."
+        },
+        {
+          "title": "Go live",
+          "text": "Add your services and prices, top up your wallet, and start getting bookings."
+        }
+      ]
+    },
+    "loading": "Loading…",
+    "start": {
+      "title": "Start or continue your application",
+      "text": "Enter your company's email. We'll send you a code to confirm it. The same email opens your application again later, from any device.",
+      "email": "Company email",
+      "send": "Send me a code",
+      "note": "If this email already has a login to a Cleany partner dashboard, we'll email you a sign-in link instead."
+    },
+    "code": {
+      "title": "Enter the code",
+      "text": "We sent a 6-digit code to {email}. It works for 15 minutes.",
+      "label": "Code",
+      "confirm": "Confirm",
+      "resend": "Send a new code",
+      "resent": "A new code is on its way.",
+      "otherEmail": "Use another email",
+      "dev": "Development: the code is {code} (tap to fill it in)"
+    },
+    "session": {
+      "yours": "Your application",
+      "leave": "Use another email",
+      "expired": "For your security, confirm your email again to continue."
+    },
+    "steps": {
+      "label": "Application steps",
+      "company": "Company",
+      "contact": "Contact person",
+      "services": "Services",
+      "operations": "Operations",
+      "documents": "Documents",
+      "review": "Review and send"
+    },
+    "stepText": {
+      "company": "Your company as it is registered.",
+      "contact": "Who Cleany's team talks to about your application.",
+      "services": "The categories you work in. Your prices come later, in your dashboard.",
+      "operations": "Where and when you work.",
+      "documents": "All optional. Kept private: only Cleany's team can open them.",
+      "review": "Check everything, then send it to Cleany's partnerships team."
+    },
+    "fields": {
+      "legalName": "Legal name",
+      "nameEn": "Name (English)",
+      "nameAr": "Name (Arabic)",
+      "crNumber": "CR number",
+      "companyType": "Company type",
+      "address": "Address",
+      "city": "City",
+      "website": "Website",
+      "contactName": "Contact person",
+      "contactTitle": "Position",
+      "contactPhone": "Mobile number",
+      "contactEmail": "Email",
+      "contactQid": "Residence permit (QID)",
+      "categories": "Categories",
+      "servicesOther": "Other services",
+      "areas": "Areas you serve",
+      "employees": "Team size",
+      "hours": "Working hours",
+      "days": "Working days",
+      "from": "From",
+      "to": "To",
+      "emergency": "Emergency call-outs"
+    },
+    "hints": {
+      "legalName": "As on your CR certificate.",
+      "nameEn": "The name customers will see.",
+      "crNumber": "The Commercial Registration number.",
+      "address": "Street, building and zone.",
+      "contactEmail": "The email you confirmed. To use another one, start again with it.",
+      "contactQid": "The 11 digits on the residence permit.",
+      "contact": "Cleany uses these details to reach you about your application and agreement. They aren't shown to customers.",
+      "servicesOther": "Anything else you do that isn't in the list."
+    },
+    "optional": "{label} (optional)",
+    "choose": "Choose…",
+    "selectAll": "Select all",
+    "clearAll": "Clear all",
+    "back": "Back",
+    "next": "Save and continue",
+    "saveForLater": "Save for later",
+    "saved": "Saved",
+    "edit": "Edit",
+    "check": {
+      "required": "Required",
+      "pickOne": "Choose at least one",
+      "badCr": "Digits only, with the branch after a slash (123456/1).",
+      "badQid": "A QID has 11 digits.",
+      "badWebsite": "Check the address (www.example.qa).",
+      "badPhone": "Enter a mobile number with its country code (+974…).",
+      "badHours": "The closing time comes after the opening time."
+    },
+    "documents": {
+      "limits": "PDF, JPG, PNG or WebP, up to {mb} MB each and {files} files in all.",
+      "optional": "Optional",
+      "add": "Add",
+      "replace": "Replace",
+      "uploading": "Uploading…",
+      "remove": "Remove {name}",
+      "tooBig": "{name} is over {mb} MB.",
+      "none": "No document yet.",
+      "hints": {
+        "cr": "Your Commercial Registration certificate.",
+        "profile": "A brochure or presentation about your company.",
+        "license": "Trade licence, municipality or civil defence approvals, certifications.",
+        "other": "Anything else that supports your application."
+      },
+      "kinds": {
+        "cr": "CR certificate",
+        "profile": "Company profile",
+        "license": "Licence or certification",
+        "other": "Other document"
+      }
+    },
+    "review": {
+      "missingTitle": "Still missing before you can send it:",
+      "complete": "Everything is in. Check it, then send it.",
+      "consent": "I confirm that these details are correct and that I can apply for the company. I agree that Cleany checks them and contacts me about the partner program.",
+      "send": "Send the application",
+      "sendAgain": "Send it again",
+      "replyHint": "Your changes are saved. Send your reply to Cleany at the top of this page.",
+      "toReply": "Go to the reply"
+    },
+    "status": {
+      "sent": {
+        "title": "Application sent",
+        "text": "Thank you! Our partnerships team will review your application and email you at each step."
+      },
+      "review": {
+        "title": "We're reviewing your application",
+        "text": "You sent it on {date}. We'll email you at each step. It can't be changed while we review it."
+      },
+      "info": {
+        "title": "We need a little more information",
+        "text": "Read our message. Change your application below if needed, then send your reply.",
+        "from": "Cleany asked",
+        "label": "Your reply",
+        "attach": "Attach a document:",
+        "choose": "Choose a file",
+        "detach": "Remove {name}",
+        "send": "Send the reply",
+        "sent": "Sent. Our team continues the review."
+      },
+      "declined": {
+        "title": "Your application wasn't approved",
+        "text": "You can update your application below and send it again.",
+        "from": "Our message"
+      },
+      "approved": {
+        "title": "Approved: welcome to Cleany!",
+        "text": "We emailed {email} a link to set your password. Then sign in to your company's dashboard, where you'll sign the Cleany Partnership Agreement.",
+        "resend": "Send the link again",
+        "resent": "We've sent a new link to {email}.",
+        "dev": "Development: open the link to set the password"
+      },
+      "active": {
+        "title": "Your login is ready",
+        "text": "Sign in to your company's dashboard with {email}.",
+        "signIn": "Sign in"
+      }
+    },
+    "summaryTitle": "What you sent",
+    "errors": {
+      "network": "We couldn't reach Cleany. Check your connection and try again.",
+      "generic": "Something went wrong. Please try again."
     }
   },
   "privacy": {

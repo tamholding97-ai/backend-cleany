@@ -713,9 +713,30 @@ const ROUTES: RouteDoc[] = [
     description: "Answers with the company page. Every step below writes the timeline; the ones that tell the company add a notice to its bell and email its owners in their language.",
     errors: [["WRONG_STEP", "Not open from where the company stands (someone may have taken it)"]],
   },
-  { method: "post", path: "/api/v1/companies/{id}/request-info", tag: "Partners", access: "applications.manage", summary: "Ask for more information: the company replies (with documents) from Getting started", body: { message: "Please send the municipality licence." }, errors: [["WRONG_STEP", "Not open now"]] },
-  { method: "post", path: "/api/v1/companies/{id}/approve", tag: "Partners", access: "applications.manage", summary: "Approve the application and its documents (bank transfers open; the agreement comes next)", body: { message: "" }, errors: [["WRONG_STEP", "Not open now"]] },
-  { method: "post", path: "/api/v1/companies/{id}/decline", tag: "Partners", access: "applications.manage", summary: "Decline, with an optional message (the company can change its application and apply again)", body: { message: "We're not adding companies in your area yet." }, errors: [["WRONG_STEP", "Not open now"]] },
+  { method: "post", path: "/api/v1/companies/{id}/request-info", tag: "Partners", access: "applications.manage", summary: "Ask for more information: the company replies (with documents) on the website's partner page, by email link", body: { message: "Please send the municipality licence." }, errors: [["WRONG_STEP", "Not open now"]] },
+  {
+    method: "post",
+    path: "/api/v1/companies/{id}/approve",
+    tag: "Partners",
+    access: "applications.manage",
+    summary: "Approve the application and its documents: its first login comes with it (bank transfers open; the agreement comes next)",
+    description:
+      "Before the approval a company has no login. Approving makes its owner's login from the contact person, and emails the welcome with a link to set the password (7 days; the website's partner page sends a new one). A company approved again that has logins gets the usual email. `message` is quoted in the email.",
+    body: { message: "" },
+    errors: [
+      ["WRONG_STEP", "Not open now"],
+      ["CONTACT_HAS_LOGIN", "The contact email has a login at another company"],
+    ],
+  },
+  {
+    method: "post",
+    path: "/api/v1/companies/{id}/decline",
+    tag: "Partners",
+    access: "applications.manage",
+    summary: "Decline, with an optional message (its logins stop; it can change its application and apply again on the website)",
+    body: { message: "We're not adding companies in your area yet." },
+    errors: [["WRONG_STEP", "Not open now"]],
+  },
   {
     method: "post",
     path: "/api/v1/companies/{id}/agreement",

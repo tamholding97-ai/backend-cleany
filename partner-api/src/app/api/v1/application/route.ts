@@ -1,2 +1,2 @@
-export { getRoute as GET, saveRoute as PUT } from "@/modules/partner/application";
+export { getRoute as GET } from "@/modules/partner/application";
 export const dynamic = "force-dynamic";

@@ -11,7 +11,7 @@ import { hitRateLimit } from "@/lib/rate-limit";
 import { recordIfSlow } from "@/lib/request-checks";
 import { fail } from "@/lib/response";
 import type { AuthUser } from "@/modules/auth/auth.types";
-import { authenticate } from "./auth.middleware";
+import { authenticate, authenticateApplicant, type Applicant } from "./auth.middleware";
 
 type Params = Record<string, string | string[]>;
 type NextContext<P extends Params> = { params: Promise<P> };
@@ -29,6 +29,11 @@ export interface PublicContext<P extends Params = Params> {
 export interface Context<P extends Params = Params> extends PublicContext<P> {
   /** The signed-in login, with its company */
   user: AuthUser;
+}
+
+export interface ApplicantContext<P extends Params = Params> extends PublicContext<P> {
+  /** The applicant: the company they apply for, with the email they confirmed */
+  applicant: Applicant;
 }
 
 export interface RouteOptions {
@@ -119,6 +124,28 @@ export function route<P extends Params = Params>(fn: (ctx: Context<P>) => Promis
       res = await toErrorResponse(error, req, ctx, companyUserId, options);
     }
     recordIfSlow(req, started, res.status, companyUserId, ctx?.client ?? null);
+    return res;
+  };
+}
+
+/**
+ * A route for an applicant without a login (the website's partner page, the Team app): Authorization: Bearer
+ * <applicant token>, from POST /api/v1/apply/verify.
+ */
+export function applicantRoute<P extends Params = Params>(fn: (ctx: ApplicantContext<P>) => Promise<Response>, options: RouteOptions = {}) {
+  return async (req: NextRequest, context: NextContext<P>) => {
+    const started = performance.now();
+    let ctx: PublicContext<P> | null = null;
+    let res: Response;
+    try {
+      ctx = await baseContext(req, context);
+      const applicant = await authenticateApplicant(req);
+      if (hitRateLimit(`applicant:${applicant.companyId}`, 300, 60_000)) throw Errors.tooManyAttempts();
+      res = await fn({ ...ctx, applicant });
+    } catch (error) {
+      res = await toErrorResponse(error, req, ctx, null, options);
+    }
+    recordIfSlow(req, started, res.status, null, ctx?.client ?? null);
     return res;
   };
 }

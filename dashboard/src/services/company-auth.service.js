@@ -1,14 +1,9 @@
 import { companyFetch } from "@/lib/company-api-client";
 
-// The Companies API's sign-up and sign-in (partner-api/src/modules/auth)
+// The Companies API's sign-in (partner-api/src/modules/auth). There's no sign-up: companies apply on the website.
 export const companyAuthService = {
-  // { email, password, lang } -> { verify, email, signup, expiresInMinutes, devCode? }
-  register: (body) => companyFetch("/api/v1/auth/register", { method: "POST", body }),
-  // { email, code, signup } -> tokens + account (the login is made now)
-  verify: (body) => companyFetch("/api/v1/auth/verify", { method: "POST", body }),
-  resend: (body) => companyFetch("/api/v1/auth/resend", { method: "POST", body }),
-  // -> { data: tokens + account, code: null } or { data: { verify, email, signup… }, code: "EMAIL_UNVERIFIED" }
-  login: (email, password) => companyFetch("/api/v1/auth/login", { method: "POST", body: { email, password }, withCode: true }),
+  // -> tokens + account (NOT_APPROVED_YET / COMPANY_DECLINED: the company's logins can't sign in now)
+  login: (email, password) => companyFetch("/api/v1/auth/login", { method: "POST", body: { email, password } }),
   logout: (everywhere = false) => companyFetch("/api/v1/auth/logout", { method: "POST", body: { everywhere } }),
   forgotPassword: (email) => companyFetch("/api/v1/auth/forgot-password", { method: "POST", body: { email } }),
   // -> tokens + account

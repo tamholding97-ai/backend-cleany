@@ -80,7 +80,7 @@ export function CompanyAuthProvider({ children }) {
     return () => window.removeEventListener(COMPANY_UNAUTHORIZED_EVENT, onUnauthorized);
   }, [signOutLocally, t]);
 
-  /** After sign-in, sign-up or a password reset: keep the tokens, and the account they came with */
+  /** After sign-in, an accepted invitation or a password reset: keep the tokens, and the account they came with */
   const signedIn = useCallback((result) => {
     clearTeamToken();
     setCompanyTokens(result);
@@ -89,15 +89,8 @@ export function CompanyAuthProvider({ children }) {
     return result.account;
   }, []);
 
-  /** The password step: signed in, or { unverified, …signup } when the email still needs its code */
-  const login = useCallback(
-    async (email, password) => {
-      const { data, code } = await companyAuthService.login(email, password);
-      if (code === "EMAIL_UNVERIFIED") return { unverified: true, ...data };
-      return signedIn(data);
-    },
-    [signedIn],
-  );
+  /** Signs in (a company's logins come with Cleany's approval) */
+  const login = useCallback(async (email, password) => signedIn(await companyAuthService.login(email, password)), [signedIn]);
 
   const refresh = useCallback(async () => {
     const me = await companyAuthService.me();

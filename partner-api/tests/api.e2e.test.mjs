@@ -1,13 +1,13 @@
 // End-to-end tests against a running Companies API and a migrated, seeded database with the demo data
-// (npm run db:seed:demo: Sidra, Marjan and Najma).
+// (npm run db:seed:demo: Sidra, Marjan, Najma, Rawda and Areej).
 //
-// The emails (sign-up codes, password links) go to a catcher this file starts, so run the API with
+// The emails (applicants' codes, password links, the welcome) go to a catcher this file starts, so run the API with
 //   MAIL_CATCHER_URL=http://127.0.0.1:<TEST_MAIL_PORT>/mail
 // and then
 //   API_URL=http://localhost:4230 TEST_MAIL_PORT=4299 npm run test:partner
 //
-// They create company logins, so point them at a disposable database. The sign-in limits live in the
-// API's memory (30 sign-ins per address in 15 minutes): after many runs, restart the API.
+// They create applications and company logins, so point them at a disposable database. The limits live in the
+// API's memory (30 sign-ins per address in 15 minutes, 10 code requests an hour): after many runs, restart the API.
 //
 // Services to review go from a company to Cleany's team and back: with the Dashboard API running and its
 // super admin given (DASHBOARD_API_URL=http://localhost:4030 ADMIN_EMAIL=… ADMIN_PASSWORD=…), the team's
@@ -71,15 +71,24 @@ before(async () => {
 });
 after(() => server?.close());
 
-async function latestMailTo(email, pattern) {
+/** The latest email to `email` matching `pattern`, among those after the `since`-th one (mails.length before the call) */
+async function latestMailTo(email, pattern, since = 0) {
   for (let i = 0; i < 50; i++) {
-    const mail = mails.findLast((m) => m.to === email && pattern.test(m.text));
+    const mail = mails.slice(since).findLast((m) => m.to === email && pattern.test(m.text));
     if (mail) return mail;
     await new Promise((r) => setTimeout(r, 100));
   }
   throw new Error(`No email to ${email}`);
 }
 const codeIn = (mail) => mail.text.match(/\b\d{6}\b/)[0];
+
+/** An applicant (no login): the code emailed to `email` (POST /apply/start), then POST /apply/verify */
+async function applyAs(email, lang = "en") {
+  const since = mails.length;
+  const { handle } = data(await call("POST", "/api/v1/apply/start", { body: { email, lang } }));
+  const mail = await latestMailTo(email, /\b\d{6}\b/, since);
+  return data(await call("POST", "/api/v1/apply/verify", { body: { email, code: codeIn(mail), handle } }), 201);
+}
 const tokenIn = (mail) => decodeURIComponent(mail.text.match(/token=([^\s&]+)/)[1]);
 
 /** A multipart request (documents, pictures, transfers) */
@@ -132,65 +141,93 @@ const PDF = Buffer.from("%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer 
 
 // ---------------------------------------------------------------- tests
 
-describe("sign-up with the email code", () => {
+describe("applying without a login", () => {
   const email = `e2e-${randomUUID().slice(0, 8)}@example.qa`;
-  let signup;
+  let handle;
+  let token;
+  let since;
 
-  test("a weak password is refused", async () => {
-    expectError(await call("POST", "/api/v1/auth/register", { body: { email, password: "abcdefgh" } }), 400, "WEAK_PASSWORD");
-  });
-
-  test("register answers a handle and emails a code", async () => {
-    const d = data(await call("POST", "/api/v1/auth/register", { body: { email, password: "shine2026", lang: "en" } }));
+  test("start answers a handle and emails a code", async () => {
+    since = mails.length;
+    const d = data(await call("POST", "/api/v1/apply/start", { body: { email, lang: "en" } }));
     assert.equal(d.verify, true);
-    assert.ok(d.signup.length > 20);
-    signup = d.signup;
-    await latestMailTo(email, /\b\d{6}\b/);
+    assert.ok(d.handle.length > 20);
+    handle = d.handle;
+    await latestMailTo(email, /\b\d{6}\b/, since);
   });
 
   test("a wrong code or another handle is refused", async () => {
-    expectError(await call("POST", "/api/v1/auth/verify", { body: { email, code: "000000", signup } }), 400, "BAD_CODE");
-    const mail = await latestMailTo(email, /\b\d{6}\b/);
-    expectError(await call("POST", "/api/v1/auth/verify", { body: { email, code: codeIn(mail), signup: "x".repeat(43) } }), 400, "BAD_CODE");
+    expectError(await call("POST", "/api/v1/apply/verify", { body: { email, code: "000000", handle } }), 400, "BAD_CODE");
+    const mail = await latestMailTo(email, /\b\d{6}\b/, since);
+    expectError(await call("POST", "/api/v1/apply/verify", { body: { email, code: codeIn(mail), handle: "x".repeat(43) } }), 400, "BAD_CODE");
   });
 
-  test("the right code makes the login and a draft company, signed in", async () => {
-    const mail = await latestMailTo(email, /\b\d{6}\b/);
-    const d = data(await call("POST", "/api/v1/auth/verify", { body: { email, code: codeIn(mail), signup } }), 201);
-    assert.ok(d.accessToken && d.refreshToken);
-    assert.equal(d.account.user.role, "owner");
-    assert.equal(d.account.company.partnerStatus, "draft");
-    assert.match(d.account.company.ref, /^CP-\d{4}-\d{4}$/);
-    assert.equal(d.account.checklist.applied, false);
-    assert.equal(d.account.visible, false);
+  test("the right code opens a new application: a draft, with the confirmed email", async () => {
+    const mail = await latestMailTo(email, /\b\d{6}\b/, since);
+    const d = data(await call("POST", "/api/v1/apply/verify", { body: { email, code: codeIn(mail), handle } }), 201);
+    token = d.token;
+    assert.equal(d.expiresIn, 24 * 3600);
+    assert.equal(d.application.status, "draft");
+    assert.equal(d.application.application.contactEmail, email);
+    assert.match(d.application.ref, /^CP-\d{4}-\d{4}$/);
+    assert.equal(d.application.login, null);
+    expectError(await call("POST", "/api/v1/apply/verify", { body: { email, code: codeIn(mail), handle } }), 400, "BAD_CODE");
   });
 
-  test("registering the same email again answers the same, and its owner is told", async () => {
-    const d = data(await call("POST", "/api/v1/auth/register", { body: { email, password: "another2026" } }));
-    assert.equal(d.verify, true);
-    await latestMailTo(email, /already has one/);
+  test("the same email opens the same application again, from another device", async () => {
+    const first = data(await call("GET", "/api/v1/apply/application", { token }));
+    const again = await applyAs(email);
+    assert.equal(again.application.ref, first.ref);
+  });
+
+  test("the applicant token opens the application only; a login's doesn't open it", async () => {
+    expectError(await call("GET", "/api/v1/me", { token }), 401, "TOKEN_INVALID");
+    const sidra = data(await call("POST", "/api/v1/auth/login", { body: { email: "ops@sidra.qa", password: "cleany123" } })).accessToken;
+    expectError(await call("GET", "/api/v1/apply/application", { token: sidra }), 401, "TOKEN_INVALID");
+    expectError(await call("GET", "/api/v1/apply/application"), 401, "AUTH_REQUIRED");
+  });
+
+  test("an applicant has no login, and there's no sign-up", async () => {
+    expectError(await call("POST", "/api/v1/auth/login", { body: { email, password: "shine2026" } }), 400, "INVALID_CREDENTIALS");
+    assert.equal((await call("POST", "/api/v1/auth/register", { body: { email, password: "shine2026" } })).body.code, "ROUTE_NOT_FOUND");
+  });
+
+  test("an email with a login gets an email saying so, not a code", async (t) => {
+    const at = mails.length;
+    const res = await call("POST", "/api/v1/apply/start", { body: { email: "desk@sidra.qa" } });
+    if (res.body.code === "TOO_MANY_ATTEMPTS") return t.skip("5 code requests today for this email: run again tomorrow");
+    assert.equal(data(res).verify, true, "the answer is the same");
+    await latestMailTo("desk@sidra.qa", /already has a login/, at);
   });
 });
 
-describe("a company that applied on the website", () => {
-  test("signing up with its email joins the application", async () => {
+describe("an approved company without a login gets its first one (Najma)", () => {
+  test("its application on the website emails the link to set the owner's password", async (t) => {
     const email = "hello@najma.qa";
     const password = "najma2026";
-    // An earlier run made the login already: it signs in to the application's company
+    // An earlier run made the login: it signs in, and the website sends no code any more
     const earlier = await call("POST", "/api/v1/auth/login", { body: { email, password } });
-    if (earlier.status === 200 && !earlier.body.code) {
+    if (earlier.status === 200) {
       assert.equal(earlier.body.data.account.company.nameEn, "Najma Home Services");
       return;
     }
-    // A sign-up an earlier run didn't finish: signing in sent a new code for it
-    const { signup } =
-      earlier.body.code === "EMAIL_UNVERIFIED" ? earlier.body.data : data(await call("POST", "/api/v1/auth/register", { body: { email, password } }));
+    const start = await call("POST", "/api/v1/apply/start", { body: { email } });
+    if (start.body.code === "TOO_MANY_ATTEMPTS") return t.skip("5 code requests today for this email");
+    const since = mails.length;
     const mail = await latestMailTo(email, /\b\d{6}\b/);
-    const verify = await call("POST", "/api/v1/auth/verify", { body: { email, code: codeIn(mail), signup } });
-    const d = data(verify, 201);
-    assert.equal(d.linkedToApplication, true);
+    const applicant = data(await call("POST", "/api/v1/apply/verify", { body: { email, code: codeIn(mail), handle: start.body.data.handle } }), 201);
+    assert.equal(applicant.application.status, "active");
+    assert.notEqual(applicant.application.login, "active");
+    const sent = data(await call("POST", "/api/v1/apply/welcome", { token: applicant.token }));
+    assert.equal(sent.sent, true);
+    const token = tokenIn(await latestMailTo(email, /accept-invite\?token=/, since));
+    const who = data(await call("GET", `/api/v1/auth/invite?token=${encodeURIComponent(token)}`));
+    assert.equal(who.welcome, true);
+    assert.equal(who.role, "owner");
+    const d = data(await call("POST", "/api/v1/auth/accept-invite", { body: { token, name: "Mona Al Thani", password } }));
     assert.equal(d.account.company.nameEn, "Najma Home Services");
     assert.equal(d.account.visible, true);
+    assert.deepEqual(data(await call("POST", "/api/v1/apply/welcome", { token: applicant.token })), { sent: false, login: "active" });
   });
 });
 
@@ -398,34 +435,33 @@ describe("services & prices, and the wallets", () => {
   });
 });
 
-describe("the partner program, from sign-up to an active partner", () => {
+describe("the partner program, from the website's application to an active partner", () => {
   const email = `e2e-partner-${randomUUID().slice(0, 8)}@example.qa`;
   const cr = String(Math.floor(100000 + Math.random() * 899999));
-  let owner;
+  let applicant; // the applicant token (no login before the approval)
+  let owner; // the owner's login, made by the approval
   let companyId;
+  let crDocument;
   let admin = null;
-  const app = async (token = owner) => data(await call("GET", "/api/v1/application", { token }));
+  const app = async () => data(await call("GET", "/api/v1/apply/application", { token: applicant }));
   const inbox = async () => data(await call("GET", "/api/v1/notices", { token: owner })).notices[0];
   const asTeam = async (method, path, body) => data(await team(method, path, { token: admin, body }));
 
   before(async () => {
-    const { signup } = data(await call("POST", "/api/v1/auth/register", { body: { email, password: "shine2026", lang: "en" } }));
-    const mail = await latestMailTo(email, /\b\d{6}\b/);
-    const signedIn = data(await call("POST", "/api/v1/auth/verify", { body: { email, code: codeIn(mail), signup } }), 201);
-    owner = signedIn.accessToken;
-    companyId = signedIn.account.company.id;
+    applicant = (await applyAs(email)).token;
     if (ADMIN.password) {
       const res = await team("POST", "/api/v1/auth/login", { body: ADMIN });
       admin = res.body.data?.accessToken ?? null;
     }
   });
 
-  test("the form's lists: the catalogue's categories and areas, and the kit's options", async () => {
-    const o = data(await call("GET", "/api/v1/application/options", { token: owner }));
+  test("the form's lists: the catalogue's categories and areas, and the kit's options (no sign-in)", async () => {
+    const o = data(await call("GET", "/api/v1/apply/options"));
     assert.equal(o.categories.length, 11);
     assert.ok(o.categories.some((c) => c.key === "residential_cleaning" && c.nameAr));
     assert.ok(o.areas.some((a) => a.key === "lusail"));
     assert.deepEqual(o.documents.map((d) => d.kind), ["cr", "profile", "license", "other"]);
+    assert.equal(o.documents.some((d) => d.required), false, "every document is optional");
     assert.equal(o.upload.maxMb, 10);
   });
 
@@ -434,27 +470,29 @@ describe("the partner program, from sign-up to an active partner", () => {
     assert.equal(a.status, "draft");
     assert.equal(a.editable, true);
     assert.equal(a.canSubmit, true);
-    assert.ok(a.gaps.includes("legalName") && a.gaps.includes("doc_cr"));
-    assert.equal(a.application.contactEmail, email, "the login's email is the contact email to start with");
+    assert.ok(a.gaps.includes("legalName"));
+    assert.equal(a.gaps.includes("crNumber"), false, "the CR number is optional");
+    assert.equal(a.application.contactEmail, email, "the confirmed email is the contact email");
   });
 
   test("saving it as it is filled in, checked field by field", async () => {
-    expectError(await call("PUT", "/api/v1/application", { token: owner, body: { categories: ["no_such_category"] } }), 400, "CATEGORY_NOT_FOUND");
-    expectError(await call("PUT", "/api/v1/application", { token: owner, body: { companyType: "llc" } }), 400, "VALIDATION_ERROR");
-    expectError(await call("PUT", "/api/v1/application", { token: owner, body: {} }), 400, "VALIDATION_ERROR");
+    expectError(await call("PUT", "/api/v1/apply/application", { token: applicant, body: { categories: ["no_such_category"] } }), 400, "CATEGORY_NOT_FOUND");
+    expectError(await call("PUT", "/api/v1/apply/application", { token: applicant, body: { companyType: "llc" } }), 400, "VALIDATION_ERROR");
+    expectError(await call("PUT", "/api/v1/apply/application", { token: applicant, body: {} }), 400, "VALIDATION_ERROR");
+    expectError(await call("PUT", "/api/v1/apply/application", { token: applicant, body: { contactEmail: "someone@else.qa" } }), 400, "VALIDATION_ERROR");
     const a = data(
-      await call("PUT", "/api/v1/application", {
-        token: owner,
+      await call("PUT", "/api/v1/apply/application", {
+        token: applicant,
         body: {
           legalName: "E2E Shine Services W.L.L.",
           nameEn: "E2E Shine",
           nameAr: "شاين",
-          crNumber: cr,
           companyType: "wll",
           address: "C Ring Road, Building 5",
           city: "doha",
           contactName: "Aisha Test",
           contactPhone: "+974 5500 1122",
+          contactQid: "2876 340",
           categories: ["residential_cleaning", "deep_cleaning"],
           areas: ["lusail", "the_pearl"],
           employees: "11_50",
@@ -464,86 +502,116 @@ describe("the partner program, from sign-up to an active partner", () => {
       }),
     );
     assert.equal(a.application.contactPhone, "+97455001122");
-    assert.deepEqual(a.gaps, ["hours", "doc_cr"], "the closing time and the CR certificate are still missing");
-    const b = data(await call("PUT", "/api/v1/application", { token: owner, body: { hours: { to: "20:00" } } }));
+    assert.equal(a.application.contactQid, "2876340");
+    assert.deepEqual(a.gaps, ["hours", "contactQid"], "the closing time is missing, and a QID has 11 digits");
+    const b = data(await call("PUT", "/api/v1/apply/application", { token: applicant, body: { hours: { to: "20:00" }, contactQid: "28763400123" } }));
     assert.deepEqual(b.application.hours, { days: "sat_thu", from: "08:00", to: "20:00" }, "hours are filled in bit by bit");
+    assert.deepEqual(b.gaps, [], "complete without a CR number or any document");
+    const c = data(await call("PUT", "/api/v1/apply/application", { token: applicant, body: { crNumber: "CR-1" } }));
+    assert.deepEqual(c.gaps, ["crNumber"], "a CR number, when given, is checked");
+    assert.deepEqual(data(await call("PUT", "/api/v1/apply/application", { token: applicant, body: { crNumber: cr } })).gaps, []);
   });
 
-  test("documents: read by their content, the CR certificate one at a time", async () => {
+  test("documents (optional): read by their content, the CR certificate one at a time", async () => {
     const txt = { body: Buffer.from("not a document at all, just some text"), type: "application/pdf", name: "fake.pdf" };
-    expectError(await upload("POST", "/api/v1/application/documents", { token: owner, fields: { kind: "cr" }, files: { file: txt } }), 400, "FILE_NOT_ALLOWED");
-    expectError(await upload("POST", "/api/v1/application/documents", { token: owner, fields: { kind: "passport" }, files: { file: { body: PDF, type: "application/pdf", name: "x.pdf" } } }), 400, "VALIDATION_ERROR");
-    const first = data(await upload("POST", "/api/v1/application/documents", { token: owner, fields: { kind: "cr" }, files: { file: { body: PDF, type: "application/pdf", name: "CR old.pdf" } } }), 201);
-    const second = data(await upload("POST", "/api/v1/application/documents", { token: owner, fields: { kind: "cr" }, files: { file: { body: PDF, type: "application/pdf", name: "CR 2026.pdf" } } }), 201);
-    data(await upload("POST", "/api/v1/application/documents", { token: owner, fields: { kind: "license" }, files: { file: { body: png(300, 200), type: "image/png", name: "licence.png" } } }), 201);
+    expectError(await upload("POST", "/api/v1/apply/documents", { token: applicant, fields: { kind: "cr" }, files: { file: txt } }), 400, "FILE_NOT_ALLOWED");
+    expectError(await upload("POST", "/api/v1/apply/documents", { token: applicant, fields: { kind: "passport" }, files: { file: { body: PDF, type: "application/pdf", name: "x.pdf" } } }), 400, "VALIDATION_ERROR");
+    data(await upload("POST", "/api/v1/apply/documents", { token: applicant, fields: { kind: "cr" }, files: { file: { body: PDF, type: "application/pdf", name: "CR old.pdf" } } }), 201);
+    crDocument = data(await upload("POST", "/api/v1/apply/documents", { token: applicant, fields: { kind: "cr" }, files: { file: { body: PDF, type: "application/pdf", name: "CR 2026.pdf" } } }), 201);
+    const licence = data(await upload("POST", "/api/v1/apply/documents", { token: applicant, fields: { kind: "license" }, files: { file: { body: png(300, 200), type: "image/png", name: "licence.png" } } }), 201);
+    const extra = data(await upload("POST", "/api/v1/apply/documents", { token: applicant, fields: { kind: "other" }, files: { file: { body: PDF, type: "application/pdf", name: "extra.pdf" } } }), 201);
+    data(await call("DELETE", `/api/v1/apply/documents/${extra.id}`, { token: applicant }));
     const a = await app();
     assert.deepEqual(a.documents.map((d) => [d.kind, d.name]), [["cr", "CR 2026.pdf"], ["license", "licence.png"]], "a new CR certificate replaces the old one");
+    assert.ok(licence.id);
     assert.deepEqual(a.gaps, []);
-    const res = await fetch(`${API_URL}/api/v1/files/${second.id}`, { headers: { Authorization: `Bearer ${owner}` } });
-    assert.equal(res.status, 200);
-    assert.equal(res.headers.get("content-type"), "application/pdf");
-    assert.ok((await res.arrayBuffer()).byteLength === PDF.length);
-    expectError(await call("GET", `/api/v1/files/${first.id}`, { token: owner }), 200, "FILE_NOT_FOUND");
-    // Another company can't read it
-    const sidra = data(await call("POST", "/api/v1/auth/login", { body: { email: "ops@sidra.qa", password: "cleany123" } })).accessToken;
-    expectError(await call("GET", `/api/v1/files/${second.id}`, { token: sidra }), 200, "FILE_NOT_FOUND");
   });
 
-  test("sending it: consent, then locked while Cleany reviews it", async () => {
-    expectError(await call("POST", "/api/v1/application/submit", { token: owner, body: {} }), 400, "CONSENT_REQUIRED");
-    const a = data(await call("POST", "/api/v1/application/submit", { token: owner, body: { consent: true } }));
+  test("sending it: consent, then locked while Cleany reviews it; the email links to the website", async () => {
+    const since = mails.length;
+    expectError(await call("POST", "/api/v1/apply/submit", { token: applicant, body: {} }), 400, "CONSENT_REQUIRED");
+    const a = data(await call("POST", "/api/v1/apply/submit", { token: applicant, body: { consent: true } }));
     assert.equal(a.status, "submitted");
     assert.equal(a.editable, false);
     assert.ok(a.submittedAt);
-    expectError(await call("POST", "/api/v1/application/submit", { token: owner, body: { consent: true } }), 400, "WRONG_STEP");
-    expectError(await call("PUT", "/api/v1/application", { token: owner, body: { nameEn: "Changed" } }), 400, "APPLICATION_LOCKED");
-    assert.equal((await inbox()).kind, "applied");
-    await latestMailTo(email, /Application received/);
-    const me = data(await call("GET", "/api/v1/me", { token: owner }));
-    assert.equal(me.checklist.applied, true);
-    const timeline = data(await call("GET", "/api/v1/timeline", { token: owner })).events.map((e) => e.kind);
-    assert.deepEqual(timeline.slice(0, 1), ["applied"]);
-    // Transfers wait for the approval
-    const t = data(await call("GET", "/api/v1/wallets/transfers", { token: owner }));
-    assert.equal(t.canSend, false);
-    assert.equal(t.cantSend, "DEPOSITS_NOT_YET");
-    // Services wait for the verified agreement
-    expectError(await call("POST", "/api/v1/services", { token: owner, body: { typeKey: "res_regular", priceType: "hourly", price: 40 } }), 400, "SERVICES_NOT_YET");
+    expectError(await call("POST", "/api/v1/apply/submit", { token: applicant, body: { consent: true } }), 400, "WRONG_STEP");
+    expectError(await call("PUT", "/api/v1/apply/application", { token: applicant, body: { nameEn: "Changed" } }), 400, "APPLICATION_LOCKED");
+    expectError(await upload("POST", "/api/v1/apply/documents", { token: applicant, fields: { kind: "other" }, files: { file: { body: PDF, type: "application/pdf", name: "late.pdf" } } }), 400, "APPLICATION_LOCKED");
+    const mail = await latestMailTo(email, /Application received/, since);
+    assert.match(mail.text, /\/en\/partner/, "its button opens the application on the website");
+    expectError(await call("POST", "/api/v1/apply/welcome", { token: applicant }), 400, "WRONG_STEP");
   });
 
-  test("Cleany asks for more information; the company answers with a document", async (t) => {
+  test("Cleany asks for more information; the applicant answers on the website with a document", async (t) => {
     if (!admin) return t.skip("set DASHBOARD_API_URL, ADMIN_EMAIL and ADMIN_PASSWORD to test the team's side");
-    const list = await asTeam("GET", "/api/v1/applications?tab=waiting");
-    assert.ok(list.applications.some((x) => x.id === companyId && x.waitingFor === "cleany"));
+    const list = await asTeam("GET", `/api/v1/applications?tab=waiting&q=${encodeURIComponent((await app()).ref)}`);
+    const row = list.applications.find((x) => x.contactEmail === email);
+    assert.ok(row && row.waitingFor === "cleany");
+    companyId = row.id;
     await asTeam("POST", `/api/v1/companies/${companyId}/review`);
     await asTeam("POST", `/api/v1/companies/${companyId}/notes`, { text: "Checked the CR online (e2e)." });
+    const since = mails.length;
     const asked = await asTeam("POST", `/api/v1/companies/${companyId}/request-info`, { message: "Please add your municipality licence." });
     assert.equal(asked.company.partnerStatus, "info_required");
-    assert.equal((await inbox()).kind, "info_requested");
+    const mail = await latestMailTo(email, /Please add your municipality licence\./, since);
+    assert.match(mail.text, /\/en\/partner/, "the reply is on the website");
     const a = await app();
     assert.equal(a.request.message, "Please add your municipality licence.");
-    assert.equal(a.editable, true, "the company can change its application when asked");
-    const doc = data(await upload("POST", "/api/v1/application/documents", { token: owner, fields: { kind: "other" }, files: { file: { body: PDF, type: "application/pdf", name: "Municipality licence.pdf" } } }), 201);
-    const replied = data(await call("POST", "/api/v1/application/reply", { token: owner, body: { message: "Here it is.", documentIds: [doc.id] } }));
+    assert.equal(a.editable, true, "the applicant can change the application when asked");
+    const doc = data(await upload("POST", "/api/v1/apply/documents", { token: applicant, fields: { kind: "other" }, files: { file: { body: PDF, type: "application/pdf", name: "Municipality licence.pdf" } } }), 201);
+    const replied = data(await call("POST", "/api/v1/apply/reply", { token: applicant, body: { message: "Here it is.", documentIds: [doc.id] } }));
     assert.equal(replied.status, "under_review");
-    const timeline = await asTeam("GET", `/api/v1/companies/${companyId}/timeline`);
-    assert.ok(timeline.events.some((e) => e.kind === "note" && e.internal));
-    const theirs = data(await call("GET", "/api/v1/timeline", { token: owner })).events;
-    assert.equal(theirs.some((e) => e.kind === "note"), false, "the team's notes stay with the team");
-    assert.equal(theirs[0].kind, "info_replied");
-    assert.equal(theirs[0].data.documents[0].name, "Municipality licence.pdf");
-    // The team opens the documents too
+    const timeline = (await asTeam("GET", `/api/v1/companies/${companyId}/timeline`)).events;
+    assert.ok(timeline.some((e) => e.kind === "note" && e.internal));
+    const reply = timeline.find((e) => e.kind === "info_replied");
+    assert.equal(reply.data.documents[0].name, "Municipality licence.pdf");
+    assert.equal(reply.actor.name, "Aisha Test", "the applicant, by the contact person's name");
+    // The team opens the documents
     const file = await fetch(`${DASHBOARD_API_URL}/api/v1/files/${doc.id}`, { headers: { Authorization: `Bearer ${admin}` } });
     assert.equal(file.status, 200);
     assert.equal(file.headers.get("content-type"), "application/pdf");
   });
 
-  test("approved: bank transfers open, and the team confirms or rejects them", async (t) => {
+  test("approved: the owner's login comes with the welcome email, and signs in", async (t) => {
     if (!admin) return t.skip("needs the team");
-    const approved = await asTeam("POST", `/api/v1/companies/${companyId}/approve`, {});
+    const since = mails.length;
+    const approved = await asTeam("POST", `/api/v1/companies/${companyId}/approve`, { message: "Welcome aboard." });
     assert.equal(approved.company.partnerStatus, "approved");
     assert.equal(approved.checklist.documents, true);
+    const mail = await latestMailTo(email, /accept-invite\?token=/, since);
+    assert.match(mail.text, /Welcome aboard\./, "the team's message is in it");
+    const token = tokenIn(mail);
+    assert.equal((await app()).login, "invited");
+    const who = data(await call("GET", `/api/v1/auth/invite?token=${encodeURIComponent(token)}`));
+    assert.deepEqual([who.welcome, who.role, who.email, who.name], [true, "owner", email, "Aisha Test"]);
+    // The website sends the link again (the first one stops)
+    const again = data(await call("POST", "/api/v1/apply/welcome", { token: applicant }));
+    assert.equal(again.sent, true);
+    const fresh = tokenIn(await latestMailTo(email, /accept-invite\?token=/, since + 1));
+    assert.notEqual(fresh, token);
+    expectError(await call("GET", `/api/v1/auth/invite?token=${encodeURIComponent(token)}`), 200, "BAD_LINK");
+    const signedIn = data(await call("POST", "/api/v1/auth/accept-invite", { body: { token: fresh, name: "Aisha Test", password: "shine2026" } }));
+    owner = signedIn.accessToken;
+    assert.equal(signedIn.account.user.role, "owner");
+    assert.equal(signedIn.account.company.partnerStatus, "approved");
+    assert.equal((await app()).login, "active");
     assert.equal((await inbox()).kind, "approved");
+    data(await call("POST", "/api/v1/auth/login", { body: { email, password: "shine2026" } }));
+    // Its documents, read with its login; another company can't
+    const res = await fetch(`${API_URL}/api/v1/files/${crDocument.id}`, { headers: { Authorization: `Bearer ${owner}` } });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-type"), "application/pdf");
+    const sidra = data(await call("POST", "/api/v1/auth/login", { body: { email: "ops@sidra.qa", password: "cleany123" } })).accessToken;
+    expectError(await call("GET", `/api/v1/files/${crDocument.id}`, { token: sidra }), 200, "FILE_NOT_FOUND");
+    // Its application, as it was sent; services wait for the verified agreement
+    assert.equal(data(await call("GET", "/api/v1/application", { token: owner })).application.contactQid, "28763400123");
+    expectError(await call("POST", "/api/v1/services", { token: owner, body: { typeKey: "res_regular", priceType: "hourly", price: 40 } }), 400, "SERVICES_NOT_YET");
+    const me = data(await call("GET", "/api/v1/me", { token: owner }));
+    assert.equal(me.checklist.applied, true);
+  });
+
+  test("approved: bank transfers open, and the team confirms or rejects them", async (t) => {
+    if (!admin) return t.skip("needs the team");
     const settings = data(await call("GET", "/api/v1/wallets/transfers", { token: owner }));
     assert.equal(settings.canSend, true);
     const send = (fields, files = {}) => upload("POST", "/api/v1/wallets/transfers", { token: owner, fields, files });
@@ -740,7 +808,8 @@ describe("the partner program, from sign-up to an active partner", () => {
     assert.equal((await inbox()).kind, "categories_changed");
   });
 
-  test("colleagues: the owner invites a manager, who accepts and signs in", async () => {
+  test("colleagues: the owner invites a manager, who accepts and signs in", async (t) => {
+    if (!admin) return t.skip("needs the team (the owner's login comes with the approval)");
     const colleague = `e2e-desk-${randomUUID().slice(0, 8)}@example.qa`;
     expectError(await call("POST", "/api/v1/users", { token: owner, body: { email: "ops@sidra.qa", name: "Someone", role: "manager" } }), 400, "EMAIL_TAKEN");
     const invited = data(await call("POST", "/api/v1/users", { token: owner, body: { email: colleague, name: "Desk Person", role: "manager" } }), 201);
@@ -766,6 +835,67 @@ describe("the partner program, from sign-up to an active partner", () => {
     expectError(await call("GET", "/api/v1/me", { token: manager }), 401, "SESSION_ENDED");
     data(await call("DELETE", `/api/v1/users/${desk.id}`, { token: owner }));
     assert.equal(data(await call("GET", "/api/v1/users", { token: owner })).users.some((u) => u.email === colleague), false);
+  });
+});
+
+describe("declined: its logins stop, and it applies again on the website", () => {
+  const email = `e2e-declined-${randomUUID().slice(0, 8)}@example.qa`;
+  let admin = null;
+  let applicant;
+  let companyId;
+
+  before(async () => {
+    if (!ADMIN.password) return;
+    admin = (await team("POST", "/api/v1/auth/login", { body: ADMIN })).body.data?.accessToken ?? null;
+  });
+
+  test("a company declined after its approval can't sign in; its email opens the application again", async (t) => {
+    if (!admin) return t.skip("needs the team");
+    applicant = (await applyAs(email, "ar")).token;
+    data(
+      await call("PUT", "/api/v1/apply/application", {
+        token: applicant,
+        body: {
+          legalName: "E2E Declined W.L.L.",
+          nameEn: "E2E Declined",
+          companyType: "wll",
+          address: "Salwa Road",
+          city: "doha",
+          contactName: "Omar Test",
+          contactPhone: "+974 5500 3344",
+          categories: ["plumbing"],
+          areas: ["al_waab"],
+          employees: "1_10",
+          hours: { days: "sun_thu", from: "08:00", to: "17:00" },
+          emergency: "no",
+        },
+      }),
+    );
+    const sent = data(await call("POST", "/api/v1/apply/submit", { token: applicant, body: { consent: true } }));
+    companyId = (await team("GET", `/api/v1/applications?tab=waiting&q=${encodeURIComponent(sent.ref)}`, { token: admin })).body.data.applications[0].id;
+    let since = mails.length;
+    await team("POST", `/api/v1/companies/${companyId}/approve`, { token: admin, body: {} });
+    const token = tokenIn(await latestMailTo(email, /accept-invite\?token=/, since));
+    const login = data(await call("POST", "/api/v1/auth/accept-invite", { body: { token, name: "Omar Test", password: "omar2026x" } }));
+
+    since = mails.length;
+    const declined = await team("POST", `/api/v1/companies/${companyId}/decline`, { token: admin, body: { message: "Not in our areas yet." } });
+    assert.equal(declined.body.data.company.partnerStatus, "declined");
+    const mail = await latestMailTo(email, /Not in our areas yet\./, since);
+    assert.match(mail.text, /\/ar\/partner/, "the email opens the website, in the company's language");
+    expectError(await call("GET", "/api/v1/me", { token: login.accessToken }), 401, "SESSION_ENDED");
+    expectError(await call("POST", "/api/v1/auth/refresh", { body: { refreshToken: login.refreshToken } }), 401, "SESSION_ENDED");
+    expectError(await call("POST", "/api/v1/auth/login", { body: { email, password: "omar2026x" } }), 400, "COMPANY_DECLINED");
+
+    // The website: the same email opens the declined application, to change it and send it again
+    const again = await applyAs(email);
+    assert.equal(again.application.status, "declined");
+    assert.equal(again.application.declined.message, "Not in our areas yet.");
+    assert.equal(again.application.editable, true);
+    const resent = data(await call("POST", "/api/v1/apply/submit", { token: again.token, body: { consent: true } }));
+    assert.equal(resent.status, "submitted");
+    const events = (await team("GET", `/api/v1/companies/${companyId}/timeline`, { token: admin })).body.data.events;
+    assert.equal(events[0].kind, "reapplied");
   });
 });
 

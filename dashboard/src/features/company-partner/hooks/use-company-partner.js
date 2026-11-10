@@ -46,11 +46,6 @@ function useChange(mutationFn, { put, refresh = [] } = {}) {
   });
 }
 
-export const useSaveApplication = () => useChange(companyPartnerService.saveApplication, { put: KEYS.application });
-export const useUploadDocument = () => useChange(companyPartnerService.uploadDocument, { refresh: [KEYS.application] });
-export const useRemoveDocument = () => useChange(companyPartnerService.removeDocument, { refresh: [KEYS.application] });
-export const useSubmitApplication = () => useChange(companyPartnerService.submit, { put: KEYS.application, refresh: [KEYS.notices] });
-export const useReplyToCleany = () => useChange(companyPartnerService.reply, { put: KEYS.application });
 
 export const useSignAgreement = () => useChange(companyPartnerService.sign, { put: KEYS.agreement, refresh: [KEYS.application] });
 

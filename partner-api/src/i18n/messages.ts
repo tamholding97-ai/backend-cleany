@@ -17,7 +17,19 @@ const ERRORS: Record<string, Text> = {
   SESSION_ENDED: { en: "You were signed out. Please sign in again.", ar: "تم تسجيل خروجك. يرجى تسجيل الدخول مجددًا." },
   WEAK_PASSWORD: { en: "Use 8 to 200 characters with at least one letter and one number.", ar: "استخدم من 8 إلى 200 حرف تتضمن حرفًا ورقمًا على الأقل." },
   INVALID_CREDENTIALS: { en: "Wrong email or password.", ar: "البريد الإلكتروني أو كلمة المرور غير صحيحة." },
-  EMAIL_UNVERIFIED: { en: "Confirm your email first: we've sent you a new code.", ar: "أكّد بريدك الإلكتروني أولًا، فقد أرسلنا إليك رمزًا جديدًا." },
+  // Logins come with Cleany's approval
+  NOT_APPROVED_YET: {
+    en: "Your company's application is still with Cleany. We'll email you a link to set your login once it's approved.",
+    ar: "لا يزال طلب شركتك لدى كليني. سنرسل إليك رابطًا لإعداد تسجيل الدخول بعد الموافقة عليه.",
+  },
+  COMPANY_DECLINED: {
+    en: "Your company's application wasn't approved, so its logins can't sign in. You can apply again on Cleany's website.",
+    ar: "لم تتم الموافقة على طلب شركتك، لذا لا يمكن تسجيل الدخول بحساباتها. يمكنك التقديم من جديد على موقع كليني.",
+  },
+  HAS_LOGIN: {
+    en: "This email already has a login to a Cleany partner dashboard. Sign in there instead.",
+    ar: "هذا البريد الإلكتروني مسجّل بالفعل في لوحة تحكم أحد شركاء كليني. سجّل الدخول هناك بدلًا من ذلك.",
+  },
   BAD_CODE: { en: "That code isn't right. Check it and try again.", ar: "الرمز غير صحيح. تحقّق منه وحاول مرة أخرى." },
   CODE_EXPIRED: { en: "That code has expired. Ask for a new one.", ar: "انتهت صلاحية الرمز. اطلب رمزًا جديدًا." },
   BAD_LINK: { en: "This link isn't valid any more. Ask for a new one.", ar: "هذا الرابط لم يعد صالحًا. اطلب رابطًا جديدًا." },

@@ -1,20 +1,13 @@
 "use client";
 
-import { useState } from "react";
-import { useFormatter, useLocale, useTranslations } from "next-intl";
-import { ArrowRight, Check, Clock, Lock, Mail, Phone, Send, X } from "lucide-react";
-import { toast } from "sonner";
+import { useLocale, useTranslations } from "next-intl";
+import { ArrowRight, Check, Clock, Lock, Mail, Phone } from "lucide-react";
 import { PageHeader } from "@/components/layout/page-header";
-import { Button } from "@/components/ui/button";
-import { Field } from "@/components/ui/field";
-import { Select, controlClass } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Spinner } from "@/components/ui/spinner";
 import { useCompanyAuth } from "@/features/company-auth/company-auth-provider";
-import { DocumentUpload } from "@/features/company-partner/components/document-upload";
-import { useApplication, useApplicationOptions, useCompanyTimeline, useReplyToCleany } from "@/features/company-partner/hooks/use-company-partner";
-import { pickName, Quote, StageBar, TimelineList } from "@/features/partners/partners-ui";
-import { useCompanyErrorMessage } from "@/hooks/use-company-error-message";
+import { useApplication, useApplicationOptions, useCompanyTimeline } from "@/features/company-partner/hooks/use-company-partner";
+import { pickName, StageBar, TimelineList } from "@/features/partners/partners-ui";
 import { Link } from "@/i18n/navigation";
 import { cn } from "@/lib/cn";
 import { formatMoney } from "@/lib/money";
@@ -24,8 +17,9 @@ const primaryLink = cn(linkButton, "btn-champ text-[#1e1914]");
 const secondaryLink = cn(linkButton, "border border-line bg-surface text-ink hover:bg-paper font-medium");
 
 /**
- * Until Cleany activates the company: where its application stands, what to do now (apply, answer Cleany, sign
- * the agreement, add funds, build the profile), the steps to go live, and what happened so far.
+ * Until Cleany activates the company: where it stands, what to do now (sign the agreement, add funds, build the
+ * profile), the steps to go live, and what happened so far. (A company signs in once Cleany approves its
+ * application: applying and answering Cleany's questions happen on the website's partner page.)
  */
 export function GettingStartedView() {
   const t = useTranslations("company.gettingStarted");
@@ -108,45 +102,13 @@ function NowPanel({ application: a, account }) {
   const t = useTranslations("company.gettingStarted");
   const tco = useTranslations("company");
   const locale = useLocale();
-  const format = useFormatter();
   const s = a.status;
   const { checklist } = account;
-  const date = (v) => (v ? format.dateTime(new Date(v), { dateStyle: "medium", timeStyle: "short" }) : null);
-  const started = Boolean(a.application.legalName || a.application.nameEn || a.documents.length);
   const info = a.info ? (locale === "ar" ? a.info.ar : a.info.en) : t("draftInfo");
   const isOwner = account.user.role === "owner";
 
   let body = null;
-  if (s === "draft")
-    body = (
-      <>
-        {started && a.gaps.length > 0 && <p className="text-muted text-[13.5px]">{t("stillMissing", { count: a.gaps.length })}</p>}
-        <div>
-          <Link href="/company/getting-started/application" className={primaryLink}>
-            {t(started ? "continueApplication" : "startApplication")}
-            <ArrowRight className="size-4 rtl:rotate-180" aria-hidden />
-          </Link>
-        </div>
-      </>
-    );
-  else if (s === "declined")
-    body = (
-      <>
-        {a.declined?.message && (
-          <Quote tone="danger" who={t("fromCleany")} when={date(a.declined.at)}>
-            {a.declined.message}
-          </Quote>
-        )}
-        <div>
-          <Link href="/company/getting-started/application" className={primaryLink}>
-            {t("applyAgain")}
-            <ArrowRight className="size-4 rtl:rotate-180" aria-hidden />
-          </Link>
-        </div>
-      </>
-    );
-  else if (s === "info_required") body = <ReplyForm application={a} />;
-  else if (s === "contract_sent" || s === "corrections_required")
+  if (s === "contract_sent" || s === "corrections_required")
     body = (
       <div>
         <Link href="/company/documents" className={primaryLink}>
@@ -187,14 +149,6 @@ function NowPanel({ application: a, account }) {
         </Link>
       </div>
     );
-  else if (["submitted", "under_review"].includes(s))
-    body = (
-      <div>
-        <Link href="/company/getting-started/application" className={secondaryLink}>
-          {t("viewApplication")}
-        </Link>
-      </div>
-    );
 
   return (
     <Panel className="p-6">
@@ -206,73 +160,6 @@ function NowPanel({ application: a, account }) {
       <p className="mt-3 max-w-2xl text-[14.5px] leading-7">{s === "active" && !checklist.activated ? t("waitingActivation") : info}</p>
       {body && <div className="mt-4 flex flex-col gap-3">{body}</div>}
     </Panel>
-  );
-}
-
-/** Cleany asked for more information: the company answers, with documents if it has them */
-function ReplyForm({ application: a }) {
-  const t = useTranslations("company.gettingStarted.reply");
-  const td = useTranslations("company.documents");
-  const format = useFormatter();
-  const errorMessage = useCompanyErrorMessage();
-  const reply = useReplyToCleany();
-  const [message, setMessage] = useState("");
-  const [attached, setAttached] = useState([]);
-  const [kind, setKind] = useState("license");
-  const [error, setError] = useState(null);
-  const submit = async (e) => {
-    e.preventDefault();
-    if (!message.trim()) return setError(t("required"));
-    try {
-      // (answered, this form goes away: wait for the answer rather than a callback)
-      await reply.mutateAsync({ message: message.trim(), documentIds: attached.map((d) => d.id) });
-      toast.success(t("sent"));
-    } catch (err) {
-      setError(errorMessage(err));
-    }
-  };
-  return (
-    <form onSubmit={submit} noValidate className="flex flex-col gap-3">
-      {a.request && (
-        <Quote tone="warning" who={t("fromCleany")} when={a.request.at ? format.dateTime(new Date(a.request.at), { dateStyle: "medium", timeStyle: "short" }) : null}>
-          {a.request.message}
-        </Quote>
-      )}
-      <Field label={t("label")} htmlFor="reply-message" error={error}>
-        <textarea id="reply-message" rows={4} maxLength={2000} className={cn(controlClass, "h-auto min-h-24 py-2 leading-relaxed")} value={message} onChange={(e) => setMessage(e.target.value)} dir="auto" />
-      </Field>
-      <div className="flex flex-wrap items-center gap-2">
-        <label htmlFor="reply-kind" className="text-muted text-[13px]">
-          {t("attach")}
-        </label>
-        <Select id="reply-kind" value={kind} onChange={(e) => setKind(e.target.value)} className="h-9 w-56 text-[13px]">
-          {["license", "other", "profile", "cr"].map((k) => (
-            <option key={k} value={k}>
-              {td(`kinds.${k}`)}
-            </option>
-          ))}
-        </Select>
-        <DocumentUpload kind={kind} multiple={kind === "license" || kind === "other"} label={t("choose")} onUploaded={(doc) => setAttached((list) => [...list, doc])} />
-      </div>
-      {attached.length > 0 && (
-        <ul className="flex flex-wrap gap-2">
-          {attached.map((d) => (
-            <li key={d.id} className="bg-paper inline-flex items-center gap-1.5 rounded-full py-1 ps-3 pe-1 text-[12.5px]">
-              <span dir="auto">{d.name}</span>
-              <button type="button" onClick={() => setAttached((list) => list.filter((x) => x.id !== d.id))} className="text-muted hover:text-ink grid size-5 place-items-center rounded-full" aria-label={t("detach", { name: d.name })}>
-                <X className="size-3" aria-hidden />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div>
-        <Button type="submit" loading={reply.isPending}>
-          <Send className="size-4" aria-hidden />
-          {t("send")}
-        </Button>
-      </div>
-    </form>
   );
 }
 

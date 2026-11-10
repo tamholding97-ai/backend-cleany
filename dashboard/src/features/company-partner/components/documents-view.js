@@ -14,10 +14,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { StateMessage } from "@/components/ui/state-message";
 import { AgreementReader, Fact, FileList, pct, PrivateImage, Quote } from "@/features/partners/partners-ui";
 import { useCompanyErrorMessage } from "@/hooks/use-company-error-message";
-import { Link } from "@/i18n/navigation";
 import { companyPartnerService } from "@/services/company-partner.service";
 import { useAgreement, useApplication, useApplicationOptions, useSignAgreement } from "../hooks/use-company-partner";
-import { DocumentUpload } from "./document-upload";
 import { SignaturePad } from "./signature-pad";
 
 /** A Qatari IBAN, checked as the API checks it (QA, 2 check digits, 4 letters, 21 letters or digits, mod 97) */
@@ -305,7 +303,7 @@ function SignedAgreement({ agreement: g, history }) {
   );
 }
 
-/** The documents the company sent with its application */
+/** The documents the company sent with its application (read only: it applied on the website) */
 function DocumentsPanel() {
   const t = useTranslations("company.documents");
   const locale = useLocale();
@@ -318,24 +316,9 @@ function DocumentsPanel() {
   };
   return (
     <Panel>
-      <PanelHeader
-        title={t("title")}
-        description={app.editable ? t("editableText") : ["submitted", "under_review"].includes(app.status) ? t("lockedReview") : t("lockedText")}
-        actions={
-          app.editable && (
-            <Link href="/company/getting-started/application" className="text-brand text-[13px] font-semibold hover:underline">
-              {t("manage")}
-            </Link>
-          )
-        }
-      />
+      <PanelHeader title={t("title")} description={t("lockedText")} />
       <div className="p-5">
         <FileList files={app.documents} load={companyPartnerService.file} kindLabel={(f) => label(f.kind)} empty={<p className="text-muted text-sm">{t("none")}</p>} />
-        {app.status === "info_required" && (
-          <div className="mt-4">
-            <DocumentUpload kind="other" multiple label={t("addMore")} />
-          </div>
-        )}
       </div>
     </Panel>
   );

@@ -377,6 +377,7 @@ describe("partners", () => {
     assert.ok(d.agreement.document.clauses.length > 0 && d.agreement.document.title.ar);
     assert.ok(d.application.documents.some((x) => x.kind === "cr"));
     assert.deepEqual(d.application.gaps, []);
+    assert.equal(typeof d.application.fields.contactQid, "string", "the residence permit (QID), optional");
     assert.equal(d.can.approve, false);
     assert.equal(d.can.changeTerms, true);
     assert.ok(Array.isArray(d.logins) && d.logins.length > 0);
