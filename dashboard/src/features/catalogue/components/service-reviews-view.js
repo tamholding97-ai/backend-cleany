@@ -83,7 +83,9 @@ function ReviewCard({ review: r, canDecide }) {
   const approve = useApproveService();
   const [rejecting, setRejecting] = useState(false);
   const s = r.service;
-  const photo = s.photo?.urls?.small;
+  // A partner's photo waits for the team like its text (customers see the current one meanwhile)
+  const photo = (r.kind === "new" ? (r.pendingPhoto ?? s.photo) : s.photo)?.urls?.small;
+  const newPhoto = r.kind === "changes" ? r.pendingPhoto?.urls?.small : null;
   const changed = r.kind === "changes" ? TEXT.filter((k) => s.pendingChanges?.[k] !== undefined) : [];
   const onError = (err) => {
     toast.error(errorMessage(err));
@@ -148,6 +150,23 @@ function ReviewCard({ review: r, canDecide }) {
                 </tr>
               </thead>
               <tbody className="divide-line divide-y">
+                {newPhoto && (
+                  <tr className="align-top">
+                    <td className="text-muted px-3 py-2 whitespace-nowrap">{t("fields.photo")}</td>
+                    <td className="px-3 py-2">
+                      {photo ? (
+                        // eslint-disable-next-line @next/next/no-img-element -- uploaded pictures come from the API's media address
+                        <img src={photo} alt="" className="size-20 rounded-lg object-cover opacity-60" />
+                      ) : (
+                        <span className="text-muted">–</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- uploaded pictures come from the API's media address */}
+                      <img src={newPhoto} alt="" className="size-20 rounded-lg object-cover" />
+                    </td>
+                  </tr>
+                )}
                 {changed.map((k) => (
                   <tr key={k} className="align-top">
                     <td className="text-muted px-3 py-2 whitespace-nowrap">{t(`fields.${k}`)}</td>
@@ -173,9 +192,15 @@ function ReviewCard({ review: r, canDecide }) {
           </Button>
           <Button
             loading={approve.isPending}
-            onClick={() =>
-              approve.mutate({ id: r.id, submittedAt: r.submittedAt }, { onSuccess: () => toast.success(t(r.kind === "new" ? "approved" : "changesApproved")), onError })
-            }
+            onClick={async () => {
+              // (decided, this card leaves the list: wait for the answer rather than a callback)
+              try {
+                await approve.mutateAsync({ id: r.id, submittedAt: r.submittedAt });
+                toast.success(t(r.kind === "new" ? "approved" : "changesApproved"));
+              } catch (err) {
+                onError(err);
+              }
+            }}
           >
             <Check className="size-4" aria-hidden />
             {r.kind === "new" ? t("approve") : t("approveChanges")}
@@ -195,19 +220,16 @@ function RejectDialog({ review, onClose }) {
   const reject = useRejectService();
   const [note, setNote] = useState("");
   const [error, setError] = useState(null);
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
     if (!note.trim()) return setError(t("noteRequired"));
-    reject.mutate(
-      { id: review.id, submittedAt: review.submittedAt, note: note.trim() },
-      {
-        onSuccess: () => {
-          toast.success(t(review.kind === "new" ? "rejected" : "changesRejected"));
-          onClose();
-        },
-        onError: (err) => setError(errorMessage(err)),
-      },
-    );
+    try {
+      await reject.mutateAsync({ id: review.id, submittedAt: review.submittedAt, note: note.trim() });
+    } catch (err) {
+      return setError(errorMessage(err));
+    }
+    toast.success(t(review.kind === "new" ? "rejected" : "changesRejected"));
+    onClose();
   };
   return (
     <Dialog open onClose={onClose} title={t(review.kind === "new" ? "rejectTitle" : "rejectChangesTitle")} description={t(review.kind === "new" ? "rejectText" : "rejectChangesText", { company: pick(locale, review.company.nameEn, review.company.nameAr) })} closeLabel={tc("close")}>

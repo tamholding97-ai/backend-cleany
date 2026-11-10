@@ -1,10 +1,11 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { Bell, Menu } from "lucide-react";
+import { Menu } from "lucide-react";
 import { LanguageSwitcher } from "@/components/layout/language-switcher";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { useCompanyAuth } from "@/features/company-auth/company-auth-provider";
+import { NoticesBell } from "@/features/company-partner/components/notices-bell";
 import { usePathname } from "@/i18n/navigation";
 import { findCompanyRoute } from "./company-nav-items";
 import { CompanyUserMenu } from "./company-user-menu";
@@ -37,14 +38,7 @@ export function CompanyTopbar({ onMenu }) {
       <div className="ms-auto flex items-center gap-3">
         <ThemeToggle />
         <LanguageSwitcher />
-        <button
-          type="button"
-          aria-label={t("common.notifications")}
-          className="relative grid size-9 place-items-center rounded-full bg-brand-soft/70 text-brand transition-colors hover:bg-brand-soft"
-        >
-          <Bell className="size-[17px]" />
-          {unread > 0 && <span className="absolute end-2 top-2 size-2 rounded-full bg-gold ring-2 ring-topbar" aria-hidden />}
-        </button>
+        <NoticesBell unread={unread} />
         <div className="h-7 w-px bg-line" aria-hidden />
         <CompanyUserMenu />
       </div>

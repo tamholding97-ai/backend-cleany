@@ -161,7 +161,7 @@ export function findWebsiteApplication(email: string, q: Queryable) {
 }
 
 /** A new partner company, still a draft (its application fills it in) */
-export async function createDraftCompany(email: string, lang: string, q: Queryable) {
+export async function createDraftCompany(email: string, lang: string, source: "dashboard" | "team_app", q: Queryable) {
   const fees = await queryOne<{ value: { default_commission_pct?: number; default_settlement_days?: number } }>(
     `SELECT value FROM platform_settings WHERE key = 'fees'`,
     [],
@@ -170,9 +170,9 @@ export async function createDraftCompany(email: string, lang: string, q: Queryab
   const row = await queryOne<{ id: string }>(
     `INSERT INTO companies (kind, ref, contact_email, lang, source, commission_pct, settlement_days)
      VALUES ('partner', 'CP-' || to_char(now() AT TIME ZONE 'Asia/Qatar', 'YYYY') || '-' || lpad(nextval('company_ref_seq')::text, 4, '0'),
-             lower($1), $2, 'team_app', $3, $4)
+             lower($1), $2, $5, $3, $4)
      RETURNING id`,
-    [email, lang, fees?.value.default_commission_pct ?? 15, fees?.value.default_settlement_days ?? 14],
+    [email, lang, fees?.value.default_commission_pct ?? 15, fees?.value.default_settlement_days ?? 14, source],
     q,
   );
   return row!.id;
@@ -252,6 +252,19 @@ export function findLinkToken(token: string, kind: "reset" | "invite", q: Querya
       FOR UPDATE`,
     [hashToken(token), kind],
     q,
+  );
+}
+
+/** An invitation that can still be accepted, with its login, company and who sent it */
+export function findInvitation(token: string) {
+  return queryOne<{ email: string; name: string; role: "owner" | "manager"; company_ref: string; company_name_en: string; company_name_ar: string; invited_by_name: string | null }>(
+    `SELECT u.email, u.name, u.role, c.ref AS company_ref, c.name_en AS company_name_en, c.name_ar AS company_name_ar, i.name AS invited_by_name
+       FROM company_user_tokens t
+       JOIN company_users u ON u.id = t.company_user_id AND u.status = 'invited'
+       JOIN companies c ON c.id = u.company_id
+       LEFT JOIN company_users i ON i.id = u.invited_by
+      WHERE t.token_hash = $1 AND t.kind = 'invite' AND t.used_at IS NULL AND t.superseded_at IS NULL AND t.expires_at > now()`,
+    [hashToken(token)],
   );
 }
 

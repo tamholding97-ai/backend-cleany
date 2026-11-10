@@ -102,7 +102,9 @@ export async function verify(input: { email: string; code: string; signup: strin
       // A login made meanwhile with the same email (very rare) wins
       if (await repo.findUserByEmail(signup.email, client)) throw Errors.badCode();
       const company = await repo.findWebsiteApplication(signup.email, client);
-      const companyId = company?.id ?? (await repo.createDraftCompany(signup.email, signup.lang, client));
+      // Where it came from: the Team app sends its platform; the dashboard's sign-up doesn't
+      const source = origin.client.platform ? "team_app" : "dashboard";
+      const companyId = company?.id ?? (await repo.createDraftCompany(signup.email, signup.lang, source, client));
       const userId = await repo.createOwner({ companyId, email: signup.email, passwordHash: signup.password_hash, lang: signup.lang }, client);
       await repo.markSignupVerified(signup.id, client);
       const tokens = await signIn(userId, origin, client);
@@ -229,5 +231,41 @@ export async function resetPassword(input: { token: string; password: string }, 
   return { ...tokens, account: await loadAccount(userId) };
 }
 
-/** How long invitation links last (used by Account → Users, built in the Partners section) */
+// ---------------------------------------------------------------- invitations (Account -> Users)
+
+/** How long invitation links last */
 export const INVITE_DAYS = INVITE_LINK_DAYS;
+
+/** Who an invitation is for, for the page that accepts it (BAD_LINK when it is used, replaced or out of date) */
+export async function invitation(token: string) {
+  const row = await repo.findInvitation(token);
+  if (!row) throw Errors.badLink();
+  return {
+    email: row.email,
+    name: row.name,
+    role: row.role,
+    company: { ref: row.company_ref, nameEn: row.company_name_en, nameAr: row.company_name_ar },
+    invitedBy: row.invited_by_name,
+  };
+}
+
+/** Accepts an invitation: the colleague's name and password, and signs in (the link proves the email) */
+export async function acceptInvite(input: { token: string; name: string; password: string }, origin: Origin) {
+  if (hitRateLimit(`invite:ip:${origin.ip}`, 20, 15 * 60_000)) throw Errors.tooManyAttempts();
+  const passwordHash = await hashPassword(input.password);
+  const userId = await withTransaction(async (client) => {
+    const link = await repo.findLinkToken(input.token, "invite", client);
+    if (!link) throw Errors.badLink();
+    const user = await repo.findUserById(link.company_user_id, client);
+    if (!user || user.status !== "invited") throw Errors.badLink();
+    await client.query(
+      `UPDATE company_users SET name = $2, password_hash = $3, password_changed_at = now(), email_verified_at = now(), status = 'active' WHERE id = $1`,
+      [user.id, input.name, passwordHash],
+    );
+    await repo.useLinkToken(link.id, client);
+    return user.id;
+  });
+  await repo.recordLogin(userId);
+  const tokens = await signIn(userId, origin);
+  return { ...tokens, account: await loadAccount(userId) };
+}

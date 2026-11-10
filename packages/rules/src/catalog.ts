@@ -52,6 +52,14 @@ export const SERVICE_SHOWS = `(s.deleted_at IS NULL AND s.is_active AND s.review
   AND co.deleted_at IS NULL
   AND (co.kind = 'cleany' OR (co.partner_status = 'active' AND co.account_status = 'active' AND COALESCE(w.balance, 0) > 0)))`;
 
+/**
+ * A service waits for Cleany's team (Partners -> Services to review): new, turned down and changed again, a new
+ * name or description on a live one, or a new photo (an attachment company_service / photo_pending). For a query
+ * FROM company_services s.
+ */
+export const SERVICE_WAITING = `(s.review_status = 'pending' OR s.pending_changes IS NOT NULL
+  OR EXISTS (SELECT 1 FROM attachments pa WHERE pa.owner_type = 'company_service' AND pa.owner_id = s.id AND pa.purpose = 'photo_pending' AND pa.status = 'active'))`;
+
 // ---------------------------------------------------------------- a service's name and description
 
 export interface ServiceText {

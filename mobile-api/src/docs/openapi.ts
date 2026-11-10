@@ -1694,6 +1694,64 @@ export const openApiSpec = {
         },
       },
     },
+    "/api/v1/companies": {
+      get: {
+        tags: ["Services"],
+        summary: "The partner companies customers can book now",
+        description:
+          "Active partners (their profile published by Cleany) with an active account and at least one service showing (approved, " +
+          "switched on, and money in the company's wallet for its category), oldest partners first. `category`: only the companies " +
+          "with a service in it. What customers read is the published profile (a change waiting for Cleany isn't shown). Ratings, " +
+          "reviews and completed jobs come with Orders and Reviews. No sign-in needed; cached for a short time (CACHE_SECONDS).",
+        parameters: [{ name: "category", in: "query", required: false, schema: { type: "string" }, example: "residential_cleaning" }],
+        responses: {
+          200: ok("The companies", { type: "object" }, {
+            companies: [
+              {
+                id: "5a1d0000-0000-4000-8000-000000000001",
+                name: "Sidra Cleaning Services",
+                tagline: "Homes and offices, spotless every week",
+                color: "#3E7C6B",
+                logo: { small: "…-small.webp", medium: "…", large: "…", width: 512, height: 512 },
+                cover: null,
+                categories: [{ key: "residential_cleaning", name: "Residential Cleaning" }],
+                services: 3,
+                lowest: { hourly: 37, from: null },
+                areas: [{ key: "al_sadd", name: "Al Sadd" }],
+                hours: { days: "sat_thu", daysLabel: "Saturday to Thursday", from: "08:00", to: "20:00" },
+                emergency: { key: "limited", label: "Yes, at set hours" },
+                partnerSince: "2026-09-05T08:00:00.000Z",
+              },
+            ],
+          }),
+        },
+      },
+    },
+    "/api/v1/companies/{id}": {
+      get: {
+        tags: ["Services"],
+        summary: "A partner company's page: its profile and the services customers can book",
+        description:
+          "The list's fields with `about` and `website`, the company's price for cleaning materials, and its services by category " +
+          "(hourly, fixed, from or quote, as in /catalog/{category}). Book one with POST /estimate and the company's id.",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+        responses: {
+          200: ok("The company", { type: "object" }, {
+            company: { id: "…", name: "Sidra Cleaning Services", tagline: "…", about: "…", website: "https://sidra.qa", color: "#3E7C6B", logo: null, cover: null, categories: [], services: 3, lowest: { hourly: 37, from: null }, areas: [], hours: {}, emergency: null, partnerSince: "…" },
+            materialsPerHour: 12,
+            categories: [
+              {
+                key: "residential_cleaning",
+                name: "Residential Cleaning",
+                pricing: "estimate",
+                services: [{ id: "…", typeKey: "res_regular", name: "Regular home cleaning", description: "", priceType: "hourly", price: 37, minHours: null, photo: null }],
+              },
+            ],
+          }),
+          400: errors(400, [["COMPANY_NOT_FOUND", "No such company, or customers can't book it now"]]),
+        },
+      },
+    },
     "/api/v1/estimate": {
       post: {
         tags: ["Services"],

@@ -113,11 +113,13 @@ ALTER DATABASE {2} OWNER TO {0};
 Step "Updating the database"
 npm run db:migrate
 if ($LASTEXITCODE) { Fail "The database update failed (see above)." }
+# --demo-if-loaded: when the database has the sample companies, sample data added since the last run appears too
+# (what's there stays as it is)
 Step "Cleany's services, settings and the first admin (only added the first time)"
-npm run db:seed
+node database/scripts/db.mjs seed --demo-if-loaded
 if ($LASTEXITCODE) { Fail "Loading the starting data failed (see above)." }
 if ($created) {
-  Step "The sample companies (Sidra, Marjan, Najma)"
+  Step "The sample companies (Sidra, Marjan, Najma, Rawda, Areej)"
   npm run db:seed:demo
   if ($LASTEXITCODE) { Fail "Loading the sample companies failed (see above)." }
 }

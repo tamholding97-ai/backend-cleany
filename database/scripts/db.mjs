@@ -4,6 +4,9 @@
 //   node scripts/db.mjs rollback         undo the most recent migration
 //   node scripts/db.mjs status           list applied / pending migrations
 //   node scripts/db.mjs seed [--demo]    baseline seeds + the first super admin; --demo adds sample data
+//   node scripts/db.mjs seed --demo-if-loaded
+//                                        the same, plus the sample data again when the database has it already
+//                                        (run-local.ps1): sample data added since appears, nothing there changes
 //   node scripts/db.mjs reset            roll back everything, migrate, seed (dev only)
 //
 // Reads DATABASE_URL (and SEED_*) from the environment, or from the first settings files found:
@@ -124,7 +127,15 @@ async function upsertAdmin({ name, email, password, roleKey }) {
   return true;
 }
 
-async function seed({ demo = false } = {}) {
+// The first sample company (Sidra, in seeds/demo): the sign that the database has the sample data
+const DEMO_COMPANY_ID = "5a1d0000-0000-4000-8000-000000000001";
+
+async function hasDemo() {
+  const { rows } = await client.query("SELECT 1 FROM companies WHERE id = $1", [DEMO_COMPANY_ID]);
+  return rows.length > 0;
+}
+
+async function seed({ demo = false, demoIfLoaded = false } = {}) {
   const done = new Set(await applied());
   if (listMigrations().some((name) => !done.has(name))) throw new Error("Run migrations first (npm run db:migrate).");
 
@@ -150,21 +161,31 @@ async function seed({ demo = false } = {}) {
     else console.log(`  created ${account.roleKey}  ${account.email}${given ? "" : `  password: ${password}  (shown once: sign in and change it)`}`);
   }
 
+  // The demo files only add what's missing, so loading them again into a database that has the sample data
+  // brings in what was added to them since, and leaves the rest as it is
+  if (!demo && demoIfLoaded && process.env.NODE_ENV !== "production" && (await hasDemo())) {
+    console.log("  the sample companies are here: adding any new sample data");
+    demo = true;
+  }
   if (!demo) return;
   if (process.env.NODE_ENV === "production") throw new Error("Refusing to load demo data with NODE_ENV=production.");
   for (const file of sqlFiles(join(seedsDir, "demo"))) {
     await inTransaction(() => client.query(readFileSync(file, "utf8")));
     console.log(`  seeded  ${file.slice(databaseDir.length + 1)}`);
   }
+  // The sample companies' documents (private: read only through the APIs)
+  copyFiles(join(databaseDir, "seed-media-private"), process.env.PRIVATE_UPLOADS_DIR || join(projectDir, "uploads-private"), "private files");
 }
 
 // The pictures the seeds point at (database/seed-media: the catalogue's category photos) go into the
 // uploads folder the Dashboard API serves (UPLOADS_DIR, or uploads/ at the repo root). Files already there
 // are left alone.
 function copySeedMedia() {
-  const from = join(databaseDir, "seed-media");
+  copyFiles(join(databaseDir, "seed-media"), process.env.UPLOADS_DIR || join(projectDir, "uploads"), "pictures");
+}
+
+function copyFiles(from, to, what) {
   if (!existsSync(from)) return;
-  const to = process.env.UPLOADS_DIR || join(projectDir, "uploads");
   let copied = 0;
   const walk = (dir) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -180,7 +201,7 @@ function copySeedMedia() {
     }
   };
   walk(from);
-  if (copied) console.log(`  copied  ${copied} pictures into ${to}`);
+  if (copied) console.log(`  copied  ${copied} ${what} into ${to}`);
 }
 
 const [command, ...flags] = process.argv.slice(2);
@@ -200,7 +221,7 @@ try {
       await status();
       break;
     case "seed":
-      await seed({ demo: flags.includes("--demo") });
+      await seed({ demo: flags.includes("--demo"), demoIfLoaded: flags.includes("--demo-if-loaded") });
       break;
     case "reset":
       if (process.env.NODE_ENV === "production") throw new Error("Refusing to reset with NODE_ENV=production.");
@@ -209,7 +230,7 @@ try {
       await seed({ demo: flags.includes("--demo") });
       break;
     default:
-      console.error("Usage: node scripts/db.mjs <migrate|rollback|status|seed [--demo]|reset [--demo]>");
+      console.error("Usage: node scripts/db.mjs <migrate|rollback|status|seed [--demo|--demo-if-loaded]|reset [--demo]>");
       process.exitCode = 1;
   }
 } catch (error) {

@@ -8,6 +8,7 @@ import { cn } from "@/lib/cn";
 import { FEATURES } from "@/lib/features";
 import { useServiceReviews } from "@/features/catalogue/hooks/use-catalogue";
 import { useAppFeedbackList } from "@/features/feedback/hooks/use-feedback";
+import { usePartnerCounts } from "@/features/partners/hooks/use-partners";
 import { BrandMark } from "./brand-mark";
 import { NAV_GROUPS } from "./nav-items";
 
@@ -26,6 +27,11 @@ export function Sidebar({ open, collapsed, onToggleCollapse, onNavigate }) {
   // Services to review: partners' new services and new text waiting for the team (the same query as the page)
   const { data: reviews } = useServiceReviews({ enabled: can("companies.view") });
   badges.serviceReviews = reviews?.counts.waiting ?? 0;
+  // Partners: applications waiting for the team, companies to publish or activate, bank transfers to check
+  const { data: partners } = usePartnerCounts({ enabled: can("applications.view") || can("companies.view") || can("wallets.view") });
+  badges.applications = partners?.applications ?? 0;
+  badges.companies = partners?.companies ?? 0;
+  badges.transfers = partners?.transfers ?? 0;
   const groups = NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter((item) => (item.superAdmin ? isSuperAdmin : can(item.permission))) })).filter(
     (g) => g.items.length > 0,
   );

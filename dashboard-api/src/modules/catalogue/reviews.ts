@@ -1,15 +1,18 @@
 import { z } from "zod";
-import type { ServiceText } from "@cleany/rules/catalog";
+import { SERVICE_WAITING, type ServiceText } from "@cleany/rules/catalog";
 import { audit } from "@/lib/audit";
 import { queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { ok } from "@/lib/response";
 import { parseBody, route } from "@/middleware/route";
+import { presentAttachment } from "@/modules/attachments/attachments.service";
+import type { AttachmentRow } from "@/modules/attachments/attachments.repository";
 import { SERVICE_COLUMNS, photosOf, presentService, type CompanyServiceRow } from "./company-services";
 
-// Partners -> Services to review: a partner's new service, or a new name or description on a live one, waits
-// here for the team. Prices and switching a service on or off never wait (they go live at once). Each decision
-// tells the company (its bell, company_notices).
+// Partners -> Services to review: a partner's new service, or a new name, description or photo on a live one,
+// waits here for the team. Prices and switching a service on or off never wait (they go live at once). Each
+// decision tells the company (its bell, company_notices). A new photo waits as an attachment (company_service /
+// photo_pending); approving puts it in the place of the current one.
 
 interface ReviewRow extends CompanyServiceRow {
   company_ref: string;
@@ -36,16 +39,30 @@ const REVIEW_SELECT = `
   JOIN service_types t ON t.key = s.type_key
   LEFT JOIN company_wallets w ON w.company_id = s.company_id AND w.category_key = s.category_key`;
 
-/** Waiting: a new service not decided yet, or a live one's new text */
-const WAITING = `s.deleted_at IS NULL AND co.deleted_at IS NULL AND co.kind = 'partner' AND (s.review_status = 'pending' OR s.pending_changes IS NOT NULL)`;
+/** Waiting: a new service not decided yet, or a live one's new text or photo */
+const WAITING = `s.deleted_at IS NULL AND co.deleted_at IS NULL AND co.kind = 'partner' AND ${SERVICE_WAITING}`;
+
+/** New photos waiting for the team, by service */
+async function pendingPhotosOf(ids: string[], q?: Queryable) {
+  if (!ids.length) return new Map<string, ReturnType<typeof presentAttachment>>();
+  const rows = await queryRows<AttachmentRow>(
+    `SELECT id, owner_type, owner_id, purpose, original_name, mime_type, size_bytes, width, height, storage, storage_key, variants, sort_order, status, created_at
+       FROM attachments WHERE owner_type = 'company_service' AND purpose = 'photo_pending' AND status = 'active' AND owner_id = ANY($1::uuid[])`,
+    [ids],
+    q,
+  );
+  return new Map(rows.map((r) => [r.owner_id, presentAttachment(r)]));
+}
 
 const kindOf = (r: CompanyServiceRow) => (r.review_status === "pending" ? "new" : "changes");
 
-function presentReview(r: ReviewRow, photo: ReturnType<typeof presentService>["photo"]) {
+function presentReview(r: ReviewRow, photo: ReturnType<typeof presentService>["photo"], pendingPhoto: ReturnType<typeof presentAttachment> | null) {
   return {
     id: r.id,
-    /** new: the whole service waits · changes: a live service's new name or description waits */
+    /** new: the whole service waits · changes: a live service's new name, description or photo waits */
     kind: kindOf(r),
+    /** A new photo waiting (customers see `service.photo` until it is approved) */
+    pendingPhoto,
     submittedAt: r.submitted_at?.toISOString() ?? null,
     company: { id: r.company_id, ref: r.company_ref, nameEn: r.company_name_en, nameAr: r.company_name_ar },
     category: { key: r.category_key, nameEn: r.category_name_en, nameAr: r.category_name_ar },
@@ -73,7 +90,8 @@ export const listRoute = route(
   async () => {
     const rows = await queryRows<ReviewRow>(`${REVIEW_SELECT} WHERE ${WAITING} ORDER BY s.submitted_at NULLS FIRST, s.created_at`);
     const photo = await photosOf(rows.map((r) => r.id));
-    return ok({ reviews: rows.map((r) => presentReview(r, photo(r.id))), counts: await counts() });
+    const pending = await pendingPhotosOf(rows.map((r) => r.id));
+    return ok({ reviews: rows.map((r) => presentReview(r, photo(r.id), pending.get(r.id) ?? null)), counts: await counts() });
   },
   { permission: "companies.view" },
 );
@@ -104,8 +122,8 @@ function notice(decision: Decision, kind: "new" | "changes", r: ReviewRow, note:
       kind: "service_change_approved",
       title_en: "Service changes approved",
       title_ar: "تمت الموافقة على تعديلات الخدمة",
-      body_en: `${name.en} · ${category.en}: customers now see the new name and description.`,
-      body_ar: `${name.ar} · ${category.ar}: يرى العملاء الآن الاسم والوصف الجديدين.`,
+      body_en: `${name.en} · ${category.en}: customers now see your changes.`,
+      body_ar: `${name.ar} · ${category.ar}: يرى العملاء الآن تعديلاتك.`,
     };
   }
   if (kind === "new") {
@@ -121,8 +139,8 @@ function notice(decision: Decision, kind: "new" | "changes", r: ReviewRow, note:
     kind: "service_change_rejected",
     title_en: "Service changes not approved",
     title_ar: "لم تتم الموافقة على تعديلات الخدمة",
-    body_en: `${name.en} · ${category.en}: ${note} Customers still see the current name and description.`,
-    body_ar: `${name.ar} · ${category.ar}: ${note} يبقى الاسم والوصف الحاليان ظاهرين للعملاء.`,
+    body_en: `${name.en} · ${category.en}: ${note} Customers still see the current version.`,
+    body_ar: `${name.ar} · ${category.ar}: ${note} تبقى النسخة الحالية ظاهرة للعملاء.`,
   };
 }
 
@@ -131,7 +149,8 @@ async function decide(id: string, decision: Decision, input: { submittedAt?: str
   return withTransaction(async (tx) => {
     const r = await queryOne<ReviewRow>(`${REVIEW_SELECT} WHERE s.id = $1 FOR UPDATE OF s`, [id], tx);
     if (!r) throw new AppError("SERVICE_NOT_FOUND", "This service doesn't exist");
-    if (!(r.review_status === "pending" || r.pending_changes)) throw new AppError("NOTHING_TO_REVIEW", "This service has nothing waiting: someone may have decided it already");
+    const pendingPhoto = (await pendingPhotosOf([r.id], tx)).get(r.id) ?? null;
+    if (!(r.review_status === "pending" || r.pending_changes || pendingPhoto)) throw new AppError("NOTHING_TO_REVIEW", "This service has nothing waiting: someone may have decided it already");
     if (input.submittedAt !== undefined && input.submittedAt !== null && r.submitted_at && new Date(input.submittedAt).getTime() !== r.submitted_at.getTime()) {
       throw new AppError("REVIEW_CHANGED", "The company changed this service since you opened it: look at it again");
     }
@@ -163,6 +182,13 @@ async function decide(id: string, decision: Decision, input: { submittedAt?: str
         [id, note, userId],
         tx,
       );
+    }
+    // The new photo: approved, it takes the current one's place; a live service's turned-down photo is dropped
+    if (pendingPhoto && decision === "approve") {
+      await tx.query(`UPDATE attachments SET status = 'removed', removed_at = now(), removed_by = $2 WHERE owner_type = 'company_service' AND owner_id = $1 AND purpose = 'photo' AND status = 'active'`, [id, userId]);
+      await tx.query(`UPDATE attachments SET purpose = 'photo' WHERE id = $1`, [pendingPhoto.id]);
+    } else if (pendingPhoto && kind === "changes") {
+      await tx.query(`UPDATE attachments SET status = 'removed', removed_at = now(), removed_by = $2 WHERE id = $1`, [pendingPhoto.id, userId]);
     }
     const text = { nameEn: row!.name_en, nameAr: row!.name_ar, descriptionEn: row!.description_en, descriptionAr: row!.description_ar };
     const n = notice(decision, kind, r, note, text);

@@ -43,7 +43,12 @@ const schema = z.object({
   DASHBOARD_URL: z.preprocess(blankToUndefined, z.string().trim().url().default("http://localhost:3030")),
   // Browser origins allowed to call this API: the dashboard (e.g. https://admin.cleany.qa)
   CORS_ORIGINS: z.string().optional(),
-  // Public address of uploaded pictures (the same value as the Dashboard API's MEDIA_BASE_URL)
+  // Uploaded files, the same folders as the Dashboard API's: pictures (companies' logos and covers, service
+  // photos) in UPLOADS_DIR, public at MEDIA_BASE_URL; private files (documents, signatures, transfer slips) in
+  // PRIVATE_UPLOADS_DIR, read only through the APIs. Empty = uploads/ and uploads-private/ at the repo root.
+  STORAGE_DRIVER: z.preprocess(blankToUndefined, z.enum(["local"]).default("local")),
+  UPLOADS_DIR: z.preprocess(blankToUndefined, z.string().trim().optional()),
+  PRIVATE_UPLOADS_DIR: z.preprocess(blankToUndefined, z.string().trim().optional()),
   MEDIA_BASE_URL: z.preprocess(blankToUndefined, z.string().trim().url().default("http://localhost:4030/media")),
   // Swagger UI / OpenAPI spec
   API_DOCS: onOff(process.env.NODE_ENV === "production" ? "off" : "on"),

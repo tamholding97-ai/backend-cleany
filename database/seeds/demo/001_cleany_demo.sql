@@ -83,7 +83,8 @@ INSERT INTO company_services (id, company_id, category_key, type_key, name_en, n
    '', '', 'hourly', 50, 3, 20, 'approved', NULL, now() - interval '28 days', now() - interval '28 days', 'admin')
 ON CONFLICT (id) DO NOTHING;
 
-UPDATE companies SET materials_per_hour = 12 WHERE id = '5a1d0000-0000-4000-8000-000000000001';
+-- (only while it's still the default, so running the sample data again keeps a price changed since)
+UPDATE companies SET materials_per_hour = 12 WHERE id = '5a1d0000-0000-4000-8000-000000000001' AND materials_per_hour = 10;
 
 -- Wallets: money comes into the main wallet and is moved to the categories the company works in; each order's
 -- fee comes from its category. Sidra: two deposits moved to Residential and Deep cleaning, order fees, a third

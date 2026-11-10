@@ -79,6 +79,11 @@ const schema = z.object({
   STORAGE_DRIVER: z.preprocess(blankToUndefined, z.enum(["local"]).default("local")),
   UPLOADS_DIR: z.preprocess(blankToUndefined, z.string().trim().optional()),
   MEDIA_BASE_URL: z.preprocess(blankToUndefined, z.string().trim().url().default("http://localhost:4030/media")),
+  // Companies' private files (documents, signatures, transfer slips): outside the public folder, read only through
+  // the APIs (default: uploads-private/ at the repo root). The Companies API needs the same folder.
+  PRIVATE_UPLOADS_DIR: z.preprocess(blankToUndefined, z.string().trim().optional()),
+  // Development and tests only: every email is also posted here as JSON ({ to, subject, text })
+  MAIL_CATCHER_URL: z.preprocess(blankToUndefined, z.string().url().optional()),
 });
 
 export type Env = z.infer<typeof schema>;

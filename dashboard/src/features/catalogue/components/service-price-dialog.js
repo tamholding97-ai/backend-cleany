@@ -20,10 +20,12 @@ export const priceTypesFor = (pricing) => (pricing === "estimate" ? ["hourly", "
 
 /**
  * A company's service: its price, minimum hours, names and description, on or off. Used for Cleany's services
- * (the team: live at once, with a photo) and for a company's own (`reviewed`: a new name or description waits
- * for Cleany's team). `onSave(body)` saves and resolves with the saved service; `errorMessage` reads an error.
+ * (the team: live at once, with a photo) and for a company's own (`reviewed`: a new name, description or photo
+ * waits for Cleany's team). `onSave(body)` saves and resolves with the saved service; `errorMessage` reads an
+ * error. The photo is saved after the service: through the Dashboard API, or `savePhoto(saved, choice)` (a
+ * company's, through the Companies API); `photoCurrent` ({ urls }) and `photoHint` say what is shown now.
  */
-export function ServicePriceDialog({ type, service, onSave, onClose, errorMessage, reviewed = false, withPhoto = false, onPhotoSaved }) {
+export function ServicePriceDialog({ type, service, onSave, onClose, errorMessage, reviewed = false, withPhoto = false, onPhotoSaved, photoCurrent, photoHint, savePhoto }) {
   const t = useTranslations("servicePrice");
   const tc = useTranslations("common");
   const tp = useTranslations("pictures");
@@ -75,7 +77,8 @@ export function ServicePriceDialog({ type, service, onSave, onClose, errorMessag
     }
     if (withPhoto && (photo.file || photo.remove)) {
       try {
-        await savePicture({ ownerType: "company_service", ownerId: saved.id, purpose: "photo", current: service?.photo, choice: photo });
+        if (savePhoto) await savePhoto(saved, photo);
+        else await savePicture({ ownerType: "company_service", ownerId: saved.id, purpose: "photo", current: service?.photo, choice: photo });
         await onPhotoSaved?.();
       } catch (err) {
         toast.error(tp("saveFailed", { reason: errorMessage(err) }));
@@ -84,7 +87,7 @@ export function ServicePriceDialog({ type, service, onSave, onClose, errorMessag
     setSaving(false);
     // A partner's new service, or one turned down and changed, goes (back) to Cleany; new text on a live one waits
     const sent = reviewed && saved?.reviewStatus === "pending" && service?.reviewStatus !== "pending";
-    toast.success(sent ? t("sent") : reviewed && saved?.pendingChanges ? t("savedWaiting") : t(service ? "saved" : "added"));
+    toast.success(sent ? t("sent") : reviewed && (saved?.pendingChanges || photo.file) ? t("savedWaiting") : t(service ? "saved" : "added"));
     onClose();
   };
 
@@ -133,7 +136,17 @@ export function ServicePriceDialog({ type, service, onSave, onClose, errorMessag
             <textarea id="sp-desc-ar" dir="rtl" lang="ar" rows={3} maxLength={1000} className={textarea} value={v.descriptionAr} onChange={set("descriptionAr")} />
           </Field>
         </div>
-        {withPhoto && <ImagePicker label={t("photo")} hint={t("photoHint")} current={service?.photo ?? null} value={photo} onChange={setPhoto} aspect="aspect-[4/3]" width="w-48" />}
+        {withPhoto && (
+          <ImagePicker
+            label={t("photo")}
+            hint={photoHint ?? t("photoHint")}
+            current={photoCurrent !== undefined ? photoCurrent : (service?.photo ?? null)}
+            value={photo}
+            onChange={setPhoto}
+            aspect="aspect-[4/3]"
+            width="w-48"
+          />
+        )}
         <label className="flex items-center gap-2.5 text-sm">
           <input type="checkbox" className="size-4 accent-[var(--color-brand)]" checked={v.isActive} onChange={(e) => setV((s) => ({ ...s, isActive: e.target.checked }))} />
           {t("isActive")}

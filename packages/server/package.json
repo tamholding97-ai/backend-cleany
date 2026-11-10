@@ -2,7 +2,7 @@
   "name": "@cleany/server",
   "version": "0.1.0",
   "private": true,
-  "description": "Server code both APIs share: database, errors, responses, mail, passwords, two-step verification, rate limits",
+  "description": "Server code the APIs share: database, errors, responses, mail, passwords, two-step verification, rate limits, stored files and pictures",
   "exports": {
     "./*": "./src/*.ts"
   },
@@ -10,7 +10,8 @@
     "bcryptjs": "^3.0.2",
     "next": "^15.5.0",
     "nodemailer": "^10.0.10",
-    "pg": "^8.16.3"
+    "pg": "^8.16.3",
+    "sharp": "^0.35.5"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

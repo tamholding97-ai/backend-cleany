@@ -76,10 +76,10 @@ export const NAV_GROUPS = [
     // Partner companies: the program, their accounts and wallets
     group: "partners",
     items: [
-      { key: "applications", href: "/applications", icon: FileSignature, permission: "applications.view" },
-      { key: "companies", href: "/companies", icon: Building2, permission: "companies.view" },
+      { key: "applications", href: "/applications", icon: FileSignature, permission: "applications.view", badge: "applications" },
+      { key: "companies", href: "/companies", icon: Building2, permission: "companies.view", badge: "companies" },
       { key: "serviceReviews", href: "/service-reviews", icon: ClipboardCheck, permission: "companies.view", badge: "serviceReviews" },
-      { key: "wallets", href: "/wallets", icon: Wallet, permission: "wallets.view" },
+      { key: "wallets", href: "/wallets", icon: Wallet, permission: "wallets.view", badge: "transfers" },
     ],
   },
   {

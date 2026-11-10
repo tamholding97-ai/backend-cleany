@@ -1,0 +1,189 @@
+import { z } from "zod";
+import { SERVICE_JOINS, SERVICE_SHOWS } from "@cleany/rules/catalog";
+import { PARTNER_KIT } from "@cleany/rules/kits";
+import type { PriceType } from "@cleany/rules/pricing";
+import type { Locale } from "@/config/constants";
+import { cached, ttl } from "@/lib/cache";
+import { queryRows } from "@/lib/db";
+import { AppError } from "@/lib/errors";
+import { picturesFor } from "@/lib/media";
+import { ok } from "@/lib/response";
+import { parseQuery, publicRoute } from "@/middleware/route";
+
+// The partner companies customers can book (the app's Companies, a category's companies and a company's own
+// page; the website's too). A company shows while it is an active partner (its profile published by Cleany),
+// its account is active and at least one of its services shows: approved, switched on, in a category whose
+// wallet holds money (@cleany/rules/catalog SERVICE_SHOWS). What customers read is the published profile: a
+// change the company made waits for Cleany and is not shown. Oldest partners first. Ratings, reviews and
+// completed jobs come with Orders and Reviews.
+
+const pick = (en: string, ar: string, locale: Locale) => (locale === "ar" ? ar || en : en);
+const n = (v: string | null) => (v === null ? null : Number(v));
+const kitLabel = (list: Array<{ k: string; en: string; ar: string }>, key: string | null | undefined, locale: Locale) => {
+  const o = key ? list.find((x) => x.k === key) : null;
+  return o ? pick(o.en, o.ar, locale) : null;
+};
+
+interface CompanyRow {
+  id: string;
+  name_en: string;
+  name_ar: string;
+  tagline_en: string;
+  tagline_ar: string;
+  about_en: string;
+  about_ar: string;
+  color: string | null;
+  website: string;
+  areas: string[];
+  hours: { days?: string; from?: string; to?: string } | null;
+  emergency: string | null;
+  partner_since: Date;
+  materials_per_hour: string;
+  services: number;
+  categories: string[];
+  lowest_hourly: string | null;
+  lowest_from: string | null;
+}
+
+/** The companies showing now (one of them with `id`, the ones with a live service in `category`) */
+async function visibleCompanies(filter: { id?: string; category?: string }) {
+  return queryRows<CompanyRow>(
+    `SELECT co.id, co.name_en, co.name_ar, co.tagline_en, co.tagline_ar, co.about_en, co.about_ar, co.color, co.website, co.areas, co.hours,
+            co.emergency, COALESCE(co.published_at, co.activated_at, co.created_at) AS partner_since, co.materials_per_hour,
+            count(*)::int AS services,
+            array_agg(DISTINCT s.category_key) AS categories,
+            min(s.price) FILTER (WHERE s.price_type = 'hourly') AS lowest_hourly,
+            min(s.price) FILTER (WHERE s.price_type = 'from') AS lowest_from
+       FROM company_services s ${SERVICE_JOINS}
+      WHERE ${SERVICE_SHOWS} AND co.kind = 'partner' AND ($1::uuid IS NULL OR co.id = $1::uuid)
+      GROUP BY co.id
+     HAVING ($2::text IS NULL OR bool_or(s.category_key = $2))
+      ORDER BY partner_since, co.name_en`,
+    [filter.id ?? null, filter.category ?? null],
+  );
+}
+
+/** The catalogue's categories and the service areas, in their order, by key */
+async function names() {
+  const [categories, areas] = await Promise.all([
+    queryRows<{ key: string; name_en: string; name_ar: string; pricing: "estimate" | "quote"; sort_order: number }>(
+      `SELECT key, name_en, name_ar, pricing, sort_order FROM service_categories WHERE is_active ORDER BY sort_order, key`,
+    ),
+    queryRows<{ key: string; name_en: string; name_ar: string; sort_order: number }>(`SELECT key, name_en, name_ar, sort_order FROM service_areas ORDER BY sort_order, key`),
+  ]);
+  return { categories, areas };
+}
+
+function present(c: CompanyRow, pictures: Awaited<ReturnType<typeof picturesFor>>, lists: Awaited<ReturnType<typeof names>>, locale: Locale) {
+  const pics = pictures.get(c.id);
+  const hours = c.hours ?? {};
+  return {
+    id: c.id,
+    name: pick(c.name_en, c.name_ar, locale),
+    tagline: pick(c.tagline_en, c.tagline_ar, locale),
+    /** The company's colour (its page's accent), "#3E7C6B" */
+    color: c.color,
+    logo: pics?.logo ?? null,
+    /** A landscape photo for the top of its page */
+    cover: pics?.cover ?? null,
+    /** The categories it can be booked in now, in the catalogue's order */
+    categories: lists.categories.filter((k) => c.categories.includes(k.key)).map((k) => ({ key: k.key, name: pick(k.name_en, k.name_ar, locale) })),
+    /** How many of its services customers can book now */
+    services: c.services,
+    /** "From QAR 35 an hour": its lowest hourly price and lowest starting price */
+    lowest: { hourly: n(c.lowest_hourly), from: n(c.lowest_from) },
+    areas: lists.areas.filter((a) => c.areas.includes(a.key)).map((a) => ({ key: a.key, name: pick(a.name_en, a.name_ar, locale) })),
+    /** Its working days (sun_thu · sat_thu · all_week) and hours */
+    hours: { days: hours.days ?? null, daysLabel: kitLabel(PARTNER_KIT.days, hours.days, locale), from: hours.from ?? null, to: hours.to ?? null },
+    /** Emergency call-outs: 24_7 · limited · no */
+    emergency: c.emergency ? { key: c.emergency, label: kitLabel(PARTNER_KIT.emergency, c.emergency, locale) } : null,
+    /** A Cleany partner since (its profile was published) */
+    partnerSince: c.partner_since.toISOString(),
+  };
+}
+
+const listQuery = z.object({ category: z.string().trim().min(1).max(60).optional() });
+
+async function loadList(locale: Locale, category: string | null) {
+  const [rows, lists] = await Promise.all([visibleCompanies({ category: category ?? undefined }), names()]);
+  const pictures = await picturesFor("company", rows.map((r) => r.id));
+  return { companies: rows.map((r) => present(r, pictures, lists, locale)) };
+}
+
+// GET /api/v1/companies?category= (no sign-in) -> { companies: [{ id, name, tagline, color, logo, cover, categories, services, lowest, areas, hours, emergency, partnerSince }] }
+export const listRoute = publicRoute(
+  async ({ req, locale }) => {
+    const { category } = parseQuery(req, listQuery);
+    return ok(await cached(`companies:${locale}:${category ?? ""}`, ttl(), () => loadList(locale, category ?? null)));
+  },
+  { empty: { companies: [] } },
+);
+
+interface ServiceRow {
+  id: string;
+  category_key: string;
+  type_key: string;
+  name_en: string;
+  name_ar: string;
+  description_en: string;
+  description_ar: string;
+  price_type: PriceType;
+  price: string | null;
+  min_hours: string | null;
+}
+
+async function loadCompany(id: string, locale: Locale) {
+  const [rows, lists] = await Promise.all([visibleCompanies({ id }), names()]);
+  const c = rows[0];
+  if (!c) throw new AppError("COMPANY_NOT_FOUND", "This company isn't available");
+  const services = await queryRows<ServiceRow>(
+    `SELECT s.id, s.category_key, s.type_key, s.name_en, s.name_ar, s.description_en, s.description_ar, s.price_type, s.price, s.min_hours
+       FROM company_services s ${SERVICE_JOINS}
+      WHERE s.company_id = $1 AND ${SERVICE_SHOWS}
+      ORDER BY c.sort_order, t.sort_order, s.sort_order, s.created_at`,
+    [c.id],
+  );
+  const [pictures, photos] = await Promise.all([picturesFor("company", [c.id]), picturesFor("company_service", services.map((s) => s.id))]);
+  const company = present(c, pictures, lists, locale);
+  return {
+    company: {
+      ...company,
+      about: pick(c.about_en, c.about_ar, locale),
+      website: c.website || null,
+    },
+    /** Its price for cleaning materials, per worker-hour (when it brings them) */
+    materialsPerHour: Number(c.materials_per_hour),
+    /** Its services customers can book now, by category (book them with POST /estimate and its companyId) */
+    categories: lists.categories
+      .filter((k) => services.some((s) => s.category_key === k.key))
+      .map((k) => ({
+        key: k.key,
+        name: pick(k.name_en, k.name_ar, locale),
+        /** estimate: the booking form shows a price · quote: a free inspection, then a quotation */
+        pricing: k.pricing,
+        services: services
+          .filter((s) => s.category_key === k.key)
+          .map((s) => ({
+            id: s.id,
+            typeKey: s.type_key,
+            name: pick(s.name_en, s.name_ar, locale),
+            description: pick(s.description_en, s.description_ar, locale),
+            /** hourly: per worker-hour · fixed: the visit · from: a starting price (a quotation follows) · quote */
+            priceType: s.price_type,
+            price: n(s.price),
+            /** The company's minimum hours (null: the service's own) */
+            minHours: n(s.min_hours),
+            photo: photos.get(s.id)?.photo ?? null,
+          })),
+      })),
+  };
+}
+
+// GET /api/v1/companies/:id (no sign-in) -> { company: { …, about, website }, materialsPerHour, categories: [{ key, name, pricing, services }] }
+export const companyRoute = publicRoute<{ id: string }>(
+  async ({ params, locale }) => {
+    if (!z.string().uuid().safeParse(params.id).success) throw new AppError("COMPANY_NOT_FOUND", "This company isn't available");
+    return ok(await cached(`company:${locale}:${params.id}`, ttl(), () => loadCompany(params.id, locale)));
+  },
+  { empty: null },
+);

@@ -21,6 +21,7 @@ import { useCompanyAuth } from "@/features/company-auth/company-auth-provider";
 import { useCompanyErrorMessage } from "@/hooks/use-company-error-message";
 import { cn } from "@/lib/cn";
 import { formatMoney } from "@/lib/money";
+import { useRemoveServicePhoto, useUploadServicePhoto } from "@/features/company-partner/hooks/use-company-partner";
 import {
   useCompanyServices,
   useCompanyWallets,
@@ -172,9 +173,16 @@ function CategoryPanel({ category, needsWallet, canMove, onMove }) {
   const create = useCreateCompanyService();
   const update = useUpdateCompanyService();
   const remove = useRemoveCompanyService();
+  const uploadPhoto = useUploadServicePhoto();
+  const removePhoto = useRemoveServicePhoto();
   const [confirm, confirmDialog] = useConfirm();
   const [editing, setEditing] = useState(null); // { type, service }
   const { open } = category;
+  /** The photo shown in the form: a new one waiting for Cleany, else the one customers see */
+  const pickerPhoto = (s) => {
+    const p = s?.pendingPhoto ?? s?.photo;
+    return p ? { urls: p } : null;
+  };
   const name = pick(locale, category.nameEn, category.nameAr);
   const num = (n) => new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(n);
   const stop = async (x) => {
@@ -240,6 +248,7 @@ function CategoryPanel({ category, needsWallet, canMove, onMove }) {
                   <td className="px-5 py-3">
                     <span className="text-ink block font-medium">{shown}</span>
                     {s?.pendingChanges && <span className="text-brand-strong block text-[12.5px]">{t("textWaiting")}</span>}
+                    {s?.pendingPhoto && s.reviewStatus === "approved" && <span className="text-brand-strong block text-[12.5px]">{t("photoWaiting")}</span>}
                     {s?.reviewStatus === "rejected" && s.reviewNote && <span className="text-danger block text-[12.5px]">{t("note", { note: s.reviewNote })}</span>}
                     {!x.isActive && <span className="text-warning block text-[12.5px]">{t("typeOff")}</span>}
                   </td>
@@ -286,6 +295,10 @@ function CategoryPanel({ category, needsWallet, canMove, onMove }) {
           type={editing.type}
           service={editing.service}
           reviewed={needsWallet}
+          withPhoto
+          photoCurrent={pickerPhoto(editing.service)}
+          photoHint={editing.service?.pendingPhoto ? t("photoHintWaiting") : needsWallet ? t("photoHintReviewed") : undefined}
+          savePhoto={(saved, choice) => (choice.file ? uploadPhoto.mutateAsync({ id: saved.id, file: choice.file }) : removePhoto.mutateAsync(saved.id))}
           errorMessage={errorMessage}
           onClose={() => setEditing(null)}
           onSave={(body) => (editing.service ? update.mutateAsync({ id: editing.service.id, ...body }) : create.mutateAsync({ typeKey: editing.type.key, ...body }))}

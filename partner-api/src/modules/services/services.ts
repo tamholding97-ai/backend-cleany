@@ -9,6 +9,7 @@ import {
   type ServiceReviewStatus,
   type ServiceText,
 } from "@cleany/rules/catalog";
+import { profileEditable } from "@cleany/rules/partners";
 import { PRICE_TYPES, type PriceType } from "@cleany/rules/pricing";
 import { env } from "@/config/env";
 import { isUniqueViolation, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
@@ -16,6 +17,7 @@ import { AppError } from "@/lib/errors";
 import { created, ok } from "@/lib/response";
 import { parseBody, route } from "@/middleware/route";
 import type { AuthUser } from "@/modules/auth/auth.types";
+import { formFile, readForm, removeCurrent, savePicture } from "@/modules/partner/files";
 import { toIso } from "@/utils/validation";
 
 // The company's Services & prices: the catalogue services it offers, at its own prices. Prices and switching a
@@ -78,24 +80,27 @@ interface Photo {
   large: string | null;
 }
 
-/** The services' photos (set by Cleany's team for now) */
-async function photosOf(ids: string[]) {
-  const out = new Map<string, Photo>();
+/** The services' photos: the one customers see, and a new one waiting for Cleany (a partner's) */
+async function photosOf(ids: string[], q?: Queryable) {
+  const out = new Map<string, { photo: Photo | null; pending: Photo | null }>();
   if (!ids.length) return out;
   const base = env().MEDIA_BASE_URL.replace(/\/$/, "");
-  const rows = await queryRows<{ owner_id: string; variants: Record<string, { key: string }> }>(
-    `SELECT owner_id, variants FROM attachments
-     WHERE owner_type = 'company_service' AND purpose = 'photo' AND owner_id = ANY($1::uuid[]) AND status = 'active'`,
+  const rows = await queryRows<{ owner_id: string; purpose: "photo" | "photo_pending"; variants: Record<string, { key: string }> }>(
+    `SELECT owner_id, purpose, variants FROM attachments
+     WHERE owner_type = 'company_service' AND purpose IN ('photo', 'photo_pending') AND owner_id = ANY($1::uuid[]) AND status = 'active'`,
     [ids],
+    q,
   );
   for (const r of rows) {
     const url = (name: string) => (r.variants[name] ? `${base}/${r.variants[name].key}` : null);
-    out.set(r.owner_id, { small: url("small"), medium: url("medium"), large: url("large") });
+    const entry = out.get(r.owner_id) ?? { photo: null, pending: null };
+    entry[r.purpose === "photo" ? "photo" : "pending"] = { small: url("small"), medium: url("medium"), large: url("large") };
+    out.set(r.owner_id, entry);
   }
   return out;
 }
 
-function presentService(s: ServiceRow, photo: Photo | null) {
+function presentService(s: ServiceRow, photos: { photo: Photo | null; pending: Photo | null } | null) {
   return {
     id: s.id,
     categoryKey: s.category_key,
@@ -110,7 +115,10 @@ function presentService(s: ServiceRow, photo: Photo | null) {
     /** Your own minimum hours (null: the catalogue's) */
     minHours: n(s.min_hours),
     isActive: s.is_active,
-    photo,
+    /** The photo customers see */
+    photo: photos?.photo ?? null,
+    /** A new photo waiting for Cleany (customers keep seeing the current one meanwhile) */
+    pendingPhoto: photos?.pending ?? null,
     /** pending: waiting for Cleany · approved · rejected (reviewNote says why: change it to send it again) */
     reviewStatus: s.review_status,
     /** A new name or description waiting for Cleany; customers see the current one meanwhile */
@@ -251,6 +259,12 @@ async function findService(user: AuthUser, id: string, q?: Queryable, lock = fal
 
 const present = async (row: ServiceRow) => presentService(row, (await photosOf([row.id])).get(row.id) ?? null);
 
+/** A partner adds services once its agreement is verified (Cleany's own company any time) */
+async function assertCanOffer(user: AuthUser) {
+  if (user.companyKind === "cleany") return;
+  if (!profileEditable(user.partnerStatus)) throw new AppError("SERVICES_NOT_YET", "You can add services once your agreement is verified");
+}
+
 // POST /api/v1/services { typeKey, priceType, price?, minHours?, nameEn?, nameAr?, descriptionEn?, descriptionAr?, isActive? }
 //   -> 201 the service, waiting for Cleany's approval
 export const createRoute = route(async ({ req, user }) => {
@@ -263,6 +277,7 @@ export const createRoute = route(async ({ req, user }) => {
   );
   if (!type) throw new AppError("SERVICE_TYPE_NOT_FOUND", "This service isn't in Cleany's catalogue");
   if (!c.categories.includes(type.category_key)) throw new AppError("CATEGORY_NOT_YOURS", "Your company doesn't work in this category");
+  await assertCanOffer(user);
   await assertOpen(user, type.category_key);
   const p = checkPrice(input, type.pricing);
   const cleany = user.companyKind === "cleany";
@@ -359,7 +374,13 @@ export const updateRoute = route<{ id: string }>(async ({ req, params, user }) =
         const waiting = pendingText(live, row.pending_changes, change);
         set("pending_changes", waiting ? JSON.stringify(waiting) : null);
         if (!sameText(waiting, row.pending_changes)) {
-          sets.push(waiting ? "submitted_at = now()" : "submitted_at = NULL", "review_note = NULL");
+          // (a new photo waiting keeps it in Cleany's list)
+          sets.push(
+            waiting
+              ? "submitted_at = now()"
+              : `submitted_at = CASE WHEN EXISTS (SELECT 1 FROM attachments pa WHERE pa.owner_type = 'company_service' AND pa.owner_id = company_services.id AND pa.purpose = 'photo_pending' AND pa.status = 'active') THEN submitted_at END`,
+            "review_note = NULL",
+          );
         }
       }
     } else {
@@ -390,4 +411,55 @@ export const materialsRoute = route(async ({ req, user }) => {
   const { materialsPerHour } = await parseBody(req, materialsBody);
   await queryOne(`UPDATE companies SET materials_per_hour = $2 WHERE id = $1`, [user.companyId, materialsPerHour]);
   return ok({ materialsPerHour });
+});
+
+// ---------------------------------------------------------------- photos
+
+/** A service still waits for Cleany for something else than its photo */
+const otherwiseWaiting = async (id: string, q: Queryable) =>
+  Boolean((await queryOne<{ id: string }>(`SELECT id FROM company_services WHERE id = $1 AND (review_status <> 'approved' OR pending_changes IS NOT NULL)`, [id], q))?.id);
+
+// POST /api/v1/services/:id/photo (multipart: file; JPG, PNG or WebP) -> the service. A partner's photo waits for Cleany
+// (pendingPhoto) like a new name; customers keep seeing the current one. Cleany's own company: live at once.
+export const uploadPhotoRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const form = await readForm(req);
+  const file = formFile(form);
+  const body = Buffer.from(await file.arrayBuffer());
+  await withTransaction(async (tx) => {
+    const row = await findService(user, params.id, tx, true);
+    await assertOpen(user, row.category_key, tx);
+    const cleany = user.companyKind === "cleany";
+    const purpose = cleany ? "photo" : "photo_pending";
+    await removeCurrent(tx, "company_service", row.id, purpose);
+    await savePicture(tx, body, { ownerType: "company_service", ownerId: row.id, purpose, originalName: file.name, user }, "services");
+    if (cleany) return;
+    // Waiting again: a service not approved yet is sent again as it is; a live one's photo joins its other changes
+    await tx.query(
+      `UPDATE company_services
+          SET review_status = CASE WHEN review_status = 'rejected' THEN 'pending' ELSE review_status END,
+              submitted_at = now(), review_note = NULL, updated_by_type = 'company_user', updated_by = $2
+        WHERE id = $1`,
+      [row.id, user.id],
+    );
+  });
+  return ok(await present(await findService(user, params.id)));
+});
+
+// DELETE /api/v1/services/:id/photo -> the service: a photo waiting for Cleany is dropped; otherwise the photo is removed
+export const removePhotoRoute = route<{ id: string }>(async ({ params, user }) => {
+  await withTransaction(async (tx) => {
+    const row = await findService(user, params.id, tx, true);
+    await assertOpen(user, row.category_key, tx);
+    const photos = (await photosOf([row.id], tx)).get(row.id);
+    if (photos?.pending) {
+      await removeCurrent(tx, "company_service", row.id, "photo_pending");
+      // Nothing else waits on a live service: it's no longer in Cleany's list
+      if (!(await otherwiseWaiting(row.id, tx))) await tx.query(`UPDATE company_services SET submitted_at = NULL WHERE id = $1`, [row.id]);
+    } else if (photos?.photo) {
+      await removeCurrent(tx, "company_service", row.id, "photo");
+    } else {
+      throw new AppError("PICTURE_NOT_FOUND", "There's no photo to remove");
+    }
+  });
+  return ok(await present(await findService(user, params.id)));
 });

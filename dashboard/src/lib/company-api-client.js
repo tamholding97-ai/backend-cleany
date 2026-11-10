@@ -95,3 +95,22 @@ export async function companyFetch(path, { method = "GET", body, query, headers,
 
   return withCode ? { data: payload.data, code: payload.code ?? null } : payload.data;
 }
+
+/** A private file from the Companies API as a Blob (the company's document, signature or transfer slip) */
+export async function companyBlob(path) {
+  const get = () =>
+    fetch(`${API_URL}${path}`, { headers: { "Accept-Language": getCurrentLocale(), ...(getCompanyToken() ? { Authorization: `Bearer ${getCompanyToken()}` } : {}) } });
+  let res;
+  try {
+    if (!getCompanyToken() && getCompanyRefreshToken()) await refreshTokens();
+    res = await get();
+    if (res.status === 401 && (await refreshTokens())) res = await get();
+  } catch {
+    throw new ApiError({ code: "NETWORK_ERROR", message: "Could not reach the server", status: 0 });
+  }
+  if (!res.ok || (res.headers.get("content-type") ?? "").includes("application/json")) {
+    const payload = await res.json().catch(() => null);
+    throw new ApiError({ code: payload?.code, message: payload?.message, status: res.status });
+  }
+  return res.blob();
+}

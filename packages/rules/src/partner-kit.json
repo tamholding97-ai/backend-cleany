@@ -122,16 +122,16 @@
       "tone": "good",
       "en": "Contract verified – ready for onboarding",
       "ar": "تم التحقق من العقد – جاهز للانضمام",
-      "info_en": "Your agreement is verified. We're preparing your company profile on the Cleany app.",
-      "info_ar": "تم التحقق من الاتفاقية، ونجهّز الآن ملف شركتك على تطبيق كليني."
+      "info_en": "Your agreement is verified. Now complete your company profile in English and Arabic and send it for review.",
+      "info_ar": "تم التحقق من الاتفاقية. أكمل الآن ملف شركتك بالعربية والإنجليزية وأرسله للمراجعة."
     },
     "profile_creation": {
       "stage": 8,
       "tone": "review",
       "en": "Partner profile creation",
       "ar": "إنشاء ملف الشريك",
-      "info_en": "Our team is setting up your company profile, services and prices on the app.",
-      "info_ar": "يُعدّ فريقنا ملف شركتك وخدماتها وأسعارها على التطبيق."
+      "info_en": "You're completing your company profile: its name, about, logo, areas and hours, with your services and prices. Send it for review when it's ready.",
+      "info_ar": "أنت الآن تُكمل ملف شركتك: الاسم والنبذة والشعار والمناطق وساعات العمل، مع خدماتك وأسعارها. أرسله للمراجعة عندما يصبح جاهزًا."
     },
     "profile_review": {
       "stage": 9,

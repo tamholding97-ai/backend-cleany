@@ -8,6 +8,7 @@ import { Button } from "./button";
 // scrolls again only when the last one closes (a confirmation can open over a form)
 const openDialogs = [];
 
+/** `wide`: true for a wider form, "xl" for a document or a file shown inside */
 export function Dialog({ open, onClose, title, description, children, closeLabel = "Close", wide = false }) {
   const titleId = useId();
   const panelRef = useRef(null);
@@ -48,7 +49,7 @@ export function Dialog({ open, onClose, title, description, children, closeLabel
           role="dialog"
           aria-modal="true"
           aria-labelledby={titleId}
-          className={`pointer-events-auto relative w-full ${wide ? "max-w-2xl" : "max-w-md"} rounded-[var(--radius-panel)] border border-line bg-surface shadow-[0_24px_60px_-20px_rgb(19_35_43/0.45)]`}
+          className={`pointer-events-auto relative w-full ${wide === "xl" ? "max-w-4xl" : wide ? "max-w-2xl" : "max-w-md"} rounded-[var(--radius-panel)] border border-line bg-surface shadow-[0_24px_60px_-20px_rgb(19_35_43/0.45)]`}
         >
           <div className="flex items-start justify-between gap-4 px-5 pt-5">
             <div>

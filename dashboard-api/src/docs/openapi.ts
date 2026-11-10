@@ -650,6 +650,200 @@ const ROUTES: RouteDoc[] = [
     ],
   },
 
+  // ---------------------------------------------------------------- partners: applications and companies
+  {
+    method: "get",
+    path: "/api/v1/applications",
+    tag: "Partners",
+    access: "applications.view",
+    summary: "Partner applications, until their agreement is verified",
+    query: ["tab", "q"],
+    description:
+      "`tab`: waiting (Cleany's turn: to review, approve, send or verify the agreement; the default) · company (the company's turn: information, its signature, corrections) · declined · all. `q` searches the names, reference, CR number and contact. Oldest step first.",
+    example: {
+      applications: [
+        { id: "…", ref: "CP-2026-0004", legalName: "Najma Home Services W.L.L.", nameEn: "Najma Home Services", partnerStatus: "submitted", partnerStatusAt: "…", submittedAt: "…", categories: ["residential_cleaning"], city: "doha", documents: 2, source: "dashboard", logo: null, waitingFor: "cleany" },
+      ],
+      counts: { waiting: 1, company: 1, declined: 0, all: 2 },
+    },
+  },
+  {
+    method: "get",
+    path: "/api/v1/companies",
+    tag: "Partners",
+    access: "companies.view",
+    summary: "Partner companies whose agreement is verified",
+    query: ["tab", "q"],
+    description:
+      "`tab`: all (the default) · ready (documents, agreement and the activation amount in place, not activated yet) · profiles (a profile or its changes to publish) · active · waiting (for activation, not ready) · suspended. `needed`: what the company still has to add for activation; `visible`: customers find it in the app now.",
+    example: {
+      companies: [
+        { id: "…", ref: "CP-2026-0001", nameEn: "Sidra Cleaning Services", logo: "https://…", partnerStatus: "active", accountStatus: "active", profileStatus: "published", categories: 3, commissionPct: 15, balance: 1250, liveServices: 6, pendingTransfers: 0, ready: false, needed: 0, visible: true, activatedAt: "…" },
+      ],
+      counts: { ready: 0, profiles: 1, active: 1, waiting: 1, suspended: 0, all: 3 },
+    },
+  },
+  {
+    method: "get",
+    path: "/api/v1/companies/{id}",
+    tag: "Partners",
+    access: "applications.view or companies.view",
+    summary: "A partner company's page: where it stands, its application and documents, agreement, profile, services, wallets, logins",
+    description:
+      "`stage`: the partner kit's 1–10 (0 declined) and `info` what the company reads about it. `checklist`: the activation steps. `application.gaps`: what is missing (field names, doc_cr). `agreement`: the one in progress, else the one in force (`document`: its text in both languages, as signed). `profile.pending`: what waits on a published profile. `can`: the steps open now (the page also checks your permissions).",
+    example: {
+      company: { id: "…", ref: "CP-2026-0002", nameEn: "Marjan Cleaning Services", partnerStatus: "contract_submitted", accountStatus: "pending", commissionPct: 15, profileStatus: "draft" },
+      stage: 6,
+      checklist: { applied: true, documents: true, agreement: false, funded: false, activated: false, ready: false, needed: 500 },
+      visible: false,
+      application: { fields: { legalName: "Marjan Cleaning Services W.L.L.", crNumber: "123456" }, documents: [{ id: "…", kind: "cr", name: "CR.pdf", mimeType: "application/pdf", sizeBytes: 182345 }], gaps: [], request: null, reply: null, declined: null },
+      agreement: { id: "…", status: "signed", terms: { commissionPct: 15, settlementDays: 14, noticeDays: 30, termMonths: 12, startDate: "2026-11-17" }, details: { signatoryName: "Mariam Al-Kuwari", iban: "QA58 DOHB …" }, signedAt: "…", signature: { id: "…" } },
+      can: { verify: true, corrections: true, decline: true, activate: false },
+    },
+    errors: [["COMPANY_NOT_FOUND", "No such partner company"]],
+  },
+  { method: "get", path: "/api/v1/companies/{id}/timeline", tag: "Partners", access: "applications.view or companies.view", summary: "The company's timeline, newest first, the team's own notes included (`internal`)", example: { events: [{ id: "…", kind: "applied", actor: { type: "company_user", name: "Mariam Al-Kuwari" }, message: null, data: {}, internal: false, createdAt: "…" }] } },
+  { method: "post", path: "/api/v1/companies/{id}/notes", tag: "Partners", access: "applications.manage or companies.manage", summary: "A note in the timeline for Cleany's team only", body: { text: "Called the owner: the CR renewal is on its way." }, example: { ok: true } },
+  {
+    method: "post",
+    path: "/api/v1/companies/{id}/review",
+    tag: "Partners",
+    access: "applications.manage",
+    summary: "Start the review (submitted → under review)",
+    description: "Answers with the company page. Every step below writes the timeline; the ones that tell the company add a notice to its bell and email its owners in their language.",
+    errors: [["WRONG_STEP", "Not open from where the company stands (someone may have taken it)"]],
+  },
+  { method: "post", path: "/api/v1/companies/{id}/request-info", tag: "Partners", access: "applications.manage", summary: "Ask for more information: the company replies (with documents) from Getting started", body: { message: "Please send the municipality licence." }, errors: [["WRONG_STEP", "Not open now"]] },
+  { method: "post", path: "/api/v1/companies/{id}/approve", tag: "Partners", access: "applications.manage", summary: "Approve the application and its documents (bank transfers open; the agreement comes next)", body: { message: "" }, errors: [["WRONG_STEP", "Not open now"]] },
+  { method: "post", path: "/api/v1/companies/{id}/decline", tag: "Partners", access: "applications.manage", summary: "Decline, with an optional message (the company can change its application and apply again)", body: { message: "We're not adding companies in your area yet." }, errors: [["WRONG_STEP", "Not open now"]] },
+  {
+    method: "post",
+    path: "/api/v1/companies/{id}/agreement",
+    tag: "Partners",
+    access: "applications.manage",
+    summary: "Send the Cleany Partnership Agreement with this company's terms (an unsigned or corrected one is replaced)",
+    body: { commissionPct: 15, settlementDays: 14, noticeDays: 30, termMonths: 12, startDate: "2026-11-17", message: "" },
+    errors: [["WRONG_STEP", "Not approved yet, or already signed"]],
+  },
+  { method: "post", path: "/api/v1/companies/{id}/agreement/review", tag: "Partners", access: "applications.manage", summary: "Start checking the signed agreement", errors: [["AGREEMENT_NOT_FOUND", "No signed agreement"], ["WRONG_STEP", "Not open now"]] },
+  {
+    method: "post",
+    path: "/api/v1/companies/{id}/agreement/verify",
+    tag: "Partners",
+    access: "applications.manage",
+    summary: "Verify the signed agreement: its commission and payout days become the company's order fee and payouts",
+    body: { checks: { details: true, bank: true, signature: true } },
+    errors: [
+      ["CHECKS_REQUIRED", "The three checks aren't all ticked"],
+      ["AGREEMENT_NOT_FOUND", "No signed agreement"],
+      ["WRONG_STEP", "Not open now"],
+    ],
+  },
+  { method: "post", path: "/api/v1/companies/{id}/agreement/corrections", tag: "Partners", access: "applications.manage", summary: "Ask for corrections: the company corrects its details and signs again", body: { message: "The IBAN is in another company's name." }, errors: [["AGREEMENT_NOT_FOUND", "No signed agreement"], ["WRONG_STEP", "Not open now"]] },
+  {
+    method: "post",
+    path: "/api/v1/companies/{id}/profile/publish",
+    tag: "Partners",
+    access: "companies.manage",
+    summary: "Publish a new profile (the company becomes an active partner), or a published profile's changes and new pictures",
+    body: { sentAt: "2026-11-10T08:00:00.000Z" },
+    description: "`sentAt`: the one the reviewer saw.",
+    errors: [
+      ["NOTHING_TO_REVIEW", "Nothing waits (decided already)"],
+      ["REVIEW_CHANGED", "The company changed its profile since: look again"],
+      ["WRONG_STEP", "Not open now"],
+    ],
+  },
+  {
+    method: "post",
+    path: "/api/v1/companies/{id}/profile/return",
+    tag: "Partners",
+    access: "companies.manage",
+    summary: "Send the profile (or its changes) back with a message; a published profile's changes are kept for the company to fix",
+    body: { message: "Add an Arabic description.", sentAt: "2026-11-10T08:00:00.000Z" },
+    errors: [
+      ["NOTHING_TO_REVIEW", "Nothing waits (decided already)"],
+      ["REVIEW_CHANGED", "The company changed its profile since: look again"],
+    ],
+  },
+  {
+    method: "post",
+    path: "/api/v1/companies/{id}/activate",
+    tag: "Partners",
+    access: "companies.manage",
+    summary: "Activate the company account (documents approved, agreement verified, the activation amount in the wallet)",
+    errors: [
+      ["NOT_READY", "Something on the checklist is missing"],
+      ["ALREADY_ACTIVE", "Active already"],
+      ["COMPANY_SUSPENDED", "Suspended: reinstate it instead"],
+    ],
+  },
+  { method: "post", path: "/api/v1/companies/{id}/suspend", tag: "Partners", access: "companies.manage", summary: "Suspend, with the reason the company reads (customers no longer see it; its logins still work)", body: { reason: "The trade licence has expired." }, errors: [["ALREADY_SUSPENDED", "Suspended already"]] },
+  { method: "post", path: "/api/v1/companies/{id}/reinstate", tag: "Partners", access: "companies.manage", summary: "Reinstate: active again, or back to waiting for activation if it never was", errors: [["NOT_SUSPENDED", "Not suspended"]] },
+  {
+    method: "put",
+    path: "/api/v1/companies/{id}/terms",
+    tag: "Partners",
+    access: "companies.manage",
+    summary: "Change the order fee and payout days once the agreement is verified (the company reads the reason)",
+    body: { commissionPct: 12.5, settlementDays: 7, reason: "Volume discount from December." },
+    errors: [["TERMS_NOT_YET", "Before the agreement is verified: set them when sending it"]],
+  },
+  {
+    method: "put",
+    path: "/api/v1/companies/{id}/categories",
+    tag: "Partners",
+    access: "companies.manage",
+    summary: "The categories the company works in; a category taken away gives its wallet's money back to the main wallet",
+    body: { categories: ["residential_cleaning", "deep_cleaning"], message: "" },
+    errors: [
+      ["CATEGORY_NOT_FOUND", "Not in the catalogue"],
+      ["NOTHING_TO_CHANGE", "These are its categories already"],
+    ],
+  },
+  { method: "get", path: "/api/v1/partners/counts", tag: "Partners", access: "signedIn", summary: "The menu's badges: applications waiting for the team, companies to publish or activate, transfers to check", example: { applications: 2, companies: 1, transfers: 1 } },
+  { method: "get", path: "/api/v1/partners/settings", tag: "Partners", access: "applications.view", summary: "Who is emailed when a company applies, replies, signs or sends its profile, and the agreement's default terms", example: { notifyEmails: ["partners@cleany.qa"], defaultTerms: { commissionPct: 15, settlementDays: 14, noticeDays: 30, termMonths: 12 } } },
+  { method: "put", path: "/api/v1/partners/settings", tag: "Partners", access: "applications.manage", summary: "Change the partner program's settings", body: { notifyEmails: ["partners@cleany.qa"], defaultTerms: { commissionPct: 15, settlementDays: 14, noticeDays: 30, termMonths: 12 } } },
+  {
+    method: "get",
+    path: "/api/v1/files/{id}",
+    tag: "Partners",
+    access: "applications.view or companies.view",
+    summary: "A company's private file: an application document, its agreement's signature, or a bank transfer's slip (wallets.view too)",
+    description: "Answers the file itself (not JSON), with `Content-Disposition: inline`.",
+    errors: [["FILE_NOT_FOUND", "No such file"]],
+  },
+
+  // ---------------------------------------------------------------- partners: wallets (bank transfers)
+  {
+    method: "get",
+    path: "/api/v1/transfers",
+    tag: "Wallets",
+    access: "wallets.view",
+    summary: "Bank transfers companies sent to add funds: the ones to check first",
+    query: ["status", "companyId"],
+    description: "`status`: pending (the default) · decided · all.",
+    example: {
+      transfers: [{ id: "…", ref: "TX-2026-00014", company: { id: "…", ref: "CP-2026-0002", nameEn: "Marjan Cleaning Services" }, amount: 500, status: "pending", reference: "FT2631400123", note: null, reason: null, createdAt: "…", sentBy: "Mariam Al-Kuwari", slip: { id: "…", name: "transfer.pdf", mimeType: "application/pdf" } }],
+      counts: { pending: 1 },
+    },
+  },
+  { method: "post", path: "/api/v1/transfers/{id}/confirm", tag: "Wallets", access: "wallets.manage", summary: "Confirm: the money reached Cleany's account and goes into the company's main wallet", errors: [["TRANSFER_NOT_FOUND", "No such transfer"], ["ALREADY_DECIDED", "Decided already"]] },
+  { method: "post", path: "/api/v1/transfers/{id}/reject", tag: "Wallets", access: "wallets.manage", summary: "Reject, with the reason the company reads", body: { reason: "We can't find this transfer in our account." }, errors: [["TRANSFER_NOT_FOUND", "No such transfer"], ["ALREADY_DECIDED", "Decided already"]] },
+  { method: "get", path: "/api/v1/wallets/settings", tag: "Wallets", access: "wallets.view", summary: "The activation amount, the smallest transfer, how many can wait at once, the low-balance alert and Cleany's bank details", example: { activationAmount: 500, minDeposit: 100, maxPendingTransfers: 3, lowBalance: 100, methods: ["bank_transfer"], bank: { bank: "Qatar National Bank", name: "Cleany Facility Services W.L.L.", iban: "QA…", swift: "QNBAQAQA" } } },
+  {
+    method: "put",
+    path: "/api/v1/wallets/settings",
+    tag: "Wallets",
+    access: "wallets.manage",
+    summary: "Change the wallet settings",
+    body: { activationAmount: 500, minDeposit: 100, maxPendingTransfers: 3, lowBalance: 100, bank: { bank: "Qatar National Bank", name: "Cleany Facility Services W.L.L.", iban: "QA58DOHB00001234567890ABCDEFG", swift: "QNBAQAQA" } },
+    errors: [
+      ["IBAN_INVALID", "Not a Qatari IBAN"],
+      ["SWIFT_INVALID", "Not a SWIFT code"],
+    ],
+  },
+
   // ---------------------------------------------------------------- admins
   {
     method: "get",
@@ -916,7 +1110,10 @@ const ACCESS_TEXT = (a: Access) =>
       ? "Any signed-in admin."
       : a === "superAdmin"
         ? "**Super admin only.**"
-        : `Permission \`${a}\`.`;
+        : `Permission ${a
+            .split(" or ")
+            .map((p) => `\`${p}\``)
+            .join(" or ")}.`;
 
 function operation(r: RouteDoc) {
   const pathParams = [...r.path.matchAll(/\{(\w+)\}/g)].map((m) => ({

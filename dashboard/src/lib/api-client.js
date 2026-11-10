@@ -76,6 +76,23 @@ export async function apiFetch(path, { method = "GET", body, query, headers, sig
   return payload.data;
 }
 
+/** A file from the Dashboard API as a Blob, signed in (a company's private document, signature or transfer slip). */
+export async function apiBlob(path) {
+  let res;
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      headers: { "Accept-Language": getCurrentLocale(), ...(getToken() ? { Authorization: `Bearer ${getToken()}` } : {}) },
+    });
+  } catch {
+    throw new ApiError({ code: "NETWORK_ERROR", message: "Could not reach the server", status: 0 });
+  }
+  if (!res.ok || (res.headers.get("content-type") ?? "").includes("application/json")) {
+    const payload = await res.json().catch(() => null);
+    throw new ApiError({ code: payload?.code, message: payload?.message, status: res.status });
+  }
+  return res.blob();
+}
+
 /** Downloads a file from the Dashboard API (e.g. a report as CSV), signed in, named `filename`. */
 export async function apiDownload(path, { query, filename } = {}) {
   let res;

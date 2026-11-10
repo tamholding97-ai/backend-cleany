@@ -332,6 +332,144 @@ describe("services & pricing", () => {
   });
 });
 
+describe("partners", () => {
+  // The demo data's partners (npm run db:seed:demo). The whole journey, from sign-up to an active partner, runs in
+  // the Companies API tests (the company's side, with these endpoints for the team's).
+  const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
+  const SIDRA_CR = "5a1d0000-0000-4000-8007-000000000001";
+
+  test("applications: each tab and its count", async () => {
+    for (const tab of ["waiting", "company", "declined", "all"]) {
+      const { applications, counts } = data(await call("GET", `/api/v1/applications?tab=${tab}`, { token }));
+      assert.equal(counts[tab], applications.length, tab);
+      for (const a of applications) {
+        assert.ok(a.id && a.ref && a.partnerStatus, JSON.stringify(a));
+        if (tab === "waiting") assert.equal(a.waitingFor, "cleany");
+        if (tab === "company") assert.equal(a.waitingFor, "company");
+        if (tab === "declined") assert.equal(a.partnerStatus, "declined");
+      }
+    }
+    const found = data(await call("GET", "/api/v1/applications?tab=all&q=CP-2026-0004", { token })).applications;
+    assert.ok(found.every((a) => a.ref === "CP-2026-0004"));
+    expectError(await call("GET", "/api/v1/applications?tab=nope", { token }), 400, "VALIDATION_ERROR");
+  });
+
+  test("companies: each tab, and what each still needs for activation", async () => {
+    for (const tab of ["all", "ready", "profiles", "active", "waiting", "suspended"]) {
+      const { companies, counts } = data(await call("GET", `/api/v1/companies?tab=${tab}`, { token }));
+      assert.equal(counts[tab], companies.length, tab);
+      for (const c of companies) {
+        assert.equal(typeof c.ready, "boolean");
+        assert.ok(c.needed >= 0);
+        if (tab === "active") assert.equal(c.accountStatus, "active");
+        if (tab === "suspended") assert.equal(c.accountStatus, "suspended");
+        if (tab === "ready") assert.ok(c.ready && c.accountStatus === "pending");
+      }
+    }
+  });
+
+  test("a company page: where it stands, its application, agreement and profile, and the steps open now", async () => {
+    const d = data(await call("GET", `/api/v1/companies/${SIDRA}`, { token }));
+    assert.equal(d.company.ref, "CP-2026-0001");
+    assert.ok(d.stage >= 1 && d.info.en && d.info.ar);
+    assert.equal(d.checklist.agreement, true);
+    assert.equal(d.agreement.status, "verified");
+    assert.ok(d.agreement.document.clauses.length > 0 && d.agreement.document.title.ar);
+    assert.ok(d.application.documents.some((x) => x.kind === "cr"));
+    assert.deepEqual(d.application.gaps, []);
+    assert.equal(d.can.approve, false);
+    assert.equal(d.can.changeTerms, true);
+    assert.ok(Array.isArray(d.logins) && d.logins.length > 0);
+    expectError(await call("GET", `/api/v1/companies/${crypto.randomUUID()}`, { token }), 400, "COMPANY_NOT_FOUND");
+    expectError(await call("GET", "/api/v1/companies/nope", { token }), 400, "COMPANY_NOT_FOUND");
+  });
+
+  test("a step that isn't open is refused, and a message is checked first", async () => {
+    expectError(await call("POST", `/api/v1/companies/${SIDRA}/approve`, { token, body: {} }), 400, "WRONG_STEP");
+    expectError(await call("POST", `/api/v1/companies/${SIDRA}/review`, { token, body: {} }), 400, "WRONG_STEP");
+    expectError(await call("POST", `/api/v1/companies/${SIDRA}/request-info`, { token, body: { message: " " } }), 400, "VALIDATION_ERROR");
+    expectError(await call("POST", `/api/v1/companies/${SIDRA}/agreement/verify`, { token, body: {} }), 400, "CHECKS_REQUIRED");
+    expectError(await call("POST", `/api/v1/companies/${SIDRA}/suspend`, { token, body: { reason: "" } }), 400, "VALIDATION_ERROR");
+    expectError(await call("PUT", `/api/v1/companies/${SIDRA}/terms`, { token, body: { commissionPct: 12, settlementDays: 7, reason: "" } }), 400, "VALIDATION_ERROR");
+    expectError(await call("PUT", `/api/v1/companies/${SIDRA}/categories`, { token, body: { categories: ["nope"] } }), 400, "CATEGORY_NOT_FOUND");
+  });
+
+  test("the timeline: the team's notes stay with the team", async () => {
+    const text = `Called the owner ${unique()}`;
+    data(await call("POST", `/api/v1/companies/${SIDRA}/notes`, { token, body: { text } }));
+    const { events } = data(await call("GET", `/api/v1/companies/${SIDRA}/timeline`, { token }));
+    const note = events.find((e) => e.message === text);
+    assert.ok(note, "the note is in the timeline");
+    assert.equal(note.kind, "note");
+    assert.equal(note.internal, true);
+    expectError(await call("POST", `/api/v1/companies/${SIDRA}/notes`, { token, body: { text: "" } }), 400, "VALIDATION_ERROR");
+  });
+
+  test("a company's documents open for the team only through the API", async () => {
+    const res = await fetch(`${API_URL}/api/v1/files/${SIDRA_CR}`, { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-type"), "application/pdf");
+    assert.match(res.headers.get("content-disposition") ?? "", /inline/);
+    expectError(await call("GET", `/api/v1/files/${crypto.randomUUID()}`, { token }), 400, "FILE_NOT_FOUND");
+    const anonymous = await fetch(`${API_URL}/api/v1/files/${SIDRA_CR}`);
+    assert.equal(anonymous.status, 401);
+  });
+
+  test("partner settings: checked, saved and put back", async () => {
+    const before = data(await call("GET", "/api/v1/partners/settings", { token }));
+    assert.ok(before.defaultTerms.commissionPct >= 0);
+    expectError(await call("PUT", "/api/v1/partners/settings", { token, body: { ...before, notifyEmails: ["not an email"] } }), 400, "VALIDATION_ERROR");
+    const changed = data(
+      await call("PUT", "/api/v1/partners/settings", { token, body: { notifyEmails: ["Partners@Cleany.qa", "ops@cleany.qa"], defaultTerms: { ...before.defaultTerms, noticeDays: 45 } } }),
+    );
+    assert.deepEqual(changed.notifyEmails, ["partners@cleany.qa", "ops@cleany.qa"]);
+    assert.equal(changed.defaultTerms.noticeDays, 45);
+    data(await call("PUT", "/api/v1/partners/settings", { token, body: before }));
+  });
+
+  test("wallet settings: checked, saved and put back", async () => {
+    const before = data(await call("GET", "/api/v1/wallets/settings", { token }));
+    assert.ok(before.activationAmount >= 0 && before.minDeposit > 0);
+    const body = { activationAmount: before.activationAmount, minDeposit: before.minDeposit, maxPendingTransfers: before.maxPendingTransfers, lowBalance: before.lowBalance, bank: before.bank };
+    expectError(await call("PUT", "/api/v1/wallets/settings", { token, body: { ...body, bank: { ...body.bank, iban: "QA00NOPE" } } }), 400, "IBAN_INVALID");
+    expectError(await call("PUT", "/api/v1/wallets/settings", { token, body: { ...body, bank: { ...body.bank, swift: "12" } } }), 400, "SWIFT_INVALID");
+    const changed = data(await call("PUT", "/api/v1/wallets/settings", { token, body: { ...body, minDeposit: before.minDeposit + 50, bank: { ...body.bank, iban: "qa58 dohb 0000 1234 5678 90ab cdef g" } } }));
+    assert.equal(changed.minDeposit, before.minDeposit + 50);
+    assert.equal(changed.bank.iban, "QA58DOHB00001234567890ABCDEFG");
+    data(await call("PUT", "/api/v1/wallets/settings", { token, body }));
+  });
+
+  test("bank transfers: the ones to check first, and the checks", async () => {
+    const { transfers, counts } = data(await call("GET", "/api/v1/transfers?status=pending", { token }));
+    assert.equal(counts.pending, transfers.length);
+    assert.ok(transfers.every((t) => t.status === "pending" && t.company.ref));
+    const decided = data(await call("GET", "/api/v1/transfers?status=decided", { token })).transfers;
+    assert.ok(decided.every((t) => t.status !== "pending"));
+    expectError(await call("POST", `/api/v1/transfers/${crypto.randomUUID()}/confirm`, { token, body: {} }), 400, "TRANSFER_NOT_FOUND");
+    expectError(await call("POST", `/api/v1/transfers/${crypto.randomUUID()}/reject`, { token, body: { reason: "" } }), 400, "VALIDATION_ERROR");
+    const counted = data(await call("GET", "/api/v1/partners/counts", { token }));
+    assert.equal(counted.transfers, counts.pending);
+    assert.ok(counted.applications >= 0 && counted.companies >= 0);
+  });
+
+  test("an admin who can only view companies", async () => {
+    const role = data(await call("POST", "/api/v1/roles", { token, body: { nameEn: `Companies viewer ${unique()}`, nameAr: "مشاهد الشركات" } }), 201);
+    const perms = data(await call("GET", "/api/v1/permissions", { token }));
+    data(await call("PUT", "/api/v1/permissions", { token, body: { matrix: { ...perms.matrix, [role.id]: ["companies.view"] } } }));
+    const email = `companies.${unique()}@example.com`;
+    data(await call("POST", "/api/v1/users/add", { token, body: { name: "Companies Viewer", email, roleId: role.id, password: "Viewer-Pass-123!" } }), 201);
+    const viewer = (await login(email, "Viewer-Pass-123!")).accessToken;
+    data(await call("GET", "/api/v1/companies", { token: viewer }));
+    data(await call("GET", `/api/v1/companies/${SIDRA}`, { token: viewer }));
+    data(await call("GET", `/api/v1/companies/${SIDRA}/timeline`, { token: viewer }));
+    expectError(await call("GET", "/api/v1/applications", { token: viewer }), 400, "PERMISSION_DENIED");
+    expectError(await call("POST", `/api/v1/companies/${SIDRA}/suspend`, { token: viewer, body: { reason: "Test" } }), 400, "PERMISSION_DENIED");
+    expectError(await call("POST", `/api/v1/companies/${SIDRA}/notes`, { token: viewer, body: { text: "Test" } }), 400, "PERMISSION_DENIED");
+    expectError(await call("GET", "/api/v1/transfers", { token: viewer }), 400, "PERMISSION_DENIED");
+    expectError(await call("PUT", "/api/v1/wallets/settings", { token: viewer, body: {} }), 400, "PERMISSION_DENIED");
+  });
+});
+
 describe("two-step verification", () => {
   test("set up, sign in with a backup code, turn off", async (t) => {
     const setup = await call("POST", "/api/v1/auth/2fa/setup", { token });
