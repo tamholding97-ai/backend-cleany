@@ -1,5 +1,8 @@
 # LF everywhere (the deploy scripts run on Linux; Windows editors handle LF fine)
 * text=auto eol=lf
+# Windows batch files need CRLF
+*.cmd text eol=crlf
+*.bat text eol=crlf
 *.png binary
 *.jpg binary
 *.webp binary
