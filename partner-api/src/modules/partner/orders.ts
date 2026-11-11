@@ -6,6 +6,15 @@ import {
   checklistBody,
   checklistOrder,
   collectBody,
+  finalQuoteBody,
+  initialQuoteBody,
+  inspectionBody,
+  recordInspection,
+  scheduleSiteVisit,
+  sendFinalQuote,
+  sendInitialQuote,
+  siteVisitBody,
+  visitCandidates,
   collectPayment,
   listOrders,
   loadOrder,
@@ -78,4 +87,35 @@ export const collectRoute = route<{ id: string }>(async ({ req, params, user }) 
 export const unableRoute = route<{ id: string }>(async ({ req, params, user }) => {
   const body = await parseBody(req, unableBody);
   return run(user, params.id, (q) => unableOrder(q, user.companyId, params.id, actor(user), body));
+});
+
+// ---------------------------------------------------------------- a request priced by quotation
+
+// POST /api/v1/orders/:id/initial-quote { amount, min?, max?, note? } -> the order (the customer approves the free site visit)
+export const initialQuoteRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const body = await parseBody(req, initialQuoteBody);
+  return run(user, params.id, (q) => sendInitialQuote(q, user.companyId, params.id, actor(user), body));
+});
+
+// GET /api/v1/orders/:id/visit-candidates?start= -> { start, end, members: [{ id, name, free, reason }] } (the 45-minute site visit)
+export const visitCandidatesRoute = route<{ id: string }>(async ({ req, params, user }) =>
+  ok(await visitCandidates(db, user.companyId, params.id, req.nextUrl.searchParams.get("start") ?? "")),
+);
+
+// POST /api/v1/orders/:id/site-visit { start, staffId } -> the order (scheduled, or moved; the customer is told)
+export const siteVisitRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const body = await parseBody(req, siteVisitBody);
+  return run(user, params.id, (q) => scheduleSiteVisit(q, user.companyId, params.id, actor(user), body));
+});
+
+// POST /api/v1/orders/:id/inspection { issue, findings? } -> the order (inspected)
+export const inspectionRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const body = await parseBody(req, inspectionBody);
+  return run(user, params.id, (q) => recordInspection(q, user.companyId, params.id, actor(user), body));
+});
+
+// POST /api/v1/orders/:id/final-quote { issue, work, materials, labour, duration, note? } -> the order (the customer accepts or declines)
+export const finalQuoteRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const body = await parseBody(req, finalQuoteBody);
+  return run(user, params.id, (q) => sendFinalQuote(q, user.companyId, params.id, actor(user), body));
 });

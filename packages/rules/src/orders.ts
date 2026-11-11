@@ -6,12 +6,24 @@ import { addDays, dayKey, openHours, qatarDay, qatarTime, type WorkHours } from 
 // The order engine (BUILD-PLAN.md: Bookings), for a booking priced by estimate: the company that owns it (Cleany's
 // own company or a partner, in its company dashboard) accepts it at an exact arrival time inside the customer's time
 // of day, assigns a trained team, and runs the job: on the way, arrived, start, the checklist, finish, payment
-// collected. Quoted requests (the site visit and the quotations) come next.
+// collected. A request priced by quotation goes first through the initial quotation, the free site visit, the inspection and
+// the final quotation (the customer approves the visit and accepts the final one), then the same job.
 
 /** The company's steps and the statuses each can be taken from (a step from any other answers WRONG_STEP) */
 export const ORDER_MOVES = {
-  /** The exact arrival time, inside the time of day (or on the alternative date): received → confirmed */
-  accept: { from: ["received", "reviewing"], to: "confirmed" },
+  /** The exact arrival time, inside the time of day (or on the alternative date): received → confirmed; a quoted
+   *  request once its final quotation is accepted (the work, from the day after the site visit) */
+  accept: { from: ["received", "reviewing", "quote_accepted"], to: "confirmed" },
+  // A request priced by quotation: the company's steps…
+  sendInitial: { from: ["received", "reviewing"], to: "visit_approval" },
+  scheduleVisit: { from: ["visit_approved", "visit_scheduled"], to: "visit_scheduled" },
+  inspect: { from: ["visit_scheduled"], to: "inspected" },
+  sendFinal: { from: ["inspected", "quote_sent"], to: "quote_sent" },
+  // …and the customer's
+  approveVisit: { from: ["visit_approval"], to: "visit_approved" },
+  declineVisit: { from: ["visit_approval"], to: "quote_declined" },
+  acceptFinal: { from: ["quote_sent"], to: "quote_accepted" },
+  declineFinal: { from: ["quote_sent"], to: "quote_declined" },
   /** The team, trained for every service, free for the whole visit: confirmed → assigned (or changed while assigned) */
   assign: { from: ["confirmed", "assigned"], to: "assigned" },
   onTheWay: { from: ["assigned"], to: "assigned" },
@@ -22,18 +34,19 @@ export const ORDER_MOVES = {
   /** Cash or card taken by the team: once it has started, and until it's collected */
   collect: { from: ["in_progress", "completed"], to: null },
   /** It can't be done (no team, closed…): the customer is told and the order fee goes back */
-  unable: { from: ["received", "reviewing", "confirmed", "assigned"], to: "unable" },
+  unable: { from: ["received", "reviewing", "visit_approval", "visit_approved", "visit_scheduled", "inspected", "quote_sent", "quote_accepted", "confirmed", "assigned"], to: "unable" },
 } as const satisfies Record<string, { from: readonly BookingStatus[]; to: BookingStatus | null }>;
 export type OrderMove = keyof typeof ORDER_MOVES;
 
 export const canOrder = (move: OrderMove, status: BookingStatus) => (ORDER_MOVES[move].from as readonly BookingStatus[]).includes(status);
 
-/** The company's Orders tabs: new (to accept), upcoming, active (today's or under way), past */
+/** The company's Orders tabs: new (the company's turn: to accept, quote, inspect or book the work), upcoming (accepted, or the
+ *  customer's turn), active (today's or under way), past */
 export const ORDER_TABS = ["new", "upcoming", "active", "past"] as const;
 export type OrderTab = (typeof ORDER_TABS)[number];
 
 export function orderTab(status: BookingStatus, startAt: Date | null, now = new Date()): OrderTab {
-  if (status === "received" || status === "reviewing") return "new";
+  if (["received", "reviewing", "visit_approved", "inspected", "quote_accepted"].includes(status)) return "new";
   if (status === "in_progress") return "active";
   if (["completed", "cancelled", "unable", "quote_declined"].includes(status)) return "past";
   if (status === "assigned" && startAt && qatarDay(startAt) <= qatarDay(now)) return "active";
@@ -49,6 +62,8 @@ export interface ArrivalInput {
   altDate: string | null;
   /** Immediate: any time today or tomorrow */
   immediate: boolean;
+  /** Quoted work: any time from this day (the day after the site visit) within the booking window */
+  quotedFrom?: string | null;
   hours: number;
   settings: Pick<BookingSettings, "hours" | "windows">;
   closedDays: string[];
@@ -67,6 +82,7 @@ export function arrivalProblem(start: Date, i: ArrivalInput): "past" | "outside_
   if (i.closedDays.includes(day)) return "closed";
   const open = openHours(i.settings.hours[dayKey(day)], i.workHours, day);
   if (!open || start < qatarTime(day, open[0]) || end > qatarTime(day, open[1])) return "closed";
+  if (i.quotedFrom) return day >= i.quotedFrom ? null : "outside_window";
   if (i.immediate) return day <= addDays(qatarDay(i.now), 1) ? null : "outside_window";
   if (day !== i.preferredDate && day !== i.altDate) return "outside_window";
   const w = i.settings.windows.find((x) => x.k === i.window);
@@ -102,6 +118,26 @@ export function customerNotice(kind: string, v: { ref: string; company: { en: st
       return { kind, title: { en: "Your visit has started", ar: "بدأت زيارتك" }, body: { en: `${v.ref}: the team has started.`, ar: `${v.ref}: بدأ الفريق العمل.` } };
     case "visit_completed":
       return { kind, title: { en: "Visit completed", ar: "اكتملت الزيارة" }, body: { en: `${v.ref}: done. How was it? Rate your visit in the app.`, ar: `${v.ref}: تمّت. كيف كانت؟ قيّم زيارتك في التطبيق.` } };
+    case "initial_quote":
+      return {
+        kind,
+        title: { en: "Your initial quotation is ready", ar: "عرض السعر المبدئي جاهز" },
+        body: { en: `${v.ref}: ${c.en} sent an initial quotation. Approve the free site visit to get the final price.`, ar: `${v.ref}: أرسلت ${c.ar} عرض سعر مبدئيًا. وافق على زيارة الموقع المجانية للحصول على السعر النهائي.` },
+      };
+    case "visit_scheduled":
+      return {
+        kind,
+        title: { en: "Site visit scheduled", ar: "تمت جدولة زيارة الموقع" },
+        body: { en: `${v.ref}: a technician from ${c.en} visits ${v.when?.en ?? ""}.`, ar: `${v.ref}: يزورك فني من ${c.ar} ${v.when?.ar ?? ""}.` },
+      };
+    case "inspection_done":
+      return { kind, title: { en: "Site inspection completed", ar: "اكتملت معاينة الموقع" }, body: { en: `${v.ref}: your final quotation comes next.`, ar: `${v.ref}: يصلك عرض السعر النهائي قريبًا.` } };
+    case "final_quote":
+      return {
+        kind,
+        title: { en: "Your final quotation is ready", ar: "عرض السعر النهائي جاهز" },
+        body: { en: `${v.ref}: accept it within 3 days to confirm the work.`, ar: `${v.ref}: اقبله خلال 3 أيام لتأكيد العمل.` },
+      };
     case "booking_unable":
       return {
         kind,
@@ -117,3 +153,28 @@ export function customerNotice(kind: string, v: { ref: string; company: { en: st
 export function formatArrival(at: Date, lang: Lang) {
   return new Intl.DateTimeFormat(lang === "ar" ? "ar-u-nu-latn" : "en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Qatar" }).format(at);
 }
+
+// ---------------------------------------------------------------- quotations
+
+/** How long the free site visit takes, and how long a final quotation can be accepted */
+export const SITE_VISIT_MINUTES = 45;
+export const FINAL_QUOTE_DAYS = 3;
+
+export interface FinalQuoteInput {
+  materials: Array<{ qty: number; price: number }>;
+  labour: number;
+  vatRate: number;
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** The final quotation's money: materials and parts (quantity × price), labour, VAT on both, the total */
+export function finalQuoteTotal(q: FinalQuoteInput) {
+  const parts = round2(q.materials.reduce((sum, m) => sum + m.qty * m.price, 0));
+  const net = round2(parts + q.labour);
+  const vat = round2((net * (q.vatRate || 0)) / 100);
+  return { parts, labour: round2(q.labour), net, vat, total: round2(net + vat) };
+}
+
+/** The work's length in hours, from the final quotation's time (a day of work: 8 hours) */
+export const workHours = (d: { value: number; unit: "hours" | "days" }) => (d.unit === "days" ? d.value * 8 : d.value);

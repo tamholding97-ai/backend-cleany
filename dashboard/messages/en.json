@@ -1627,7 +1627,9 @@
       "MEMBER_NOT_FREE": "One of them isn't free or trained for this visit.",
       "NO_TEAM": "Assign the team first.",
       "ALREADY_PAID": "The payment is already recorded.",
-      "PAID_ONLINE": "This booking is paid online."
+      "PAID_ONLINE": "This booking is paid online.",
+      "QUOTE_EMPTY": "The quotation adds up to nothing.",
+      "QUOTE_EXPIRED": "This quotation has expired: send a new one."
     },
     "unnamed": "Your company",
     "partnerStatus": {
@@ -3643,7 +3645,14 @@
       "in_progress": "Tick each service as it's done, then finish.",
       "completed": "Done. Record the payment if the team took it.",
       "completedPaid": "Done and paid.",
-      "unable": "The customer was told; the order fee went back to your wallet."
+      "unable": "The customer was told; the order fee went back to your wallet.",
+      "visit_approval": "Waiting for the customer to approve the free site visit.",
+      "visit_approved": "The customer approved the visit: schedule it with a free technician.",
+      "visit_scheduled": "After the visit, record what was found.",
+      "inspected": "Send the final quotation.",
+      "quote_sent": "Waiting for the customer to accept the final quotation (3 days).",
+      "quote_accepted": "The customer accepted: book the work, from the day after the visit.",
+      "quote_declined": "The customer declined: the request is closed."
     },
     "step": {
       "accept": "Accept the order",
@@ -3654,7 +3663,14 @@
       "start": "Start the visit",
       "finish": "Finish the visit",
       "collect": "Payment collected",
-      "unable": "Unable to do it"
+      "unable": "Unable to do it",
+      "sendInitial": "Send the initial quotation",
+      "scheduleVisit": "Schedule the site visit",
+      "moveVisit": "Move the site visit",
+      "inspect": "Record the inspection",
+      "sendFinal": "Send the final quotation",
+      "resendFinal": "Send a new final quotation",
+      "bookWork": "Book the work"
     },
     "done": {
       "accept": "Accepted: the customer is told the arrival time.",
@@ -3664,7 +3680,11 @@
       "start": "The visit has started.",
       "finish": "The visit is done.",
       "collect": "The payment is recorded.",
-      "unable": "The customer is told; the order fee is back in your wallet."
+      "unable": "The customer is told; the order fee is back in your wallet.",
+      "sendInitial": "Sent: the customer approves the site visit.",
+      "scheduleVisit": "The site visit is scheduled; the customer is told.",
+      "inspect": "The inspection is recorded.",
+      "sendFinal": "Sent: the customer has 3 days to accept it."
     },
     "acceptTitle": "Accept at an arrival time",
     "day": "Day",
@@ -3709,7 +3729,71 @@
       "team_on_the_way": "Team on the way",
       "team_arrived": "Team arrived",
       "checklist": "Checklist updated",
-      "payment_collected": "Payment collected"
-    }
+      "payment_collected": "Payment collected",
+      "quote_initial_sent": "Initial quotation sent",
+      "quote_final_sent": "Final quotation sent",
+      "quote_accepted": "Quotation accepted",
+      "quote_declined": "Quotation declined",
+      "visit_approved": "Site visit approved",
+      "visit_declined": "Site visit declined",
+      "visit_scheduled": "Site visit scheduled",
+      "visit_moved": "Site visit moved",
+      "visit_inspected": "Inspection recorded"
+    },
+    "quotation": "Quotation",
+    "initialQuote": "Initial quotation",
+    "finalQuote": "Final quotation",
+    "siteVisit": "Site visit",
+    "notYet": "Not yet",
+    "range": "Usually {min}–{max}",
+    "quoteStatus": {
+      "sent": "Waiting for the customer",
+      "approved": "Visit approved",
+      "accepted": "Accepted",
+      "declined": "Declined",
+      "expired": "Expired",
+      "replaced": "Replaced"
+    },
+    "visitStatus": {
+      "scheduled": "Scheduled",
+      "moved": "Moved",
+      "done": "Done",
+      "cancelled": "Cancelled"
+    },
+    "duration": {
+      "hours": "{n} h of work",
+      "days": "{n} days of work"
+    },
+    "work": "The work",
+    "labour": "Service charges and labour",
+    "estimate": "Estimate (QAR)",
+    "from": "From",
+    "to": "To",
+    "noteToCustomer": "Note to the customer",
+    "initialTitle": "Send the initial quotation",
+    "initialText": "An estimate from the request's details, with the free 45-minute site visit. The customer approves the visit, or declines and the request closes.",
+    "visitTitle": "Schedule the site visit",
+    "visitText": "45 minutes, free. Choose a time and a technician free then; the customer is told the day, the time and who comes.",
+    "technician": "Technician",
+    "inspectTitle": "Record the inspection",
+    "inspectText": "What was found on site: the final quotation comes next.",
+    "issueFound": "The issue found",
+    "findings": "Notes from the visit",
+    "finalTitle": "Send the final quotation",
+    "finalText": "The work line by line, materials and parts, service charges and labour, and the time it takes. The customer has 3 days to accept it.",
+    "workLine": "Work line {n}",
+    "addLine": "Add a line",
+    "materialName": "Material or part",
+    "qty": "Quantity",
+    "price": "Price",
+    "addMaterial": "Add a material or part",
+    "time": "Time it takes",
+    "unit": "In",
+    "hoursUnit": "hours",
+    "daysUnit": "days",
+    "quoteTotal": "Total: {total}",
+    "bookWorkTitle": "Book the work",
+    "bookWorkText": "The customer accepted the final quotation: choose when the work is done, from the day after the site visit.",
+    "materialsParts": "Materials and parts"
   }
 }

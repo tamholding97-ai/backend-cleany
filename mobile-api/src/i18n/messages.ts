@@ -87,6 +87,8 @@ const ERRORS: Record<string, Text> = {
   AREA_NOT_FOUND: { en: "Choose one of the areas Cleany serves.", ar: "اختر إحدى المناطق التي تخدمها كليني." },
   DATE_OUT_OF_RANGE: { en: "Choose a day within the booking window.", ar: "اختر يومًا ضمن فترة الحجز المتاحة." },
   ALT_DATE_INVALID: { en: "Choose another day as the alternative.", ar: "اختر يومًا آخر كبديل." },
+  BOOKING_NOT_FOUND: { en: "This booking doesn't exist.", ar: "هذا الحجز غير موجود." },
+  QUOTE_EXPIRED: { en: "This quotation has expired: ask for a new one.", ar: "انتهت صلاحية عرض السعر: اطلب عرضًا جديدًا." },
 };
 
 /** Field names for validation messages. */

@@ -1090,7 +1090,7 @@ describe("the company's team and schedule", () => {
     const week = data(await call("GET", `/api/v1/schedule?from=${friday}&days=2`, { token: sidra }));
     assert.deepEqual(week.days, [friday, new Date(Date.parse(friday) + 86400_000).toISOString().slice(0, 10)]);
     const lina = week.members.find((m) => m.id === id);
-    assert.deepEqual(lina.days[0].shift, { from: "13:00", to: "20:00" });
+    assert.deepEqual(lina.days[0].shift, { from: "13:00", to: "20:00", special: false });
     assert.equal(week.members.find((m) => m.name === "Maria Santos").days[0].shift, "off");
     const free = data(await call("GET", `/api/v1/team/free?start=${friday}T11:00:00Z&end=${friday}T13:00:00Z&types=deep_home`, { token: sidra }));
     assert.deepEqual(free.members.map((m) => m.id), [id], "14:00–16:00 in Qatar on a Friday");

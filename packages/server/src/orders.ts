@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { arrivalProblem, canOrder, customerNotice, formatArrival, orderTab, ORDER_MOVES, ORDER_TABS, type OrderMove, type OrderTab } from "@cleany/rules/orders";
+import { arrivalProblem, canOrder, customerNotice, finalQuoteTotal, FINAL_QUOTE_DAYS, formatArrival, orderTab, ORDER_MOVES, ORDER_TABS, SITE_VISIT_MINUTES, workHours, type OrderMove, type OrderTab } from "@cleany/rules/orders";
 import { readBooking, type WindowKey } from "@cleany/rules/settings";
 import type { BookingStatus } from "@cleany/rules/statuses";
 import { availableMembers, qatarDay, qatarTime } from "@cleany/rules/team";
@@ -241,11 +241,26 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
       [o.id],
     ),
   ]);
+  // A quoted request's quotations (the live ones, and the earlier replaced) and its site visit
+  const [quotes, visits] = await Promise.all([
+    q.query<QuoteRow>(`SELECT ${QUOTE_COLUMNS} FROM booking_quotes WHERE booking_id = $1 ORDER BY sent_at DESC`, [o.id]),
+    q.query<{ id: string; start_at: Date; end_at: Date; status: string; staff_id: string | null; staff: string | null; findings: string | null; issue: string | null; inspected_at: Date | null }>(
+      `SELECT v.id, v.start_at, v.end_at, v.status, v.staff_id, s.name AS staff, v.findings, v.issue_en AS issue, v.inspected_at
+         FROM booking_site_visits v LEFT JOIN company_staff s ON s.id = v.staff_id
+        WHERE v.booking_id = $1 AND v.status <> 'cancelled' ORDER BY v.start_at DESC LIMIT 1`,
+      [o.id],
+    ),
+  ]);
+  const visit = visits.rows[0];
   // The checklist: the visit's services, each ticked when done
   const ticked = new Set((events.rows.find((e) => e.kind === "checklist")?.data?.done as string[] | undefined) ?? []);
   const collected = payments.rows.some((p) => p.kind === "charge" && p.status === "succeeded");
   const can = Object.fromEntries((Object.keys(ORDER_MOVES) as OrderMove[]).map((m) => [m, canOrder(m, o.status)])) as Record<OrderMove, boolean>;
-  if (o.pricing === "quote") can.accept = false; // quoted requests go through the quotation steps (next)
+  // A quoted request: its own steps, then the work once the final quotation is accepted
+  if (o.pricing === "quote") can.accept = o.status === "quote_accepted";
+  else for (const m of ["sendInitial", "scheduleVisit", "inspect", "sendFinal", "approveVisit", "declineVisit", "acceptFinal", "declineFinal"] as OrderMove[]) can[m] = false;
+  // The customer's decisions are made in the app
+  for (const m of ["approveVisit", "declineVisit", "acceptFinal", "declineFinal"] as OrderMove[]) can[m] = false;
   can.onTheWay = can.onTheWay && team.rows.length > 0 && !o.on_the_way_at;
   can.arrive = can.arrive && Boolean(o.on_the_way_at) && !o.arrived_at;
   can.start = can.start && team.rows.length > 0;
@@ -300,6 +315,14 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
       },
       createdAt: iso(o.created_at),
     },
+    /** A quoted request: the initial and the final quotation now in play (each null until sent) */
+    quotes: {
+      initial: presentQuote(quotes.rows.find((r) => r.kind === "initial" && r.status !== "replaced") ?? null),
+      final: presentQuote(quotes.rows.find((r) => r.kind === "final" && r.status !== "replaced") ?? null),
+    },
+    siteVisit: visit
+      ? { id: visit.id, start: iso(visit.start_at), end: iso(visit.end_at), status: visit.status, staffId: visit.staff_id, staff: visit.staff, issue: visit.issue, findings: visit.findings, inspectedAt: iso(visit.inspected_at) }
+      : null,
     lines: lines.rows.map((l) => ({ id: l.id, typeKey: l.type_key, nameEn: l.name_en, nameAr: l.name_ar, hours: num(l.hours), rate: num(l.rate), amount: num(l.amount), done: ticked.has(l.id) })),
     team: team.rows.map((s) => ({ id: s.id, name: s.name, nameAr: s.name_ar, phone: s.phone, jobTitle: s.job_title })),
     payments: payments.rows.map((p) => ({ id: p.id, kind: p.kind, method: p.method, amount: Number(p.amount), status: p.status, createdAt: iso(p.created_at) })),
@@ -314,7 +337,9 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
 async function step<T>(q: Queryable, companyId: string, id: string, move: OrderMove, fn: (o: OrderRow) => Promise<T>) {
   const o = await lockOrder(q, companyId, id);
   if (!canOrder(move, o.status)) throw wrongStep();
-  if (move === "accept" && o.pricing === "quote") throw wrongStep();
+  // A quoted request: its own steps first; the work is booked once the final quotation is accepted
+  if (move === "accept" && o.pricing === "quote" && o.status !== "quote_accepted") throw wrongStep();
+  if (["sendInitial", "scheduleVisit", "inspect", "sendFinal"].includes(move) && o.pricing !== "quote") throw wrongStep();
   return fn(o);
 }
 
@@ -326,6 +351,17 @@ export async function acceptOrder(q: Queryable, companyId: string, id: string, a
     const start = new Date(body.start);
     const hours = Number(o.hours ?? 2);
     const day = qatarDay(start);
+    // Quoted work: from the day after the site visit
+    const visit =
+      o.pricing === "quote"
+        ? (
+            await q.query<{ day: string }>(
+              `SELECT to_char((start_at AT TIME ZONE 'Asia/Qatar')::date + 1, 'YYYY-MM-DD') AS day FROM booking_site_visits
+                WHERE booking_id = $1 AND status = 'done' ORDER BY start_at DESC LIMIT 1`,
+              [o.id],
+            )
+          ).rows[0]
+        : null;
     const [settings, closed, workHours] = await Promise.all([
       q.query<{ value: unknown }>(`SELECT value FROM platform_settings WHERE key = 'booking'`),
       q.query<{ day: string }>(`SELECT to_char(day, 'YYYY-MM-DD') AS day FROM service_closed_days WHERE day = $1::date`, [day]),
@@ -336,6 +372,7 @@ export async function acceptOrder(q: Queryable, companyId: string, id: string, a
       preferredDate: o.preferred_date,
       altDate: o.alt_date,
       immediate: o.booking_type === "immediate",
+      quotedFrom: o.pricing === "quote" ? (visit?.day ?? qatarDay(new Date())) : null,
       hours,
       settings: readBooking(settings.rows[0]?.value ?? null),
       closedDays: closed.rows.map((r) => r.day),
@@ -480,3 +517,301 @@ export async function unableOrder(q: Queryable, companyId: string, id: string, a
 /** The Qatar day's start and end of the visit, for the timeline and lists */
 export const visitTimes = (start: Date | null, end: Date | null) => (start && end ? { day: qatarDay(start), start: start.toISOString(), end: end.toISOString() } : null);
 export { qatarTime };
+
+// ---------------------------------------------------------------- quotations and the site visit
+
+interface QuoteRow {
+  id: string;
+  kind: "initial" | "final";
+  amount: string;
+  min_amount: string | null;
+  max_amount: string | null;
+  issue_en: string | null;
+  work: Array<{ en: string; ar?: string }>;
+  materials: Array<{ name: { en: string; ar?: string }; qty: number; price: number; amount: number }>;
+  parts: string;
+  labour: string;
+  duration_value: string | null;
+  duration_unit: "hours" | "days" | null;
+  note: string | null;
+  visit_minutes: number | null;
+  valid_until: Date | null;
+  status: string;
+  sent_at: Date;
+  decided_at: Date | null;
+  decline_reason: string | null;
+}
+
+const QUOTE_COLUMNS = `id, kind, amount, min_amount, max_amount, issue_en, work, materials, parts, labour, duration_value, duration_unit, note,
+  visit_minutes, valid_until, status, sent_at, decided_at, decline_reason`;
+
+function presentQuote(r: QuoteRow | null) {
+  if (!r) return null;
+  return {
+    id: r.id,
+    kind: r.kind,
+    amount: Number(r.amount),
+    min: num(r.min_amount),
+    max: num(r.max_amount),
+    issue: r.issue_en,
+    work: r.work.map((w) => w.en),
+    materials: r.materials.map((m) => ({ name: m.name.en, qty: m.qty, price: m.price, amount: m.amount })),
+    parts: Number(r.parts),
+    labour: Number(r.labour),
+    duration: r.duration_value && r.duration_unit ? { value: Number(r.duration_value), unit: r.duration_unit } : null,
+    note: r.note,
+    visitMinutes: r.visit_minutes,
+    validUntil: iso(r.valid_until),
+    expired: r.kind === "final" && r.status === "sent" && Boolean(r.valid_until && r.valid_until < new Date()),
+    status: r.status,
+    sentAt: iso(r.sent_at),
+    decidedAt: iso(r.decided_at),
+    declineReason: r.decline_reason,
+  };
+}
+
+/** The company's bell, for the customer's decisions */
+async function noticeCompany(q: Queryable, o: OrderRow, kind: string, title: { en: string; ar: string }, body: { en: string; ar: string }) {
+  await q.query(`INSERT INTO company_notices (company_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [
+    o.company_id,
+    kind,
+    title.en,
+    title.ar,
+    `${o.ref}: ${body.en}`,
+    `${o.ref}: ${body.ar}`,
+    JSON.stringify({ bookingId: o.id }),
+  ]);
+}
+
+const money = z.coerce.number().min(0).max(1_000_000);
+
+export const initialQuoteBody = z
+  .object({
+    amount: money,
+    min: money.optional(),
+    max: money.optional(),
+    note: z.string().trim().max(2000).optional(),
+  })
+  .refine((b) => b.min === undefined || b.max === undefined || b.min <= b.max, { message: "The range's low end is above its high end", path: ["min"] });
+
+/** The initial quotation (an estimate from the details), with the free site visit: received → visit_approval */
+export async function sendInitialQuote(q: Queryable, companyId: string, id: string, actor: OrderActor, body: z.infer<typeof initialQuoteBody>) {
+  return step(q, companyId, id, "sendInitial", async (o) => {
+    await q.query(
+      `INSERT INTO booking_quotes (booking_id, kind, amount, min_amount, max_amount, note, visit_minutes, visit_fee, sent_by_type, sent_by)
+       VALUES ($1, 'initial', $2, $3, $4, $5, $6, 0, $7, $8)`,
+      [o.id, body.amount, body.min ?? null, body.max ?? null, body.note || null, SITE_VISIT_MINUTES, actor.type, actor.id],
+    );
+    await setStatus(q, o.id, "visit_approval");
+    await addEvent(q, o.id, actor, "quote.initial_sent", { status: "visit_approval", data: { amount: body.amount, min: body.min ?? null, max: body.max ?? null } });
+    await notifyCustomer(q, o, "initial_quote");
+  });
+}
+
+/** Who can do the site visit at `start`: on shift and free for its 45 minutes, trained for the request's services */
+export async function visitCandidates(q: Queryable, companyId: string, id: string, startIso: string) {
+  const o = (await q.query<OrderRow>(`${ORDER_SELECT} WHERE b.id = $1 AND b.company_id = $2`, [id, companyId])).rows[0];
+  if (!o) throw new AppError("ORDER_NOT_FOUND", "This order doesn't exist");
+  const start = new Date(startIso);
+  if (Number.isNaN(start.getTime())) throw new AppError("VALIDATION_ERROR", "start: a time");
+  const end = new Date(start.getTime() + SITE_VISIT_MINUTES * 60_000);
+  const types = (await q.query<{ type_key: string }>(`SELECT type_key FROM booking_lines WHERE booking_id = $1`, [o.id])).rows.map((r) => r.type_key);
+  const inputs = await availabilityInputs(q, companyId, new Date(start.getTime() - 86_400_000), new Date(end.getTime() + 86_400_000), o.id);
+  const free = new Set(availableMembers(inputs.members, inputs.busy, { start, end, types }).map((m) => m.id));
+  const staff = await q.query<{ id: string; name: string; name_ar: string; job_title: string; skills: string[] }>(
+    `SELECT id, name, name_ar, job_title, skills FROM company_staff WHERE company_id = $1 AND status = 'active' ORDER BY name`,
+    [companyId],
+  );
+  return {
+    start: start.toISOString(),
+    end: end.toISOString(),
+    members: staff.rows.map((s) => ({ id: s.id, name: s.name, nameAr: s.name_ar, jobTitle: s.job_title, free: free.has(s.id), reason: free.has(s.id) ? null : types.every((t) => s.skills.includes(t)) ? "busy" : "not_trained" })),
+  };
+}
+
+export const siteVisitBody = z.object({ start: z.string().datetime({ offset: true }), staffId: z.string().uuid() });
+
+/** Schedule (or move) the free site visit with a technician free then: → visit_scheduled; the customer is told */
+export async function scheduleSiteVisit(q: Queryable, companyId: string, id: string, actor: OrderActor, body: z.infer<typeof siteVisitBody>) {
+  return step(q, companyId, id, "scheduleVisit", async (o) => {
+    const start = new Date(body.start);
+    if (start.getTime() < Date.now()) throw new AppError("TIME_PAST", "That time has passed");
+    const c = await visitCandidates(q, companyId, id, body.start);
+    if (!c.members.find((m) => m.id === body.staffId)?.free) throw new AppError("MEMBER_NOT_FREE", "This technician isn't free or trained for it then");
+    const moved = o.status === "visit_scheduled";
+    await q.query(`UPDATE booking_site_visits SET status = 'moved' WHERE booking_id = $1 AND status = 'scheduled'`, [o.id]);
+    await q.query(
+      `INSERT INTO booking_site_visits (booking_id, start_at, end_at, staff_id, status, created_by_type, created_by) VALUES ($1, $2, $3, $4, 'scheduled', $5, $6)`,
+      [o.id, start, new Date(c.end), body.staffId, actor.type, actor.id],
+    );
+    await setStatus(q, o.id, "visit_scheduled");
+    await addEvent(q, o.id, actor, moved ? "visit.moved" : "visit.scheduled", { status: "visit_scheduled", data: { start: start.toISOString(), staff: c.members.find((m) => m.id === body.staffId)?.name } });
+    await notifyCustomer(q, o, "visit_scheduled", start);
+  });
+}
+
+export const inspectionBody = z.object({
+  issue: z.string().trim().min(1, "What was found").max(1000),
+  findings: z.string().trim().max(4000).optional(),
+});
+
+/** The inspection's report (what was found, the notes): visit_scheduled → inspected */
+export async function recordInspection(q: Queryable, companyId: string, id: string, actor: OrderActor, body: z.infer<typeof inspectionBody>) {
+  return step(q, companyId, id, "inspect", async (o) => {
+    const v = await q.query(
+      `UPDATE booking_site_visits SET status = 'done', inspected_at = now(), issue_en = $2, findings = $3 WHERE booking_id = $1 AND status = 'scheduled' RETURNING id`,
+      [o.id, body.issue, body.findings || null],
+    );
+    if (!v.rowCount) throw wrongStep();
+    await setStatus(q, o.id, "inspected");
+    await addEvent(q, o.id, actor, "visit.inspected", { status: "inspected", note: body.issue });
+    await notifyCustomer(q, o, "inspection_done");
+  });
+}
+
+export const finalQuoteBody = z.object({
+  issue: z.string().trim().min(1, "The issue found").max(1000),
+  work: z.array(z.string().trim().min(1).max(300)).min(1, "The work to do, line by line").max(30),
+  materials: z.array(z.object({ name: z.string().trim().min(1).max(120), qty: z.coerce.number().positive().max(10_000), price: money })).max(40).default([]),
+  labour: money,
+  duration: z.object({ value: z.coerce.number().positive().max(365), unit: z.enum(["hours", "days"]) }),
+  note: z.string().trim().max(2000).optional(),
+});
+
+/** The final quotation, after the inspection (valid 3 days; a new one replaces it): inspected → quote_sent */
+export async function sendFinalQuote(q: Queryable, companyId: string, id: string, actor: OrderActor, body: z.infer<typeof finalQuoteBody>) {
+  return step(q, companyId, id, "sendFinal", async (o) => {
+    const settings = readBooking((await q.query<{ value: unknown }>(`SELECT value FROM platform_settings WHERE key = 'booking'`)).rows[0]?.value ?? null);
+    const t = finalQuoteTotal({ materials: body.materials, labour: body.labour, vatRate: settings.vatRate });
+    if (t.total <= 0) throw new AppError("QUOTE_EMPTY", "The quotation adds up to nothing");
+    await q.query(`UPDATE booking_quotes SET status = 'replaced' WHERE booking_id = $1 AND kind = 'final' AND status = 'sent'`, [o.id]);
+    await q.query(
+      `INSERT INTO booking_quotes (booking_id, kind, amount, issue_en, work, materials, parts, labour, duration_value, duration_unit, note, valid_until, sent_by_type, sent_by)
+       VALUES ($1, 'final', $2, $3, $4, $5, $6, $7, $8, $9, $10, now() + make_interval(days => $11), $12, $13)`,
+      [
+        o.id,
+        t.total,
+        body.issue,
+        JSON.stringify(body.work.map((w) => ({ en: w }))),
+        JSON.stringify(body.materials.map((m) => ({ name: { en: m.name }, qty: m.qty, price: m.price, amount: Math.round(m.qty * m.price * 100) / 100 }))),
+        t.parts,
+        t.labour,
+        body.duration.value,
+        body.duration.unit,
+        body.note || null,
+        FINAL_QUOTE_DAYS,
+        actor.type,
+        actor.id,
+      ],
+    );
+    await setStatus(q, o.id, "quote_sent");
+    await addEvent(q, o.id, actor, "quote.final_sent", { status: "quote_sent", data: { total: t.total } });
+    await notifyCustomer(q, o, "final_quote");
+  });
+}
+
+/**
+ * The customer's decision (the app, or the website's private link): approve or decline the site visit, accept or
+ * decline the final quotation. Accepting it sets the booking's price and takes a partner's order fee; the company then
+ * books the work. `who`: the signed-in customer, or the booking's private link (its token's hash).
+ */
+export async function customerDecision(
+  q: Queryable,
+  bookingId: string,
+  who: { memberId: string | null; tokenHash: string | null },
+  move: "approveVisit" | "declineVisit" | "acceptFinal" | "declineFinal",
+  reason?: string,
+) {
+  const o = /^[0-9a-f-]{36}$/i.test(bookingId)
+    ? (
+        await q.query<OrderRow>(
+          `${ORDER_SELECT} WHERE b.id = $1 AND ((b.member_id IS NOT NULL AND b.member_id = $2) OR (b.tracking_token_hash IS NOT NULL AND b.tracking_token_hash = $3)) FOR UPDATE OF b`,
+          [bookingId, who.memberId, who.tokenHash],
+        )
+      ).rows[0]
+    : null;
+  if (!o) throw new AppError("BOOKING_NOT_FOUND", "This booking doesn't exist");
+  if (!canOrder(move, o.status)) throw wrongStep();
+  const actor: OrderActor = { type: "system", id: who.memberId, name: "Customer" };
+  const customer = async (kind: string, status: BookingStatus | null, note?: string | null, data: Record<string, unknown> = {}) =>
+    q.query(`INSERT INTO booking_events (booking_id, kind, status, actor_type, actor_id, note, data) VALUES ($1, $2, $3, 'customer', $4, $5, $6)`, [
+      o.id,
+      kind,
+      status,
+      who.memberId,
+      note ?? null,
+      JSON.stringify(data),
+    ]);
+
+  if (move === "approveVisit" || move === "declineVisit") {
+    const approve = move === "approveVisit";
+    await q.query(`UPDATE booking_quotes SET status = $2, decided_at = now(), decline_reason = $3 WHERE booking_id = $1 AND kind = 'initial' AND status = 'sent'`, [o.id, approve ? "approved" : "declined", approve ? null : reason || null]);
+    await setStatus(q, o.id, approve ? "visit_approved" : "quote_declined");
+    await customer(approve ? "visit.approved" : "visit.declined", approve ? "visit_approved" : "quote_declined", reason);
+    await noticeCompany(
+      q,
+      o,
+      approve ? "visit_approved" : "visit_declined",
+      approve ? { en: "Site visit approved", ar: "تمت الموافقة على زيارة الموقع" } : { en: "Site visit declined", ar: "رُفضت زيارة الموقع" },
+      approve ? { en: "schedule the site visit with a free technician.", ar: "جدول زيارة الموقع مع فني متاح." } : { en: "the customer declined; the request is closed.", ar: "رفض العميل، وأُغلق الطلب." },
+    );
+  } else {
+    const quote = (await q.query<QuoteRow>(`SELECT ${QUOTE_COLUMNS} FROM booking_quotes WHERE booking_id = $1 AND kind = 'final' AND status = 'sent' FOR UPDATE`, [o.id])).rows[0];
+    if (!quote) throw wrongStep();
+    const accept = move === "acceptFinal";
+    if (accept && quote.valid_until && quote.valid_until < new Date()) {
+      await q.query(`UPDATE booking_quotes SET status = 'expired' WHERE id = $1`, [quote.id]);
+      throw new AppError("QUOTE_EXPIRED", "This quotation has expired: ask the company for a new one");
+    }
+    await q.query(`UPDATE booking_quotes SET status = $2, decided_at = now(), decline_reason = $3 WHERE id = $1`, [quote.id, accept ? "accepted" : "declined", accept ? null : reason || null]);
+    if (accept) {
+      const settings = readBooking((await q.query<{ value: unknown }>(`SELECT value FROM platform_settings WHERE key = 'booking'`)).rows[0]?.value ?? null);
+      const t = finalQuoteTotal({ materials: quote.materials, labour: Number(quote.labour), vatRate: settings.vatRate });
+      const hours = quote.duration_value && quote.duration_unit ? workHours({ value: Number(quote.duration_value), unit: quote.duration_unit }) : null;
+      await setStatus(q, o.id, "quote_accepted", "subtotal = $3, vat_amount = $4, total = $5, hours = COALESCE($6, hours), workers = COALESCE(workers, 1)", [t.net, t.vat, t.total, hours]);
+      await takeOrderFee(q, o.id);
+    } else {
+      await setStatus(q, o.id, "quote_declined", "payment_status = 'void'");
+    }
+    await customer(accept ? "quote.accepted" : "quote.declined", accept ? "quote_accepted" : "quote_declined", reason, { total: Number(quote.amount) });
+    await noticeCompany(
+      q,
+      o,
+      accept ? "quote_accepted" : "quote_declined",
+      accept ? { en: "Quotation accepted", ar: "تم قبول عرض السعر" } : { en: "Quotation declined", ar: "رُفض عرض السعر" },
+      accept ? { en: "book the work at an arrival time.", ar: "حدّد موعد تنفيذ العمل." } : { en: "the customer declined; the request is closed.", ar: "رفض العميل، وأُغلق الطلب." },
+    );
+  }
+  void actor;
+  return { id: o.id, ref: o.ref };
+}
+
+/** A booking as its customer sees it (the app, or the website's private link): where it stands, its quotations, its visit */
+export async function customerBooking(q: Queryable, bookingId: string, who: { memberId: string | null; tokenHash: string | null }) {
+  const row = /^[0-9a-f-]{36}$/i.test(bookingId)
+    ? (
+        await q.query<{ company_id: string }>(
+          `SELECT company_id FROM bookings WHERE id = $1 AND ((member_id IS NOT NULL AND member_id = $2) OR (tracking_token_hash IS NOT NULL AND tracking_token_hash = $3))`,
+          [bookingId, who.memberId, who.tokenHash],
+        )
+      ).rows[0]
+    : null;
+  if (!row) throw new AppError("BOOKING_NOT_FOUND", "This booking doesn't exist");
+  const d = await loadOrder(q, row.company_id, bookingId);
+  // What the customer reads: no internal notes, no order fee, the team by name only
+  return {
+    booking: { ...d.order, money: { ...d.order.money, feePct: undefined, fee: undefined }, customer: undefined },
+    company: { nameEn: (await q.query<{ name_en: string; name_ar: string }>(`SELECT name_en, name_ar FROM companies WHERE id = $1`, [row.company_id])).rows[0] },
+    lines: d.lines,
+    team: d.team.map((m) => ({ name: m.name, nameAr: m.nameAr })),
+    quotes: d.quotes,
+    siteVisit: d.siteVisit ? { start: d.siteVisit.start, end: d.siteVisit.end, status: d.siteVisit.status, technician: d.siteVisit.staff, issue: d.siteVisit.issue, findings: d.siteVisit.findings } : null,
+    events: d.events.filter((e) => !["checklist"].includes(e.kind)).map((e) => ({ kind: e.kind, status: e.status, createdAt: e.createdAt })),
+    can: {
+      approveVisit: canOrder("approveVisit", d.order.status),
+      declineVisit: canOrder("declineVisit", d.order.status),
+      acceptFinal: canOrder("acceptFinal", d.order.status) && !d.quotes.final?.expired,
+      declineFinal: canOrder("declineFinal", d.order.status),
+    },
+  };
+}

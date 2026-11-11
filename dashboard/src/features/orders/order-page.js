@@ -113,6 +113,8 @@ function Loaded({ data }) {
             </dl>
           </section>
 
+          {o.pricing === "quote" && <QuoteCards data={data} />}
+
           <section className={section}>
             {heading(t("customer"))}
             <p className="text-ink font-semibold">
@@ -148,7 +150,7 @@ function Loaded({ data }) {
                   <div>
                     <p className="text-ink font-medium">{e.kind === "status" ? t(`statuses.${e.status}`) : t.has(`event.${e.kind.replaceAll(".", "_")}`) ? t(`event.${e.kind.replaceAll(".", "_")}`) : e.kind}</p>
                     <p className="text-muted text-[12.5px]">
-                      {[format.dateTime(new Date(e.createdAt), { dateStyle: "medium", timeStyle: "short" }), e.by || (e.actorType === "customer" ? t("byCustomer") : null), e.data?.staff?.join(", ")].filter(Boolean).join(" · ")}
+                      {[format.dateTime(new Date(e.createdAt), { dateStyle: "medium", timeStyle: "short" }), e.by || (e.actorType === "customer" ? t("byCustomer") : null), [].concat(e.data?.staff ?? []).join(", ")].filter(Boolean).join(" · ")}
                     </p>
                     {e.note && <p className="text-ink/80 mt-0.5 text-[13px]">{e.note}</p>}
                   </div>
@@ -216,7 +218,11 @@ function NextStep({ data }) {
   const [ticks, setTicks] = useState(() => data.lines.filter((l) => l.done).map((l) => l.id));
 
   const buttons = [];
-  if (can.accept) buttons.push(<Button key="accept" onClick={() => setDialog("accept")}>{t("step.accept")}</Button>);
+  if (can.sendInitial) buttons.push(<Button key="initial" onClick={() => setDialog("initial")}>{t("step.sendInitial")}</Button>);
+  if (can.scheduleVisit) buttons.push(<Button key="visit" variant={o.status === "visit_approved" ? "primary" : "secondary"} onClick={() => setDialog("visit")}>{t(o.status === "visit_scheduled" ? "step.moveVisit" : "step.scheduleVisit")}</Button>);
+  if (can.inspect) buttons.push(<Button key="inspect" onClick={() => setDialog("inspect")}>{t("step.inspect")}</Button>);
+  if (can.sendFinal) buttons.push(<Button key="final" variant={o.status === "inspected" ? "primary" : "secondary"} onClick={() => setDialog("final")}>{t(o.status === "quote_sent" ? "step.resendFinal" : "step.sendFinal")}</Button>);
+  if (can.accept) buttons.push(<Button key="accept" onClick={() => setDialog("accept")}>{t(o.pricing === "quote" ? "step.bookWork" : "step.accept")}</Button>);
   if (can.assign && !o.onTheWayAt) buttons.push(<Button key="assign" variant={o.status === "confirmed" ? "primary" : "secondary"} onClick={() => setDialog("assign")}>{t(o.status === "confirmed" ? "step.assign" : "step.changeTeam")}</Button>);
   if (can.onTheWay) buttons.push(<Button key="otw" onClick={quick("on-the-way", "onTheWay")} loading={step.isPending}>{t("step.onTheWay")}</Button>);
   if (can.arrive) buttons.push(<Button key="arr" onClick={quick("arrived", "arrive")} loading={step.isPending}>{t("step.arrive")}</Button>);
@@ -266,7 +272,11 @@ function NextStep({ data }) {
         </button>
       )}
 
-      {dialog === "accept" && <AcceptDialog order={o} onClose={() => setDialog(null)} run={run} />}
+      {dialog === "accept" && <AcceptDialog order={o} visit={data.siteVisit} onClose={() => setDialog(null)} run={run} />}
+      {dialog === "initial" && <InitialQuoteDialog onClose={() => setDialog(null)} run={run} />}
+      {dialog === "visit" && <SiteVisitDialog order={o} current={data.siteVisit} onClose={() => setDialog(null)} run={run} />}
+      {dialog === "inspect" && <InspectionDialog onClose={() => setDialog(null)} run={run} />}
+      {dialog === "final" && <FinalQuoteDialog onClose={() => setDialog(null)} run={run} />}
       {dialog === "assign" && <AssignDialog order={o} current={data.team.map((m) => m.id)} onClose={() => setDialog(null)} run={run} />}
       {dialog === "collect" && <CollectDialog order={o} onClose={() => setDialog(null)} run={run} />}
       {dialog === "unable" && <UnableDialog onClose={() => setDialog(null)} run={run} />}
@@ -276,12 +286,15 @@ function NextStep({ data }) {
 
 const WINDOW_START = { morning: "08:00", afternoon: "12:00", evening: "16:00" };
 
-function AcceptDialog({ order: o, onClose, run }) {
+function AcceptDialog({ order: o, visit, onClose, run }) {
   const t = useTranslations("orders");
   const tc = useTranslations("common");
   const format = useFormatter();
   const tomorrow = new Date(Date.now() + 27 * 3600_000).toISOString().slice(0, 10);
-  const days = o.immediate ? [new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10), tomorrow] : [o.preferredDate, o.altDate].filter(Boolean);
+  const quoted = o.pricing === "quote";
+  // Quoted work: any day from the day after the site visit
+  const firstWorkDay = visit?.start ? new Date(Date.parse(visit.start) + 3 * 3600_000 + 86_400_000).toISOString().slice(0, 10) : tomorrow;
+  const days = quoted ? Array.from({ length: 14 }, (_, i) => new Date(Date.parse(firstWorkDay) + i * 86_400_000).toISOString().slice(0, 10)) : o.immediate ? [new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10), tomorrow] : [o.preferredDate, o.altDate].filter(Boolean);
   const [day, setDay] = useState(days[0]);
   const [time, setTime] = useState(WINDOW_START[o.timeWindow] ?? "09:00");
   const [saving, setSaving] = useState(false);
@@ -296,7 +309,7 @@ function AcceptDialog({ order: o, onClose, run }) {
     }
   };
   return (
-    <Dialog open onClose={onClose} title={t("acceptTitle")} description={o.immediate ? t("immediateText") : t("preferred", { window: t(`window.${o.timeWindow}`) })} closeLabel={tc("close")}>
+    <Dialog open onClose={onClose} title={t(quoted ? "bookWorkTitle" : "acceptTitle")} description={quoted ? t("bookWorkText") : o.immediate ? t("immediateText") : t("preferred", { window: t(`window.${o.timeWindow}`) })} closeLabel={tc("close")}>
       <form onSubmit={submit} noValidate className="flex flex-col gap-4">
         <div className="grid grid-cols-2 gap-3">
           <Field label={t("day")} htmlFor="ac-day">
@@ -304,7 +317,7 @@ function AcceptDialog({ order: o, onClose, run }) {
               {days.map((d, i) => (
                 <option key={d} value={d}>
                   {format.dateTime(new Date(`${d}T12:00:00Z`), { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })}
-                  {!o.immediate && i === 1 ? ` (${t("alternative")})` : ""}
+                  {!o.immediate && !quoted && i === 1 ? ` (${t("alternative")})` : ""}
                 </option>
               ))}
             </select>
@@ -463,3 +476,320 @@ function UnableDialog({ onClose, run }) {
   );
 }
 
+
+// ---------------------------------------------------------------- a request priced by quotation
+
+/** The initial quotation, the site visit and the final quotation, as the company sent and recorded them */
+function QuoteCards({ data }) {
+  const t = useTranslations("orders");
+  const locale = useLocale();
+  const format = useFormatter();
+  const money = (v) => formatMoney(v ?? 0, locale);
+  const when = (iso) => format.dateTime(new Date(iso), { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Qatar" });
+  const { initial, final } = data.quotes;
+  const v = data.siteVisit;
+  const tone = (status) => (status === "accepted" || status === "approved" ? "success" : status === "declined" || status === "expired" ? "danger" : "warning");
+  return (
+    <section className={section}>
+      {heading(t("quotation"))}
+      <div className="grid gap-3 md:grid-cols-3">
+        <div className="bg-paper/60 rounded-xl p-3.5">
+          <p className="text-muted text-[12px] font-semibold tracking-wide uppercase">{t("initialQuote")}</p>
+          {initial ? (
+            <>
+              <p className="text-ink mt-1 text-lg font-semibold">{money(initial.amount)}</p>
+              {initial.min !== null && initial.max !== null && <p className="text-muted text-[12.5px]">{t("range", { min: money(initial.min), max: money(initial.max) })}</p>}
+              {initial.note && <p className="text-ink/80 mt-1 text-[13px]">{initial.note}</p>}
+              <Badge className="mt-2" tone={tone(initial.status)}>
+                {t(`quoteStatus.${initial.status}`)}
+              </Badge>
+            </>
+          ) : (
+            <p className="text-muted mt-1 text-[13px]">{t("notYet")}</p>
+          )}
+        </div>
+        <div className="bg-paper/60 rounded-xl p-3.5">
+          <p className="text-muted text-[12px] font-semibold tracking-wide uppercase">{t("siteVisit")}</p>
+          {v ? (
+            <>
+              <p className="text-ink mt-1 text-[14px] font-semibold">{when(v.start)}</p>
+              <p className="text-muted text-[12.5px]">{v.staff ?? "—"}</p>
+              {v.issue && <p className="text-ink/80 mt-1 text-[13px]">{v.issue}</p>}
+              {v.findings && <p className="text-muted text-[12.5px]">{v.findings}</p>}
+              <Badge className="mt-2" tone={v.status === "done" ? "success" : "brand"}>
+                {t(`visitStatus.${v.status}`)}
+              </Badge>
+            </>
+          ) : (
+            <p className="text-muted mt-1 text-[13px]">{t("notYet")}</p>
+          )}
+        </div>
+        <div className="bg-paper/60 rounded-xl p-3.5">
+          <p className="text-muted text-[12px] font-semibold tracking-wide uppercase">{t("finalQuote")}</p>
+          {final ? (
+            <>
+              <p className="text-ink mt-1 text-lg font-semibold">{money(final.amount)}</p>
+              {final.duration && <p className="text-muted text-[12.5px]">{t(`duration.${final.duration.unit}`, { n: final.duration.value })}</p>}
+              <p className="text-ink/80 mt-1 text-[13px]">{final.issue}</p>
+              <Badge className="mt-2" tone={tone(final.expired ? "expired" : final.status)}>
+                {t(`quoteStatus.${final.expired ? "expired" : final.status}`)}
+              </Badge>
+            </>
+          ) : (
+            <p className="text-muted mt-1 text-[13px]">{t("notYet")}</p>
+          )}
+        </div>
+      </div>
+      {final && (
+        <div className="border-line mt-3 grid gap-4 border-t pt-3 text-[13px] md:grid-cols-2">
+          <div>
+            <p className="text-muted mb-1 text-[12px] font-medium">{t("work")}</p>
+            <ul className="text-ink list-disc ps-5">
+              {final.work.map((w, i) => (
+                <li key={i}>{w}</li>
+              ))}
+            </ul>
+          </div>
+          <dl>
+            {final.materials.map((m, i) => (
+              <Row key={i} label={`${m.name} × ${m.qty}`}>
+                {money(m.amount)}
+              </Row>
+            ))}
+            <Row label={t("labour")}>{money(final.labour)}</Row>
+            <Row label={<span className="text-ink font-semibold">{t("total")}</span>}>
+              <span className="font-semibold">{money(final.amount)}</span>
+            </Row>
+          </dl>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function FormDialog({ title, description, onClose, onSubmit, saving, submitLabel, disabled, wide, children }) {
+  const tc = useTranslations("common");
+  return (
+    <Dialog open onClose={onClose} title={title} description={description} closeLabel={tc("close")} wide={wide}>
+      <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
+        {children}
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={onClose}>
+            {tc("cancel")}
+          </Button>
+          <Button type="submit" disabled={disabled} loading={saving}>
+            {submitLabel}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** A dialog's submit: run the step, close when it worked */
+function useSubmit(run, onClose) {
+  const [saving, setSaving] = useState(false);
+  const submit = (stepName, body, done) => async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await run(stepName, body(), done);
+      onClose();
+    } catch {
+      setSaving(false);
+    }
+  };
+  return [saving, submit];
+}
+
+function InitialQuoteDialog({ onClose, run }) {
+  const t = useTranslations("orders");
+  const [v, setV] = useState({ amount: "", min: "", max: "", note: "" });
+  const [saving, submit] = useSubmit(run, onClose);
+  const set = (k) => (e) => setV((x) => ({ ...x, [k]: e.target.value }));
+  const n = (x) => (x === "" ? undefined : Number(x));
+  return (
+    <FormDialog
+      title={t("initialTitle")}
+      description={t("initialText")}
+      onClose={onClose}
+      saving={saving}
+      submitLabel={t("step.sendInitial")}
+      disabled={!(Number(v.amount) > 0)}
+      onSubmit={submit("initial-quote", () => ({ amount: Number(v.amount), min: n(v.min), max: n(v.max), note: v.note.trim() || undefined }), "sendInitial")}
+    >
+      <div className="grid grid-cols-3 gap-3">
+        <Field label={t("estimate")} htmlFor="iq-amount">
+          <Input id="iq-amount" inputMode="decimal" dir="ltr" value={v.amount} onChange={set("amount")} />
+        </Field>
+        <Field label={t("from")} htmlFor="iq-min">
+          <Input id="iq-min" inputMode="decimal" dir="ltr" value={v.min} onChange={set("min")} />
+        </Field>
+        <Field label={t("to")} htmlFor="iq-max">
+          <Input id="iq-max" inputMode="decimal" dir="ltr" value={v.max} onChange={set("max")} />
+        </Field>
+      </div>
+      <Field label={t("noteToCustomer")} htmlFor="iq-note">
+        <textarea id="iq-note" rows={3} maxLength={2000} className={cn(controlClass, "h-auto min-h-20 py-2")} value={v.note} onChange={set("note")} dir="auto" />
+      </Field>
+    </FormDialog>
+  );
+}
+
+function SiteVisitDialog({ order: o, current, onClose, run }) {
+  const t = useTranslations("orders");
+  const locale = useLocale();
+  const [day, setDay] = useState(current?.start ? new Date(Date.parse(current.start) + 3 * 3600_000).toISOString().slice(0, 10) : (o.preferredDate ?? new Date(Date.now() + 27 * 3600_000).toISOString().slice(0, 10)));
+  const [time, setTime] = useState(WINDOW_START[o.timeWindow] ?? "10:00");
+  const [staffId, setStaffId] = useState(current?.staffId ?? "");
+  const start = day && time ? `${day}T${time}:00+03:00` : null;
+  const { data, isFetching } = useQuery({ queryKey: ["visit-candidates", o.id, start], queryFn: () => ordersService.visitCandidates(o.id, start), enabled: Boolean(start) });
+  const [saving, submit] = useSubmit(run, onClose);
+  const chosenFree = data?.members.find((m) => m.id === staffId)?.free;
+  return (
+    <FormDialog
+      title={t("visitTitle")}
+      description={t("visitText")}
+      onClose={onClose}
+      saving={saving}
+      submitLabel={t(current ? "step.moveVisit" : "step.scheduleVisit")}
+      disabled={!chosenFree}
+      onSubmit={submit("site-visit", () => ({ start, staffId }), "scheduleVisit")}
+    >
+      <div className="grid grid-cols-2 gap-3">
+        <Field label={t("day")} htmlFor="sv-day">
+          <Input id="sv-day" type="date" dir="ltr" value={day} onChange={(e) => setDay(e.target.value)} />
+        </Field>
+        <Field label={t("arrival")} htmlFor="sv-time" hint={t("qatarTime")}>
+          <Input id="sv-time" type="time" step={900} dir="ltr" value={time} onChange={(e) => setTime(e.target.value)} />
+        </Field>
+      </div>
+      <fieldset>
+        <legend className="text-ink mb-1.5 text-sm font-medium">{t("technician")}</legend>
+        {isFetching && !data ? (
+          <Spinner />
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            {(data?.members ?? []).map((m) => (
+              <label key={m.id} className={cn("border-line flex items-center gap-3 rounded-xl border px-3.5 py-2 text-sm", m.free ? "cursor-pointer" : "opacity-55", staffId === m.id && "border-brand bg-brand-soft/40")}>
+                <input type="radio" name="sv-staff" className="size-4 accent-[var(--color-brand)]" disabled={!m.free} checked={staffId === m.id} onChange={() => setStaffId(m.id)} />
+                <span className="min-w-0 flex-1">
+                  <span className="text-ink block font-medium">{pick(locale, m.name, m.nameAr)}</span>
+                  <span className="text-muted block text-[12.5px]">{m.free ? m.jobTitle || t("free") : t(`why.${m.reason}`)}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        )}
+      </fieldset>
+    </FormDialog>
+  );
+}
+
+function InspectionDialog({ onClose, run }) {
+  const t = useTranslations("orders");
+  const [issue, setIssue] = useState("");
+  const [findings, setFindings] = useState("");
+  const [saving, submit] = useSubmit(run, onClose);
+  return (
+    <FormDialog
+      title={t("inspectTitle")}
+      description={t("inspectText")}
+      onClose={onClose}
+      saving={saving}
+      submitLabel={t("step.inspect")}
+      disabled={!issue.trim()}
+      onSubmit={submit("inspection", () => ({ issue: issue.trim(), findings: findings.trim() || undefined }), "inspect")}
+    >
+      <Field label={t("issueFound")} htmlFor="in-issue">
+        <Input id="in-issue" value={issue} onChange={(e) => setIssue(e.target.value)} dir="auto" />
+      </Field>
+      <Field label={t("findings")} htmlFor="in-findings">
+        <textarea id="in-findings" rows={4} maxLength={4000} className={cn(controlClass, "h-auto min-h-24 py-2")} value={findings} onChange={(e) => setFindings(e.target.value)} dir="auto" />
+      </Field>
+    </FormDialog>
+  );
+}
+
+function FinalQuoteDialog({ onClose, run }) {
+  const t = useTranslations("orders");
+  const locale = useLocale();
+  const [issue, setIssue] = useState("");
+  const [work, setWork] = useState([""]);
+  const [materials, setMaterials] = useState([]);
+  const [labour, setLabour] = useState("");
+  const [duration, setDuration] = useState({ value: "2", unit: "hours" });
+  const [saving, submit] = useSubmit(run, onClose);
+  const parts = materials.reduce((sum, m) => sum + (Number(m.qty) || 0) * (Number(m.price) || 0), 0);
+  const total = Math.round((parts + (Number(labour) || 0)) * 100) / 100;
+  const lines = work.map((w) => w.trim()).filter(Boolean);
+  const ok = Boolean(issue.trim() && lines.length && Number(duration.value) > 0 && total > 0);
+  const setMaterial = (i, patch) => setMaterials((x) => x.map((y, k) => (k === i ? { ...y, ...patch } : y)));
+  return (
+    <FormDialog
+      wide
+      title={t("finalTitle")}
+      description={t("finalText")}
+      onClose={onClose}
+      saving={saving}
+      submitLabel={t("step.sendFinal")}
+      disabled={!ok}
+      onSubmit={submit(
+        "final-quote",
+        () => ({
+          issue: issue.trim(),
+          work: lines,
+          materials: materials.filter((m) => m.name.trim() && Number(m.qty) > 0).map((m) => ({ name: m.name.trim(), qty: Number(m.qty), price: Number(m.price) || 0 })),
+          labour: Number(labour) || 0,
+          duration: { value: Number(duration.value), unit: duration.unit },
+        }),
+        "sendFinal",
+      )}
+    >
+      <Field label={t("issueFound")} htmlFor="fq-issue">
+        <Input id="fq-issue" value={issue} onChange={(e) => setIssue(e.target.value)} dir="auto" />
+      </Field>
+      <fieldset>
+        <legend className="text-ink mb-1.5 text-sm font-medium">{t("work")}</legend>
+        <div className="flex flex-col gap-2">
+          {work.map((w, i) => (
+            <Input key={i} value={w} placeholder={t("workLine", { n: i + 1 })} aria-label={t("workLine", { n: i + 1 })} onChange={(e) => setWork((x) => x.map((y, k) => (k === i ? e.target.value : y)))} dir="auto" />
+          ))}
+          <Button variant="ghost" size="sm" className="self-start" onClick={() => setWork((x) => [...x, ""])}>
+            {t("addLine")}
+          </Button>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend className="text-ink mb-1.5 text-sm font-medium">{t("materialsParts")}</legend>
+        <div className="flex flex-col gap-2">
+          {materials.map((m, i) => (
+            <div key={i} className="grid grid-cols-[minmax(0,1fr)_80px_110px] gap-2">
+              <Input value={m.name} placeholder={t("materialName")} aria-label={t("materialName")} onChange={(e) => setMaterial(i, { name: e.target.value })} dir="auto" />
+              <Input value={m.qty} inputMode="decimal" dir="ltr" aria-label={t("qty")} onChange={(e) => setMaterial(i, { qty: e.target.value })} />
+              <Input value={m.price} inputMode="decimal" dir="ltr" aria-label={t("price")} placeholder={t("price")} onChange={(e) => setMaterial(i, { price: e.target.value })} />
+            </div>
+          ))}
+          <Button variant="ghost" size="sm" className="self-start" onClick={() => setMaterials((x) => [...x, { name: "", qty: "1", price: "" }])}>
+            {t("addMaterial")}
+          </Button>
+        </div>
+      </fieldset>
+      <div className="grid grid-cols-3 gap-3">
+        <Field label={t("labour")} htmlFor="fq-labour">
+          <Input id="fq-labour" inputMode="decimal" dir="ltr" value={labour} onChange={(e) => setLabour(e.target.value)} />
+        </Field>
+        <Field label={t("time")} htmlFor="fq-dur">
+          <Input id="fq-dur" inputMode="decimal" dir="ltr" value={duration.value} onChange={(e) => setDuration((d) => ({ ...d, value: e.target.value }))} />
+        </Field>
+        <Field label={t("unit")} htmlFor="fq-unit">
+          <select id="fq-unit" className={controlClass} value={duration.unit} onChange={(e) => setDuration((d) => ({ ...d, unit: e.target.value }))}>
+            <option value="hours">{t("hoursUnit")}</option>
+            <option value="days">{t("daysUnit")}</option>
+          </select>
+        </Field>
+      </div>
+      <p className="bg-paper text-ink rounded-xl px-4 py-2.5 text-[14px] font-semibold">{t("quoteTotal", { total: formatMoney(total, locale) })}</p>
+    </FormDialog>
+  );
+}

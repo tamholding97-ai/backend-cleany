@@ -5,7 +5,7 @@ import { customerNotice } from "@cleany/rules/orders";
 import { WINDOW_KEYS } from "@cleany/rules/settings";
 import { BOOKING_STATUSES } from "@cleany/rules/statuses";
 import { addDays, dayWindows, isDay, nextFreeTimes, qatarDay, qatarTime } from "@cleany/rules/team";
-import { takeOrderFee } from "@cleany/server/orders";
+import { customerBooking, customerDecision, takeOrderFee } from "@cleany/server/orders";
 import { availabilityInputs } from "@cleany/server/team";
 import { db, queryOne, queryRows, withTransaction } from "@/lib/db";
 import { AppError, Errors } from "@/lib/errors";
@@ -160,10 +160,12 @@ export const createRoute = publicRoute(async ({ req, ip, locale }) => {
     );
     const id = row!.id;
     const names = new Map(rows.map((r) => [r.key, r]));
-    for (const [i, l] of result.lines.entries()) {
+    // One line per service asked for (a quoted request's have no price yet): the team must be trained for each
+    for (const [i, k] of types.entries()) {
+      const l = result.lines.find((x) => x.k === k);
       await tx.query(
         `INSERT INTO booking_lines (booking_id, type_key, name_en, name_ar, hours, rate, amount, sort_order) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [id, l.k, names.get(l.k)?.name_en ?? l.k, names.get(l.k)?.name_ar ?? "", l.h || null, l.rate, result.pricing === "estimate" ? l.amount : null, i],
+        [id, k, names.get(k)?.name_en ?? k, names.get(k)?.name_ar ?? "", l?.h || null, l?.rate ?? null, result.pricing === "estimate" && l ? l.amount : null, i],
       );
     }
     await tx.query(`INSERT INTO booking_events (booking_id, kind, status, actor_type, actor_id) VALUES ($1, 'status', 'received', 'customer', $2)`, [id, member?.id ?? null]);
@@ -262,3 +264,38 @@ export const listRoute = route(
   },
   { empty: { items: [], total: 0, page: 1, pageSize: 20, pages: 1 } },
 );
+
+// ---------------------------------------------------------------- one booking, and the customer's decisions
+
+/**
+ * Whose booking: the signed-in customer's, or (the website, without an account) the one its private link opens: the
+ * token as `X-Booking-Token` (or ?token=)
+ */
+async function bookingOwner(req: NextRequest) {
+  const member = await memberIfSignedIn(req);
+  const token = req.headers.get("x-booking-token") ?? req.nextUrl.searchParams.get("token");
+  if (!member && !token) throw Errors.authRequired();
+  return { memberId: member?.id ?? null, tokenHash: token ? createHash("sha256").update(token).digest("hex") : null };
+}
+
+// GET /api/v1/bookings/:id -> { booking, company, lines, team, quotes: { initial, final }, siteVisit, events, can }
+export const detailRoute = publicRoute<{ id: string }>(async ({ req, params }) => ok(await customerBooking(db, params.id, await bookingOwner(req))));
+
+const decisionBody = z.object({ reason: text(500).optional() });
+
+/** A decision in a transaction, answering the booking as it is now */
+const decide = (move: "approveVisit" | "declineVisit" | "acceptFinal" | "declineFinal") =>
+  publicRoute<{ id: string }>(async ({ req, params }) => {
+    const who = await bookingOwner(req);
+    const text = await req.text();
+    const body = decisionBody.parse(text ? JSON.parse(text) : {});
+    await withTransaction((tx) => customerDecision(tx, params.id, who, move, body.reason));
+    return ok(await customerBooking(db, params.id, who));
+  });
+
+// POST /api/v1/bookings/:id/visit/approve · /visit/decline { reason? } -> the booking (the free site visit, after the initial quotation)
+export const approveVisitRoute = decide("approveVisit");
+export const declineVisitRoute = decide("declineVisit");
+// POST /api/v1/bookings/:id/quote/accept · /quote/decline { reason? } -> the booking (the final quotation, within its 3 days)
+export const acceptQuoteRoute = decide("acceptFinal");
+export const declineQuoteRoute = decide("declineFinal");

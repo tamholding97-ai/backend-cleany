@@ -1856,6 +1856,61 @@ export const openApiSpec = {
         },
       },
     },
+    "/api/v1/bookings/{id}": {
+      get: {
+        tags: ["Bookings"],
+        summary: "One booking, as its customer sees it: where it stands, the services, the price, the team, the quotations, the site visit, the timeline, and the decisions open now",
+        description:
+          "The signed-in customer's booking, or the one the website's private link opens: its token as `X-Booking-Token` (or `?token=`). " +
+          "`quotes.initial` / `quotes.final` are null until sent; `can` says which of the customer's decisions are open.",
+        parameters: [
+          { name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } },
+          { name: "X-Booking-Token", in: "header", required: false, schema: { type: "string" }, description: "Without an account: the token POST /bookings answered" },
+        ],
+        responses: {
+          200: ok("The booking", { type: "object" }, {
+            booking: { id: "…", ref: "CLN-40004", status: "quote_sent", pricing: "quote" },
+            quotes: { initial: { amount: 250, min: 150, max: 400, status: "approved" }, final: { amount: 290, work: ["Clear the drain line"], materials: [{ name: "Drain tray", qty: 1, price: 85, amount: 85 }], labour: 180, duration: { value: 3, unit: "hours" }, validUntil: "…", expired: false, status: "sent" } },
+            siteVisit: { start: "…", end: "…", status: "done", technician: "Rahul Nair", issue: "Blocked drain line" },
+            can: { approveVisit: false, declineVisit: false, acceptFinal: true, declineFinal: true },
+          }),
+          400: errors(400, [["BOOKING_NOT_FOUND", "Not yours, or no such booking"]]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/bookings/{id}/visit/approve": {
+      post: {
+        tags: ["Bookings"],
+        summary: "Approve the free site visit (after the initial quotation): the company schedules it",
+        requestBody: jsonBody({ type: "object" }, {}),
+        responses: { 200: ok("The booking", { type: "object" }, { booking: { status: "visit_approved" } }), 400: errors(400, [["WRONG_STEP", "Not waiting for this"], ["BOOKING_NOT_FOUND", "Not yours"]]) },
+      },
+    },
+    "/api/v1/bookings/{id}/visit/decline": {
+      post: {
+        tags: ["Bookings"],
+        summary: "Decline the site visit: the request closes",
+        requestBody: jsonBody({ type: "object" }, { reason: "Too expensive." }),
+        responses: { 200: ok("The booking", { type: "object" }, { booking: { status: "quote_declined" } }), 400: errors(400, [["WRONG_STEP", "Not waiting for this"]]) },
+      },
+    },
+    "/api/v1/bookings/{id}/quote/accept": {
+      post: {
+        tags: ["Bookings"],
+        summary: "Accept the final quotation (within its 3 days): it becomes the booking's price; the company books the work",
+        requestBody: jsonBody({ type: "object" }, {}),
+        responses: { 200: ok("The booking", { type: "object" }, { booking: { status: "quote_accepted", money: { total: 290 } } }), 400: errors(400, [["QUOTE_EXPIRED", "More than 3 days old"], ["WRONG_STEP", "Not waiting for this"]]) },
+      },
+    },
+    "/api/v1/bookings/{id}/quote/decline": {
+      post: {
+        tags: ["Bookings"],
+        summary: "Decline the final quotation: the request closes",
+        requestBody: jsonBody({ type: "object" }, { reason: "I'll wait." }),
+        responses: { 200: ok("The booking", { type: "object" }, { booking: { status: "quote_declined" } }), 400: errors(400, [["WRONG_STEP", "Not waiting for this"]]) },
+      },
+    },
     "/api/v1/estimate": {
       post: {
         tags: ["Services"],

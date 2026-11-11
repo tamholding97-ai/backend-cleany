@@ -109,6 +109,7 @@ const ERRORS: Record<string, Text> = {
   NO_TEAM: { en: "Assign the team first.", ar: "أسند الفريق أولًا." },
   ALREADY_PAID: { en: "The payment is already recorded.", ar: "الدفعة مسجّلة بالفعل." },
   PAID_ONLINE: { en: "This booking is paid online.", ar: "هذا الحجز مدفوع إلكترونيًا." },
+  QUOTE_EMPTY: { en: "The quotation adds up to nothing.", ar: "مجموع عرض السعر صفر." },
 };
 
 /** Field names, for "Field: Required" */

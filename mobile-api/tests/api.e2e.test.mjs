@@ -315,3 +315,141 @@ describe("free times of day (Team & schedule)", () => {
     expectError(await call("GET", "/api/v1/availability?company=00000000-0000-4000-8000-000000000000"), 200, "COMPANY_NOT_FOUND");
   });
 });
+
+// ---------------------------------------------------------------- bookings, run by the company (the Companies API)
+
+const PARTNER_API_URL = (process.env.PARTNER_API_URL || "http://localhost:4230").replace(/\/$/, "");
+async function company(method, path, { token, body } = {}) {
+  const res = await fetch(`${PARTNER_API_URL}${path}`, {
+    method,
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  return { status: res.status, body: text ? JSON.parse(text) : null };
+}
+const companyLogin = async (email) => data(await company("POST", "/api/v1/auth/login", { body: { email, password: "cleany123" } })).accessToken;
+/** A day of the week (0 Sunday … 6 Saturday) at least `ahead` days away */
+const nextDay = (weekday, ahead = 3) => {
+  const d = new Date(Date.now() + ahead * 86400_000);
+  while (d.getUTCDay() !== weekday) d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+};
+async function guest(method, path, token, body) {
+  const res = await fetch(`${API_URL}${path}`, { method, headers: { "Content-Type": "application/json", "X-Booking-Token": token }, body: body === undefined ? undefined : JSON.stringify(body) });
+  return { status: res.status, body: await res.json() };
+}
+
+describe("a booking priced by estimate, from the request to paid (Sidra)", () => {
+  const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
+  let sidra, id, total;
+  const day = nextDay(0, 4);
+
+  test("the request: priced here, a free time of day, the order fee from the category's wallet", async () => {
+    sidra = await companyLogin("ops@sidra.qa");
+    const before = data(await company("GET", "/api/v1/me", { token: sidra })).company.balance;
+    const body = {
+      companyId: SIDRA,
+      category: "residential_cleaning",
+      types: ["res_regular"],
+      rooms: 2,
+      bathrooms: 1,
+      schedule: { type: "scheduled", date: day, window: "morning" },
+      contact: { name: "E2E Customer", phone: "+974 5555 0101" },
+      address: { area: "al_sadd", street: "Street 5" },
+      payment: "cash",
+    };
+    expectError(await call("POST", "/api/v1/bookings", { body: { ...body, address: { area: "al_waab" } } }), 400, "AREA_NOT_SERVED");
+    const b = data(await call("POST", "/api/v1/bookings", { body }), 201);
+    assert.equal(b.status, "received");
+    assert.ok(b.trackingToken, "a guest gets the private link's token");
+    id = b.id;
+    total = b.total;
+    const after = data(await company("GET", "/api/v1/me", { token: sidra })).company.balance;
+    assert.ok(Math.abs(before - after - Math.round(total * 15) / 100) < 0.011, "15% of the total from the wallet");
+  });
+
+  test("the company: accept inside the time of day, a free trained team, the job steps, paid", async () => {
+    const O = `/api/v1/orders/${id}`;
+    const order = data(await company("GET", O, { token: sidra }));
+    assert.equal(order.can.accept, true);
+    expectError(await company("POST", `${O}/accept`, { token: sidra, body: { start: `${day}T13:00:00+03:00` } }), 400, "TIME_OUTSIDE_WINDOW");
+    assert.equal(data(await company("POST", `${O}/accept`, { token: sidra, body: { start: `${day}T09:00:00+03:00` } })).order.status, "confirmed");
+    const c = data(await company("GET", `${O}/candidates`, { token: sidra }));
+    const free = c.members.filter((m) => m.free).map((m) => m.id);
+    assert.ok(free.length >= c.needed);
+    expectError(await company("POST", `${O}/start`, { token: sidra }), 400, "WRONG_STEP");
+    assert.equal(data(await company("POST", `${O}/assign`, { token: sidra, body: { staffIds: free.slice(0, c.needed) } })).order.status, "assigned");
+    for (const step of ["on-the-way", "arrived", "start"]) data(await company("POST", `${O}/${step}`, { token: sidra }));
+    const lines = data(await company("GET", O, { token: sidra })).lines;
+    data(await company("POST", `${O}/checklist`, { token: sidra, body: { done: lines.map((l) => l.id) } }));
+    assert.equal(data(await company("POST", `${O}/finish`, { token: sidra })).order.status, "completed");
+    const paid = data(await company("POST", `${O}/payment`, { token: sidra, body: { method: "cash", amount: total } }));
+    assert.equal(paid.order.money.paymentStatus, "collected");
+    const past = data(await company("GET", "/api/v1/orders?tab=past", { token: sidra }));
+    assert.ok(past.orders.some((o) => o.id === id));
+  });
+});
+
+describe("a request priced by quotation, from the initial quotation to the work (Cleany's own company)", () => {
+  let cleany, id, guestToken;
+  const visitDay = nextDay(0, 4);
+  const C = () => `/api/v1/bookings/${id}`;
+  const O = () => `/api/v1/orders/${id}`;
+
+  test("the request, then the initial quotation; the customer approves the visit by the private link", async () => {
+    const b = data(
+      await call("POST", "/api/v1/bookings", {
+        body: {
+          category: "ac_maintenance",
+          types: ["ac_repair"],
+          wantsQuote: true,
+          schedule: { type: "scheduled", date: visitDay, window: "afternoon" },
+          contact: { name: "E2E Quote", phone: "+974 5555 0202" },
+          address: { area: "west_bay" },
+        },
+      }),
+      201,
+    );
+    assert.equal(b.pricing, "quote");
+    id = b.id;
+    guestToken = b.trackingToken;
+    cleany = await companyLogin("ops@cleany.qa");
+    expectError(await company("POST", `${O()}/accept`, { token: cleany, body: { start: `${visitDay}T13:00:00+03:00` } }), 400, "WRONG_STEP");
+    assert.equal(data(await company("POST", `${O()}/initial-quote`, { token: cleany, body: { amount: 250, min: 150, max: 400 } })).order.status, "visit_approval");
+    expectError(await guest("GET", C(), "not-the-token"), 200, "BOOKING_NOT_FOUND");
+    const seen = data(await guest("GET", C(), guestToken));
+    assert.equal(seen.quotes.initial.amount, 250);
+    assert.equal(seen.can.approveVisit, true);
+    assert.equal(data(await guest("POST", `${C()}/visit/approve`, guestToken, {})).booking.status, "visit_approved");
+  });
+
+  test("the site visit with a trained technician, the inspection, the final quotation", async () => {
+    const start = `${visitDay}T13:00:00+03:00`;
+    const vc = data(await company("GET", `${O()}/visit-candidates?start=${encodeURIComponent(start)}`, { token: cleany }));
+    assert.equal(vc.members.find((m) => m.name === "Ana Reyes")?.reason, "not_trained", "a cleaner isn't sent to an AC repair");
+    const rahul = vc.members.find((m) => m.name === "Rahul Nair");
+    assert.equal(rahul?.free, true);
+    assert.equal(data(await company("POST", `${O()}/site-visit`, { token: cleany, body: { start, staffId: rahul.id } })).siteVisit.staff, "Rahul Nair");
+    expectError(await company("POST", `${O()}/final-quote`, { token: cleany, body: { issue: "x", work: ["x"], labour: 10, duration: { value: 1, unit: "hours" } } }), 400, "WRONG_STEP");
+    data(await company("POST", `${O()}/inspection`, { token: cleany, body: { issue: "Blocked drain line" } }));
+    const sent = data(
+      await company("POST", `${O()}/final-quote`, {
+        token: cleany,
+        body: { issue: "Blocked drain line", work: ["Clear the line", "Replace the tray"], materials: [{ name: "Tray", qty: 1, price: 85 }, { name: "Pipe (m)", qty: 2, price: 12.5 }], labour: 180, duration: { value: 3, unit: "hours" } },
+      }),
+    );
+    assert.equal(sent.quotes.final.amount, 290, "85 + 2 × 12.5 + 180");
+  });
+
+  test("the customer accepts; the work is booked from the day after the visit", async () => {
+    const accepted = data(await guest("POST", `${C()}/quote/accept`, guestToken, {}));
+    assert.deepEqual([accepted.booking.status, accepted.booking.money.total, accepted.booking.hours], ["quote_accepted", 290, 3]);
+    expectError(await company("POST", `${O()}/accept`, { token: cleany, body: { start: `${visitDay}T15:00:00+03:00` } }), 400, "TIME_OUTSIDE_WINDOW");
+    const next = new Date(Date.parse(visitDay) + 86400_000).toISOString().slice(0, 10);
+    const booked = data(await company("POST", `${O()}/accept`, { token: cleany, body: { start: `${next}T13:00:00+03:00` } }));
+    assert.equal(booked.order.status, "confirmed");
+    const events = data(await guest("GET", C(), guestToken)).events.map((e) => e.kind);
+    for (const k of ["quote.initial_sent", "visit.approved", "visit.scheduled", "visit.inspected", "quote.final_sent", "quote.accepted"]) assert.ok(events.includes(k), k);
+  });
+});

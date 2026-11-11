@@ -9,6 +9,8 @@ export const ordersService = {
   get: (id) => companyFetch(`/api/v1/orders/${id}`),
   // -> { needed, members: [{ id, name, nameAr, jobTitle, free, reason }] }
   candidates: (id) => companyFetch(`/api/v1/orders/${id}/candidates`),
+  // The 45-minute site visit at start: -> { start, end, members: [{ id, name, free, reason }] }
+  visitCandidates: (id, start) => companyFetch(`/api/v1/orders/${id}/visit-candidates`, { query: { start } }),
   // step: accept { start } · assign { staffIds } · on-the-way · arrived · start · checklist { done } · finish · payment { method, amount } · unable { reason }
   step: ({ id, step, body }) => companyFetch(`/api/v1/orders/${id}/${step}`, { method: "POST", body: body ?? {} }),
 };
