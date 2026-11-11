@@ -3,13 +3,14 @@
 import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
-import { AlertCircle, Plus, UsersRound, X } from "lucide-react";
+import { useRouter } from "@/i18n/navigation";
+import { AlertCircle, ArrowLeft, Plus, UsersRound, X } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm";
-import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { controlClass, Input } from "@/components/ui/input";
 import { Panel } from "@/components/ui/panel";
@@ -51,14 +52,15 @@ export function useShiftLabel() {
   };
 }
 
-export function TeamView({ service, useErrors, canManage, title, description }) {
+export function TeamView({ service, useErrors, canManage, title, description, basePath }) {
   const t = useTranslations("team");
   const tc = useTranslations("common");
   const locale = useLocale();
   const errorMessage = useErrors();
   const shiftLabel = useShiftLabel();
+  const router = useRouter();
   const { data, isPending, isError, error, refetch } = useTeam(service);
-  const [editing, setEditing] = useState(null); // null | "new" | member
+  const openNew = () => router.push(basePath + "/new");
   const members = data?.members ?? [];
   const serviceName = (key) => {
     const s = data?.services.find((x) => x.key === key);
@@ -72,7 +74,7 @@ export function TeamView({ service, useErrors, canManage, title, description }) 
         description={description}
         actions={
           canManage && (
-            <Button onClick={() => setEditing("new")} disabled={!data}>
+            <Button onClick={openNew}>
               <Plus className="size-4" aria-hidden />
               {t("add")}
             </Button>
@@ -87,7 +89,7 @@ export function TeamView({ service, useErrors, canManage, title, description }) 
         ) : isError ? (
           <StateMessage icon={AlertCircle} title={t("loadFailed")} description={errorMessage(error)} action={<Button variant="secondary" onClick={() => refetch()}>{tc("retry")}</Button>} />
         ) : members.length === 0 ? (
-          <StateMessage icon={UsersRound} title={t("empty")} description={t("emptyText")} action={canManage && <Button onClick={() => setEditing("new")}>{t("add")}</Button>} />
+          <StateMessage icon={UsersRound} title={t("empty")} description={t("emptyText")} action={canManage && <Button onClick={openNew}>{t("add")}</Button>} />
         ) : (
           <Table>
             <thead>
@@ -100,14 +102,14 @@ export function TeamView({ service, useErrors, canManage, title, description }) 
             </thead>
             <tbody>
               {members.map((m) => {
-                const open = () => canManage && setEditing(m);
+                const open = () => router.push(basePath + "/" + m.id);
                 return (
                   <tr
                     key={m.id}
-                    tabIndex={canManage ? 0 : undefined}
+                    tabIndex={0}
                     onClick={open}
                     onKeyDown={(e) => e.key === "Enter" && open()}
-                    className={cn(canManage && "hover:bg-paper/60 focus-visible:bg-paper/60 cursor-pointer outline-none")}
+                    className="hover:bg-paper/60 focus-visible:bg-paper/60 cursor-pointer outline-none"
                   >
                     <Td>
                       <span className="text-ink block font-medium">{pick(locale, m.name, m.nameAr)}</span>
@@ -138,14 +140,13 @@ export function TeamView({ service, useErrors, canManage, title, description }) 
           </Table>
         )}
       </Panel>
-      {editing && data && <MemberDialog service={service} useErrors={useErrors} member={editing === "new" ? null : editing} services={data.services} onClose={() => setEditing(null)} />}
     </>
   );
 }
 
 const EMPTY = { name: "", nameAr: "", phone: "", jobTitle: "", skills: [], shift: { days: ["sat", "sun", "mon", "tue", "wed", "thu"], from: "08:00", to: "17:00" }, daysOff: [], status: "active", notes: "" };
 
-function MemberDialog({ service, useErrors, member, services, onClose }) {
+function MemberForm({ service, useErrors, member, services, canManage, onDone }) {
   const t = useTranslations("team");
   const tc = useTranslations("common");
   const locale = useLocale();
@@ -183,7 +184,7 @@ function MemberDialog({ service, useErrors, member, services, onClose }) {
     save.mutate(member ? { id: member.id, ...body } : body, {
       onSuccess: () => {
         toast.success(t(member ? "saved" : "added", { name: body.name }));
-        onClose();
+        onDone();
       },
       onError: (err) => setError(errorMessage(err)),
     });
@@ -193,15 +194,16 @@ function MemberDialog({ service, useErrors, member, services, onClose }) {
     remove.mutate(member.id, {
       onSuccess: () => {
         toast.success(t("removed", { name: member.name }));
-        onClose();
+        onDone();
       },
       onError: (err) => setError(errorMessage(err)),
     });
   };
 
   return (
-    <Dialog open onClose={onClose} title={member ? t("editTitle") : t("addTitle")} description={t("dialogText")} closeLabel={tc("close")} wide>
-      <form onSubmit={submit} noValidate className="flex flex-col gap-5">
+    <Panel className="p-5 sm:p-6">
+      <form onSubmit={submit} noValidate>
+      <fieldset disabled={!canManage} className="flex flex-col gap-5">
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label={`${t("name")} *`} htmlFor="tm-name">
             <Input id="tm-name" value={v.name} onChange={set("name")} />
@@ -307,26 +309,74 @@ function MemberDialog({ service, useErrors, member, services, onClose }) {
           </Field>
         </div>
 
+      </fieldset>
         {error && (
-          <p role="alert" className="text-danger text-sm">
+          <p role="alert" className="text-danger mt-5 text-sm">
             {error}
           </p>
         )}
-        <div className="flex flex-wrap justify-end gap-2">
+        {canManage && (
+        <div className="border-line mt-6 flex flex-wrap justify-end gap-2 border-t pt-5">
           {member && (
             <Button variant="ghost" className="text-danger me-auto" loading={remove.isPending} onClick={removeMember}>
               {t("remove.button")}
             </Button>
           )}
-          <Button variant="secondary" onClick={onClose}>
+          <Button variant="secondary" onClick={onDone}>
             {tc("cancel")}
           </Button>
           <Button type="submit" loading={save.isPending}>
             {member ? tc("save") : t("add")}
           </Button>
         </div>
+        )}
       </form>
       {confirmDialog}
-    </Dialog>
+    </Panel>
+  );
+}
+
+/**
+ * A team member's page (/team/:id, or /team/new to add one): the details, shift, skills and days off, with the
+ * list in the breadcrumb and a way back. `basePath` is the list's address, `listLabel` its name.
+ */
+export function MemberPage({ service, useErrors, canManage, id, basePath, listLabel }) {
+  const t = useTranslations("team");
+  const tc = useTranslations("common");
+  const locale = useLocale();
+  const router = useRouter();
+  const errorMessage = useErrors();
+  const { data, isPending, isError, error, refetch } = useTeam(service);
+  const adding = id === "new";
+  const member = adding ? null : data?.members.find((m) => m.id === id);
+  const back = () => router.push(basePath);
+  const name = adding ? t("addTitle") : member ? pick(locale, member.name, member.nameAr) : t("editTitle");
+  return (
+    <>
+      <Breadcrumbs items={[{ label: listLabel, href: basePath }, { label: name }]} label={tc("breadcrumb")} />
+      <div className="mb-5 flex flex-wrap items-start gap-3">
+        <Button variant="secondary" size="sm" onClick={back} aria-label={t("back")}>
+          <ArrowLeft className="size-4 rtl:rotate-180" aria-hidden />
+          {t("back")}
+        </Button>
+        <div className="min-w-0 flex-1">
+          <h1 className="text-ink text-xl font-semibold">{name}</h1>
+          <p className="text-muted mt-0.5 text-sm">{member?.jobTitle || t("dialogText")}</p>
+        </div>
+      </div>
+      {isPending ? (
+        <div className="grid h-40 place-items-center">
+          <Spinner label={tc("loading")} />
+        </div>
+      ) : isError ? (
+        <StateMessage icon={AlertCircle} title={t("loadFailed")} description={errorMessage(error)} action={<Button variant="secondary" onClick={() => refetch()}>{tc("retry")}</Button>} />
+      ) : !adding && !member ? (
+        <StateMessage icon={UsersRound} title={t("notFound")} action={<Button variant="secondary" onClick={back}>{t("back")}</Button>} />
+      ) : (
+        <div className="max-w-4xl">
+          <MemberForm key={member?.id ?? "new"} service={service} useErrors={useErrors} member={member} services={data.services} canManage={canManage && (adding || member)} onDone={back} />
+        </div>
+      )}
+    </>
   );
 }

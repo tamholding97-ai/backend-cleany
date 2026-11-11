@@ -3410,6 +3410,8 @@
     "downloadPdf": "Download PDF"
   },
   "team": {
+    "back": "Back",
+    "notFound": "This team member doesn't exist",
     "cleanyTitle": "Cleany team",
     "cleanyText": "Cleany's own cleaners and technicians: what each is trained for, their weekly shift and days off. Bookings go only to someone trained, on shift and free.",
     "companyTitle": "Team",
