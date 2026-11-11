@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocale, useTranslations } from "next-intl";
+import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { useRouter } from "@/i18n/navigation";
-import { AlertCircle, CalendarDays, Check, Plus, Power, PowerOff, Trash2, UserPen, UsersRound, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, CalendarDays, Check, Plus, Power, PowerOff, Trash2, UserPen, UsersRound, X } from "lucide-react";
 import { ActionMenu } from "@/components/ui/action-menu";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
@@ -23,6 +23,23 @@ import { cn } from "@/lib/cn";
 // Cleany's team (Operations -> Cleany team) and a partner company's (its Team page): the cleaners and technicians,
 // what they're trained for, their weekly shift and days off. `service` is the Dashboard API's or the Companies
 // API's (services/team.service.js); `useErrors` the matching error-message hook; `canManage` whether changes show.
+
+/** Every day from `from` to `to` ("YYYY-MM-DD"; `to` empty: that day only) */
+export const rangeDays = (from, to) => {
+  if (!from) return [];
+  const out = [];
+  for (let t = Date.parse(from + "T00:00:00Z"), end = Date.parse((to || from) + "T00:00:00Z"); t <= end && out.length <= 366; t += 86_400_000) out.push(new Date(t).toISOString().slice(0, 10));
+  return out;
+};
+
+/** Sorted days as runs of consecutive ones: [[from, to], …] */
+export const groupDays = (days) =>
+  [...days].sort().reduce((runs, d) => {
+    const last = runs.at(-1);
+    if (last && Date.parse(d + "T00:00:00Z") - Date.parse(last[1] + "T00:00:00Z") === 86_400_000) last[1] = d;
+    else runs.push([d, d]);
+    return runs;
+  }, []);
 
 export const DAYS = ["sat", "sun", "mon", "tue", "wed", "thu", "fri"];
 const pick = (locale, en, ar) => (locale === "ar" ? ar || en : en);
@@ -83,6 +100,7 @@ export function TeamView({ service, useErrors, canManage, title, description, ba
           )
         }
       />
+      {data?.uncovered?.length > 0 && <Uncovered services={data.uncovered} />}
       <Panel>
         {isPending ? (
           <div className="grid h-40 place-items-center">
@@ -163,7 +181,15 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
   const save = useTeamChange(service, member ? service.update : service.create);
   const remove = useTeamChange(service, service.remove);
   const [v, setV] = useState(() => (member ? { ...EMPTY, ...member, shift: { ...EMPTY.shift, ...member.shift } } : EMPTY));
-  const [dayOff, setDayOff] = useState("");
+  const [dayOff, setDayOff] = useState({ from: "", to: "" });
+  const format = useFormatter();
+  // "1 – 14 Dec 2026", or one day
+  const spanLabel = (from, to) => {
+    const d = (x) => new Date(x + "T12:00:00Z");
+    return from === to
+      ? format.dateTime(d(from), { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })
+      : format.dateTimeRange(d(from), d(to), { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  };
   // Other hours on some weekdays (shown when it has some), and the date being added with its hours
   const [perDay, setPerDay] = useState(() => Object.keys(member?.shift?.hours ?? {}).length > 0);
   const [special, setSpecial] = useState({ day: "", from: "09:00", to: "13:00" });
@@ -406,26 +432,34 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
             {/* Days off */}
             <section className={section}>
               {heading(t("daysOff"))}
-              <div className="flex gap-2">
-                <Input type="date" dir="ltr" className="min-w-0 flex-1" value={dayOff} onChange={(e) => setDayOff(e.target.value)} aria-label={t("dayOffDate")} />
-                <Button
-                  variant="secondary"
-                  disabled={!dayOff || v.daysOff.includes(dayOff)}
-                  onClick={() => {
-                    setV((s) => ({ ...s, daysOff: [...s.daysOff, dayOff].sort() }));
-                    setDayOff("");
-                  }}
-                >
-                  <Plus className="size-4" aria-hidden />
-                  {t("addDayOff")}
-                </Button>
+              <p className="text-muted -mt-1.5 mb-3 text-[12.5px]">{t("daysOffHint")}</p>
+              <div className="grid grid-cols-2 gap-2">
+                <Input type="date" dir="ltr" value={dayOff.from} onChange={(e) => setDayOff((x) => ({ from: e.target.value, to: x.to && x.to >= e.target.value ? x.to : "" }))} aria-label={t("offFrom")} />
+                <Input type="date" dir="ltr" min={dayOff.from || undefined} value={dayOff.to} onChange={(e) => setDayOff((x) => ({ ...x, to: e.target.value }))} aria-label={t("offTo")} />
               </div>
+              <Button
+                variant="secondary"
+                className="mt-2 w-full"
+                disabled={!dayOff.from || (dayOff.to && dayOff.to < dayOff.from) || rangeDays(dayOff.from, dayOff.to).length > 92}
+                onClick={() => {
+                  setV((s) => ({ ...s, daysOff: [...new Set([...s.daysOff, ...rangeDays(dayOff.from, dayOff.to)])].sort() }));
+                  setDayOff({ from: "", to: "" });
+                }}
+              >
+                <Plus className="size-4" aria-hidden />
+                {dayOff.to && dayOff.to > dayOff.from ? t("addDaysOff", { count: rangeDays(dayOff.from, dayOff.to).length }) : t("addDayOff")}
+              </Button>
               {v.daysOff.length > 0 ? (
                 <div className="mt-3 flex flex-wrap gap-1.5">
-                  {v.daysOff.map((d) => (
-                    <span key={d} className="bg-paper border-line inline-flex items-center gap-1 rounded-full border py-0.5 ps-2.5 pe-1 text-[12.5px]" dir="ltr">
-                      {d}
-                      <button type="button" onClick={() => setV((s) => ({ ...s, daysOff: s.daysOff.filter((x) => x !== d) }))} aria-label={t("removeDayOff", { day: d })} className="hover:bg-ink/10 rounded-full p-0.5">
+                  {groupDays(v.daysOff).map(([from, to]) => (
+                    <span key={from} className="bg-paper border-line inline-flex items-center gap-1 rounded-full border py-0.5 ps-2.5 pe-1 text-[12.5px]">
+                      {spanLabel(from, to)}
+                      <button
+                        type="button"
+                        onClick={() => setV((s) => ({ ...s, daysOff: s.daysOff.filter((x) => x < from || x > to) }))}
+                        aria-label={t("removeDayOff", { day: spanLabel(from, to) })}
+                        className="hover:bg-ink/10 rounded-full p-0.5"
+                      >
                         <X className="size-3" aria-hidden />
                       </button>
                     </span>
@@ -561,5 +595,34 @@ function MemberActions({ member, service, errorMessage, basePath }) {
       />
       {confirmDialog}
     </>
+  );
+}
+
+/** The services the company sells that nobody active is trained for: customers can't book them (none free) */
+function Uncovered({ services }) {
+  const t = useTranslations("team");
+  const locale = useLocale();
+  const [all, setAll] = useState(false);
+  const shown = all ? services : services.slice(0, 8);
+  return (
+    <div role="status" className="border-warning/30 bg-warning-soft/50 mb-4 flex gap-3 rounded-2xl border px-4 py-3.5">
+      <AlertTriangle className="text-warning mt-0.5 size-5 shrink-0" aria-hidden />
+      <div className="min-w-0 flex-1">
+        <p className="text-ink text-[14px] font-semibold">{t("uncoveredTitle", { count: services.length })}</p>
+        <p className="text-muted mt-0.5 text-[13px]">{t("uncoveredText")}</p>
+        <div className="mt-2.5 flex flex-wrap gap-1.5">
+          {shown.map((s) => (
+            <span key={s.key} className="border-warning/30 bg-surface text-ink rounded-full border px-2.5 py-0.5 text-[12.5px]">
+              {pick(locale, s.nameEn, s.nameAr)}
+            </span>
+          ))}
+          {services.length > 8 && (
+            <button type="button" onClick={() => setAll((x) => !x)} className="text-brand px-1 text-[12.5px] font-medium hover:underline">
+              {all ? t("showLess") : t("showMore", { count: services.length - 8 })}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }

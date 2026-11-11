@@ -3412,6 +3412,14 @@
     "downloadPdf": "Download PDF"
   },
   "team": {
+    "daysOffHint": "One day, or from–to for leave (up to 3 months at a time).",
+    "offFrom": "Off from",
+    "offTo": "Off until",
+    "addDaysOff": "Add {count} days off",
+    "uncoveredTitle": "{count, plural, one {# service you sell has} other {# services you sell have}} nobody trained for it",
+    "uncoveredText": "Customers can't book these: no free times show for them. Train an active team member for them (open the member below), or stop offering the service.",
+    "showMore": "and {count} more",
+    "showLess": "Show less",
     "action": "Action",
     "actionsFor": "Actions for {name}",
     "openEdit": "Open and edit",

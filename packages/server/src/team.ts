@@ -129,7 +129,14 @@ export async function listTeam(q: Queryable, companyId: string) {
     q.query<StaffRow>(`SELECT ${STAFF_COLUMNS} FROM company_staff WHERE company_id = $1 AND status <> 'removed' ORDER BY status, name`, [companyId]),
     teamServices(q, companyId),
   ]);
-  return { members: rows.map(presentMember), services, days: DAY_KEYS };
+  // The services the company sells (switched on) that no active member is trained for: customers can't book them
+  const offered = await q.query<{ type_key: string }>(
+    `SELECT DISTINCT type_key FROM company_services WHERE company_id = $1 AND type_key IS NOT NULL AND is_active AND deleted_at IS NULL`,
+    [companyId],
+  );
+  const trainedFor = new Set(rows.filter((r) => r.status === "active").flatMap((r) => r.skills));
+  const uncovered = services.filter((s) => offered.rows.some((o) => o.type_key === s.key) && !trainedFor.has(s.key));
+  return { members: rows.map(presentMember), services, days: DAY_KEYS, uncovered };
 }
 
 async function loadMember(q: Queryable, companyId: string, id: string, lock = false) {
