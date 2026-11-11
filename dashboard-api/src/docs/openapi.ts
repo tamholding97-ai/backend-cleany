@@ -907,6 +907,24 @@ const ROUTES: RouteDoc[] = [
     ],
   },
 
+  // ---------------------------------------------------------------- operations
+  {
+    method: "get",
+    path: "/api/v1/schedule",
+    tag: "Operations",
+    access: "schedule.view",
+    summary: "The schedule of any company's team, to oversee it (Cleany's own by default): the company's hours each day, each member's shift and their jobs and site visits",
+    description: "Query: `companyId` (Cleany's own company, or a partner with a verified agreement), `from`, `days` (up to 31). Each company changes its own team, hours and schedule in its company dashboard (the Companies API).",
+    example: {
+      companyId: "…",
+      companies: [{ id: "…", cleany: true, nameEn: "Cleany", ref: "CLEANY" }],
+      from: "2026-11-15",
+      days: ["2026-11-15"],
+      open: [{ day: "2026-11-15", hours: { from: "08:00", to: "20:00" }, holiday: false }],
+      members: [{ id: "…", name: "Ana Reyes", days: [{ day: "2026-11-15", shift: { from: "08:00", to: "17:00", special: false }, items: [] }] }],
+    },
+    errors: [["COMPANY_NOT_FOUND", "No such company, or it has no team yet"]],
+  },
   // ---------------------------------------------------------------- admins
   {
     method: "get",

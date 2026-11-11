@@ -1752,6 +1752,85 @@ export const openApiSpec = {
         },
       },
     },
+    "/api/v1/availability": {
+      get: {
+        tags: ["Bookings"],
+        summary: "The free times of day for a visit with one company (the booking form's schedule step, the Next free times pop-up)",
+        description:
+          "Public. For each day from `from` (today when left out, up to the booking window), the morning, afternoon and evening, each `ok` when a team " +
+          "trained for every service in `types` is on shift and free for the whole visit (`hours`, `teamSize`; 30 minutes of travel between jobs), " +
+          "inside Cleany's service hours, the company's working hours and outside closed days, at least the lead time ahead; else `reason`: past, " +
+          "closed or full. Requests waiting to be accepted and confirmed visits without a team count too. `next`: the next four free ones.",
+        parameters: [
+          { name: "company", in: "query", schema: { type: "string", format: "uuid" }, description: "The company (Cleany when left out)" },
+          { name: "types", in: "query", schema: { type: "string" }, example: "res_regular,deep_home", description: "service_types keys, comma-separated" },
+          { name: "hours", in: "query", schema: { type: "number", default: 2 } },
+          { name: "teamSize", in: "query", schema: { type: "integer", default: 1 } },
+          { name: "from", in: "query", schema: { type: "string", format: "date" } },
+          { name: "days", in: "query", schema: { type: "integer", default: 7, maximum: 31 } },
+        ],
+        responses: {
+          200: ok("Day by day, and the next free ones", { type: "object" }, {
+            companyId: "5a1d0000-0000-4000-8000-000000000001",
+            days: [{ day: "2026-11-15", windows: [{ k: "morning", from: "08:00", to: "12:00", ok: true, reason: null, start: "2026-11-15T05:00:00.000Z" }] }],
+            next: [{ day: "2026-11-15", k: "morning", start: "2026-11-15T05:00:00.000Z" }],
+          }),
+          400: errors(400, [VALIDATION, TOO_MANY, ["COMPANY_NOT_FOUND", "No such company taking bookings"], ["SERVICE_NOT_FOUND", "One of `types` isn't in the catalogue"]]),
+        },
+      },
+    },
+    "/api/v1/bookings": {
+      post: {
+        tags: ["Bookings"],
+        summary: "Send a booking request (the six-step booking form)",
+        description:
+          "Signed in or not (the website). The estimate's fields, plus `schedule` (immediate, or a date, a time of day and an optional alternative day), " +
+          "`contact`, `address` (an area Cleany and the company serve), `instructions` and `payment` (cash or card to the team; online comes with the card " +
+          "gateway). Priced here like POST /estimate, and checked against the free times of day (Immediate takes the earliest free today or tomorrow). " +
+          "The company accepts it at an exact arrival time in its company dashboard. A partner's order fee is taken from the category's wallet now. " +
+          "Without an account the answer has `trackingToken` (the website's private link). The same `idempotencyKey` from a signed-in customer makes one booking.",
+        requestBody: jsonBody({ type: "object", required: ["category", "types", "schedule", "contact", "address"] }, {
+          companyId: "5a1d0000-0000-4000-8000-000000000001",
+          category: "deep_cleaning",
+          types: ["deep_home"],
+          rooms: 3,
+          bathrooms: 2,
+          workers: 2,
+          materials: "company",
+          schedule: { type: "scheduled", date: "2026-11-16", window: "afternoon", altDate: "2026-11-17" },
+          contact: { type: "individual", name: "Fatima Al-Kaabi", phone: "+974 3344 5566", email: "fatima@example.qa" },
+          address: { area: "the_pearl", zone: "66", street: "Porto Arabia", building: "Tower 9", unit: "Apt 1204", mapLink: "", notes: "Call on arrival." },
+          instructions: "Please focus on the kitchen.",
+          payment: "card_on_site",
+          idempotencyKey: "5f0c…",
+        }),
+        responses: {
+          201: ok("Sent", { type: "object" }, { id: "…", ref: "CLN-40002", status: "received", pricing: "estimate", total: 504, preferredDate: "2026-11-16", timeWindow: "afternoon", trackingToken: null }),
+          400: errors(400, [
+            VALIDATION,
+            BAD_JSON,
+            TOO_MANY,
+            ["SERVICE_NOT_OFFERED", "The company doesn't offer one of these services now"],
+            ["AREA_NOT_FOUND", "Not an area Cleany serves"],
+            ["AREA_NOT_SERVED", "The company doesn't work in that area"],
+            ["DATE_OUT_OF_RANGE", "Before today or past the booking window"],
+            ["ALT_DATE_INVALID", "The alternative day is the same day or out of range"],
+            ["SLOT_TAKEN", "No team is free for that time of day any more"],
+            ["NO_TIME_FREE", "Immediate: nothing free today or tomorrow"],
+          ]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+      get: {
+        tags: ["Bookings"],
+        summary: "The signed-in customer's bookings, newest first",
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: ok("Bookings", { type: "object" }, { bookings: [{ id: "…", ref: "CLN-40002", status: "confirmed", pricing: "estimate", categoryKey: "deep_cleaning", preferredDate: "2026-11-16", timeWindow: "afternoon", startAt: "2026-11-16T10:00:00.000Z", total: 504, company: "Sidra Cleaning Services" }] }),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
     "/api/v1/estimate": {
       post: {
         tags: ["Services"],
