@@ -36,6 +36,8 @@ jobs:
       API_DOCS: "on"
       JOBS: "off"
       NEXT_TELEMETRY_DISABLED: "1"
+      # Chrome prints the agreement PDFs without its sandbox here (it stalls on the runner)
+      PDF_NO_SANDBOX: "true"
 
     steps:
       - uses: actions/checkout@v4
@@ -47,9 +49,6 @@ jobs:
 
       - run: npm ci
 
-      # The runner's Ubuntu blocks the user namespaces Chrome's sandbox needs; Chrome prints the agreement PDFs
-      - name: Allow Chrome's sandbox
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       - name: Lint and type checks
         run: npm run check

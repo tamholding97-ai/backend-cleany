@@ -276,8 +276,8 @@ async function print(html: string, browser: string | null) {
       `--print-to-pdf=${out}`,
       pathToFileURL(page).href,
     ];
-    // Chromium's sandbox can't run as root (a server's PM2 often is)
-    if (process.platform === "linux" && process.getuid?.() === 0) args.unshift("--no-sandbox");
+    // Chromium's sandbox can't run as root (a server's PM2 often is), nor on some CI machines (PDF_NO_SANDBOX=true)
+    if (process.platform === "linux" && (process.getuid?.() === 0 || process.env.PDF_NO_SANDBOX === "true")) args.unshift("--no-sandbox");
     await new Promise<void>((resolve, reject) => {
       const child = spawn(browser, args, { stdio: "ignore", windowsHide: true });
       const timer = setTimeout(() => {

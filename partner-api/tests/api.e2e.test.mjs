@@ -73,7 +73,7 @@ after(() => server?.close());
 
 /**
  * The latest email to `email` matching `pattern`, among those after the `since`-th one (mails.length before the call).
- * `tries` × 100 ms: longer for an email that carries a printed PDF.
+ * `tries` × 100 ms: longer for an email that carries a printed PDF (up to 90 s: a slow CI machine prints for a while).
  */
 async function latestMailTo(email, pattern, since = 0, tries = 50) {
   for (let i = 0; i < tries; i++) {
@@ -680,7 +680,7 @@ describe("the partner program, from the website's application to an active partn
     expectError(await call("POST", "/api/v1/agreement/sign", { token: owner, body: sign }), 400, "AGREEMENT_NOT_FOUND");
 
     // Its copy of what it signed: in its bell, emailed as a PDF, and downloaded by the company and by the team
-    const thanks = await latestMailTo(email, /Thank you for signing/, beforeSign, 300);
+    const thanks = await latestMailTo(email, /Thank you for signing/, beforeSign, 900);
     assert.equal(thanks.attachments?.length, 1, "the signed copy goes with the email");
     assert.equal(thanks.attachments[0].pdf, true);
     assert.match(thanks.attachments[0].filename, /^Cleany-Partnership-Agreement-CP-\d{4}-\d{4}\.pdf$/);
@@ -711,7 +711,7 @@ describe("the partner program, from the website's application to an active partn
     const beforeVerify = mails.length;
     const verified = await asTeam("POST", `/api/v1/companies/${companyId}/agreement/verify`, { checks: { details: true, bank: true, signature: true } });
     // The verified copy, countersigned by Cleany, goes with the email
-    const verifiedMail = await latestMailTo(email, /Your agreement is verified/, beforeVerify, 300);
+    const verifiedMail = await latestMailTo(email, /Your agreement is verified/, beforeVerify, 900);
     assert.equal(verifiedMail.attachments?.length, 1);
     assert.match(verifiedMail.attachments[0].filename, /-verified\.pdf$/);
     assert.equal(verified.company.partnerStatus, "contract_verified");
