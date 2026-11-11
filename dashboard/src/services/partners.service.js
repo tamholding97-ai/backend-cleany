@@ -35,4 +35,13 @@ export const partnersService = {
   saveWalletSettings: (body) => apiFetch("/api/v1/wallets/settings", { method: "PUT", body }),
   // A company's private file (a document, its agreement's signature, a transfer slip) -> Blob
   file: (id) => apiBlob(`/api/v1/files/${id}`),
+  // The signed agreement as a PDF (the current one, or `agreementId`) -> Blob
+  agreementPdf: (id, agreementId) => apiBlob(`/api/v1/companies/${id}/agreement/pdf${agreementId ? `?agreementId=${agreementId}` : ""}`),
+  // { email, reason? } -> the company page (the new address confirms it from an emailed link)
+  changeEmail: ({ id, ...body }) => apiFetch(`/api/v1/companies/${id}/contact-email`, { method: "POST", body }),
+  cancelEmailChange: ({ id }) => apiFetch(`/api/v1/companies/${id}/contact-email`, { method: "DELETE" }),
+  // { mode: invite, email, legalName?, nameEn?, nameAr?, contactName?, lang, message? } or { mode: direct, …the application } -> the company page
+  addCompany: (body) => apiFetch("/api/v1/companies", { method: "POST", body }),
+  // { message? } -> the company page (the invitation emailed again)
+  resendInvite: ({ id, ...body }) => apiFetch(`/api/v1/companies/${id}/invite`, { method: "POST", body }),
 };

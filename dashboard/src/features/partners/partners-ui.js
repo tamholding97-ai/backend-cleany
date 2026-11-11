@@ -17,6 +17,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/cn";
 import { initials } from "@/lib/initials";
 import { formatMoney } from "@/lib/money";
+import { saveBlob } from "@/lib/save-file";
 
 // What the partner program's pages share, Cleany's team's (Partners) and the companies' (Getting started,
 // Documents & agreement, Company profile, Wallet): status colours, a company's logo, private files (documents,
@@ -334,6 +335,31 @@ export function AgreementText({ document, lang, className }) {
   );
 }
 
+/**
+ * Downloads the signed agreement as a PDF: `load()` answers the file (the Dashboard API's, or the Companies API's),
+ * `onError(error)` says what went wrong.
+ */
+export function AgreementPdfButton({ load, filename, onError, label, variant = "secondary", size = "sm", className }) {
+  const t = useTranslations("partnerAgreement");
+  const [busy, setBusy] = useState(false);
+  const download = async () => {
+    setBusy(true);
+    try {
+      saveBlob(await load(), filename);
+    } catch (error) {
+      onError?.(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Button variant={variant} size={size} loading={busy} onClick={download} className={className}>
+      {!busy && <Download className="size-4" aria-hidden />}
+      {label ?? t("downloadPdf")}
+    </Button>
+  );
+}
+
 /** The agreement's text with a switch between English and Arabic (both are the agreement) */
 export function AgreementReader({ document, className }) {
   const t = useTranslations("partnerAgreement");
@@ -462,6 +488,12 @@ export function TimelineList({ events, team = false, categoryName }) {
             .filter(Boolean)
             .join(", ") || null
         );
+      case "email_change_requested":
+      case "contact_email_changed":
+        return d.to ? t("details.emailChange", { from: d.from || "—", to: d.to }) : null;
+      case "email_change_cancelled":
+      case "invited":
+        return d.to ?? d.email ?? null;
       case "reinstated":
         return d.active === undefined
           ? null

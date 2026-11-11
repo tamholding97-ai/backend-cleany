@@ -85,6 +85,9 @@ const schema = z.object({
   // Companies' private files (documents, signatures, transfer slips): outside the public folder, read only through
   // the APIs (default: uploads-private/ at the repo root). The Companies API needs the same folder.
   PRIVATE_UPLOADS_DIR: z.preprocess(blankToUndefined, z.string().trim().optional()),
+  // The browser that prints PDFs (signed agreements): Chrome, Chromium or Edge. Empty = found in the usual places
+  // (on the server: apt install chromium).
+  PDF_BROWSER: z.preprocess(blankToUndefined, z.string().trim().optional()),
   // Development and tests only: every email is also posted here as JSON ({ to, subject, text })
   MAIL_CATCHER_URL: z.preprocess(blankToUndefined, z.string().url().optional()),
 });

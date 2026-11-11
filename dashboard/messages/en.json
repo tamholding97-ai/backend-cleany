@@ -305,7 +305,16 @@
     "IBAN_INVALID": "Check the IBAN: a Qatari IBAN has 29 characters and starts with QA.",
     "SWIFT_INVALID": "Check the SWIFT code: 8 or 11 letters and digits.",
     "FILE_NOT_FOUND": "This file doesn't exist.",
-    "CONTACT_HAS_LOGIN": "The company's contact email already has a login at another company, so it can't be this company's login too."
+    "CONTACT_HAS_LOGIN": "The company's contact email already has a login at another company, so it can't be this company's login too.",
+    "EMAIL_IN_USE": "This email is already used by another company on Cleany.",
+    "EMAIL_SAME": "This is already the company's contact email.",
+    "NO_EMAIL_CHANGE": "There's no email change waiting.",
+    "AGREEMENT_NOT_SIGNED": "There's no signed agreement yet.",
+    "PDF_UNAVAILABLE": "The PDF can't be made right now. Try again in a few minutes.",
+    "CR_TAKEN": "A company with this CR number is already on Cleany.",
+    "CR_INVALID": "Check the CR number: digits only, with the branch after a slash (123456/1).",
+    "EMAIL_INVALID": "Enter a valid email.",
+    "APPLICATION_INCOMPLETE": "Some required details are missing."
   },
   "users": {
     "title": "Admins",
@@ -1495,6 +1504,19 @@
       "apply": {
         "notPartner": "Not a Cleany partner yet?",
         "link": "Apply on our website"
+      },
+      "confirmEmail": {
+        "title": "Confirm the new email",
+        "subtitle": "Cleany's team is changing your company's contact email to this address.",
+        "readyTitle": "One step left",
+        "ready": "Press Confirm to make this your company's email on Cleany. If you didn't expect this, close this page: nothing changes.",
+        "confirm": "Confirm",
+        "doneTitle": "Email confirmed",
+        "done": "{company}'s email is now {email}. Sign in with it from now on.",
+        "doneApplying": "{company}'s email is now {email}. Use it to open your application on Cleany's website.",
+        "openApplication": "Open my application",
+        "invalidTitle": "This link isn't valid any more",
+        "invalid": "It was used already, replaced by a newer one, cancelled, or it ran out after 3 days. Ask Cleany's team to send a new one."
       }
     },
     "validation": {
@@ -1581,7 +1603,10 @@
       "TOO_MANY_PENDING": "Wait until Cleany has checked your transfers before sending another.",
       "REFERENCE_REQUIRED": "Enter the bank's reference or attach the slip.",
       "NOT_APPROVED_YET": "Your company's application is still with Cleany. We'll email you a link to set your login once it's approved.",
-      "COMPANY_DECLINED": "Your company's application wasn't approved, so its logins can't sign in. You can apply again on Cleany's website."
+      "COMPANY_DECLINED": "Your company's application wasn't approved, so its logins can't sign in. You can apply again on Cleany's website.",
+      "AGREEMENT_NOT_SIGNED": "There's no signed agreement yet.",
+      "PDF_UNAVAILABLE": "The PDF can't be made right now. Try again in a few minutes.",
+      "EMAIL_IN_USE": "This email is already used by another company on Cleany."
     },
     "unnamed": "Your company",
     "partnerStatus": {
@@ -1969,7 +1994,9 @@
       "signedOn": "Signed {when}",
       "keptAsSigned": "The agreement is kept exactly as it was signed, with a fingerprint of the text, your details and your signature.",
       "history": "Earlier agreements",
-      "historyTerms": "{pct} · payout after {days} days"
+      "historyTerms": "{pct} · payout after {days} days",
+      "downloadSigned": "Download your signed copy (PDF)",
+      "downloadVerified": "Download the countersigned copy (PDF)"
     },
     "profile": {
       "title": "Company profile",
@@ -2693,7 +2720,8 @@
         "company": "The company's turn"
       },
       "categoryCount": "{count, plural, =0 {None} one {# category} other {# categories}}",
-      "sent": "Sent {when}"
+      "sent": "Sent {when}",
+      "invited": "Invited by Cleany · not applied yet"
     },
     "companies": {
       "title": "Companies",
@@ -2790,7 +2818,7 @@
       "language": "Language",
       "activated": "Activated",
       "source": {
-        "dashboard": "Its dashboard",
+        "dashboard": "Added by Cleany",
         "website": "cleany.qa",
         "team_app": "The Team app",
         "cleany": "Cleany"
@@ -2940,7 +2968,8 @@
         "activate": "The company is active.",
         "reinstate": "The company is reinstated.",
         "decline": "Declined. The company is told.",
-        "suspend": "The company is suspended."
+        "suspend": "The company is suspended.",
+        "resendInvite": "The invitation is sent again."
       },
       "confirm": {
         "publishProfile": {
@@ -3013,6 +3042,12 @@
           "label": "Reason",
           "button": "Suspend",
           "required": "Give the reason."
+        },
+        "resendInvite": {
+          "title": "Send the invitation again?",
+          "text": "{company} gets the invitation to apply on Cleany's website again.",
+          "label": "Message to the company",
+          "button": "Send again"
         }
       },
       "agreement": {
@@ -3062,7 +3097,8 @@
         "message": "Message to the company",
         "messageHint": "Optional.",
         "saved": "Categories changed. The company is told."
-      }
+      },
+      "resendInvite": "Send the invitation again"
     },
     "transfers": {
       "transfer": "Transfer",
@@ -3125,6 +3161,76 @@
         "badAmount": "Amounts from 0 to 100,000 (the smallest transfer at least 1).",
         "badPending": "From 1 to 20 transfers.",
         "saved": "Wallet settings saved"
+      }
+    },
+    "emailChange": {
+      "button": "Change email",
+      "title": "Change the contact email",
+      "text": "The new address gets a link to confirm it. Nothing changes until it's confirmed (the link works for 3 days).",
+      "current": "Now:",
+      "loginToo": "The owner signs in with this email: their login changes to the new one too.",
+      "new": "New email",
+      "reason": "Why (for Cleany's team)",
+      "reasonHint": "Kept in the timeline, for the team only.",
+      "send": "Send the link",
+      "sent": "Sent to {email}. It changes once it's confirmed.",
+      "invalid": "Enter a valid email.",
+      "same": "This is already the contact email.",
+      "waitingTitle": "New email waiting for confirmation",
+      "expiredTitle": "The confirmation link ran out",
+      "asked": "Asked {when}",
+      "sendAgain": "Send the link again",
+      "sentAgain": "A new link is on its way to {email}.",
+      "cancel": "Cancel the change",
+      "cancelled": "The change is cancelled."
+    },
+    "add": {
+      "button": "Add company",
+      "title": "Add a company",
+      "description": "Invite a company to apply, or add one you already know. Only Super admins and Admins can add companies.",
+      "how": "How to add it",
+      "mode": {
+        "invite": {
+          "title": "Invite it to apply",
+          "text": "It gets an email with a link to Cleany's partner page and fills in its application itself. You review it as usual."
+        },
+        "direct": {
+          "title": "Add it directly, approved",
+          "text": "You fill in its details. It skips the review: its owner gets the welcome email to set a password, and the agreement comes next."
+        }
+      },
+      "inviteTitle": "Who to invite",
+      "companyTitle": "The company",
+      "workTitle": "What it does, and where",
+      "messageTitle": "A message",
+      "inviteEmail": "Email to invite",
+      "inviteEmailHint": "The invitation goes here. This email opens the application on the website.",
+      "contactEmail": "Contact person's email",
+      "contactEmailHint": "The owner's login: the welcome email goes here.",
+      "lang": "Language of the emails",
+      "langHint": "Every email is in English and Arabic; this one comes first.",
+      "optional": "Optional",
+      "choose": "Choose…",
+      "from": "From",
+      "to": "To",
+      "message": "Message to the company (optional)",
+      "messageInviteHint": "Shown in the invitation email.",
+      "messageDirectHint": "Shown in the welcome email.",
+      "inviteAfter": "Once it applies, the application waits in Partners → Applications.",
+      "directAfter": "It starts as approved: send it the agreement from its page.",
+      "sendInvite": "Send the invitation",
+      "addApproved": "Add the company",
+      "invited": "Invitation sent to {email}.",
+      "added": "Added. The welcome email is on its way to {email}.",
+      "errors": {
+        "email": "Enter a valid email.",
+        "required": "Required.",
+        "choose": "Choose one.",
+        "categories": "Choose at least one category.",
+        "areas": "Choose at least one area.",
+        "hours": "Choose the days, and a start before the end.",
+        "cr": "Digits only, with the branch after a slash (123456/1).",
+        "qid": "The QID has 11 digits."
       }
     }
   },
@@ -3255,7 +3361,12 @@
       "deposit_confirmed": "Bank transfer confirmed",
       "deposit_rejected": "Bank transfer rejected",
       "user_invited": "Colleague invited",
-      "note": "Note"
+      "note": "Note",
+      "invited": "Invited by Cleany",
+      "added_by_cleany": "Added by Cleany",
+      "email_change_requested": "Contact email change asked",
+      "email_change_cancelled": "Contact email change cancelled",
+      "contact_email_changed": "Contact email changed"
     },
     "details": {
       "terms": "{pct} · payout after {days} days",
@@ -3267,7 +3378,8 @@
       "attached": "Attached: {list}",
       "invited": "{email} as {role}",
       "activeAgain": "Active again",
-      "backToPending": "Back to waiting for activation"
+      "backToPending": "Back to waiting for activation",
+      "emailChange": "{from} → {to}"
     },
     "roles": {
       "owner": "owner",
@@ -3286,6 +3398,7 @@
   },
   "partnerAgreement": {
     "bothLanguages": "The agreement is in English and Arabic.",
-    "language": "Language"
+    "language": "Language",
+    "downloadPdf": "Download PDF"
   }
 }

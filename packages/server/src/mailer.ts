@@ -1,10 +1,18 @@
 import nodemailer, { type Transporter } from "nodemailer";
 
+export interface MailAttachment {
+  filename: string;
+  content: Buffer;
+  contentType: string;
+}
+
 export interface Mail {
   to: string;
   subject: string;
   text: string;
   html: string;
+  /** Files sent with it (a signed agreement's PDF) */
+  attachments?: MailAttachment[];
 }
 
 /** `sent: false` never throws: callers decide what to tell the user. */

@@ -53,6 +53,22 @@ function useCompanyChange(mutationFn) {
 }
 
 export const useCompanyStep = () => useCompanyChange(partnersService.step);
+export const useChangeEmail = () => useCompanyChange(partnersService.changeEmail);
+export const useCancelEmailChange = () => useCompanyChange(partnersService.cancelEmailChange);
+export const useResendInvite = () => useCompanyChange(partnersService.resendInvite);
+
+/** Add company: the new company's page comes back, and the lists show it */
+export function useAddCompany() {
+  const queryClient = useQueryClient();
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: partnersService.addCompany,
+    onSuccess: (detail) => {
+      queryClient.setQueryData([...KEYS.company, detail.company.id], detail);
+      return refresh([KEYS.applications, KEYS.companies, KEYS.counts]);
+    },
+  });
+}
 export const useCompanyTerms = () => useCompanyChange(partnersService.terms);
 export const useCompanyCategories = () => useCompanyChange(partnersService.categories);
 

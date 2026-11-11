@@ -19,6 +19,8 @@ export const companyPartnerService = {
   agreement: () => companyFetch("/api/v1/agreement"),
   // { signatoryName, signatoryTitle, legalName, crNumber, address, bankName, accountName, iban, swift, signature (PNG data URL), accept }
   sign: (body) => companyFetch("/api/v1/agreement/sign", { method: "POST", body }),
+  // The signed agreement as a PDF (the current one, or `id`) -> Blob
+  agreementPdf: (id) => companyBlob(`/api/v1/agreement/pdf${id ? `?id=${id}` : ""}`),
 
   // -> { status, editable, published, profile, live, pending, pictures, contact, categories, services, note, gaps, canSubmit, options… }
   profile: () => companyFetch("/api/v1/profile"),

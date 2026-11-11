@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { AlertCircle, Building2, CircleCheck, CircleDashed, Search } from "lucide-react";
 import { PageHeader } from "@/components/layout/page-header";
+import { AddCompanyButton } from "./add-company";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -40,7 +41,7 @@ export function CompaniesView() {
 
   return (
     <>
-      <PageHeader title={t("title")} description={t("description")} />
+      <PageHeader title={t("title")} description={t("description")} actions={<AddCompanyButton />} />
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <StatusTabs label={t("tabs")} value={tab} onChange={setTab} options={TABS.map((k) => ({ value: k, label: t(`tab.${k}`, { count: counts[k] }), tooltip: t(`tabHint.${k}`) }))} />
         <div className="relative w-full sm:w-80">

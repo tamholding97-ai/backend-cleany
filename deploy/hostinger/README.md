@@ -86,6 +86,7 @@ Fill them in (`nano dashboard-api/.env.production`, etc.):
 | | `MAIL_CATCHER_URL` | empty (only for the tests) |
 | | `API_DOCS` | `off` unless you want Swagger public |
 | | `MEDIA_BASE_URL` | the same `https://api.cleany.qa/media` |
+| `dashboard-api` and `partner-api` | `PDF_BROWSER` | empty: the Chromium installed by `setup-server.sh` prints the signed agreements as PDF and is found by itself (set its path only if it lives elsewhere; check with `which chromium chromium-browser`) |
 
 Never commit these files or the Firebase key.
 

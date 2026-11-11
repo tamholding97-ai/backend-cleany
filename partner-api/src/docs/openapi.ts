@@ -301,6 +301,20 @@ const ROUTES: RouteDoc[] = [
   },
   {
     method: "post",
+    path: "/api/v1/auth/confirm-email",
+    tag: "Sign-in",
+    access: "public",
+    summary: "Confirm the company's new contact email, from the link Cleany's team had sent to it (the dashboard's /company/confirm-email?token=…)",
+    body: { token: "…" },
+    description: "The contact email changes, and so do the company's logins that had the old one (sign in with the new one). The old address is told. Answers `{ email, company, applying }`: `applying` when the company has no login yet (its application is on the website).",
+    example: { email: "office@sidra.qa", company: "Sidra Cleaning", applying: false },
+    errors: [
+      ["BAD_LINK", "Used, replaced, cancelled or more than 3 days old"],
+      ["EMAIL_IN_USE", "Another company took this email meanwhile"],
+    ],
+  },
+  {
+    method: "post",
     path: "/api/v1/auth/reset-password",
     tag: "Sign-in",
     access: "public",
@@ -550,6 +564,18 @@ const ROUTES: RouteDoc[] = [
       },
       history: [],
     },
+  },
+  {
+    method: "get",
+    path: "/api/v1/agreement/pdf",
+    tag: "Agreement",
+    access: "signedIn",
+    summary: "The signed agreement as a PDF (`?id=` for an earlier one): the text in English and Arabic, the details, the signature, the signing record, and Cleany's countersignature once verified",
+    description: "A file (application/pdf). The same copy is emailed to the owners when the company signs and when Cleany verifies the agreement.",
+    errors: [
+      ["AGREEMENT_NOT_SIGNED", "Nothing signed yet"],
+      ["PDF_UNAVAILABLE", "The server can't print PDFs right now"],
+    ],
   },
   {
     method: "post",

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { AGREEMENT_VERSION, APPLICATION_STAGE, canMove, companyNotice, WAITING_FOR_CLEANY, WAITING_FOR_COMPANY, type PartnerMove } from "@cleany/rules/partners";
 import type { PartnerStatus } from "@cleany/rules/statuses";
 import { ownerSetupLink } from "@cleany/server/company-owner";
+import { agreementAttachment } from "@/lib/agreement-pdf";
 import { audit } from "@/lib/audit";
 import { isUniqueViolation, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
 import { AppError } from "@/lib/errors";
@@ -48,6 +49,9 @@ interface ListRow {
   source: string;
 }
 
+/** Invited by Cleany (Add company) and not applied yet: waiting for the company */
+const INVITED = `(c.partner_status = 'draft' AND c.source = 'dashboard')`;
+
 const SEARCH = `($2::text IS NULL OR c.name_en ILIKE $2 OR c.name_ar ILIKE $2 OR c.legal_name ILIKE $2 OR c.ref ILIKE $2 OR c.cr_number ILIKE $2 OR c.contact_email ILIKE $2 OR c.contact_name ILIKE $2)`;
 
 // GET /api/v1/applications?tab=waiting|company|declined|all&q= -> { applications, counts }
@@ -60,17 +64,18 @@ export const listRoute = route(
               c.contact_name, c.contact_email, c.source,
               (SELECT count(*)::int FROM attachments a WHERE a.owner_type = 'company' AND a.owner_id = c.id AND a.status = 'active' AND a.purpose LIKE 'doc\\_%') AS documents
          FROM companies c
-        WHERE c.kind = 'partner' AND c.deleted_at IS NULL AND c.partner_status = ANY($1::text[]) AND ${SEARCH}
-        ORDER BY c.partner_status_at NULLS LAST, c.submitted_at
+        WHERE c.kind = 'partner' AND c.deleted_at IS NULL AND ${SEARCH}
+          AND (c.partner_status = ANY($1::text[]) OR ($3 AND ${INVITED}))
+        ORDER BY c.partner_status_at NULLS LAST, c.submitted_at, c.created_at
         LIMIT 500`,
-      [TABS[tab], like],
+      [TABS[tab], like, tab === "company" || tab === "all"],
     );
     const counts = await queryOne<{ waiting: number; company: number; declined: number; all: number }>(
       `SELECT count(*) FILTER (WHERE partner_status = ANY($1::text[]))::int AS waiting,
-              count(*) FILTER (WHERE partner_status = ANY($2::text[]))::int AS company,
+              count(*) FILTER (WHERE partner_status = ANY($2::text[]) OR ${INVITED})::int AS company,
               count(*) FILTER (WHERE partner_status = 'declined')::int AS declined,
-              count(*) FILTER (WHERE partner_status = ANY($3::text[]))::int AS all
-         FROM companies WHERE kind = 'partner' AND deleted_at IS NULL`,
+              count(*) FILTER (WHERE partner_status = ANY($3::text[]) OR ${INVITED})::int AS all
+         FROM companies c WHERE kind = 'partner' AND deleted_at IS NULL`,
       [TABS.waiting, TABS.company, TABS.all],
     );
     const logos = await logosOf(rows.map((r) => r.id));
@@ -93,7 +98,9 @@ export const listRoute = route(
         source: r.source,
         logo: logos.get(r.id) ?? null,
         /** cleany: the team's turn · company: the company's */
-        waitingFor: WAITING_FOR_CLEANY.includes(r.partner_status) ? "cleany" : WAITING_FOR_COMPANY.includes(r.partner_status) ? "company" : null,
+        waitingFor: WAITING_FOR_CLEANY.includes(r.partner_status) ? "cleany" : WAITING_FOR_COMPANY.includes(r.partner_status) || r.partner_status === "draft" ? "company" : null,
+        /** Invited by Cleany, not applied yet */
+        invited: r.partner_status === "draft" && r.source === "dashboard",
       })),
       counts: counts ?? { waiting: 0, company: 0, declined: 0, all: 0 },
     });
@@ -307,7 +314,8 @@ export const verifyRoute = route<{ id: string }>(
         g.settlement_days,
       ]);
       await addEvent(tx, user, { companyId: c.id, kind: "agreement_verified", data: terms });
-      return noticeCompany(tx, c.id, companyNotice("agreement_verified", { commissionPct: terms.commissionPct }));
+      // Its copy, countersigned by Cleany, goes with the email
+      return noticeCompany(tx, c.id, companyNotice("agreement_verified", { commissionPct: terms.commissionPct }), { agreementId: g.id }, { attach: agreementAttachment(g.id) });
     });
     await audit(req, user.id, { action: "agreement.verify", entityType: "company", entityId: params.id, summary: `${label}: ${terms.commissionPct}% · ${terms.settlementDays} days` });
     return answer(params.id);

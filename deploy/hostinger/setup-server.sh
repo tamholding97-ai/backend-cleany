@@ -12,6 +12,9 @@ APP_USER=cleany
 apt-get update
 apt-get -y upgrade
 apt-get install -y curl git ufw nginx postgresql postgresql-contrib certbot python3-certbot-nginx unattended-upgrades
+# Chromium prints the signed partner agreements as PDF (the Dashboard API and the Companies API: PDF_BROWSER), with
+# fonts for Arabic. Ubuntu's chromium package is a snap: /snap/bin/chromium is found without setting PDF_BROWSER.
+apt-get install -y chromium-browser fonts-noto-core fonts-noto-ui-core || apt-get install -y chromium fonts-noto-core
 
 # Node.js 22 LTS + PM2
 curl -fsSL https://deb.nodesource.com/setup_22.x | bash -

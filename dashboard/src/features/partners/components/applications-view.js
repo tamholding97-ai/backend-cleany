@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useFormatter, useLocale, useNow, useTranslations } from "next-intl";
 import { AlertCircle, FileSignature, Search, Settings2 } from "lucide-react";
 import { PageHeader } from "@/components/layout/page-header";
+import { AddCompanyButton } from "./add-company";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -44,10 +45,13 @@ export function ApplicationsView() {
         title={t("title")}
         description={t("description")}
         actions={
-          <Button variant="secondary" onClick={() => setSettings(true)}>
-            <Settings2 className="size-4" aria-hidden />
-            {t("settings")}
-          </Button>
+          <>
+            <Button variant="secondary" onClick={() => setSettings(true)}>
+              <Settings2 className="size-4" aria-hidden />
+              {t("settings")}
+            </Button>
+            <AddCompanyButton />
+          </>
         }
       />
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -142,10 +146,14 @@ export function ApplicationsView() {
                         <Badge tone={PARTNER_TONE[a.partnerStatus]} dot>
                           {ts(a.partnerStatus)}
                         </Badge>
-                        {a.waitingFor && (
-                          <span className="text-muted text-[12px]">
-                            {t(`waitingFor.${a.waitingFor}`)}
-                          </span>
+                        {a.invited ? (
+                          <span className="text-muted text-[12px]">{t("invited")}</span>
+                        ) : (
+                          a.waitingFor && (
+                            <span className="text-muted text-[12px]">
+                              {t(`waitingFor.${a.waitingFor}`)}
+                            </span>
+                          )
                         )}
                       </span>
                     </Td>

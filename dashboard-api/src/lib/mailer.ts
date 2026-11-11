@@ -15,7 +15,7 @@ export const { isMailConfigured } = mailer;
 export async function sendMail(mail: Mail): Promise<MailResult> {
   const catcher = env().MAIL_CATCHER_URL;
   if (catcher && process.env.NODE_ENV !== "production") {
-    await fetch(catcher, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to: mail.to, subject: mail.subject, text: mail.text }) }).catch(
+    await fetch(catcher, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to: mail.to, subject: mail.subject, text: mail.text, attachments: (mail.attachments ?? []).map((x) => ({ filename: x.filename, contentType: x.contentType, size: x.content.length, pdf: x.content.subarray(0, 5).toString("latin1") === "%PDF-" })) }) }).catch(
       (error) => console.error("[mail] catcher:", (error as Error).message),
     );
   }

@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Spinner } from "@/components/ui/spinner";
 import { StateMessage } from "@/components/ui/state-message";
-import { AgreementReader, Fact, FileList, pct, PrivateImage, Quote } from "@/features/partners/partners-ui";
+import { AgreementPdfButton, AgreementReader, Fact, FileList, pct, PrivateImage, Quote } from "@/features/partners/partners-ui";
 import { useCompanyErrorMessage } from "@/hooks/use-company-error-message";
 import { companyPartnerService } from "@/services/company-partner.service";
 import { useAgreement, useApplication, useApplicationOptions, useSignAgreement } from "../hooks/use-company-partner";
@@ -228,6 +228,9 @@ function SignedAgreement({ agreement: g, history }) {
   const t = useTranslations("company.agreement");
   const tf = useTranslations("partnerFields");
   const format = useFormatter();
+  const errorMessage = useCompanyErrorMessage();
+  const pdfName = (status) => `Cleany-Partnership-Agreement${status === "verified" ? "-verified" : ""}.pdf`;
+  const onPdfError = (error) => toast.error(errorMessage(error));
   const date = (v) => (v ? format.dateTime(new Date(v), { dateStyle: "medium", timeStyle: "short" }) : null);
   const verified = g.status === "verified";
   const d = g.details;
@@ -244,9 +247,19 @@ function SignedAgreement({ agreement: g, history }) {
           }
         />
         <div className="flex flex-col gap-5 p-5">
-          <div className={verified ? "text-success flex items-center gap-2 text-sm font-medium" : "text-brand-strong flex items-center gap-2 text-sm font-medium"}>
-            {verified ? <CircleCheck className="size-4" aria-hidden /> : <Hourglass className="size-4" aria-hidden />}
-            {[t("signedOn", { when: date(g.signedAt) }), g.signedBy].filter(Boolean).join(" · ")}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className={verified ? "text-success flex items-center gap-2 text-sm font-medium" : "text-brand-strong flex items-center gap-2 text-sm font-medium"}>
+              {verified ? <CircleCheck className="size-4" aria-hidden /> : <Hourglass className="size-4" aria-hidden />}
+              {[t("signedOn", { when: date(g.signedAt) }), g.signedBy].filter(Boolean).join(" · ")}
+            </div>
+            {g.signedAt && (
+              <AgreementPdfButton
+                load={() => companyPartnerService.agreementPdf(g.id)}
+                filename={pdfName(g.status)}
+                onError={onPdfError}
+                label={t(verified ? "downloadVerified" : "downloadSigned")}
+              />
+            )}
           </div>
           <Terms terms={g.terms} />
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_260px]">
@@ -294,6 +307,7 @@ function SignedAgreement({ agreement: g, history }) {
                 <Badge>{t(`status.${h.status}`)}</Badge>
                 <span className="text-ink">{t("historyTerms", { pct: pct(h.terms.commissionPct), days: h.terms.settlementDays })}</span>
                 <span className="text-muted ms-auto text-[12.5px]">{date(h.sentAt)}</span>
+                {h.signedAt && <AgreementPdfButton load={() => companyPartnerService.agreementPdf(h.id)} filename={pdfName(h.status)} onError={onPdfError} variant="ghost" />}
               </li>
             ))}
           </ul>

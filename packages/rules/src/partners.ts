@@ -51,6 +51,12 @@ export const COMPANY_EVENT_KINDS = [
   "user_invited",
   // Cleany's team's own notes (never shown to the company)
   "note",
+  // Cleany's side: a company it invited to apply, or added itself; its contact email changed
+  "invited",
+  "added_by_cleany",
+  "email_change_requested",
+  "email_change_cancelled",
+  "contact_email_changed",
 ] as const;
 export type CompanyEventKind = (typeof COMPANY_EVENT_KINDS)[number];
 
@@ -423,8 +429,12 @@ type NoticeValues = {
   categories?: Bilingual[];
   /** reinstated: back to active (it was activated before) or to waiting for activation */
   active?: boolean;
-  /** welcome: how many days the link to set the password works */
+  /** welcome: how many days the link to set the password works; email_confirm: the link's */
   days?: number;
+  /** invited: the email the invitation went to (filled in on the partner page); contact_email_changed: the new one */
+  email?: string;
+  /** contact_email_changed: the company is still applying (no login yet: its application is on the website) */
+  applying?: boolean;
 };
 
 /** What the company reads in its bell and its email at each step, in English and Arabic */
@@ -528,10 +538,73 @@ export function companyNotice(kind: string, v: NoticeValues = {}): CompanyNotice
         kind,
         title: { en: "Your agreement is verified", ar: "تم التحقق من اتفاقيتك" },
         body: {
-          en: `Welcome on board! Each order a customer books with you takes ${pct(v.commissionPct ?? 0)}% of its value from your wallet. Next, complete your company profile and send it for review.`,
-          ar: `أهلًا بك شريكًا في كليني! يُخصم من محفظتك ${pct(v.commissionPct ?? 0)}% من قيمة كل طلب يحجزه عميل معك. الخطوة التالية: أكمل ملف شركتك وأرسله للمراجعة.`,
+          en: `Welcome on board! Each order a customer books with you takes ${pct(v.commissionPct ?? 0)}% of its value from your wallet. Your copy, countersigned by Cleany, is in Documents & agreement. Next, complete your company profile and send it for review.`,
+          ar: `أهلًا بك شريكًا في كليني! يُخصم من محفظتك ${pct(v.commissionPct ?? 0)}% من قيمة كل طلب يحجزه عميل معك. نسختك الموقّعة من كليني متاحة في صفحة المستندات والاتفاقية. الخطوة التالية: أكمل ملف شركتك وأرسله للمراجعة.`,
         },
         link: PROFILE,
+      };
+    case "agreement_signed":
+      // The company signed: its copy (a PDF) goes with the email
+      return {
+        kind,
+        title: { en: "Thank you for signing your agreement", ar: "شكرًا لتوقيعك الاتفاقية" },
+        body: {
+          en: "Cleany's partnerships team will check your agreement and email you. A copy of what you signed is attached to this email, and you can download it any time from Documents & agreement.",
+          ar: "سيراجع فريق الشراكات في كليني اتفاقيتك ويراسلك. نسخة مما وقّعته مرفقة بهذا البريد، ويمكنك تنزيلها في أي وقت من صفحة المستندات والاتفاقية.",
+        },
+        link: DOCUMENTS,
+      };
+    case "invited": {
+      // Cleany invites a company to apply (Partners -> Companies -> Add company): emailed, not in a bell
+      const q = v.email ? `?email=${encodeURIComponent(v.email)}` : "";
+      return {
+        kind,
+        title: { en: "Cleany invites you to become a partner", ar: "تدعوك كليني للانضمام إلى شركائها" },
+        body: {
+          en: "Cleany's partnerships team invites your company to join Cleany and receive customers' bookings through the Cleany app. Open the application, confirm your email with the code we send you, and fill it in: your answers are saved as you go.",
+          ar: "يدعو فريق الشراكات في كليني شركتك للانضمام إلى كليني واستقبال حجوزات العملاء عبر تطبيق كليني. افتح الطلب، وأكّد بريدك الإلكتروني بالرمز الذي نرسله إليك، ثم أكمله: تُحفظ إجاباتك أولًا بأول.",
+        },
+        message,
+        link: { path: `/partner${q}`, site: "website", label: { en: "Open the application", ar: "فتح الطلب" } },
+      };
+    }
+    case "email_confirm":
+      // Sent to the new address Cleany's team gave: the change happens when it is confirmed (not in a bell)
+      return {
+        kind,
+        title: { en: "Confirm your company's new email", ar: "أكّد البريد الإلكتروني الجديد لشركتك" },
+        body: {
+          en: `Cleany's team is changing your company's contact email to this address. Confirm it to finish: until then nothing changes. The link works for ${v.days ?? 3} days.`,
+          ar: `يغيّر فريق كليني البريد الإلكتروني لشركتك إلى هذا العنوان. أكّده لإتمام التغيير، ولن يتغيّر شيء قبل ذلك. يعمل الرابط لمدة ${v.days ?? 3} أيام.`,
+        },
+        message,
+        link: { path: "/company/confirm-email", label: { en: "Confirm this email", ar: "تأكيد هذا البريد" } },
+      };
+    case "contact_email_changed":
+      return {
+        kind,
+        title: { en: "Your contact email changed", ar: "تغيّر البريد الإلكتروني لشركتك" },
+        body: v.applying
+          ? {
+              en: `Your company's contact email is now ${v.email ?? ""}. Use it to open your application on Cleany's website.`,
+              ar: `أصبح البريد الإلكتروني لشركتك ${v.email ?? ""}. استخدمه لفتح طلبك على موقع كليني.`,
+            }
+          : {
+              en: `Your company's contact email is now ${v.email ?? ""}. If it was your login's email, sign in with the new one from now on.`,
+              ar: `أصبح البريد الإلكتروني لشركتك ${v.email ?? ""}. إذا كان بريد تسجيل دخولك، فسجّل الدخول بالبريد الجديد من الآن.`,
+            },
+        link: v.applying ? APPLICATION : OVERVIEW,
+      };
+    case "email_changed_old":
+      // Sent to the address that was replaced (not in a bell)
+      return {
+        kind,
+        title: { en: "Your company's email on Cleany was changed", ar: "تم تغيير البريد الإلكتروني لشركتك في كليني" },
+        body: {
+          en: `Your company's contact email on Cleany is now ${v.email ?? ""}, and this address no longer opens its account. If you didn't expect this, reply to this email or contact Cleany's partnerships team.`,
+          ar: `أصبح البريد الإلكتروني لشركتك في كليني ${v.email ?? ""}، ولم يعد هذا العنوان يفتح حسابها. إذا لم تكن تتوقع ذلك، فردّ على هذا البريد أو تواصل مع فريق الشراكات في كليني.`,
+        },
+        link: OVERVIEW,
       };
     case "profile_published":
       return {

@@ -52,6 +52,9 @@ const schema = z.object({
   STORAGE_DRIVER: z.preprocess(blankToUndefined, z.enum(["local"]).default("local")),
   UPLOADS_DIR: z.preprocess(blankToUndefined, z.string().trim().optional()),
   PRIVATE_UPLOADS_DIR: z.preprocess(blankToUndefined, z.string().trim().optional()),
+  // The browser that prints PDFs (signed agreements): Chrome, Chromium or Edge. Empty = found in the usual places
+  // (on the server: apt install chromium).
+  PDF_BROWSER: z.preprocess(blankToUndefined, z.string().trim().optional()),
   MEDIA_BASE_URL: z.preprocess(blankToUndefined, z.string().trim().url().default("http://localhost:4030/media")),
   // Swagger UI / OpenAPI spec
   API_DOCS: onOff(process.env.NODE_ENV === "production" ? "off" : "on"),

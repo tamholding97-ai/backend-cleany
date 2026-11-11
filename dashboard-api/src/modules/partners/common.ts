@@ -4,6 +4,7 @@ import { companyNotice, noticeBody, type CompanyEventKind, type CompanyNotice } 
 import type { AccountStatus, PartnerStatus } from "@cleany/rules/statuses";
 import { OWNER_LINK_DAYS, type OwnerLink } from "@cleany/server/company-owner";
 import { bilingualMail, type MailLang } from "@cleany/server/mail-layout";
+import type { MailAttachment } from "@cleany/server/mailer";
 import { env } from "@/config/env";
 import { queryOne, queryRows, type Queryable } from "@/lib/db";
 import { AppError } from "@/lib/errors";
@@ -118,15 +119,39 @@ const noticeLink = (lang: MailLang, l: CompanyNotice["link"]) => (l.site === "we
 
 /**
  * The notice in the company's bell (inside the transaction), and the emails to send once it is saved (none with
- * `email: false`, when another email says it)
+ * `email: false`, when another email says it). `attach` makes the files they carry then (a file that can't be
+ * made is left out: the email still goes).
  */
-export async function noticeCompany(q: Queryable, companyId: string, notice: CompanyNotice, data: Record<string, unknown> = {}, options: { email?: boolean } = {}) {
+export async function noticeCompany(
+  q: Queryable,
+  companyId: string,
+  notice: CompanyNotice,
+  data: Record<string, unknown> = {},
+  options: { email?: boolean; attach?: () => Promise<MailAttachment[]> } = {},
+) {
   await q.query(
     `INSERT INTO company_notices (company_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
     [companyId, notice.kind, notice.title.en, notice.title.ar, noticeBody(notice, "en"), noticeBody(notice, "ar"), JSON.stringify(data)],
   );
-  return options.email === false ? null : () => emailCompany(companyId, notice);
+  return options.email === false ? null : () => emailCompany(companyId, notice, options.attach);
 }
+
+/**
+ * A notice emailed to one address only (not the company's owners, not its bell): an invitation, a new address to
+ * confirm. `href` replaces the notice's link (one with a token).
+ */
+export async function emailNotice(to: string, lang: MailLang, notice: CompanyNotice, href?: (lang: MailLang) => string) {
+  const part = (l: MailLang) => ({
+    title: notice.title[l],
+    lines: [notice.body[l]],
+    quote: notice.message ?? undefined,
+    link: { href: href ? href(l) : noticeLink(l, notice.link), label: notice.link.label[l] },
+  });
+  await sendMail(bilingualMail(`${notice.title.en} · ${notice.title.ar}`, to, { en: part("en"), ar: part("ar") }, lang));
+}
+
+/** A dashboard page's address for an email, in the reader's language (/{lang}/company/confirm-email…) */
+export const dashboardPage = (lang: MailLang, path: string) => dashboardLink(lang, path);
 
 /** Cleany approved the company: the welcome email, with the link that sets its owner's password */
 export async function emailWelcome(owner: OwnerLink, message: string | null) {
@@ -141,7 +166,7 @@ export async function emailWelcome(owner: OwnerLink, message: string | null) {
 }
 
 /** The company's owners (its contact email before it has a login), each in their own language */
-async function emailCompany(companyId: string, notice: CompanyNotice) {
+async function emailCompany(companyId: string, notice: CompanyNotice, attach?: () => Promise<MailAttachment[]>) {
   let to = await queryRows<{ email: string; lang: MailLang }>(
     `SELECT email, lang FROM company_users WHERE company_id = $1 AND role = 'owner' AND status = 'active'`,
     [companyId],
@@ -156,7 +181,14 @@ async function emailCompany(companyId: string, notice: CompanyNotice) {
     quote: notice.message ?? undefined,
     link: { href: noticeLink(lang, notice.link), label: notice.link.label[lang] },
   });
-  await Promise.all(to.map((r) => sendMail(bilingualMail(`${notice.title.en} · ${notice.title.ar}`, r.email, { en: part("en"), ar: part("ar") }, r.lang))));
+  if (!to.length) return;
+  const attachments = attach
+    ? await attach().catch((error) => {
+        console.error("[api] attachment", error);
+        return [];
+      })
+    : [];
+  await Promise.all(to.map((r) => sendMail({ ...bilingualMail(`${notice.title.en} · ${notice.title.ar}`, r.email, { en: part("en"), ar: part("ar") }, r.lang), attachments })));
 }
 
 /** Runs the emails without holding up the answer (sendMail never throws; a failure is logged) */

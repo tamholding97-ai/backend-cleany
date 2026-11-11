@@ -1,6 +1,7 @@
 import { companyNotice, noticeBody, teamNotice, type CompanyNotice } from "@cleany/rules/partners";
 import { OWNER_LINK_DAYS, type OwnerLink } from "@cleany/server/company-owner";
 import { bilingualMail, type MailLang } from "@cleany/server/mail-layout";
+import type { MailAttachment } from "@cleany/server/mailer";
 import { env } from "@/config/env";
 import { queryOne, queryRows, type Queryable } from "@/lib/db";
 import { sendMail } from "@/lib/mailer";
@@ -14,17 +15,20 @@ const link = (lang: MailLang, path: string) => `${env().DASHBOARD_URL.replace(/\
 const noticeLink = (lang: MailLang, l: CompanyNotice["link"]) =>
   l.site === "website" ? `${env().WEBSITE_URL.replace(/\/$/, "")}/${lang}${l.path}` : link(lang, l.path);
 
-/** The company's notice in its bell (inside the transaction), and the emails to send once it is saved */
-export async function noticeCompany(q: Queryable, companyId: string, notice: CompanyNotice, data: Record<string, unknown> = {}) {
+/**
+ * The company's notice in its bell (inside the transaction), and the emails to send once it is saved; `attach`
+ * makes the files they carry then (a file that can't be made is left out: the email still goes)
+ */
+export async function noticeCompany(q: Queryable, companyId: string, notice: CompanyNotice, data: Record<string, unknown> = {}, attach?: () => Promise<MailAttachment[]>) {
   await q.query(
     `INSERT INTO company_notices (company_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
     [companyId, notice.kind, notice.title.en, notice.title.ar, noticeBody(notice, "en"), noticeBody(notice, "ar"), JSON.stringify(data)],
   );
-  return () => emailCompany(companyId, notice);
+  return () => emailCompany(companyId, notice, attach);
 }
 
 /** The company's owners (its contact email before it has a login), each in their own language */
-async function emailCompany(companyId: string, notice: CompanyNotice) {
+async function emailCompany(companyId: string, notice: CompanyNotice, attach?: () => Promise<MailAttachment[]>) {
   const owners = await queryRows<{ email: string; lang: MailLang }>(
     `SELECT email, lang FROM company_users WHERE company_id = $1 AND role = 'owner' AND status = 'active'`,
     [companyId],
@@ -34,10 +38,17 @@ async function emailCompany(companyId: string, notice: CompanyNotice) {
     const c = await queryOne<{ contact_email: string; lang: MailLang }>(`SELECT contact_email, lang FROM companies WHERE id = $1`, [companyId]);
     to = c?.contact_email ? [{ email: c.contact_email, lang: c.lang }] : [];
   }
+  if (!to.length) return;
+  const attachments = attach
+    ? await attach().catch((error) => {
+        console.error("[partner-api] attachment", error);
+        return [];
+      })
+    : [];
   await Promise.all(
     to.map((r) =>
-      sendMail(
-        bilingualMail(
+      sendMail({
+        ...bilingualMail(
           `${notice.title.en} · ${notice.title.ar}`,
           r.email,
           {
@@ -46,9 +57,21 @@ async function emailCompany(companyId: string, notice: CompanyNotice) {
           },
           r.lang,
         ),
-      ),
+        attachments,
+      }),
     ),
   );
+}
+
+/** A notice emailed to one address only (not the company's owners, not its bell): an old address, a new one to confirm */
+export async function emailNotice(to: string, lang: MailLang, notice: CompanyNotice, href?: (lang: MailLang) => string) {
+  const part = (l: MailLang) => ({
+    title: notice.title[l],
+    lines: [notice.body[l]],
+    quote: notice.message ?? undefined,
+    link: { href: href ? href(l) : noticeLink(l, notice.link), label: notice.link.label[l] },
+  });
+  await sendMail(bilingualMail(`${notice.title.en} · ${notice.title.ar}`, to, { en: part("en"), ar: part("ar") }, lang));
 }
 
 /** The link that sets the owner's password (the dashboard's accept-invite page) */

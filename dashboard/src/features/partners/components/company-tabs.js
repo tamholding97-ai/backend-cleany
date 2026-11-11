@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { AlertTriangle, ArrowRight, Fingerprint, Pencil } from "lucide-react";
+import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { controlClass } from "@/components/ui/input";
@@ -18,6 +19,7 @@ import { formatMoney } from "@/lib/money";
 import { partnersService } from "@/services/partners.service";
 import { useAddNote, useTimeline, useTransfers } from "../hooks/use-partners";
 import {
+  AgreementPdfButton,
   AgreementReader,
   Fact,
   FileList,
@@ -236,6 +238,10 @@ export function AgreementTab({ detail, actions }) {
   const sendButton = actions.actions.find(
     (x) => x.key === "sendAgreement" || x.key === "sendAgain",
   );
+  const errorMessage = useErrorMessage();
+  const pdfName = (status) =>
+    `Cleany-Partnership-Agreement-${detail.company.ref}${status === "verified" ? "-verified" : ""}.pdf`;
+  const onPdfError = (error) => toast.error(errorMessage(error));
 
   if (!g)
     return (
@@ -323,7 +329,16 @@ export function AgreementTab({ detail, actions }) {
       </Section>
 
       {g.signedAt && (
-        <Section title={ta("signedTitle")}>
+        <Section
+          title={ta("signedTitle")}
+          actions={
+            <AgreementPdfButton
+              load={() => partnersService.agreementPdf(detail.company.id, g.id)}
+              filename={pdfName(g.status)}
+              onError={onPdfError}
+            />
+          }
+        >
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_260px]">
             <dl className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
               <Fact label={tf("signatoryName")}>
@@ -411,6 +426,14 @@ export function AgreementTab({ detail, actions }) {
                 <span className="text-muted ms-auto text-[12.5px]">
                   {ta("sent", { when: date(h.sentAt) })}
                 </span>
+                {h.signedAt && (
+                  <AgreementPdfButton
+                    load={() => partnersService.agreementPdf(detail.company.id, h.id)}
+                    filename={pdfName(h.status)}
+                    onError={onPdfError}
+                    variant="ghost"
+                  />
+                )}
               </li>
             ))}
           </ul>

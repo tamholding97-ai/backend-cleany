@@ -20,6 +20,8 @@ INSERT INTO cleany_permissions VALUES
   ('applications.manage',    'partners',  'Review applications and agreements',                        'مراجعة طلبات الشركاء والاتفاقيات',                           310),
   ('companies.view',         'partners',  'View companies',                                            'عرض الشركات',                                                320),
   ('companies.manage',       'partners',  'Publish, activate and suspend companies',                   'نشر الشركات وتفعيلها وإيقافها',                               330),
+  -- Adding a company skips Cleany's review of an application: Super Admin and Admin only (given to no other role)
+  ('companies.add',          'partners',  'Add companies: invite them, or add them approved',          'إضافة الشركات: دعوتها أو إضافتها معتمدة',                      335),
   ('wallets.view',           'wallets',   'View companies'' wallets',                                  'عرض محافظ الشركات',                                          340),
   ('wallets.manage',         'wallets',   'Confirm transfers, pay out, adjust and refund',             'تأكيد التحويلات والدفع للشركات والتعديل والاسترداد',          350),
   -- Services & pricing

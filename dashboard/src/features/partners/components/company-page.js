@@ -2,18 +2,23 @@
 
 import { useState } from "react";
 import { useFormatter, useLocale, useNow, useTranslations } from "next-intl";
-import { AlertCircle, Check, CircleCheck, CircleDashed, Clock, Mail, Phone } from "lucide-react";
+import { AlertCircle, Check, CircleCheck, CircleDashed, Clock, Mail, Pencil, Phone } from "lucide-react";
+import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { Field } from "@/components/ui/field";
+import { controlClass, Input } from "@/components/ui/input";
 import { Panel } from "@/components/ui/panel";
 import { Spinner } from "@/components/ui/spinner";
 import { StateMessage } from "@/components/ui/state-message";
+import { useAuth } from "@/features/auth/auth-provider";
 import { useErrorMessage } from "@/hooks/use-error-message";
 import { useRouter } from "@/i18n/navigation";
 import { cn } from "@/lib/cn";
 import { formatMoney } from "@/lib/money";
-import { useCompany } from "../hooks/use-partners";
+import { useCancelEmailChange, useChangeEmail, useCompany } from "../hooks/use-partners";
 import { ACCOUNT_TONE, CompanyLogo, PARTNER_TONE, pickName, StageBar } from "../partners-ui";
 import { ActionButtons, useCompanyActions } from "./company-actions";
 import {
@@ -321,14 +326,64 @@ function StandingPanel({ detail, actions }) {
 
 function ContactPanel({ detail }) {
   const t = useTranslations("partners.page");
+  const te = useTranslations("partners.emailChange");
   const format = useFormatter();
+  const { can } = useAuth();
+  const errorMessage = useErrorMessage();
+  const cancel = useCancelEmailChange();
+  const change = useChangeEmail();
+  const [dialog, setDialog] = useState(false);
   const f = detail.application.fields;
   const c = detail.company;
+  const pending = detail.emailChange;
+  const canChange = can("applications.manage") || can("companies.manage");
+  const sendAgain = () =>
+    change.mutate(
+      { id: c.id, email: pending.email, reason: pending.reason ?? undefined },
+      { onSuccess: () => toast.success(te("sentAgain", { email: pending.email })), onError: (err) => toast.error(errorMessage(err)) },
+    );
+  const stop = () =>
+    cancel.mutate({ id: c.id }, { onSuccess: () => toast.success(te("cancelled")), onError: (err) => toast.error(errorMessage(err)) });
   return (
     <Panel className="p-5">
-      <p className="text-muted text-[12px] font-semibold tracking-[0.14em] uppercase">
-        {t("contact")}
-      </p>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-muted text-[12px] font-semibold tracking-[0.14em] uppercase">
+          {t("contact")}
+        </p>
+        {canChange && (
+          <Button variant="ghost" size="sm" onClick={() => setDialog(true)}>
+            <Pencil className="size-3.5" aria-hidden />
+            {te("button")}
+          </Button>
+        )}
+      </div>
+      {pending && (
+        <div className="bg-warning-soft/50 mt-3 rounded-xl px-3.5 py-3 text-[13px]">
+          <p className="text-ink font-medium">{te(pending.expired ? "expiredTitle" : "waitingTitle")}</p>
+          <p className="text-muted mt-0.5 break-all" dir="ltr">
+            {pending.email}
+          </p>
+          <p className="text-muted mt-1 text-[12.5px]">
+            {[
+              te("asked", { when: format.dateTime(new Date(pending.requestedAt), { dateStyle: "medium", timeStyle: "short" }) }),
+              pending.requestedBy,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+          {canChange && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button size="sm" variant="secondary" loading={change.isPending} onClick={sendAgain}>
+                {te("sendAgain")}
+              </Button>
+              <Button size="sm" variant="ghost" loading={cancel.isPending} onClick={stop}>
+                {te("cancel")}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+      {dialog && <ChangeEmailDialog detail={detail} onClose={() => setDialog(false)} />}
       <p className="text-ink mt-2 font-semibold">{f.contactName || "—"}</p>
       {f.contactTitle && <p className="text-muted text-[13px]">{f.contactTitle}</p>}
       <div className="mt-3 flex flex-col gap-1.5 text-[13.5px]">
@@ -388,5 +443,69 @@ function ContactPanel({ detail }) {
         )}
       </dl>
     </Panel>
+  );
+}
+
+/** Change the contact email: the new address gets a link, and the change happens when it's confirmed */
+function ChangeEmailDialog({ detail, onClose }) {
+  const t = useTranslations("partners.emailChange");
+  const tc = useTranslations("common");
+  const errorMessage = useErrorMessage();
+  const change = useChangeEmail();
+  const [email, setEmail] = useState("");
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState(null);
+  const current = detail.application.fields.contactEmail;
+  const loginToo = detail.logins.some((u) => u.email.toLowerCase() === (current ?? "").toLowerCase());
+  const submit = (e) => {
+    e.preventDefault();
+    const value = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return setError(t("invalid"));
+    if (value === (current ?? "").toLowerCase()) return setError(t("same"));
+    change.mutate(
+      { id: detail.company.id, email: value, reason: reason.trim() || undefined },
+      {
+        onSuccess: () => {
+          toast.success(t("sent", { email: value }));
+          onClose();
+        },
+        onError: (err) => setError(errorMessage(err)),
+      },
+    );
+  };
+  return (
+    <Dialog open onClose={onClose} title={t("title")} description={t("text")} closeLabel={tc("close")}>
+      <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+        <div className="bg-paper/70 rounded-xl px-3.5 py-2.5 text-[13px]">
+          <span className="text-muted">{t("current")} </span>
+          <span className="text-ink break-all" dir="ltr">
+            {current || "—"}
+          </span>
+          {loginToo && <p className="text-muted mt-1 text-[12.5px]">{t("loginToo")}</p>}
+        </div>
+        <Field label={t("new")} htmlFor="new-contact-email" error={error}>
+          <Input id="new-contact-email" type="email" dir="ltr" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} />
+        </Field>
+        <Field label={t("reason")} htmlFor="email-change-reason" hint={t("reasonHint")}>
+          <textarea
+            id="email-change-reason"
+            rows={2}
+            maxLength={500}
+            className={cn(controlClass, "h-auto min-h-16 py-2 leading-relaxed")}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            dir="auto"
+          />
+        </Field>
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={onClose}>
+            {tc("cancel")}
+          </Button>
+          <Button type="submit" loading={change.isPending}>
+            {t("send")}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
   );
 }

@@ -338,6 +338,12 @@ describe("partners", () => {
   const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
   const SIDRA_CR = "5a1d0000-0000-4000-8007-000000000001";
 
+  test("adding companies is for Super Admin and Admin only", async () => {
+    const { roles, matrix } = data(await call("GET", "/api/v1/permissions", { token }));
+    const holders = roles.filter((r) => (matrix[r.id] ?? []).includes("companies.add")).map((r) => r.key);
+    assert.deepEqual(holders.sort(), ["admin", "super_admin"]);
+  });
+
   test("applications: each tab and its count", async () => {
     for (const tab of ["waiting", "company", "declined", "all"]) {
       const { applications, counts } = data(await call("GET", `/api/v1/applications?tab=${tab}`, { token }));

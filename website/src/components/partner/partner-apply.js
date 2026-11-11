@@ -116,6 +116,11 @@ function EmailStep({ notice, onSent }) {
   const [email, setEmail] = useState("");
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  // Cleany's invitation links here with the invited email (?email=…): it's filled in, still to be confirmed by a code
+  useEffect(() => {
+    const invited = new URLSearchParams(window.location.search).get("email");
+    if (invited && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(invited)) setEmail((current) => current || invited.slice(0, 200));
+  }, []);
   const submit = async (e) => {
     e.preventDefault();
     const value = email.trim().toLowerCase();

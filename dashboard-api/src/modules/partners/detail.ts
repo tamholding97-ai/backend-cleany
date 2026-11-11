@@ -166,6 +166,14 @@ export async function loadDetail(companyId: string) {
     ),
   ]);
 
+  // A change of contact email waiting for the new address to confirm it
+  const emailChange = await queryOne<{ new_email: string; reason: string | null; created_at: Date; expires_at: Date; requested_by_name: string | null }>(
+    `SELECT ch.new_email, ch.reason, ch.created_at, ch.expires_at, u.name AS requested_by_name
+       FROM company_email_changes ch LEFT JOIN users u ON u.id = ch.requested_by
+      WHERE ch.company_id = $1 AND ch.confirmed_at IS NULL AND ch.cancelled_at IS NULL`,
+    [c.id],
+  );
+
   const balance = toNumber(c.wallet_balance) ?? 0;
   const checklist = activationChecklist({
     partnerStatus: c.partner_status,
@@ -349,6 +357,19 @@ export async function loadDetail(companyId: string) {
       pendingTransfers: settings?.pending ?? 0,
     },
     logins: logins.map((u) => ({ id: u.id, email: u.email, name: u.name, role: u.role, status: u.status, lastActiveAt: iso(u.last_active_at ?? u.last_login_at), createdAt: iso(u.created_at) })),
+    /** A new contact email waiting for its confirmation (the link went to it) */
+    emailChange: emailChange
+      ? {
+          email: emailChange.new_email,
+          reason: emailChange.reason,
+          requestedAt: iso(emailChange.created_at),
+          requestedBy: emailChange.requested_by_name,
+          expiresAt: iso(emailChange.expires_at),
+          expired: emailChange.expires_at <= new Date(),
+        }
+      : null,
+    /** Invited by Cleany (Partners -> Companies -> Add company) and not applied yet */
+    invited: s === "draft" && c.source === "dashboard",
     /** The steps open now (the page also checks the signed-in admin's permissions) */
     can: {
       startReview: canMove("startReview", s),

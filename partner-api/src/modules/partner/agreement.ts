@@ -1,9 +1,12 @@
 import { createHash } from "node:crypto";
+import { NextResponse } from "next/server";
 import sharp from "sharp";
 import { z } from "zod";
+import { pdfHeaders } from "@cleany/server/agreement-pdf";
 import {
   agreementDocument,
   canMove,
+  companyNotice,
   formatIban,
   isQatarIban,
   isSwift,
@@ -13,6 +16,7 @@ import {
 } from "@cleany/rules/partners";
 import { PARTNER_KIT } from "@cleany/rules/kits";
 import { toNumber } from "@cleany/rules/money";
+import { agreementAttachment, signedAgreementPdf } from "@/lib/agreement-pdf";
 import { queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { ok } from "@/lib/response";
@@ -22,7 +26,7 @@ import { toIso } from "@/utils/validation";
 import { addEvent } from "./events";
 import { areaNames, assertPartner, bilingual, categoryNames, loadCompany, wrongStep, type CompanyRow } from "./company";
 import { ATTACHMENT_COLUMNS, savePrivateFile, type AttachmentRow } from "./files";
-import { emailTeam, later } from "./notify";
+import { emailTeam, later, noticeCompany } from "./notify";
 
 // The Cleany Partnership Agreement, signed online by the company (Documents & agreement). Cleany's team sends it
 // with the company's terms; the company reads it, fills in the signatory, company and bank details (a Qatari
@@ -240,8 +244,28 @@ export const signRoute = route(async ({ req, user, ip, userAgent }) => {
     );
     await tx.query(`UPDATE companies SET partner_status = 'contract_submitted', partner_status_at = now() WHERE id = $1`, [c.id]);
     await addEvent(tx, user, { companyId: c.id, kind: "agreement_signed", data: { agreementId: g.id, signatory: details.signatoryName, again: g.status === "corrections" } });
-    return c;
+    // The company's copy of what it signed goes with its email
+    const email = await noticeCompany(tx, c.id, companyNotice("agreement_signed"), { agreementId: g.id }, agreementAttachment(g.id));
+    return { c, email };
   });
-  later(() => emailTeam("agreement_signed", { companyId: out.id, company: out.name_en || out.legal_name, ref: out.ref }));
+  later(out.email, () => emailTeam("agreement_signed", { companyId: out.c.id, company: out.c.name_en || out.c.legal_name, ref: out.c.ref }));
   return ok(await loadAgreement(user));
+});
+
+// ---------------------------------------------------------------- the signed copy
+
+// GET /api/v1/agreement/pdf?id= -> the signed agreement as a PDF (the current one, or one of the company's earlier ones)
+export const pdfRoute = route(async ({ req, user }) => {
+  const id = req.nextUrl.searchParams.get("id");
+  const one = Boolean(id && /^[0-9a-f-]{36}$/i.test(id));
+  const g = await queryOne<{ id: string }>(
+    one
+      ? `SELECT id FROM company_agreements WHERE id = $2 AND company_id = $1 AND signed_at IS NOT NULL`
+      : `SELECT id FROM company_agreements WHERE company_id = $1 AND signed_at IS NOT NULL
+          ORDER BY (status IN ('signed', 'corrections', 'verified')) DESC, signed_at DESC LIMIT 1`,
+    one ? [user.companyId, id] : [user.companyId],
+  );
+  if (!g) throw new AppError("AGREEMENT_NOT_SIGNED", "There's no signed agreement yet");
+  const pdf = await signedAgreementPdf(g.id);
+  return new NextResponse(new Uint8Array(pdf.body), { headers: pdfHeaders(pdf.filename, pdf.body.length) });
 });

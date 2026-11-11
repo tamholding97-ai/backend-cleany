@@ -8,6 +8,8 @@ export const companyAuthService = {
   forgotPassword: (email) => companyFetch("/api/v1/auth/forgot-password", { method: "POST", body: { email } }),
   // -> tokens + account
   resetPassword: (token, password) => companyFetch("/api/v1/auth/reset-password", { method: "POST", body: { token, password } }),
+  // The new contact email Cleany's team set, confirmed from the emailed link -> { email, company, applying }
+  confirmEmail: (token) => companyFetch("/api/v1/auth/confirm-email", { method: "POST", body: { token } }),
   me: () => companyFetch("/api/v1/me"),
   updateMe: (body) => companyFetch("/api/v1/me", { method: "PATCH", body }),
   changePassword: (currentPassword, newPassword) => companyFetch("/api/v1/me/password", { method: "POST", body: { currentPassword, newPassword } }),

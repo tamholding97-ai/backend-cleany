@@ -53,7 +53,17 @@ API and a signed-in company to the Companies API; one browser holds one sign-in 
 - The App API's catalog and estimate; the company's Services & prices page with moving money between its
   wallets.
 
-**Next, one section at a time:** Partners → Team & schedule → Bookings → Wallets → Customers & reviews →
+**Section 2, Partners (built, being reviewed menu by menu):**
+- Companies apply on the website's partner page without a login (email and code); Cleany's team reviews, asks for
+  information, approves or declines. The approval makes the owner's login.
+- The agreement, signed online and verified by the team; its PDF (English and Arabic, the signature and the signing
+  record, Cleany's countersignature once verified) is emailed when signed and when verified, and downloadable on
+  both sides. Printed by Chromium on the server (`PDF_BROWSER`).
+- Company profiles published by the team, wallet top-ups by bank transfer, activation, suspension.
+- Cleany's side: Add company (Super admin and Admin: invite it to apply, or add it approved), and changing a
+  company's contact email (the new address confirms it from an emailed link).
+
+**Next, one section at a time:** Team & schedule → Bookings → Wallets → Customers & reviews →
 Customer app → Cleany Shop → Website → Reports → Go live (BUILD-PLAN.md).
 
 ## The quickest way (Windows)

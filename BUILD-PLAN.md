@@ -237,6 +237,10 @@ the company pages.
    (profile and services reviewed and published, the categories they work in, activate, suspend, reinstate,
    commission), partners' service photos (reviewed like their text). Company pages: Getting started, Company
    profile, Account (users and invitations).
+   Added (11 November): the signed agreement as a PDF for both sides (emailed when signed and when verified);
+   changing a company's contact email, confirmed by the new address; **Add company** for Super admin and Admin
+   only (`companies.add`): invite it to apply, or add it approved. Still open: agreements signed on paper (to
+   decide later).
 3. **Team & schedule:** Cleany's team and each company's team; shifts, days off, skills; the schedules.
 4. **Bookings:** the order engine, from the website's form and the app: estimate or quotation, initial
    quotation → site visit → inspection → final quotation, the exact arrival time, assigning a trained team,

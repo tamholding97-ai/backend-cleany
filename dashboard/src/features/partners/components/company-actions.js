@@ -71,6 +71,8 @@ export function useCompanyActions(detail) {
     if (open.activate) add("activate", () => ask("activate", "activate", {}), { primary: true });
     if (open.reinstate) add("reinstate", () => ask("reinstate", "reinstate", {}), { primary: true });
   }
+  // Invited by Cleany and not applied yet: the invitation can go again (Super admin and Admin)
+  if (can("companies.add") && detail.invited) add("resendInvite", () => setDialog({ kind: "message", key: "resendInvite", step: "invite", optional: true }), { primary: true });
   if (apps && open.decline) add("decline", () => setDialog({ kind: "message", key: "decline", step: "decline", optional: true, danger: true }), { danger: true });
   if (companies && open.suspend) add("suspend", () => setDialog({ kind: "message", key: "suspend", step: "suspend", field: "reason", danger: true }), { danger: true });
 

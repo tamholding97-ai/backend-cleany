@@ -71,9 +71,12 @@ before(async () => {
 });
 after(() => server?.close());
 
-/** The latest email to `email` matching `pattern`, among those after the `since`-th one (mails.length before the call) */
-async function latestMailTo(email, pattern, since = 0) {
-  for (let i = 0; i < 50; i++) {
+/**
+ * The latest email to `email` matching `pattern`, among those after the `since`-th one (mails.length before the call).
+ * `tries` × 100 ms: longer for an email that carries a printed PDF.
+ */
+async function latestMailTo(email, pattern, since = 0, tries = 50) {
+  for (let i = 0; i < tries; i++) {
     const mail = mails.slice(since).findLast((m) => m.to === email && pattern.test(m.text));
     if (mail) return mail;
     await new Promise((r) => setTimeout(r, 100));
@@ -667,12 +670,31 @@ describe("the partner program, from the website's application to an active partn
     expectError(await call("POST", "/api/v1/agreement/sign", { token: owner, body: { ...sign, iban: "QA79QNBA000000000123456789012" } }), 400, "IBAN_INVALID");
     expectError(await call("POST", "/api/v1/agreement/sign", { token: owner, body: { ...sign, swift: "QNB" } }), 400, "SWIFT_INVALID");
     expectError(await call("POST", "/api/v1/agreement/sign", { token: owner, body: { ...sign, signature: `data:image/png;base64,${png(20, 10).toString("base64")}` } }), 400, "SIGNATURE_INVALID");
+    expectError(await call("GET", "/api/v1/agreement/pdf", { token: owner }), 200, "AGREEMENT_NOT_SIGNED");
+    const beforeSign = mails.length;
     const signed = data(await call("POST", "/api/v1/agreement/sign", { token: owner, body: sign }));
     assert.equal(signed.agreement.status, "signed");
     assert.equal(signed.partnerStatus, "contract_submitted");
     assert.ok(signed.agreement.signature?.id);
     assert.equal(signed.agreement.details.iban, "QA78 QNBA 0000 0000 0123 4567 8901 2");
     expectError(await call("POST", "/api/v1/agreement/sign", { token: owner, body: sign }), 400, "AGREEMENT_NOT_FOUND");
+
+    // Its copy of what it signed: in its bell, emailed as a PDF, and downloaded by the company and by the team
+    const thanks = await latestMailTo(email, /Thank you for signing/, beforeSign, 300);
+    assert.equal(thanks.attachments?.length, 1, "the signed copy goes with the email");
+    assert.equal(thanks.attachments[0].pdf, true);
+    assert.match(thanks.attachments[0].filename, /^Cleany-Partnership-Agreement-CP-\d{4}-\d{4}\.pdf$/);
+    assert.equal((await inbox()).kind, "agreement_signed");
+    const pdf = await fetch(`${API_URL}/api/v1/agreement/pdf`, { headers: { Authorization: `Bearer ${owner}` } });
+    assert.equal(pdf.status, 200);
+    assert.equal(pdf.headers.get("content-type"), "application/pdf");
+    assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString("latin1"), "%PDF-");
+    const teamPdf = await fetch(`${DASHBOARD_API_URL}/api/v1/companies/${companyId}/agreement/pdf`, { headers: { Authorization: `Bearer ${admin}` } });
+    assert.equal(teamPdf.status, 200);
+    assert.match(teamPdf.headers.get("content-disposition") ?? "", /Cleany-Partnership-Agreement-CP-\d{4}-\d{4}\.pdf/);
+    const sidraPdf = data(await call("POST", "/api/v1/auth/login", { body: { email: "ops@sidra.qa", password: "cleany123" } })).accessToken;
+    // Another company can't download it
+    expectError(await call("GET", `/api/v1/agreement/pdf?id=${signed.agreement.id}`, { token: sidraPdf }), 200, "AGREEMENT_NOT_SIGNED");
 
     const detail = await asTeam("GET", `/api/v1/companies/${companyId}`);
     assert.equal(detail.agreement.status, "signed");
@@ -686,7 +708,12 @@ describe("the partner program, from the website's application to an active partn
     assert.equal(again.agreement.corrections.note, "The address should match the CR.");
     data(await call("POST", "/api/v1/agreement/sign", { token: owner, body: { ...sign, address: "C Ring Road, Building 5, Zone 40, Doha" } }));
     expectError(await team("POST", `/api/v1/companies/${companyId}/agreement/verify`, { token: admin, body: { checks: { details: true, bank: true } } }), 400, "CHECKS_REQUIRED");
+    const beforeVerify = mails.length;
     const verified = await asTeam("POST", `/api/v1/companies/${companyId}/agreement/verify`, { checks: { details: true, bank: true, signature: true } });
+    // The verified copy, countersigned by Cleany, goes with the email
+    const verifiedMail = await latestMailTo(email, /Your agreement is verified/, beforeVerify, 300);
+    assert.equal(verifiedMail.attachments?.length, 1);
+    assert.match(verifiedMail.attachments[0].filename, /-verified\.pdf$/);
     assert.equal(verified.company.partnerStatus, "contract_verified");
     assert.equal(verified.company.commissionPct, 12.5, "the agreement's commission is the order fee now");
     assert.equal(verified.company.settlementDays, 10);
@@ -896,6 +923,138 @@ describe("declined: its logins stop, and it applies again on the website", () =>
     assert.equal(resent.status, "submitted");
     const events = (await team("GET", `/api/v1/companies/${companyId}/timeline`, { token: admin })).body.data.events;
     assert.equal(events[0].kind, "reapplied");
+  });
+});
+
+describe("Cleany adds companies, and changes a contact email", () => {
+  const tag = randomUUID().slice(0, 8);
+  let admin = null;
+  // The company added directly: its owner's email and password
+  let direct = { id: null, email: `e2e-direct-${tag}@example.qa`, password: "direct2026" };
+
+  before(async () => {
+    if (!ADMIN.password) return;
+    admin = (await team("POST", "/api/v1/auth/login", { body: ADMIN })).body.data?.accessToken ?? null;
+  });
+
+  test("invited: the email opens the partner page with the address filled in, and applying opens that company", async (t) => {
+    if (!admin) return t.skip("needs the team");
+    const email = `e2e-invited-${tag}@example.qa`;
+    let since = mails.length;
+    const added = data(
+      await team("POST", "/api/v1/companies", { token: admin, body: { mode: "invite", email, legalName: "E2E Invited W.L.L.", contactName: "Noor Test", lang: "en", message: "We'd love to have you." } }),
+      201,
+    );
+    assert.equal(added.company.partnerStatus, "draft");
+    assert.equal(added.company.source, "dashboard");
+    assert.equal(added.invited, true);
+    const mail = await latestMailTo(email, /\/en\/partner\?email=/, since);
+    assert.match(mail.text, /We'd love to have you\./, "the team's message is in it");
+    // Waiting for the company, in Applications
+    const listed = (await team("GET", `/api/v1/applications?tab=company&q=${encodeURIComponent(email)}`, { token: admin })).body.data.applications;
+    assert.equal(listed[0]?.id, added.company.id);
+    assert.equal(listed[0].invited, true);
+    // Sent again
+    since = mails.length;
+    data(await team("POST", `/api/v1/companies/${added.company.id}/invite`, { token: admin, body: {} }));
+    await latestMailTo(email, /partner\?email=/, since);
+    // The website: that email opens the company Cleany started, its details filled in
+    const opened = await applyAs(email);
+    assert.equal(opened.application.ref, added.company.ref);
+    assert.equal(opened.application.application.legalName, "E2E Invited W.L.L.");
+    assert.equal(opened.application.status, "draft");
+    // It fills in its application from there
+    data(await call("PUT", "/api/v1/apply/application", { token: opened.token, body: { nameEn: "E2E Invited" } }));
+    // An email another company uses can't be invited (its contact, or a login)
+    expectError(await team("POST", "/api/v1/companies", { token: admin, body: { mode: "invite", email } }), 400, "EMAIL_IN_USE");
+    expectError(await team("POST", "/api/v1/companies", { token: admin, body: { mode: "invite", email: "ops@sidra.qa" } }), 400, "EMAIL_IN_USE");
+  });
+
+  test("added directly: approved at once, its owner sets a password and signs in", async (t) => {
+    if (!admin) return t.skip("needs the team");
+    const fields = {
+      mode: "direct",
+      lang: "ar",
+      legalName: "E2E Direct Services W.L.L.",
+      nameEn: "E2E Direct",
+      nameAr: "إي تو إي دايركت",
+      companyType: "wll",
+      address: "Al Waab Street, Building 9",
+      city: "doha",
+      contactName: "Huda Test",
+      contactPhone: "+974 5500 7788",
+      contactEmail: direct.email,
+      categories: ["plumbing"],
+      areas: ["al_waab"],
+      employees: "11_50",
+      hours: { days: "sun_thu", from: "08:00", to: "18:00" },
+      emergency: "no",
+      message: "Glad to work with you.",
+    };
+    expectError(await team("POST", "/api/v1/companies", { token: admin, body: { ...fields, emergency: null } }), 400, "APPLICATION_INCOMPLETE");
+    expectError(await team("POST", "/api/v1/companies", { token: admin, body: { ...fields, areas: ["nowhere"] } }), 400, "AREA_NOT_FOUND");
+    const since = mails.length;
+    const added = data(await team("POST", "/api/v1/companies", { token: admin, body: fields }), 201);
+    direct.id = added.company.id;
+    assert.equal(added.company.partnerStatus, "approved");
+    assert.equal(added.company.source, "dashboard");
+    assert.equal(added.can.sendAgreement, true, "the agreement comes next");
+    assert.equal(added.logins[0].status, "invited");
+    const welcome = await latestMailTo(direct.email, /accept-invite\?token=/, since);
+    assert.match(welcome.text, /Glad to work with you\./);
+    assert.match(welcome.text, /\/ar\/company\/accept-invite/, "in the company's language first");
+    const signedIn = data(await call("POST", "/api/v1/auth/accept-invite", { body: { token: tokenIn(welcome), name: "Huda Test", password: direct.password } }));
+    assert.equal(signedIn.account.user.role, "owner");
+    assert.equal(signedIn.account.company.partnerStatus, "approved");
+    const events = (await team("GET", `/api/v1/companies/${direct.id}/timeline`, { token: admin })).body.data.events.map((e) => e.kind);
+    assert.ok(events.includes("added_by_cleany") && events.includes("approved"));
+    expectError(await team("POST", "/api/v1/companies", { token: admin, body: fields }), 400, "EMAIL_IN_USE");
+  });
+
+  test("contact email: the new address confirms it, the owner's login follows, the old address is told", async (t) => {
+    if (!admin || !direct.id) return t.skip("needs the team and the company added directly");
+    const next = `e2e-moved-${tag}@example.qa`;
+    const ask = (body) => team("POST", `/api/v1/companies/${direct.id}/contact-email`, { token: admin, body });
+    const confirm = (token) => call("POST", "/api/v1/auth/confirm-email", { body: { token } });
+    expectError(await ask({ email: direct.email }), 400, "EMAIL_SAME");
+    expectError(await ask({ email: "ops@sidra.qa" }), 400, "EMAIL_IN_USE");
+
+    let since = mails.length;
+    const asked = data(await ask({ email: next, reason: "Huda's new address" }));
+    assert.equal(asked.emailChange.email, next);
+    const first = tokenIn(await latestMailTo(next, /company\/confirm-email\?token=/, since));
+    // Nothing changes before it's confirmed
+    data(await call("POST", "/api/v1/auth/login", { body: { email: direct.email, password: direct.password } }));
+    // Asking again replaces the link; cancelling stops it
+    since = mails.length;
+    data(await ask({ email: next }));
+    const second = tokenIn(await latestMailTo(next, /company\/confirm-email\?token=/, since));
+    expectError(await confirm(first), 400, "BAD_LINK");
+    const cancelled = data(await team("DELETE", `/api/v1/companies/${direct.id}/contact-email`, { token: admin }));
+    assert.equal(cancelled.emailChange, null);
+    expectError(await confirm(second), 400, "BAD_LINK");
+    expectError(await team("DELETE", `/api/v1/companies/${direct.id}/contact-email`, { token: admin }), 400, "NO_EMAIL_CHANGE");
+
+    since = mails.length;
+    data(await ask({ email: next }));
+    const third = tokenIn(await latestMailTo(next, /company\/confirm-email\?token=/, since));
+    const done = data(await confirm(third));
+    assert.deepEqual([done.email, done.applying], [next, false]);
+    expectError(await confirm(third), 400, "BAD_LINK");
+    await latestMailTo(direct.email, /was changed/, since);
+    // The owner signs in with the new address; the old one no longer works
+    data(await call("POST", "/api/v1/auth/login", { body: { email: next, password: direct.password } }));
+    expectError(await call("POST", "/api/v1/auth/login", { body: { email: direct.email, password: direct.password } }), 400, "INVALID_CREDENTIALS");
+    const page = (await team("GET", `/api/v1/companies/${direct.id}`, { token: admin })).body.data;
+    assert.equal(page.application.fields.contactEmail, next);
+    assert.equal(page.logins[0].email, next);
+    assert.equal(page.emailChange, null);
+    // The company sees the change, not the team's steps before it
+    const owner = data(await call("POST", "/api/v1/auth/login", { body: { email: next, password: direct.password } })).accessToken;
+    const kinds = data(await call("GET", "/api/v1/timeline", { token: owner })).events.map((e) => e.kind);
+    assert.ok(kinds.includes("contact_email_changed"));
+    assert.ok(!kinds.includes("email_change_requested"), "the team's own steps stay with the team");
+    direct.email = next;
   });
 });
 
