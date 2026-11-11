@@ -4,7 +4,7 @@ import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { useRouter } from "@/i18n/navigation";
-import { AlertCircle, ArrowLeft, Check, Plus, UsersRound, X } from "lucide-react";
+import { AlertCircle, Check, Plus, UsersRound, X } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -99,6 +99,7 @@ export function TeamView({ service, useErrors, canManage, title, description, ba
                 <Th>{t("shift")}</Th>
                 <Th className="max-md:hidden">{t("skills")}</Th>
                 <Th>{t("status")}</Th>
+                {canManage && <Th className="text-end">{t("actions")}</Th>}
               </tr>
             </thead>
             <tbody>
@@ -134,6 +135,11 @@ export function TeamView({ service, useErrors, canManage, title, description, ba
                         {t(`statuses.${m.status}`)}
                       </Badge>
                     </Td>
+                    {canManage && (
+                      <Td className="text-end" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                        <StatusSwitch member={m} service={service} errorMessage={errorMessage} />
+                      </Td>
+                    )}
                   </tr>
                 );
               })}
@@ -499,10 +505,6 @@ export function MemberPage({ service, useErrors, canManage, id, basePath, listLa
     <>
       <Breadcrumbs items={[{ label: listLabel, href: basePath }, { label: name }]} label={tc("breadcrumb")} />
       <div className="mb-5 flex flex-wrap items-start gap-3">
-        <Button variant="secondary" size="sm" onClick={back} aria-label={t("back")}>
-          <ArrowLeft className="size-4 rtl:rotate-180" aria-hidden />
-          {t("back")}
-        </Button>
         <div className="min-w-0 flex-1">
           <h1 className="text-ink text-xl font-semibold">{name}</h1>
           <p className="text-muted mt-0.5 text-sm">{member?.jobTitle || t("dialogText")}</p>
@@ -522,5 +524,33 @@ export function MemberPage({ service, useErrors, canManage, id, basePath, listLa
         </div>
       )}
     </>
+  );
+}
+
+/** Active or inactive, straight from the list (inactive: kept on the team, given no work) */
+function StatusSwitch({ member, service, errorMessage }) {
+  const t = useTranslations("team");
+  const locale = useLocale();
+  const change = useTeamChange(service, service.update);
+  const active = member.status === "active";
+  const name = pick(locale, member.name, member.nameAr);
+  const flip = () =>
+    change.mutate(
+      { id: member.id, status: active ? "inactive" : "active" },
+      { onSuccess: () => toast.success(t(active ? "deactivated" : "activated", { name })), onError: (err) => toast.error(errorMessage(err)) },
+    );
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={active}
+      aria-label={t(active ? "deactivate" : "activate", { name })}
+      title={t(active ? "deactivate" : "activate", { name })}
+      disabled={change.isPending}
+      onClick={flip}
+      className={cn("relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-60", active ? "bg-success" : "bg-ink/20")}
+    >
+      <span className={cn("bg-surface inline-block size-5 rounded-full shadow transition-transform", active ? "translate-x-[22px] rtl:-translate-x-[22px]" : "translate-x-0.5 rtl:-translate-x-0.5")} />
+    </button>
   );
 }

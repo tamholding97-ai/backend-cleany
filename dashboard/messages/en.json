@@ -3412,6 +3412,11 @@
     "downloadPdf": "Download PDF"
   },
   "team": {
+    "actions": "Actions",
+    "activate": "Make {name} active",
+    "deactivate": "Make {name} inactive",
+    "activated": "{name} is active.",
+    "deactivated": "{name} is inactive: given no work.",
     "holiday": "Holiday",
     "companyClosed": "Closed",
     "perDay": "Different hours on some days",

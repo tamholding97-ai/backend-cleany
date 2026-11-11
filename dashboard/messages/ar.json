@@ -3412,6 +3412,11 @@
     "downloadPdf": "تنزيل PDF"
   },
   "team": {
+    "actions": "إجراءات",
+    "activate": "تنشيط {name}",
+    "deactivate": "إيقاف {name}",
+    "activated": "أصبح {name} نشطًا.",
+    "deactivated": "أصبح {name} غير نشط: لن تُسند إليه مهام.",
     "holiday": "عطلة رسمية",
     "companyClosed": "مغلق",
     "perDay": "ساعات مختلفة في بعض الأيام",
