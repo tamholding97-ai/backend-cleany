@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { BOOKING_DEFAULTS } from "../src/settings";
+import { addDays, availableMembers, dayKey, dayWindows, free, nextFreeTimes, onShift, qatarDay, qatarTime, shiftOn, shiftValid, type Member } from "../src/team";
+
+// 2026-11-22 is a Sunday; 2026-11-27 a Friday (service hours from 13:00)
+const SUN = "2026-11-22";
+const FRI = "2026-11-27";
+const maria: Member = { id: "m", skills: ["res_regular", "deep_home"], shift: { days: ["sat", "sun", "mon", "tue", "wed", "thu"], from: "08:00", to: "17:00" }, daysOff: [] };
+const joy: Member = { id: "j", skills: ["res_regular"], shift: { days: ["sun", "mon", "tue", "wed", "thu", "fri"], from: "12:00", to: "20:00" }, daysOff: [] };
+const at = (day: string, time: string) => qatarTime(day, time);
+const settings = { hours: BOOKING_DEFAULTS.hours, windows: BOOKING_DEFAULTS.windows, leadMinutes: 120 };
+const earlyMorning = at(SUN, "05:00");
+
+test("Qatar days and times", () => {
+  assert.equal(at(SUN, "08:00").toISOString(), "2026-11-22T05:00:00.000Z");
+  assert.equal(qatarDay(new Date("2026-11-22T22:30:00Z")), "2026-11-23", "after 21:00 UTC it's the next day in Qatar");
+  assert.equal(dayKey(SUN), "sun");
+  assert.equal(dayKey(FRI), "fri");
+  assert.equal(addDays("2026-11-30", 1), "2026-12-01");
+});
+
+test("a shift: days, hours, days off", () => {
+  assert.equal(shiftValid(maria.shift), true);
+  assert.equal(shiftValid({ days: [], from: "08:00", to: "17:00" }), false);
+  assert.equal(shiftValid({ days: ["sun"], from: "17:00", to: "08:00" }), false);
+  assert.equal(onShift(maria, at(SUN, "08:00"), at(SUN, "12:00")), true);
+  assert.equal(onShift(maria, at(SUN, "15:00"), at(SUN, "17:30")), false, "runs past the shift");
+  assert.equal(onShift(maria, at(FRI, "13:00"), at(FRI, "15:00")), false, "not a shift day");
+  assert.equal(onShift({ ...maria, daysOff: [SUN] }, at(SUN, "08:00"), at(SUN, "10:00")), false, "a day off");
+  assert.deepEqual(shiftOn(maria, SUN), { from: "08:00", to: "17:00" });
+  assert.equal(shiftOn(maria, FRI), "off");
+  assert.equal(shiftOn({ ...maria, daysOff: [SUN] }, SUN), "day_off");
+});
+
+test("free: other jobs and 30 minutes of travel either side", () => {
+  const busy = [{ staffId: "m", start: at(SUN, "10:00"), end: at(SUN, "12:00") }];
+  assert.equal(free(maria, busy, at(SUN, "08:00"), at(SUN, "09:30")), true, "ends 30 minutes before");
+  assert.equal(free(maria, busy, at(SUN, "08:00"), at(SUN, "09:45")), false);
+  assert.equal(free(maria, busy, at(SUN, "12:30"), at(SUN, "14:00")), true);
+  assert.equal(free(maria, busy, at(SUN, "12:15"), at(SUN, "14:00")), false);
+  assert.equal(free(joy, busy, at(SUN, "10:00"), at(SUN, "12:00")), true, "someone else's job");
+});
+
+test("who can take a visit: trained for every service, active, on shift, free", () => {
+  const visit = { start: at(SUN, "13:00"), end: at(SUN, "15:00"), types: ["res_regular", "deep_home"] };
+  assert.deepEqual(availableMembers([maria, joy], [], visit).map((m) => m.id), ["m"], "only Maria is trained for both");
+  assert.deepEqual(availableMembers([maria, joy], [], { ...visit, types: ["res_regular"] }).map((m) => m.id), ["m", "j"]);
+  assert.deepEqual(availableMembers([{ ...maria, status: "inactive" }, joy], [], { ...visit, types: ["res_regular"] }).map((m) => m.id), ["j"]);
+});
+
+test("times of day: past, closed, full, and the earliest start", () => {
+  const need = { types: ["res_regular"], hours: 2, teamSize: 1 };
+  const day = (over: Partial<Parameters<typeof dayWindows>[0]> = {}) =>
+    Object.fromEntries(dayWindows({ day: SUN, settings, closedDays: [], members: [maria, joy], busy: [], need, now: earlyMorning, ...over }).map((w) => [w.k, w]));
+
+  const open = day();
+  assert.equal(open.morning.ok, true);
+  assert.equal(open.morning.start, at(SUN, "08:00").toISOString());
+  assert.equal(open.evening.ok, true, "Joy works until 20:00");
+  assert.equal(open.evening.start, at(SUN, "16:00").toISOString());
+
+  // At 10:45 with 2 hours' notice: the morning is over, the afternoon starts at 13:00 (on the half hour)
+  const late = day({ now: at(SUN, "10:45") });
+  assert.equal(late.morning.reason, "past");
+  assert.equal(late.afternoon.start, at(SUN, "13:00").toISOString());
+
+  // A 4-hour visit in the evening doesn't fit before 20:00
+  assert.equal(day({ need: { ...need, hours: 4.5 } }).evening.reason, "full");
+  // Two people for the evening: only Joy works then
+  assert.equal(day({ need: { ...need, teamSize: 2 } }).evening.reason, "full");
+  assert.equal(day({ need: { ...need, teamSize: 2 } }).afternoon.ok, true);
+  // Busy all morning
+  const busy = [{ staffId: "m", start: at(SUN, "08:00"), end: at(SUN, "12:00") }];
+  assert.equal(day({ busy, members: [maria] }).morning.reason, "full");
+  // A public holiday
+  assert.equal(day({ closedDays: [SUN] }).afternoon.reason, "closed");
+});
+
+test("Fridays start at 13:00: no morning, the afternoon from 13:00", () => {
+  const w = Object.fromEntries(dayWindows({ day: FRI, settings, closedDays: [], members: [joy], busy: [], need: { types: [], hours: 2, teamSize: 1 }, now: earlyMorning }).map((x) => [x.k, x]));
+  assert.equal(w.morning.reason, "closed");
+  assert.equal(w.afternoon.start, at(FRI, "13:00").toISOString());
+});
+
+test("the next free times: up to four, in order", () => {
+  const next = nextFreeTimes({ fromDay: SUN, days: 7, settings, closedDays: [], members: [maria], busy: [], need: { types: ["deep_home"], hours: 3, teamSize: 1 }, now: earlyMorning });
+  assert.equal(next.length, 4);
+  assert.deepEqual(next.slice(0, 3).map((x) => [x.day, x.k]), [
+    [SUN, "morning"],
+    [SUN, "afternoon"],
+    [addDays(SUN, 1), "morning"],
+  ]);
+  assert.deepEqual(nextFreeTimes({ fromDay: SUN, days: 7, settings, closedDays: [], members: [joy], busy: [], need: { types: ["deep_home"], hours: 2, teamSize: 1 }, now: earlyMorning }), [], "nobody trained");
+});

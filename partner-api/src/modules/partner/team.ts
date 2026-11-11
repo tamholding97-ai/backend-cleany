@@ -1,0 +1,61 @@
+import { z } from "zod";
+import { availableMembers } from "@cleany/rules/team";
+import {
+  availabilityInputs,
+  createMember,
+  listTeam,
+  memberCreateBody,
+  memberUpdateBody,
+  removeMember,
+  scheduleQuery,
+  teamSchedule,
+  updateMember,
+} from "@cleany/server/team";
+import { db } from "@/lib/db";
+import { AppError } from "@/lib/errors";
+import { created, ok } from "@/lib/response";
+import { parseBody, parseQuery, route } from "@/middleware/route";
+
+// The company's Team and Schedule pages (and the Team app's): its cleaners and technicians, what they're trained
+// for, their shifts and days off, and who does what each day. Owners and managers alike. The shared code is in
+// packages/server/src/team.ts; the availability rules in @cleany/rules/team.
+
+// GET /api/v1/team -> { members, services (what they can be trained for), days }
+export const listRoute = route(async ({ user }) => ok(await listTeam(db, user.companyId)), { empty: { members: [], services: [], days: [] } });
+
+// POST /api/v1/team { name, nameAr?, phone?, jobTitle?, skills?, shift: { days, from, to }, daysOff?, status?, notes? } -> 201 the member
+export const createRoute = route(async ({ req, user }) => {
+  const body = await parseBody(req, memberCreateBody);
+  return created(await createMember(db, user.companyId, body));
+});
+
+// PATCH /api/v1/team/:id { any of the fields } -> the member
+export const updateRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const body = await parseBody(req, memberUpdateBody);
+  return ok(await updateMember(db, user.companyId, params.id, body));
+});
+
+// DELETE /api/v1/team/:id -> { ok } (MEMBER_HAS_JOBS while they have work to come)
+export const removeRoute = route<{ id: string }>(async ({ params, user }) => ok(await removeMember(db, user.companyId, params.id)));
+
+// GET /api/v1/schedule?from=YYYY-MM-DD&days=7 -> { from, days, today, members: [{ …, days: [{ day, shift, items }] }] }
+export const scheduleRoute = route(async ({ req, user }) => ok(await teamSchedule(db, user.companyId, parseQuery(req, scheduleQuery))));
+
+const freeQuery = z.object({
+  start: z.string().datetime({ offset: true }),
+  end: z.string().datetime({ offset: true }),
+  types: z
+    .string()
+    .optional()
+    .transform((v) => (v ? v.split(",").filter(Boolean) : [])),
+});
+
+// GET /api/v1/team/free?start=…&end=…&types=a,b -> { members: [{ id }] } (trained, on shift and free for all of it)
+export const freeRoute = route(async ({ req, user }) => {
+  const q = parseQuery(req, freeQuery);
+  const start = new Date(q.start);
+  const end = new Date(q.end);
+  if (!(end > start)) throw new AppError("VALIDATION_ERROR", "end: after start");
+  const { members, busy } = await availabilityInputs(db, user.companyId, new Date(start.getTime() - 86_400_000), new Date(end.getTime() + 86_400_000));
+  return ok({ members: availableMembers(members, busy, { start, end, types: q.types }).map((m) => ({ id: m.id })) });
+});

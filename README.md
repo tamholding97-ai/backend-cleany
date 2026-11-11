@@ -63,7 +63,11 @@ API and a signed-in company to the Companies API; one browser holds one sign-in 
 - Cleany's side: Add company (Super admin and Admin: invite it to apply, or add it approved), and changing a
   company's contact email (the new address confirms it from an emailed link).
 
-**Next, one section at a time:** Team & schedule → Bookings → Wallets → Customers & reviews →
+**Section 3, Team & schedule (built):** Cleany's team and each company's (shifts, days off, what each is trained for), the
+weekly schedule on both sides, and the free times of day for the booking form and the Next free times pop-up
+(App API `GET /api/v1/availability`; the rules in `packages/rules/src/team.ts`).
+
+**Next, one section at a time:** Bookings → Wallets → Customers & reviews →
 Customer app → Cleany Shop → Website → Reports → Go live (BUILD-PLAN.md).
 
 ## The quickest way (Windows)

@@ -274,3 +274,44 @@ describe("a member, from sign-up to deleting the account", () => {
     assert.equal(again.body.success, false);
   });
 });
+
+describe("free times of day (Team & schedule)", () => {
+  // Sidra's demo team: Maria and Joy Sat–Thu 08:00–17:00, Grace Sun–Thu 12:00–20:00; only Joy does bathrooms
+  const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
+  const next = (weekday) => {
+    const d = new Date(Date.now() + 2 * 86400_000);
+    while (d.getUTCDay() !== weekday) d.setUTCDate(d.getUTCDate() + 1);
+    return d.toISOString().slice(0, 10);
+  };
+  const windows = async (query) => {
+    const res = data(await call("GET", `/api/v1/availability?company=${SIDRA}&days=1&${query}`));
+    return Object.fromEntries(res.days[0].windows.map((w) => [w.k, w]));
+  };
+
+  test("a day: who's on shift, trained and free decides each time of day", async () => {
+    const sunday = next(0);
+    const one = await windows(`from=${sunday}&types=res_regular&hours=2&teamSize=1`);
+    assert.equal(one.morning.ok, true);
+    assert.equal(one.morning.start, `${sunday}T05:00:00.000Z`, "08:00 in Qatar");
+    assert.equal(one.evening.ok, true, "Grace works until 20:00");
+    const three = await windows(`from=${sunday}&types=res_regular&hours=2&teamSize=3`);
+    assert.equal(three.afternoon.ok, true, "all three from 12:00 to 14:00");
+    assert.equal(three.evening.reason, "full", "only Grace in the evening");
+    const bath = await windows(`from=${sunday}&types=deep_bath&hours=2&teamSize=2`);
+    assert.ok(Object.values(bath).every((w) => w.reason === "full"), "only Joy is trained for bathrooms");
+  });
+
+  test("Fridays open at 13:00, and Sidra's team doesn't work then", async () => {
+    const friday = await windows(`from=${next(5)}&types=res_regular`);
+    assert.equal(friday.morning.reason, "closed");
+    assert.equal(friday.afternoon.reason, "full");
+  });
+
+  test("the next free times, and what's refused", async () => {
+    const res = data(await call("GET", `/api/v1/availability?company=${SIDRA}&types=res_regular,deep_home&hours=3`));
+    assert.ok(res.next.length > 0 && res.next.length <= 4);
+    assert.ok(res.days.length === 7);
+    expectError(await call("GET", `/api/v1/availability?company=${SIDRA}&types=nope`), 200, "SERVICE_NOT_FOUND");
+    expectError(await call("GET", "/api/v1/availability?company=00000000-0000-4000-8000-000000000000"), 200, "COMPANY_NOT_FOUND");
+  });
+});

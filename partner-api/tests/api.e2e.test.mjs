@@ -1058,6 +1058,57 @@ describe("Cleany adds companies, and changes a contact email", () => {
   });
 });
 
+describe("the company's team and schedule", () => {
+  // Sidra's demo team: Maria and Joy Sat–Thu 08:00–17:00, Grace Sun–Thu 12:00–20:00
+  let sidra, manager, id;
+  before(async () => {
+    sidra = data(await call("POST", "/api/v1/auth/login", { body: { email: "ops@sidra.qa", password: "cleany123" } })).accessToken;
+    manager = (await call("POST", "/api/v1/auth/login", { body: { email: "desk@sidra.qa", password: "cleany123" } })).body.data?.accessToken;
+  });
+
+  test("its team, and the services of its categories to train for", async () => {
+    const team = data(await call("GET", "/api/v1/team", { token: sidra }));
+    assert.deepEqual(team.members.map((m) => m.name).sort(), ["Grace Wanjiru", "Joy Mendoza", "Maria Santos"]);
+    assert.ok(team.services.some((s) => s.key === "res_regular"));
+    assert.ok(!team.services.some((s) => s.categoryKey === "plumbing"), "only its categories");
+  });
+
+  test("a manager adds a member, changes them, and can't train them for another category", async () => {
+    const token = manager ?? sidra;
+    const m = data(await call("POST", "/api/v1/team", { token, body: { name: "Lina Test", nameAr: "لينا", skills: ["res_regular"], shift: { days: ["fri"], from: "13:00", to: "20:00" } } }), 201);
+    id = m.id;
+    expectError(await call("POST", "/api/v1/team", { token, body: { name: "X", skills: ["plumb_leak"], shift: { days: ["sun"], from: "08:00", to: "12:00" } } }), 400, "SKILL_NOT_OFFERED");
+    const changed = data(await call("PATCH", `/api/v1/team/${id}`, { token, body: { skills: ["res_regular", "deep_home"] } }));
+    assert.deepEqual(changed.skills, ["res_regular", "deep_home"]);
+  });
+
+  test("the schedule: shifts, off days and days off, day by day; who's free", async () => {
+    // The next Friday: only the new member works
+    const d = new Date(Date.now() + 2 * 86400_000);
+    while (d.getUTCDay() !== 5) d.setUTCDate(d.getUTCDate() + 1);
+    const friday = d.toISOString().slice(0, 10);
+    const week = data(await call("GET", `/api/v1/schedule?from=${friday}&days=2`, { token: sidra }));
+    assert.deepEqual(week.days, [friday, new Date(Date.parse(friday) + 86400_000).toISOString().slice(0, 10)]);
+    const lina = week.members.find((m) => m.id === id);
+    assert.deepEqual(lina.days[0].shift, { from: "13:00", to: "20:00" });
+    assert.equal(week.members.find((m) => m.name === "Maria Santos").days[0].shift, "off");
+    const free = data(await call("GET", `/api/v1/team/free?start=${friday}T11:00:00Z&end=${friday}T13:00:00Z&types=deep_home`, { token: sidra }));
+    assert.deepEqual(free.members.map((m) => m.id), [id], "14:00–16:00 in Qatar on a Friday");
+    // A day off takes them out
+    data(await call("PATCH", `/api/v1/team/${id}`, { token: sidra, body: { daysOff: [friday] } }));
+    const off = data(await call("GET", `/api/v1/schedule?from=${friday}&days=1`, { token: sidra }));
+    assert.equal(off.members.find((m) => m.id === id).days[0].shift, "day_off");
+    assert.deepEqual(data(await call("GET", `/api/v1/team/free?start=${friday}T11:00:00Z&end=${friday}T13:00:00Z`, { token: sidra })).members, []);
+  });
+
+  test("another company can't reach its team; removed", async () => {
+    const najma = (await call("POST", "/api/v1/auth/login", { body: { email: "team@najma.qa", password: "cleany123" } })).body.data?.accessToken;
+    if (najma) expectError(await call("PATCH", `/api/v1/team/${id}`, { token: najma, body: { name: "Hacked" } }), 400, "STAFF_NOT_FOUND");
+    data(await call("DELETE", `/api/v1/team/${id}`, { token: sidra }));
+    assert.ok(!data(await call("GET", "/api/v1/team", { token: sidra })).members.some((m) => m.id === id));
+  });
+});
+
 describe("the envelope", () => {
   test("an unknown route answers ROUTE_NOT_FOUND", async () => {
     const res = await call("GET", "/api/v1/nope");

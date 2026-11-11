@@ -1,6 +1,6 @@
 import { getTranslations, setRequestLocale } from "next-intl/server";
-import { ComingSoon } from "@/components/layout/coming-soon";
 import { RequirePermission } from "@/features/auth/components/require-permission";
+import { CleanySchedulePage } from "@/features/team/team-pages";
 
 export async function generateMetadata({ params }) {
   const { locale } = await params;
@@ -8,13 +8,12 @@ export async function generateMetadata({ params }) {
   return { title: t("schedule") };
 }
 
-// Built in its section (BUILD-PLAN.md); until then it says what it will do
 export default async function Page({ params }) {
   const { locale } = await params;
   setRequestLocale(locale);
   return (
     <RequirePermission permission="schedule.view">
-      <ComingSoon navKey="schedule" />
+      <CleanySchedulePage />
     </RequirePermission>
   );
 }

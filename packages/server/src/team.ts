@@ -1,0 +1,280 @@
+import { z } from "zod";
+import { DAY_KEYS, type DayKey } from "@cleany/rules/settings";
+import { addDays, isDay, qatarTime, shiftOn, shiftValid, type Busy, type Member } from "@cleany/rules/team";
+import type { Queryable } from "./db";
+import { AppError } from "./errors";
+
+// A company's team and its schedule (BUILD-PLAN.md: Team & schedule), the same for Cleany's own team (the
+// Dashboard API) and a partner's (the Companies API: its Team and Schedule pages, and the Team app). Team members
+// have no login: the office gives them work. The availability rules are in @cleany/rules/team.
+
+// ---------------------------------------------------------------- a team member
+
+const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM");
+const shift = z
+  .object({ days: z.array(z.enum(DAY_KEYS as [DayKey, ...DayKey[]])).max(7), from: time, to: time })
+  .refine((s) => s.from < s.to, { message: "The shift ends after it starts", path: ["to"] });
+const day = z.string().refine(isDay, "Use YYYY-MM-DD");
+
+const fields = {
+  name: z.string().trim().min(1, "Enter the name").max(100),
+  nameAr: z.string().trim().max(100),
+  phone: z
+    .string()
+    .trim()
+    .max(30)
+    .transform((v) => v.replace(/[^\d+]/g, ""))
+    .refine((v) => v === "" || /^\+?\d{7,15}$/.test(v), "Invalid phone number"),
+  jobTitle: z.string().trim().max(80),
+  skills: z.array(z.string().trim().min(1).max(60)).max(60),
+  shift,
+  daysOff: z.array(day).max(120),
+  status: z.enum(["active", "inactive"]),
+  notes: z.string().trim().max(1000),
+};
+
+/** A new team member (name and shift required) */
+export const memberCreateBody = z.object({
+  ...fields,
+  nameAr: fields.nameAr.default(""),
+  phone: fields.phone.default(""),
+  jobTitle: fields.jobTitle.default(""),
+  skills: fields.skills.default([]),
+  daysOff: fields.daysOff.default([]),
+  status: fields.status.default("active"),
+  notes: fields.notes.default(""),
+});
+/** Any of a member's fields */
+export const memberUpdateBody = z
+  .object(fields)
+  .partial()
+  .refine((b) => Object.values(b).some((v) => v !== undefined), "Nothing to change");
+
+interface StaffRow {
+  id: string;
+  name: string;
+  name_ar: string;
+  phone: string | null;
+  job_title: string;
+  skills: string[];
+  shift: { days?: DayKey[]; from?: string; to?: string };
+  days_off: string[];
+  status: "active" | "inactive" | "removed";
+  notes: string;
+  created_at: Date;
+}
+
+const STAFF_COLUMNS = `id, name, name_ar, phone, job_title, skills, shift, ARRAY(SELECT to_char(d, 'YYYY-MM-DD') FROM unnest(days_off) d ORDER BY d) AS days_off,
+  status, notes, created_at`;
+
+const shiftOf = (r: StaffRow) => ({ days: r.shift?.days ?? [], from: r.shift?.from ?? "", to: r.shift?.to ?? "" });
+
+export const presentMember = (r: StaffRow) => ({
+  id: r.id,
+  name: r.name,
+  nameAr: r.name_ar,
+  phone: r.phone ?? "",
+  jobTitle: r.job_title,
+  skills: r.skills,
+  shift: shiftOf(r),
+  /** Days off from a week ago on (older ones are kept, not shown) */
+  daysOff: r.days_off.filter((d) => d >= addDays(new Date().toISOString().slice(0, 10), -7)),
+  status: r.status,
+  notes: r.notes,
+  createdAt: r.created_at.toISOString(),
+});
+export type TeamMember = ReturnType<typeof presentMember>;
+
+/** As the availability rules read a member */
+export const asMember = (r: StaffRow): Member => ({ id: r.id, skills: r.skills, shift: shiftOf(r) as Member["shift"], daysOff: r.days_off, status: r.status });
+
+/** The services a company's team can be trained for: Cleany's, every one; a partner's, those of its categories */
+export async function teamServices(q: Queryable, companyId: string) {
+  const { rows } = await q.query<{ key: string; category_key: string; name_en: string; name_ar: string; category_en: string; category_ar: string }>(
+    `SELECT t.key, c.key AS category_key, t.name_en, t.name_ar, c.name_en AS category_en, c.name_ar AS category_ar
+       FROM service_types t
+       JOIN service_categories c ON c.id = t.category_id
+       JOIN companies co ON co.id = $1
+      WHERE t.is_active AND c.is_active AND (co.kind = 'cleany' OR c.key = ANY(co.categories))
+      ORDER BY c.sort_order, t.sort_order, t.key`,
+    [companyId],
+  );
+  return rows.map((r) => ({ key: r.key, categoryKey: r.category_key, nameEn: r.name_en, nameAr: r.name_ar, categoryEn: r.category_en, categoryAr: r.category_ar }));
+}
+
+/** The company's team (not the removed ones) and the services they can be trained for */
+export async function listTeam(q: Queryable, companyId: string) {
+  const [{ rows }, services] = await Promise.all([
+    q.query<StaffRow>(`SELECT ${STAFF_COLUMNS} FROM company_staff WHERE company_id = $1 AND status <> 'removed' ORDER BY status, name`, [companyId]),
+    teamServices(q, companyId),
+  ]);
+  return { members: rows.map(presentMember), services, days: DAY_KEYS };
+}
+
+async function loadMember(q: Queryable, companyId: string, id: string, lock = false) {
+  const row = /^[0-9a-f-]{36}$/i.test(id)
+    ? (await q.query<StaffRow>(`SELECT ${STAFF_COLUMNS} FROM company_staff WHERE id = $1 AND company_id = $2 AND status <> 'removed'${lock ? " FOR UPDATE" : ""}`, [id, companyId])).rows[0]
+    : null;
+  if (!row) throw new AppError("STAFF_NOT_FOUND", "This team member doesn't exist");
+  return row;
+}
+
+async function assertSkills(q: Queryable, companyId: string, skills: string[]) {
+  if (!skills.length) return;
+  const allowed = new Set((await teamServices(q, companyId)).map((s) => s.key));
+  const wrong = skills.filter((s) => !allowed.has(s));
+  if (wrong.length) throw new AppError("SKILL_NOT_OFFERED", `Not a service this company offers: ${wrong.join(", ")}`);
+}
+
+const uniq = <T>(list: T[]) => [...new Set(list)];
+
+/** Adds a team member */
+export async function createMember(q: Queryable, companyId: string, body: z.infer<typeof memberCreateBody>) {
+  if (!shiftValid(body.shift)) throw new AppError("SHIFT_INVALID", "Choose the days and the hours of the shift");
+  await assertSkills(q, companyId, body.skills);
+  const { rows } = await q.query<StaffRow>(
+    `INSERT INTO company_staff (company_id, name, name_ar, phone, job_title, skills, shift, days_off, status, notes)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::date[], $9, $10)
+     RETURNING ${STAFF_COLUMNS}`,
+    [companyId, body.name, body.nameAr, body.phone || null, body.jobTitle, uniq(body.skills), JSON.stringify(body.shift), uniq(body.daysOff), body.status, body.notes],
+  );
+  return presentMember(rows[0]);
+}
+
+/** Changes a team member's details, skills, shift, days off or status */
+export async function updateMember(q: Queryable, companyId: string, id: string, body: z.infer<typeof memberUpdateBody>) {
+  const before = await loadMember(q, companyId, id, true);
+  if (body.shift && !shiftValid(body.shift)) throw new AppError("SHIFT_INVALID", "Choose the days and the hours of the shift");
+  if (body.skills) await assertSkills(q, companyId, body.skills);
+  const columns: Record<string, [string, unknown]> = {
+    name: ["name", body.name],
+    nameAr: ["name_ar", body.nameAr],
+    phone: ["phone", body.phone === undefined ? undefined : body.phone || null],
+    jobTitle: ["job_title", body.jobTitle],
+    skills: ["skills", body.skills && uniq(body.skills)],
+    shift: ["shift", body.shift && JSON.stringify(body.shift)],
+    daysOff: ["days_off", body.daysOff && uniq(body.daysOff)],
+    status: ["status", body.status],
+    notes: ["notes", body.notes],
+  };
+  const sets: string[] = [];
+  const values: unknown[] = [before.id];
+  for (const [key, [column, value]] of Object.entries(columns)) {
+    if ((body as Record<string, unknown>)[key] === undefined) continue;
+    values.push(value);
+    sets.push(`${column} = $${values.length}${column === "days_off" ? "::date[]" : ""}`);
+  }
+  const { rows } = await q.query<StaffRow>(`UPDATE company_staff SET ${sets.join(", ")} WHERE id = $1 RETURNING ${STAFF_COLUMNS}`, values);
+  return presentMember(rows[0]);
+}
+
+/** Jobs still to come or under way that a member is on (not finished, not cancelled) */
+const UPCOMING = `
+  SELECT b.id FROM booking_assignments a JOIN bookings b ON b.id = a.booking_id
+   WHERE a.staff_id = $1 AND a.removed_at IS NULL AND b.status IN ('confirmed', 'assigned', 'in_progress') AND (b.end_at IS NULL OR b.end_at > now())
+  UNION ALL
+  SELECT v.booking_id FROM booking_site_visits v WHERE v.staff_id = $1 AND v.status = 'scheduled' AND v.end_at > now()`;
+
+/** Removes a team member (kept for the jobs they did); not while they have work to come */
+export async function removeMember(q: Queryable, companyId: string, id: string) {
+  const m = await loadMember(q, companyId, id, true);
+  const { rows } = await q.query(`${UPCOMING} LIMIT 1`, [m.id]);
+  if (rows.length) throw new AppError("STAFF_HAS_JOBS", "This team member has jobs to come: give them to someone else first");
+  await q.query(`UPDATE company_staff SET status = 'removed' WHERE id = $1`, [m.id]);
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------- what they're busy with
+
+/** Booking statuses that no longer take anyone's time */
+const NOT_BUSY = `('cancelled', 'unable', 'quote_declined')`;
+
+interface ItemRow {
+  kind: "job" | "visit";
+  staff_id: string;
+  booking_id: string;
+  ref: string;
+  status: string;
+  category_key: string;
+  contact_name: string;
+  area: string | null;
+  start_at: Date;
+  end_at: Date;
+}
+
+/** Jobs (assignments) and site visits of a company's team between two instants */
+async function itemsBetween(q: Queryable, companyId: string, from: Date, to: Date) {
+  const { rows } = await q.query<ItemRow>(
+    `SELECT 'job' AS kind, a.staff_id, b.id AS booking_id, b.ref, b.status, b.category_key, b.contact_name, b.address->>'area' AS area, b.start_at, b.end_at
+       FROM booking_assignments a JOIN bookings b ON b.id = a.booking_id
+      WHERE b.company_id = $1 AND a.removed_at IS NULL AND b.status NOT IN ${NOT_BUSY}
+        AND b.start_at IS NOT NULL AND b.end_at IS NOT NULL AND b.start_at < $3 AND b.end_at > $2
+     UNION ALL
+     SELECT 'visit', v.staff_id, b.id, b.ref, v.status, b.category_key, b.contact_name, b.address->>'area', v.start_at, v.end_at
+       FROM booking_site_visits v JOIN bookings b ON b.id = v.booking_id
+      WHERE b.company_id = $1 AND v.staff_id IS NOT NULL AND v.status IN ('scheduled', 'done') AND v.start_at < $3 AND v.end_at > $2
+     ORDER BY start_at`,
+    [companyId, from, to],
+  );
+  return rows;
+}
+
+/** What the availability rules need: the active members, and what they're busy with in [from, to) */
+export async function availabilityInputs(q: Queryable, companyId: string, from: Date, to: Date) {
+  const [{ rows }, items] = await Promise.all([
+    q.query<StaffRow>(`SELECT ${STAFF_COLUMNS} FROM company_staff WHERE company_id = $1 AND status = 'active'`, [companyId]),
+    itemsBetween(q, companyId, from, to),
+  ]);
+  const busy: Busy[] = items.filter((i) => i.kind === "job" || i.status === "scheduled").map((i) => ({ staffId: i.staff_id, start: i.start_at, end: i.end_at }));
+  return { members: rows.map(asMember), busy };
+}
+
+// ---------------------------------------------------------------- the schedule
+
+export const scheduleQuery = z.object({
+  from: day.optional(),
+  days: z.coerce.number().int().min(1).max(31).default(7),
+});
+
+/**
+ * The team's days from `from` (Qatar days): for each member and day, the shift (or off, or a day off) and the jobs
+ * and site visits, in order
+ */
+export async function teamSchedule(q: Queryable, companyId: string, query: { from?: string; days: number }) {
+  const today = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+  const from = query.from ?? today;
+  const days = Array.from({ length: query.days }, (_, i) => addDays(from, i));
+  const [{ rows }, items] = await Promise.all([
+    q.query<StaffRow>(`SELECT ${STAFF_COLUMNS} FROM company_staff WHERE company_id = $1 AND status <> 'removed' ORDER BY status, name`, [companyId]),
+    itemsBetween(q, companyId, qatarTime(from, "00:00"), qatarTime(addDays(from, query.days), "00:00")),
+  ]);
+  const dayOf = (at: Date) => new Date(at.getTime() + 3 * 3600_000).toISOString().slice(0, 10);
+  const present = (i: ItemRow) => ({
+    kind: i.kind,
+    bookingId: i.booking_id,
+    ref: i.ref,
+    status: i.status,
+    categoryKey: i.category_key,
+    customer: i.contact_name,
+    area: i.area,
+    start: i.start_at.toISOString(),
+    end: i.end_at.toISOString(),
+  });
+  return {
+    from,
+    days,
+    today,
+    members: rows.map((r) => {
+      const m = asMember(r);
+      const mine = items.filter((i) => i.staff_id === r.id);
+      return {
+        id: r.id,
+        name: r.name,
+        nameAr: r.name_ar,
+        jobTitle: r.job_title,
+        status: r.status,
+        days: days.map((d) => ({ day: d, shift: shiftOn(m, d), items: mine.filter((i) => dayOf(i.start_at) === d).map(present) })),
+      };
+    }),
+  };
+}

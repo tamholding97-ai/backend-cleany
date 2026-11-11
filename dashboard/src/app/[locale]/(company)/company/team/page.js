@@ -1,5 +1,5 @@
 import { getTranslations, setRequestLocale } from "next-intl/server";
-import { ComingSoon } from "@/components/layout/coming-soon";
+import { CompanyTeamPage } from "@/features/team/team-pages";
 
 export async function generateMetadata({ params }) {
   const { locale } = await params;
@@ -10,5 +10,5 @@ export async function generateMetadata({ params }) {
 export default async function Page({ params }) {
   const { locale } = await params;
   setRequestLocale(locale);
-  return <ComingSoon navKey="team" area="company" />;
+  return <CompanyTeamPage />;
 }

@@ -1,0 +1,20 @@
+import { apiFetch } from "@/lib/api-client";
+import { companyFetch } from "@/lib/company-api-client";
+
+// The team and its schedule: Cleany's own (the Dashboard API: Operations -> Cleany team, Schedule) and a partner
+// company's (the Companies API: its Team and Schedule pages). The same shapes on both sides, so the pages are shared.
+
+const make = (fetcher, scope) => ({
+  scope,
+  // -> { members, services (what they can be trained for), days }
+  list: () => fetcher("/api/v1/team"),
+  // { name, nameAr, phone, jobTitle, skills, shift: { days, from, to }, daysOff, status, notes } -> the member
+  create: (body) => fetcher("/api/v1/team", { method: "POST", body }),
+  update: ({ id, ...body }) => fetcher(`/api/v1/team/${id}`, { method: "PATCH", body }),
+  remove: (id) => fetcher(`/api/v1/team/${id}`, { method: "DELETE" }),
+  // { from, days, companyId? } -> { from, days, today, members: [{ …, days: [{ day, shift, items }] }] } (+ companies on Cleany's side)
+  schedule: (query) => fetcher("/api/v1/schedule", { query }),
+});
+
+export const cleanyTeamService = make(apiFetch, "cleany");
+export const companyTeamService = make(companyFetch, "company");

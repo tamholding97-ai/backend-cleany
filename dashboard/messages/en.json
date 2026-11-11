@@ -223,7 +223,7 @@
     "TOO_MANY_ATTEMPTS": "Too many sign-in attempts. Wait a few minutes and try again.",
     "MEMBER_EMAIL_EXISTS": "A member with this email is already registered.",
     "MEMBER_PHONE_EXISTS": "A member with this mobile number is already registered.",
-    "MEMBER_NOT_FOUND": "This member doesn't exist.",
+    "STAFF_NOT_FOUND": "This team member doesn't exist.",
     "ROUTE_NOT_FOUND": "This request isn’t supported.",
     "DATABASE_UNAVAILABLE": "The server can’t reach its database. Try again in a moment.",
     "MEMBER_SUSPENDED": "This member is suspended. Reactivate them first.",
@@ -314,7 +314,11 @@
     "CR_TAKEN": "A company with this CR number is already on Cleany.",
     "CR_INVALID": "Check the CR number: digits only, with the branch after a slash (123456/1).",
     "EMAIL_INVALID": "Enter a valid email.",
-    "APPLICATION_INCOMPLETE": "Some required details are missing."
+    "APPLICATION_INCOMPLETE": "Some required details are missing.",
+    "STAFF_HAS_JOBS": "This team member has jobs to come: give them to someone else first.",
+    "SKILL_NOT_OFFERED": "One of these services isn't offered here.",
+    "SHIFT_INVALID": "Choose the shift's days, and a start before its end.",
+    "MEMBER_NOT_FOUND": "This member doesn't exist."
   },
   "users": {
     "title": "Admins",
@@ -1606,7 +1610,11 @@
       "COMPANY_DECLINED": "Your company's application wasn't approved, so its logins can't sign in. You can apply again on Cleany's website.",
       "AGREEMENT_NOT_SIGNED": "There's no signed agreement yet.",
       "PDF_UNAVAILABLE": "The PDF can't be made right now. Try again in a few minutes.",
-      "EMAIL_IN_USE": "This email is already used by another company on Cleany."
+      "EMAIL_IN_USE": "This email is already used by another company on Cleany.",
+      "STAFF_HAS_JOBS": "This team member has jobs to come: give them to someone else first.",
+      "SKILL_NOT_OFFERED": "One of these services isn't in the categories you work in.",
+      "SHIFT_INVALID": "Choose the shift's days, and a start before its end.",
+      "STAFF_NOT_FOUND": "This team member doesn't exist."
     },
     "unnamed": "Your company",
     "partnerStatus": {
@@ -3400,5 +3408,79 @@
     "bothLanguages": "The agreement is in English and Arabic.",
     "language": "Language",
     "downloadPdf": "Download PDF"
+  },
+  "team": {
+    "cleanyTitle": "Cleany team",
+    "cleanyText": "Cleany's own cleaners and technicians: what each is trained for, their weekly shift and days off. Bookings go only to someone trained, on shift and free.",
+    "companyTitle": "Team",
+    "companyText": "Your cleaners and technicians: what each is trained for, their weekly shift and days off. Customers can book a time only when someone trained is on shift and free.",
+    "scheduleTitle": "Schedule",
+    "cleanyScheduleText": "Who works when, and their jobs and site visits, day by day. Choose Cleany's team or a partner company's.",
+    "companyScheduleText": "Who works when, and their jobs and site visits, day by day.",
+    "add": "Add team member",
+    "addTitle": "Add a team member",
+    "editTitle": "Team member",
+    "dialogText": "Team members don't sign in: you give them their jobs.",
+    "member": "Team member",
+    "name": "Name",
+    "nameAr": "Name (Arabic)",
+    "jobTitle": "Job title",
+    "jobTitleHint": "Cleaner, technician, team leader…",
+    "phone": "Mobile number",
+    "shift": "Weekly shift",
+    "from": "From",
+    "to": "To",
+    "skills": "Trained for",
+    "skillsHint": "A visit goes only to people trained for every service in it.",
+    "noSkills": "Not trained for any service yet",
+    "noServices": "Choose the categories you work in first.",
+    "daysOff": "Days off",
+    "dayOffDate": "A day off",
+    "addDayOff": "Add the day off",
+    "removeDayOff": "Remove {day}",
+    "daysOffCount": "{count, plural, one {# day off} other {# days off}} coming",
+    "status": "Status",
+    "statusHint": "Inactive: kept, but given no work.",
+    "statuses": {
+      "active": "Active",
+      "inactive": "Inactive"
+    },
+    "notes": "Notes",
+    "noShift": "No shift",
+    "added": "{name} is on the team.",
+    "saved": "Saved.",
+    "removed": "{name} is removed from the team.",
+    "remove": {
+      "title": "Remove this team member?",
+      "text": "{name} won't get any more work. Their past jobs stay as they are.",
+      "button": "Remove"
+    },
+    "errors": {
+      "name": "Enter the name.",
+      "shift": "Choose the shift's days, and a start before its end."
+    },
+    "loadFailed": "The team didn't load",
+    "empty": "No team members yet",
+    "emptyText": "Add your cleaners and technicians, with what they're trained for and when they work.",
+    "scheduleFailed": "The schedule didn't load",
+    "scheduleEmpty": "Add team members on the Team page: their shifts show here.",
+    "scheduleNote": "Times are Qatar time. Jobs show once a team is assigned; site visits with the technician who goes.",
+    "prevWeek": "Previous week",
+    "nextWeek": "Next week",
+    "thisWeek": "This week",
+    "company": "Company",
+    "cleanyTeam": "Cleany's team",
+    "off": "Off",
+    "dayOff": "Day off",
+    "siteVisit": "site visit",
+    "dayShort": {
+      "sat": "Sat",
+      "sun": "Sun",
+      "mon": "Mon",
+      "tue": "Tue",
+      "wed": "Wed",
+      "thu": "Thu",
+      "fri": "Fri"
+    }
   }
 }
