@@ -13,8 +13,14 @@ apt-get update
 apt-get -y upgrade
 apt-get install -y curl git ufw nginx postgresql postgresql-contrib certbot python3-certbot-nginx unattended-upgrades
 # Chromium prints the signed partner agreements as PDF (the Dashboard API and the Companies API: PDF_BROWSER), with
-# fonts for Arabic. Ubuntu's chromium package is a snap: /snap/bin/chromium is found without setting PDF_BROWSER.
-apt-get install -y chromium-browser fonts-noto-core fonts-noto-ui-core || apt-get install -y chromium fonts-noto-core
+# fonts for Arabic. Ubuntu's chromium package is a snap, which hangs when the server can't reach the snap store, so
+# Google Chrome's own package instead: /usr/bin/google-chrome is found without setting PDF_BROWSER.
+apt-get install -y fonts-noto-core fonts-noto-ui-core
+if ! command -v google-chrome >/dev/null; then
+  curl -fsSL -o /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+  apt-get install -y /tmp/google-chrome.deb
+  rm -f /tmp/google-chrome.deb
+fi
 
 # Node.js 22 LTS + PM2
 curl -fsSL https://deb.nodesource.com/setup_22.x | bash -

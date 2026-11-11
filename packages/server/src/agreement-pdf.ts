@@ -16,7 +16,7 @@ import { datedKey } from "./storage";
 //
 // Printed by a headless Chrome-family browser (Chrome, Chromium or Edge), which shapes Arabic and mixes right-
 // to-left and left-to-right text correctly; PDF libraries for Node don't. The browser is PDF_BROWSER, or found
-// in the usual places (on the server: apt install chromium). One print at a time.
+// in the usual places (on the server: Google Chrome, from setup-server.sh). One print at a time.
 //
 // Each PDF is kept with the private files (attachments: owner company_agreement, purpose agreement_pdf) and made
 // again when what it shows changes: signed again after corrections, verified, or replaced.
