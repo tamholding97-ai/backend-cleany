@@ -4,7 +4,7 @@ import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { useRouter } from "@/i18n/navigation";
-import { AlertCircle, ArrowLeft, Plus, UsersRound, X } from "lucide-react";
+import { AlertCircle, ArrowLeft, Check, Plus, UsersRound, X } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -200,123 +200,181 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
     });
   };
 
+  const chip = (on) =>
+    cn(
+      "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[13px] font-medium transition-colors",
+      on ? "border-brand bg-brand-soft text-brand-strong" : "border-line text-ink/80 hover:bg-paper",
+    );
+  const section = "border-line bg-surface rounded-2xl border p-4 sm:p-5";
+  const heading = (title, extra) => (
+    <div className="mb-3 flex items-center justify-between gap-2">
+      <h2 className="text-ink text-[15px] font-semibold">{title}</h2>
+      {extra}
+    </div>
+  );
+
   return (
-    <Panel className="p-5 sm:p-6">
-      <form onSubmit={submit} noValidate>
-      <fieldset disabled={!canManage} className="flex flex-col gap-5">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label={`${t("name")} *`} htmlFor="tm-name">
-            <Input id="tm-name" value={v.name} onChange={set("name")} />
-          </Field>
-          <Field label={t("nameAr")} htmlFor="tm-name-ar">
-            <Input id="tm-name-ar" dir="rtl" value={v.nameAr} onChange={set("nameAr")} />
-          </Field>
-          <Field label={t("jobTitle")} htmlFor="tm-title" hint={t("jobTitleHint")}>
-            <Input id="tm-title" value={v.jobTitle} onChange={set("jobTitle")} />
-          </Field>
-          <Field label={t("phone")} htmlFor="tm-phone">
-            <Input id="tm-phone" type="tel" dir="ltr" value={v.phone} onChange={set("phone")} />
-          </Field>
-        </div>
-
-        <fieldset>
-          <legend className="text-ink mb-1.5 text-sm font-medium">{`${t("shift")} *`}</legend>
-          <div className="flex flex-wrap gap-1.5">
-            {DAYS.map((d) => (
-              <button
-                key={d}
-                type="button"
-                aria-pressed={v.shift.days.includes(d)}
-                onClick={() => setShift({ days: toggle(v.shift.days, d) })}
-                className={cn("border-line h-9 min-w-12 rounded-full border px-3 text-[13px] font-semibold", v.shift.days.includes(d) ? "border-brand bg-brand-soft text-brand-strong" : "text-muted hover:bg-paper")}
-              >
-                {t(`dayShort.${d}`)}
-              </button>
-            ))}
-          </div>
-          <div className="mt-3 grid max-w-sm grid-cols-2 gap-3">
-            <Field label={t("from")} htmlFor="tm-from">
-              <Input id="tm-from" type="time" dir="ltr" value={v.shift.from} onChange={(e) => setShift({ from: e.target.value })} />
+    <form onSubmit={submit} noValidate>
+      <fieldset disabled={!canManage} className="flex flex-col gap-4">
+        {/* Who: one row on wide screens */}
+        <section className={section}>
+          {heading(t("details"))}
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <Field label={`${t("name")} *`} htmlFor="tm-name">
+              <Input id="tm-name" value={v.name} onChange={set("name")} />
             </Field>
-            <Field label={t("to")} htmlFor="tm-to">
-              <Input id="tm-to" type="time" dir="ltr" value={v.shift.to} onChange={(e) => setShift({ to: e.target.value })} />
+            <Field label={t("nameAr")} htmlFor="tm-name-ar">
+              <Input id="tm-name-ar" dir="rtl" value={v.nameAr} onChange={set("nameAr")} />
+            </Field>
+            <Field label={t("jobTitle")} htmlFor="tm-title">
+              <Input id="tm-title" value={v.jobTitle} onChange={set("jobTitle")} placeholder={t("jobTitleHint")} />
+            </Field>
+            <Field label={t("phone")} htmlFor="tm-phone">
+              <Input id="tm-phone" type="tel" dir="ltr" value={v.phone} onChange={set("phone")} />
             </Field>
           </div>
-        </fieldset>
+        </section>
 
-        <fieldset>
-          <legend className="text-ink mb-1 text-sm font-medium">{t("skills")}</legend>
-          <p className="text-muted mb-2 text-[12.5px]">{t("skillsHint")}</p>
-          {services.length === 0 ? (
-            <p className="text-muted text-sm">{t("noServices")}</p>
-          ) : (
-            <div className="flex flex-col gap-4">
-              {Object.entries(groups).map(([key, g]) => (
-                <div key={key}>
-                  <p className="text-muted mb-1 text-[11.5px] font-semibold tracking-wide uppercase">{g.name}</p>
-                  <div className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
-                    {g.items.map((s) => (
-                      <label key={s.key} className={cn("border-line flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-1.5 text-[13px]", v.skills.includes(s.key) && "border-brand bg-brand-soft/40")}>
-                        <input type="checkbox" className="size-4 accent-[var(--color-brand)]" checked={v.skills.includes(s.key)} onChange={() => setV((x) => ({ ...x, skills: toggle(x.skills, s.key) }))} />
-                        <span className="min-w-0 flex-1 truncate">{pick(locale, s.nameEn, s.nameAr)}</span>
-                      </label>
-                    ))}
-                  </div>
+        {/* When: the days and the hours on one row */}
+        <section className={section}>
+          {heading(`${t("shift")} *`, <span className="text-muted text-[12.5px]">{t("shiftHint")}</span>)}
+          <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label={t("shift")}>
+              {DAYS.map((d) => (
+                <button key={d} type="button" aria-pressed={v.shift.days.includes(d)} onClick={() => setShift({ days: toggle(v.shift.days, d) })} className={cn(chip(v.shift.days.includes(d)), "min-w-14 justify-center")}>
+                  {t(`dayShort.${d}`)}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-end gap-2">
+              <Field label={t("from")} htmlFor="tm-from" className="w-32">
+                <Input id="tm-from" type="time" dir="ltr" value={v.shift.from} onChange={(e) => setShift({ from: e.target.value })} />
+              </Field>
+              <span className="text-muted pb-2.5" aria-hidden>
+                –
+              </span>
+              <Field label={t("to")} htmlFor="tm-to" className="w-32">
+                <Input id="tm-to" type="time" dir="ltr" value={v.shift.to} onChange={(e) => setShift({ to: e.target.value })} />
+              </Field>
+            </div>
+          </div>
+        </section>
+
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+          {/* What: the services, as chips by category */}
+          <section className={section}>
+            {heading(t("skills"), <span className="text-muted text-[12.5px]">{t("skillsCount", { count: v.skills.length })}</span>)}
+            <p className="text-muted -mt-1.5 mb-3 text-[12.5px]">{t("skillsHint")}</p>
+            {services.length === 0 ? (
+              <p className="text-muted text-sm">{t("noServices")}</p>
+            ) : (
+              <div className="divide-line flex flex-col divide-y">
+                {Object.entries(groups).map(([key, g]) => {
+                  const keys = g.items.map((s) => s.key);
+                  const all = keys.every((k) => v.skills.includes(k));
+                  const picked = keys.filter((k) => v.skills.includes(k)).length;
+                  return (
+                    <div key={key} className="py-3 first:pt-0 last:pb-0">
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <p className="text-ink text-[13px] font-semibold">
+                          {g.name}
+                          <span className="text-muted ms-1.5 font-normal tabular-nums">
+                            {picked}/{keys.length}
+                          </span>
+                        </p>
+                        <button
+                          type="button"
+                          className="text-brand text-[12.5px] font-medium hover:underline disabled:opacity-50"
+                          onClick={() => setV((x) => ({ ...x, skills: all ? x.skills.filter((k) => !keys.includes(k)) : [...new Set([...x.skills, ...keys])] }))}
+                        >
+                          {all ? t("clearAll") : t("selectAll")}
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {g.items.map((s) => {
+                          const on = v.skills.includes(s.key);
+                          return (
+                            <button key={s.key} type="button" aria-pressed={on} onClick={() => setV((x) => ({ ...x, skills: toggle(x.skills, s.key) }))} className={chip(on)}>
+                              {on && <Check className="size-3.5" aria-hidden />}
+                              {pick(locale, s.nameEn, s.nameAr)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <div className="flex flex-col gap-4">
+            {/* Days off */}
+            <section className={section}>
+              {heading(t("daysOff"))}
+              <div className="flex gap-2">
+                <Input type="date" dir="ltr" className="min-w-0 flex-1" value={dayOff} onChange={(e) => setDayOff(e.target.value)} aria-label={t("dayOffDate")} />
+                <Button
+                  variant="secondary"
+                  disabled={!dayOff || v.daysOff.includes(dayOff)}
+                  onClick={() => {
+                    setV((s) => ({ ...s, daysOff: [...s.daysOff, dayOff].sort() }));
+                    setDayOff("");
+                  }}
+                >
+                  <Plus className="size-4" aria-hidden />
+                  {t("addDayOff")}
+                </Button>
+              </div>
+              {v.daysOff.length > 0 ? (
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {v.daysOff.map((d) => (
+                    <span key={d} className="bg-paper border-line inline-flex items-center gap-1 rounded-full border py-0.5 ps-2.5 pe-1 text-[12.5px]" dir="ltr">
+                      {d}
+                      <button type="button" onClick={() => setV((s) => ({ ...s, daysOff: s.daysOff.filter((x) => x !== d) }))} aria-label={t("removeDayOff", { day: d })} className="hover:bg-ink/10 rounded-full p-0.5">
+                        <X className="size-3" aria-hidden />
+                      </button>
+                    </span>
+                  ))}
                 </div>
-              ))}
-            </div>
-          )}
-        </fieldset>
+              ) : (
+                <p className="text-muted mt-2 text-[12.5px]">{t("noDaysOff")}</p>
+              )}
+            </section>
 
-        <fieldset>
-          <legend className="text-ink mb-1.5 text-sm font-medium">{t("daysOff")}</legend>
-          <div className="flex flex-wrap items-end gap-2">
-            <Input type="date" dir="ltr" className="w-44" value={dayOff} onChange={(e) => setDayOff(e.target.value)} aria-label={t("dayOffDate")} />
-            <Button
-              variant="secondary"
-              disabled={!dayOff || v.daysOff.includes(dayOff)}
-              onClick={() => {
-                setV((s) => ({ ...s, daysOff: [...s.daysOff, dayOff].sort() }));
-                setDayOff("");
-              }}
-            >
-              {t("addDayOff")}
-            </Button>
-          </div>
-          {v.daysOff.length > 0 && (
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {v.daysOff.map((d) => (
-                <span key={d} className="bg-paper border-line inline-flex items-center gap-1 rounded-full border py-0.5 ps-2.5 pe-1 text-[12.5px]" dir="ltr">
-                  {d}
-                  <button type="button" onClick={() => setV((s) => ({ ...s, daysOff: s.daysOff.filter((x) => x !== d) }))} aria-label={t("removeDayOff", { day: d })} className="hover:bg-ink/10 rounded-full p-0.5">
-                    <X className="size-3" aria-hidden />
+            {/* Status and notes */}
+            <section className={section}>
+              {heading(t("status"))}
+              <div className="bg-paper flex rounded-full p-0.5" role="radiogroup" aria-label={t("status")}>
+                {["active", "inactive"].map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    role="radio"
+                    aria-checked={v.status === s}
+                    onClick={() => setV((x) => ({ ...x, status: s }))}
+                    className={cn("h-8 flex-1 rounded-full text-[13px] font-semibold", v.status === s ? "bg-surface text-ink shadow-sm" : "text-muted")}
+                  >
+                    {t(`statuses.${s}`)}
                   </button>
-                </span>
-              ))}
-            </div>
-          )}
-        </fieldset>
-
-        <div className="grid gap-4 sm:grid-cols-[200px_minmax(0,1fr)]">
-          <Field label={t("status")} htmlFor="tm-status" hint={t("statusHint")}>
-            <select id="tm-status" className={controlClass} value={v.status} onChange={set("status")}>
-              <option value="active">{t("statuses.active")}</option>
-              <option value="inactive">{t("statuses.inactive")}</option>
-            </select>
-          </Field>
-          <Field label={t("notes")} htmlFor="tm-notes">
-            <textarea id="tm-notes" rows={2} maxLength={1000} className={cn(controlClass, "h-auto min-h-16 py-2")} value={v.notes} onChange={set("notes")} dir="auto" />
-          </Field>
+                ))}
+              </div>
+              <p className="text-muted mt-2 text-[12.5px]">{t("statusHint")}</p>
+              <Field label={t("notes")} htmlFor="tm-notes" className="mt-4">
+                <textarea id="tm-notes" rows={3} maxLength={1000} className={cn(controlClass, "h-auto min-h-20 py-2")} value={v.notes} onChange={set("notes")} dir="auto" />
+              </Field>
+            </section>
+          </div>
         </div>
-
       </fieldset>
-        {error && (
-          <p role="alert" className="text-danger mt-5 text-sm">
-            {error}
-          </p>
-        )}
-        {canManage && (
-        <div className="border-line mt-6 flex flex-wrap justify-end gap-2 border-t pt-5">
+
+      {error && (
+        <p role="alert" className="text-danger mt-4 text-sm">
+          {error}
+        </p>
+      )}
+      {canManage && (
+        <div className="border-line bg-paper/95 sticky bottom-0 z-10 -mx-1 mt-4 flex flex-wrap items-center justify-end gap-2 rounded-2xl border px-4 py-3 backdrop-blur">
           {member && (
             <Button variant="ghost" className="text-danger me-auto" loading={remove.isPending} onClick={removeMember}>
               {t("remove.button")}
@@ -329,10 +387,9 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
             {member ? tc("save") : t("add")}
           </Button>
         </div>
-        )}
-      </form>
+      )}
       {confirmDialog}
-    </Panel>
+    </form>
   );
 }
 
