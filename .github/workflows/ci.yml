@@ -75,6 +75,15 @@ jobs:
           TEST_EMAIL: owner@example.com
           TEST_PASSWORD: Ci-Admin-Pass-123!
 
+      # Started before the App API tests: their booking flows sign in to it as the companies
+      - name: Companies API (partner-api)
+        run: |
+          npm run build:partner
+          # The tests read the emailed codes from a catcher, which only a development server sends to
+          # (a production build never shows a code), so after the build check the tests run on `next dev`.
+          (cd partner-api && MAIL_CATCHER_URL=http://127.0.0.1:4299/mail npx next dev -p 4200 > ../partner-api.log 2>&1 &)
+          for i in $(seq 1 90); do curl -s -o /dev/null http://localhost:4200/api/v1/health && break; sleep 1; done
+
       - name: App API (mobile-api)
         run: |
           npm run build:mobile
@@ -86,14 +95,7 @@ jobs:
         env:
           API_URL: http://localhost:4100
           TEST_SMS_PORT: "4199"
-
-      - name: Companies API (partner-api)
-        run: |
-          npm run build:partner
-          # The tests read the emailed codes from a catcher, which only a development server sends to
-          # (a production build never shows a code), so after the build check the tests run on `next dev`.
-          (cd partner-api && MAIL_CATCHER_URL=http://127.0.0.1:4299/mail npx next dev -p 4200 > ../partner-api.log 2>&1 &)
-          for i in $(seq 1 60); do curl -s -o /dev/null http://localhost:4200/api/v1/health && break; sleep 1; done
+          PARTNER_API_URL: http://localhost:4200
 
       - name: Companies API tests
         run: npm run test:partner
