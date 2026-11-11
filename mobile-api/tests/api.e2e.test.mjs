@@ -167,16 +167,16 @@ describe("services and prices", () => {
 
   test("the partner companies customers can book, and a company's page", async () => {
     const MARJAN = "5a1d0000-0000-4000-8000-000000000002"; // its agreement isn't signed yet: not shown
-    const { companies } = data(await call("GET", "/api/v1/companies"));
+    const { items: companies } = data(await call("GET", "/api/v1/companies"));
     const sidra = companies.find((c) => c.id === SIDRA);
     assert.ok(sidra, "an active partner with live services shows");
     assert.equal(companies.some((c) => c.id === MARJAN), false);
     assert.ok(sidra.services > 0 && sidra.categories.length > 0);
     assert.ok(sidra.hours.from && sidra.partnerSince);
     assert.equal(sidra.categories.some((k) => k.key === "office_cleaning"), false, "only the categories it can be booked in");
-    const inCategory = data(await call("GET", "/api/v1/companies?category=residential_cleaning")).companies;
+    const inCategory = data(await call("GET", "/api/v1/companies?category=residential_cleaning")).items;
     assert.ok(inCategory.some((c) => c.id === SIDRA));
-    assert.equal(data(await call("GET", "/api/v1/companies?category=office_cleaning")).companies.some((c) => c.id === SIDRA), false);
+    assert.equal(data(await call("GET", "/api/v1/companies?category=office_cleaning")).items.some((c) => c.id === SIDRA), false);
 
     const page = data(await call("GET", `/api/v1/companies/${SIDRA}`, { lang: "ar" }));
     assert.match(page.company.name, /[؀-ۿ]/);

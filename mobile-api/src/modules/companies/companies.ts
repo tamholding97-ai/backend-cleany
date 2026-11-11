@@ -9,6 +9,7 @@ import { AppError } from "@/lib/errors";
 import { picturesFor } from "@/lib/media";
 import { ok } from "@/lib/response";
 import { parseQuery, publicRoute } from "@/middleware/route";
+import { optionalText, pageOf, pageQuery } from "@/utils/paging";
 
 // The partner companies customers can book (the app's Companies, a category's companies and a company's own
 // page; the website's too). A company shows while it is an active partner (its profile published by Cleany),
@@ -102,7 +103,15 @@ function present(c: CompanyRow, pictures: Awaited<ReturnType<typeof picturesFor>
   };
 }
 
-const listQuery = z.object({ category: z.string().trim().min(1).max(60).optional() });
+const listQuery = z.object({
+  category: optionalText(60),
+  area: optionalText(60),
+  /** A part of the name */
+  q: optionalText(80),
+  /** featured (the default: partners longest with Cleany first) · name · price (the lowest first) · newest */
+  sort: z.preprocess((v) => (v === "" ? undefined : v), z.enum(["featured", "name", "price", "newest"]).default("featured")),
+  ...pageQuery,
+});
 
 async function loadList(locale: Locale, category: string | null) {
   const [rows, lists] = await Promise.all([visibleCompanies({ category: category ?? undefined }), names()]);
@@ -110,13 +119,21 @@ async function loadList(locale: Locale, category: string | null) {
   return { companies: rows.map((r) => present(r, pictures, lists, locale)) };
 }
 
-// GET /api/v1/companies?category= (no sign-in) -> { companies: [{ id, name, tagline, color, logo, cover, categories, services, lowest, areas, hours, emergency, partnerSince }] }
+// GET /api/v1/companies?category=&area=&q=&sort=featured|name|price|newest&page=&pageSize= (no sign-in)
+//   -> { items: [{ id, name, tagline, color, logo, cover, categories, services, lowest, areas, hours, emergency, partnerSince }], total, page, pageSize, pages }
 export const listRoute = publicRoute(
   async ({ req, locale }) => {
-    const { category } = parseQuery(req, listQuery);
-    return ok(await cached(`companies:${locale}:${category ?? ""}`, ttl(), () => loadList(locale, category ?? null)));
+    const query = parseQuery(req, listQuery);
+    const { companies } = await cached(`companies:${locale}:${query.category ?? ""}`, ttl(), () => loadList(locale, query.category ?? null));
+    const q = query.q?.toLowerCase();
+    let list = companies.filter((c) => (!query.area || c.areas.some((a) => a.key === query.area)) && (!q || c.name.toLowerCase().includes(q)));
+    const lowest = (c: (typeof list)[number]) => c.lowest?.hourly ?? c.lowest?.from ?? Number.POSITIVE_INFINITY;
+    if (query.sort === "name") list = [...list].sort((a, b) => a.name.localeCompare(b.name, locale));
+    else if (query.sort === "price") list = [...list].sort((a, b) => lowest(a) - lowest(b));
+    else if (query.sort === "newest") list = [...list].sort((a, b) => String(b.partnerSince ?? "").localeCompare(String(a.partnerSince ?? "")));
+    return ok(pageOf(list, query.page, query.pageSize));
   },
-  { empty: { companies: [] } },
+  { empty: { items: [], total: 0, page: 1, pageSize: 20, pages: 1 } },
 );
 
 interface ServiceRow {

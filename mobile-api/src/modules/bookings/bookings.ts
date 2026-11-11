@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { customerNotice } from "@cleany/rules/orders";
 import { WINDOW_KEYS } from "@cleany/rules/settings";
+import { BOOKING_STATUSES } from "@cleany/rules/statuses";
 import { addDays, dayWindows, isDay, nextFreeTimes, qatarDay, qatarTime } from "@cleany/rules/team";
 import { takeOrderFee } from "@cleany/server/orders";
 import { availabilityInputs } from "@cleany/server/team";
@@ -11,7 +12,8 @@ import { AppError, Errors } from "@/lib/errors";
 import { hitRateLimit } from "@/lib/rate-limit";
 import { created, ok } from "@/lib/response";
 import { authenticate } from "@/middleware/auth.middleware";
-import { parseBody, publicRoute, route } from "@/middleware/route";
+import { parseBody, parseQuery, publicRoute, route } from "@/middleware/route";
+import { optionalText, paged, pageQuery } from "@/utils/paging";
 import { estimateFor, estimateInput } from "@/modules/catalog/catalog";
 
 // A booking request from the booking form (the app, and the website without an account): priced on the server like
@@ -200,15 +202,63 @@ export const createRoute = publicRoute(async ({ req, ip, locale }) => {
   });
 });
 
-// GET /api/v1/bookings -> { bookings } (the signed-in customer's, newest first)
-export const listRoute = route(async ({ member }) => {
-  const rows = await queryRows<{ id: string; ref: string; status: string; pricing: string; category_key: string; preferred_date: string | null; time_window: string | null; start_at: Date | null; total: string | null; company: string }>(
-    `SELECT b.id, b.ref, b.status, b.pricing, b.category_key, to_char(b.preferred_date, 'YYYY-MM-DD') AS preferred_date, b.time_window, b.start_at, b.total, co.name_en AS company
-       FROM bookings b JOIN companies co ON co.id = b.company_id WHERE b.member_id = $1 ORDER BY b.created_at DESC LIMIT 200`,
-    [member.id],
-    db,
-  );
-  return ok({
-    bookings: rows.map((r) => ({ id: r.id, ref: r.ref, status: r.status, pricing: r.pricing, categoryKey: r.category_key, preferredDate: r.preferred_date, timeWindow: r.time_window, startAt: r.start_at?.toISOString() ?? null, total: r.total === null ? null : Number(r.total), company: r.company })),
-  });
+const listQuery = z.object({
+  /** upcoming · active (today's or under way) · past (the app's Bookings tabs) */
+  tab: z.preprocess((v) => (v === "" ? undefined : v), z.enum(["upcoming", "active", "past"]).optional()),
+  status: z.preprocess((v) => (v === "" ? undefined : v), z.enum(BOOKING_STATUSES).optional()),
+  category: optionalText(60),
+  /** The reference (CLN-40002) */
+  q: optionalText(40),
+  /** newest (sent) · oldest · date (the visit's day, soonest first) */
+  sort: z.preprocess((v) => (v === "" ? undefined : v), z.enum(["newest", "oldest", "date"]).default("newest")),
+  ...pageQuery,
 });
+
+/** The tabs as conditions (an assigned visit today is Active; its day comes from the arrival time or the chosen day) */
+const TAB_SQL = {
+  upcoming: `b.status NOT IN ('in_progress', 'completed', 'cancelled', 'unable', 'quote_declined')
+             AND NOT (b.status = 'assigned' AND COALESCE((b.start_at AT TIME ZONE 'Asia/Qatar')::date, b.preferred_date) <= (now() AT TIME ZONE 'Asia/Qatar')::date)`,
+  active: `(b.status = 'in_progress' OR (b.status = 'assigned' AND COALESCE((b.start_at AT TIME ZONE 'Asia/Qatar')::date, b.preferred_date) <= (now() AT TIME ZONE 'Asia/Qatar')::date))`,
+  past: `b.status IN ('completed', 'cancelled', 'unable', 'quote_declined')`,
+} as const;
+const SORT_SQL = {
+  newest: "b.created_at DESC",
+  oldest: "b.created_at",
+  date: "COALESCE(b.start_at, b.preferred_date::timestamptz, b.created_at), b.created_at",
+} as const;
+
+// GET /api/v1/bookings?tab=&status=&category=&q=&sort=newest|oldest|date&page=&pageSize= (signed in)
+//   -> { items: [{ id, ref, status, pricing, categoryKey, preferredDate, timeWindow, startAt, total, company }], total, page, pageSize, pages }
+export const listRoute = route(
+  async ({ req, member }) => {
+    const q = parseQuery(req, listQuery);
+    // Each filter applies when given ($2 status, $3 category, $4 reference); the tab is one of the fixed conditions
+    const where = `b.member_id = $1 AND ($2::text IS NULL OR b.status = $2) AND ($3::text IS NULL OR b.category_key = $3)
+      AND ($4::text IS NULL OR b.ref ILIKE $4)${q.tab ? ` AND (${TAB_SQL[q.tab]})` : ""}`;
+    const values = [member.id, q.status ?? null, q.category ?? null, q.q ? `%${q.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null];
+    const [rows, count] = await Promise.all([
+      queryRows<{ id: string; ref: string; status: string; pricing: string; category_key: string; preferred_date: string | null; time_window: string | null; start_at: Date | null; total: string | null; company: string }>(
+        `SELECT b.id, b.ref, b.status, b.pricing, b.category_key, to_char(b.preferred_date, 'YYYY-MM-DD') AS preferred_date, b.time_window, b.start_at, b.total, co.name_en AS company
+           FROM bookings b JOIN companies co ON co.id = b.company_id
+          WHERE ${where}
+          ORDER BY ${SORT_SQL[q.sort]} LIMIT $5 OFFSET $6`,
+        [...values, q.pageSize, (q.page - 1) * q.pageSize],
+        db,
+      ),
+      queryOne<{ n: number }>(
+        `SELECT count(*)::int AS n FROM bookings b WHERE ${where}`,
+        values,
+        db,
+      ),
+    ]);
+    return ok(
+      paged(
+        rows.map((r) => ({ id: r.id, ref: r.ref, status: r.status, pricing: r.pricing, categoryKey: r.category_key, preferredDate: r.preferred_date, timeWindow: r.time_window, startAt: r.start_at?.toISOString() ?? null, total: r.total === null ? null : Number(r.total), company: r.company })),
+        count?.n ?? 0,
+        q.page,
+        q.pageSize,
+      ),
+    );
+  },
+  { empty: { items: [], total: 0, page: 1, pageSize: 20, pages: 1 } },
+);

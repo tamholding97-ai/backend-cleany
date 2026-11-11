@@ -10,6 +10,12 @@ const errorExample = (code: string, message: string) => ({
 });
 
 /** A 400 / 401 response listing the error codes the endpoint can return. */
+/** page (from 1) and pageSize (up to 50): every list answers { items, total, page, pageSize, pages } */
+const PAGING = [
+  { name: "page", in: "query", required: false, schema: { type: "integer", minimum: 1, default: 1 } },
+  { name: "pageSize", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 50, default: 20 } },
+];
+
 function errors(status: 400 | 401, list: [string, string][]) {
   return {
     description: `${status === 400 ? "Application error" : "Authentication error"}. Branch on \`code\`:\n\n${list
@@ -1702,11 +1708,22 @@ export const openApiSpec = {
           "Active partners (their profile published by Cleany) with an active account and at least one service showing (approved, " +
           "switched on, and money in the company's wallet for its category), oldest partners first. `category`: only the companies " +
           "with a service in it. What customers read is the published profile (a change waiting for Cleany isn't shown). Ratings, " +
-          "reviews and completed jobs come with Orders and Reviews. No sign-in needed; cached for a short time (CACHE_SECONDS).",
-        parameters: [{ name: "category", in: "query", required: false, schema: { type: "string" }, example: "residential_cleaning" }],
+          "reviews and completed jobs come with Orders and Reviews. No sign-in needed; cached for a short time (CACHE_SECONDS). " +
+          "A page of the list: `items`, with `total`, `page`, `pageSize` and `pages`.",
+        parameters: [
+          { name: "category", in: "query", required: false, schema: { type: "string" }, example: "residential_cleaning" },
+          { name: "area", in: "query", required: false, schema: { type: "string" }, example: "the_pearl", description: "Only companies working in this area" },
+          { name: "q", in: "query", required: false, schema: { type: "string" }, description: "A part of the name" },
+          { name: "sort", in: "query", required: false, schema: { type: "string", enum: ["featured", "name", "price", "newest"], default: "featured" }, description: "featured: partners longest with Cleany first · price: the lowest price first" },
+          ...PAGING,
+        ],
         responses: {
           200: ok("The companies", { type: "object" }, {
-            companies: [
+            total: 2,
+            page: 1,
+            pageSize: 20,
+            pages: 1,
+            items: [
               {
                 id: "5a1d0000-0000-4000-8000-000000000001",
                 name: "Sidra Cleaning Services",
@@ -1823,10 +1840,18 @@ export const openApiSpec = {
       },
       get: {
         tags: ["Bookings"],
-        summary: "The signed-in customer's bookings, newest first",
+        summary: "The signed-in customer's bookings: a page, filtered and sorted",
         security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: "tab", in: "query", required: false, schema: { type: "string", enum: ["upcoming", "active", "past"] }, description: "The app's tabs: active is an assigned visit today, or one under way" },
+          { name: "status", in: "query", required: false, schema: { type: "string" }, example: "confirmed" },
+          { name: "category", in: "query", required: false, schema: { type: "string" } },
+          { name: "q", in: "query", required: false, schema: { type: "string" }, description: "A part of the reference (CLN-40002)" },
+          { name: "sort", in: "query", required: false, schema: { type: "string", enum: ["newest", "oldest", "date"], default: "newest" }, description: "date: the visit's day, soonest first" },
+          ...PAGING,
+        ],
         responses: {
-          200: ok("Bookings", { type: "object" }, { bookings: [{ id: "…", ref: "CLN-40002", status: "confirmed", pricing: "estimate", categoryKey: "deep_cleaning", preferredDate: "2026-11-16", timeWindow: "afternoon", startAt: "2026-11-16T10:00:00.000Z", total: 504, company: "Sidra Cleaning Services" }] }),
+          200: ok("Bookings", { type: "object" }, { total: 1, page: 1, pageSize: 20, pages: 1, items: [{ id: "…", ref: "CLN-40002", status: "confirmed", pricing: "estimate", categoryKey: "deep_cleaning", preferredDate: "2026-11-16", timeWindow: "afternoon", startAt: "2026-11-16T10:00:00.000Z", total: 504, company: "Sidra Cleaning Services" }] }),
           401: errors(401, TOKEN_ERRORS),
         },
       },
