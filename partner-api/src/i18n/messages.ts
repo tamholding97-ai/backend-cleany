@@ -52,7 +52,7 @@ const ERRORS: Record<string, Text> = {
   WALLET_NOT_NEEDED: { en: "Cleany's categories are always open: there's no money to move.", ar: "فئات كليني مفتوحة دائمًا: لا حاجة إلى تحويل أي مبلغ." },
   // The partner program
   NOT_A_PARTNER: { en: "Cleany's own company doesn't apply to the partner program.", ar: "شركة كليني نفسها لا تقدّم طلب انضمام إلى برنامج الشركاء." },
-  WRONG_STEP: { en: "This step isn't open now. Refresh the page to see where your application stands.", ar: "هذه الخطوة غير متاحة الآن. حدّث الصفحة لترى أين وصل طلبك." },
+  WRONG_STEP: { en: "This step isn't open now. Refresh the page to see where it stands.", ar: "هذه الخطوة غير متاحة الآن. حدّث الصفحة لترى آخر حالة." },
   APPLICATION_LOCKED: { en: "Your application is with Cleany's team, so it can't be changed now.", ar: "طلبك لدى فريق كليني، لذا لا يمكن تعديله الآن." },
   APPLICATION_INCOMPLETE: { en: "Your application isn't complete yet. Fill in what's missing, then send it.", ar: "طلبك غير مكتمل بعد. أكمل البيانات الناقصة ثم أرسله." },
   CR_TAKEN: { en: "A company with this CR number has already applied. Contact Cleany if it's yours.", ar: "تقدّمت شركة بهذا الرقم في السجل التجاري من قبل. تواصل مع كليني إن كانت شركتك." },
@@ -97,6 +97,18 @@ const ERRORS: Record<string, Text> = {
   ABOVE_MAXIMUM: { en: "That's more than one transfer can add.", ar: "هذا أكثر مما يمكن إضافته في تحويل واحد." },
   TOO_MANY_PENDING: { en: "Wait until Cleany has checked your transfers before sending another.", ar: "انتظر حتى تراجع كليني تحويلاتك قبل إرسال تحويل آخر." },
   REFERENCE_REQUIRED: { en: "Enter the bank's reference or attach the slip.", ar: "أدخل مرجع التحويل من البنك أو أرفق إيصال التحويل." },
+  // Bookings and orders
+  ORDER_NOT_FOUND: { en: "This order doesn't exist.", ar: "هذا الطلب غير موجود." },
+  TIME_PAST: { en: "That time has passed: choose a later one.", ar: "هذا الوقت مضى: اختر وقتًا لاحقًا." },
+  TIME_CLOSED: { en: "The visit must fit inside your working hours that day.", ar: "يجب أن تكون الزيارة ضمن ساعات عملك في ذلك اليوم." },
+  TIME_OUTSIDE_WINDOW: { en: "Choose a time inside the customer's time of day, on their day or their alternative day.", ar: "اختر وقتًا ضمن الفترة التي اختارها العميل، في يومه أو يومه البديل." },
+  NO_TEAM_FREE: { en: "No trained team is free for the whole visit then: choose another time.", ar: "لا يوجد فريق مدرّب متاح طوال الزيارة في هذا الوقت: اختر وقتًا آخر." },
+  TEAM_ON_THE_WAY: { en: "The team is already on its way.", ar: "الفريق في الطريق بالفعل." },
+  TEAM_SIZE: { en: "Choose as many team members as the visit needs.", ar: "اختر عدد أعضاء الفريق الذي تحتاجه الزيارة." },
+  MEMBER_NOT_FREE: { en: "One of them isn't free or trained for this visit.", ar: "أحدهم غير متاح أو غير مدرّب على هذه الزيارة." },
+  NO_TEAM: { en: "Assign the team first.", ar: "أسند الفريق أولًا." },
+  ALREADY_PAID: { en: "The payment is already recorded.", ar: "الدفعة مسجّلة بالفعل." },
+  PAID_ONLINE: { en: "This booking is paid online.", ar: "هذا الحجز مدفوع إلكترونيًا." },
 };
 
 /** Field names, for "Field: Required" */

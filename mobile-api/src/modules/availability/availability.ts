@@ -57,8 +57,8 @@ export const availabilityRoute = publicRoute(async ({ req, ip }) => {
   const end = [days.at(-1) ?? from, until].sort().at(-1)!;
 
   const closed = await queryRows<{ day: string }>(`SELECT to_char(day, 'YYYY-MM-DD') AS day FROM service_closed_days WHERE day BETWEEN $1::date AND $2::date`, [today, end]);
-  const { members, busy, workHours } = await availabilityInputs(db, company.id, qatarTime(today, "00:00"), qatarTime(addDays(end, 1), "00:00"));
-  const base = { settings: booking, closedDays: closed.map((c) => c.day), members, busy, workHours, need: { types: q.types, hours: q.hours, teamSize: q.teamSize }, now };
+  const { members, busy, holds, workHours } = await availabilityInputs(db, company.id, qatarTime(today, "00:00"), qatarTime(addDays(end, 1), "00:00"));
+  const base = { settings: booking, closedDays: closed.map((c) => c.day), members, busy, holds, workHours, need: { types: q.types, hours: q.hours, teamSize: q.teamSize }, now };
   return ok({
     companyId: company.id,
     days: days.map((day) => ({ day, windows: dayWindows({ ...base, day }) })),

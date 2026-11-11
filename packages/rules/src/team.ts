@@ -53,6 +53,18 @@ export interface Busy {
   staffId: string;
   start: Date;
   end: Date;
+  /** The booking it is (so a booking's own team can be changed) */
+  bookingId?: string;
+}
+
+/**
+ * Work that needs people but has none yet: a request waiting to be accepted (its whole time of day) or a confirmed
+ * visit without its team (its exact time). It takes that many people out of what's free when it overlaps.
+ */
+export interface Hold {
+  start: Date;
+  end: Date;
+  workers: number;
 }
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -171,6 +183,8 @@ export interface DayInput {
   now: Date;
   /** The company's own working hours (none: Cleany's service hours only) */
   workHours?: WorkHours | null;
+  /** Work waiting for a team (Hold) */
+  holds?: Hold[];
 }
 
 /** The day's times of day, each with whether a team can take the visit and the earliest start */
@@ -206,7 +220,9 @@ export function dayWindows(input: DayInput): WindowAnswer[] {
       const start = new Date(t);
       const end = new Date(t + length * 60_000);
       if (end.getTime() > lastEnd) break;
-      if (availableMembers(input.members, input.busy, { start, end, types: need.types }).length >= need.teamSize) return answer(true, null, start);
+      const gap = TRAVEL_MINUTES * 60_000;
+      const held = (input.holds ?? []).filter((h) => h.start.getTime() < end.getTime() + gap && h.end.getTime() > start.getTime() - gap).reduce((n, h) => n + h.workers, 0);
+      if (availableMembers(input.members, input.busy, { start, end, types: need.types }).length >= need.teamSize + held) return answer(true, null, start);
     }
     return answer(false, "full");
   });

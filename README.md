@@ -67,7 +67,13 @@ API and a signed-in company to the Companies API; one browser holds one sign-in 
 weekly schedule on both sides, and the free times of day for the booking form and the Next free times pop-up
 (App API `GET /api/v1/availability`; the rules in `packages/rules/src/team.ts`).
 
-**Next, one section at a time:** Bookings → Wallets → Customers & reviews →
+**Section 4, Bookings (stage 1 of 4 built):** booking requests from the App API (POST /api/v1/bookings, priced on the
+server and checked against free times; a partner's order fee from the category wallet), and each company's Orders
+(its company dashboard, Cleany's own included): accept at an exact arrival time, assign a trained free team, on the way
+→ arrived → start → checklist → finish → payment collected, or unable (the fee goes back). Next: quotations and site
+visits, reschedule and cancellation requests, the main dashboard's oversight.
+
+**Next, one section at a time:** Bookings (the rest) → Wallets → Customers & reviews →
 Customer app → Cleany Shop → Website → Reports → Go live (BUILD-PLAN.md).
 
 ## The quickest way (Windows)

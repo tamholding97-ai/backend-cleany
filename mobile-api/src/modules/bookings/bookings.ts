@@ -1,0 +1,214 @@
+import { createHash, randomBytes } from "node:crypto";
+import type { NextRequest } from "next/server";
+import { z } from "zod";
+import { customerNotice } from "@cleany/rules/orders";
+import { WINDOW_KEYS } from "@cleany/rules/settings";
+import { addDays, dayWindows, isDay, nextFreeTimes, qatarDay, qatarTime } from "@cleany/rules/team";
+import { takeOrderFee } from "@cleany/server/orders";
+import { availabilityInputs } from "@cleany/server/team";
+import { db, queryOne, queryRows, withTransaction } from "@/lib/db";
+import { AppError, Errors } from "@/lib/errors";
+import { hitRateLimit } from "@/lib/rate-limit";
+import { created, ok } from "@/lib/response";
+import { authenticate } from "@/middleware/auth.middleware";
+import { parseBody, publicRoute, route } from "@/middleware/route";
+import { estimateFor, estimateInput } from "@/modules/catalog/catalog";
+
+// A booking request from the booking form (the app, and the website without an account): priced on the server like
+// the estimate, checked against the company's free times of day (a team trained for every service, on shift and
+// free, inside its working hours), then sent to the company, which accepts it at an exact arrival time in its
+// company dashboard (packages/server/src/orders.ts). A partner's order fee is taken from the category's wallet now.
+
+const text = (max: number) => z.string().trim().max(max);
+
+const bookingBody = estimateInput.omit({ date: true, window: true }).extend({
+  schedule: z.discriminatedUnion("type", [
+    z.object({ type: z.literal("immediate") }),
+    z.object({
+      type: z.literal("scheduled"),
+      date: z.string().refine(isDay, "Use YYYY-MM-DD"),
+      window: z.enum(WINDOW_KEYS),
+      altDate: z.string().refine(isDay, "Use YYYY-MM-DD").optional(),
+    }),
+  ]),
+  contact: z.object({
+    type: z.enum(["individual", "business"]).default("individual"),
+    name: text(100).min(1, "Enter your name"),
+    phone: text(30)
+      .transform((v) => v.replace(/[^\d+]/g, ""))
+      .refine((v) => /^\+?\d{7,15}$/.test(v), "Invalid phone number"),
+    email: z.union([z.literal(""), z.string().trim().email().max(200)]).default(""),
+    business: text(160).default(""),
+    vat: text(40).default(""),
+  }),
+  address: z.object({
+    area: text(60).min(1, "Choose the area"),
+    zone: text(20).default(""),
+    street: text(120).default(""),
+    building: text(60).default(""),
+    unit: text(60).default(""),
+    mapLink: z.union([z.literal(""), z.string().trim().url().max(500)]).default(""),
+    notes: text(500).default(""),
+  }),
+  instructions: text(1000).default(""),
+  /** Online payment comes with the card gateway (Go live) */
+  payment: z.enum(["cash", "card_on_site"]).default("cash"),
+  /** The same key sent twice makes one booking (a double tap, a retry) */
+  idempotencyKey: text(100).optional(),
+});
+
+const memberIfSignedIn = async (req: NextRequest) => (req.headers.get("authorization") ? authenticate(req) : null);
+
+// POST /api/v1/bookings { …the estimate's fields, schedule, contact, address, instructions, payment, idempotencyKey }
+//   -> 201 { id, ref, status, pricing, total, preferredDate, timeWindow, trackingToken (without an account) }
+//   SLOT_TAKEN: no team free then (choose another time of day) · NO_TIME_FREE: nothing free today or tomorrow (Immediate)
+export const createRoute = publicRoute(async ({ req, ip, locale }) => {
+  if (hitRateLimit(`booking:${ip}`, 20, 60 * 60_000)) throw Errors.tooManyAttempts();
+  const input = await parseBody(req, bookingBody);
+  const member = await memberIfSignedIn(req);
+  if (member && input.idempotencyKey) {
+    const again = await queryOne<{ id: string; ref: string; status: string; pricing: string; total: string | null; preferred_date: string; time_window: string }>(
+      `SELECT id, ref, status, pricing, total, to_char(preferred_date, 'YYYY-MM-DD') AS preferred_date, time_window FROM bookings WHERE member_id = $1 AND idempotency_key = $2`,
+      [member.id, input.idempotencyKey],
+    );
+    if (again) return created({ id: again.id, ref: again.ref, status: again.status, pricing: again.pricing, total: again.total === null ? null : Number(again.total), preferredDate: again.preferred_date, timeWindow: again.time_window, trackingToken: null });
+  }
+
+  const area = await queryOne<{ key: string }>(`SELECT key FROM service_areas WHERE key = $1 AND is_active`, [input.address.area]);
+  if (!area) throw new AppError("AREA_NOT_FOUND", "Choose one of the areas Cleany serves");
+  const scheduled = input.schedule.type === "scheduled" ? input.schedule : null;
+  const priced = await estimateFor({ ...input, date: scheduled?.date ?? null, window: scheduled?.window ?? null }, member?.id ?? null);
+  const { company, rows, result, booking } = priced;
+  const served = await queryOne<{ ok: boolean }>(`SELECT (kind = 'cleany' OR $2 = ANY(areas)) AS ok FROM companies WHERE id = $1`, [company.id, area.key]);
+  if (!served?.ok) throw new AppError("AREA_NOT_SERVED", "This company doesn't work in that area");
+
+  // When: a free time of day (the whole visit, a trained team), within the booking window
+  const now = new Date();
+  const today = qatarDay(now);
+  const last = addDays(today, booking.daysAhead);
+  if (scheduled && (scheduled.date < today || scheduled.date > last)) throw new AppError("DATE_OUT_OF_RANGE", `Choose a day from today to ${booking.daysAhead} days ahead`);
+  if (scheduled?.altDate && (scheduled.altDate === scheduled.date || scheduled.altDate < today || scheduled.altDate > last)) throw new AppError("ALT_DATE_INVALID", "Choose another day as the alternative");
+  const types = rows.map((r) => r.key);
+  const need = { types, hours: result.hours || 2, teamSize: result.workers || 1 };
+
+  const out = await withTransaction(async (tx) => {
+    // One booking at a time per company, so two customers can't take the last free team
+    await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [company.id]);
+    let day = scheduled?.date ?? today;
+    let window: (typeof WINDOW_KEYS)[number] | null = scheduled?.window ?? null;
+    if (result.pricing === "estimate") {
+      const closed = await queryRows<{ day: string }>(`SELECT to_char(day, 'YYYY-MM-DD') AS day FROM service_closed_days WHERE day BETWEEN $1::date AND $2::date`, [today, addDays(today, 2)], tx);
+      const inputs = await availabilityInputs(tx, company.id, qatarTime(today, "00:00"), qatarTime(addDays(scheduled?.date ?? today, 3), "00:00"));
+      const base = { settings: booking, closedDays: closed.map((c) => c.day), ...inputs, need, now };
+      if (scheduled) {
+        const w = dayWindows({ ...base, day }).find((x) => x.k === window);
+        if (!w?.ok) throw new AppError("SLOT_TAKEN", "No team is free for this time of day any more: choose another");
+      } else {
+        // Immediate: the earliest free time of day, today or tomorrow
+        const first = nextFreeTimes({ ...base, fromDay: today, days: 2, limit: 1 })[0];
+        if (!first) throw new AppError("NO_TIME_FREE", "Nothing is free today or tomorrow: choose a day");
+        day = first.day;
+        window = first.k;
+      }
+    }
+
+    const tracking = member ? null : randomBytes(24).toString("base64url");
+    const row = await queryOne<{ id: string; ref: string }>(
+      `INSERT INTO bookings (company_id, member_id, source, lang, customer_type, contact_name, contact_phone, contact_email, business_name, vat_number,
+                             category_key, pricing, answers, instructions, address, area_key, booking_type, preferred_date, time_window, alt_date,
+                             workers, hours, materials, estimate, subtotal, discount_kind, discount_amount, vat_amount, total, payment_method,
+                             tracking_token_hash, idempotency_key)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32)
+       RETURNING id, ref`,
+      [
+        company.id,
+        member?.id ?? null,
+        req.headers.get("x-client-platform") ? "app" : "website",
+        locale === "ar" ? "ar" : "en",
+        input.contact.type,
+        input.contact.name,
+        input.contact.phone,
+        input.contact.email || null,
+        input.contact.type === "business" ? input.contact.business || null : null,
+        input.contact.type === "business" ? input.contact.vat || null : null,
+        input.category,
+        result.pricing,
+        JSON.stringify({ rooms: input.rooms, bathrooms: input.bathrooms, size: input.size, workers: input.workers, hours: input.hours, materials: input.materials, wantsQuote: input.wantsQuote }),
+        input.instructions || null,
+        JSON.stringify({ zone: input.address.zone, street: input.address.street, building: input.address.building, unit: input.address.unit, mapLink: input.address.mapLink, notes: input.address.notes }),
+        area.key,
+        scheduled ? "scheduled" : "immediate",
+        day,
+        window,
+        scheduled?.altDate ?? null,
+        result.workers || null,
+        result.hours || null,
+        input.materials === "company",
+        JSON.stringify(result),
+        result.pricing === "estimate" ? result.services + result.materials : null,
+        result.discount?.kind ?? null,
+        result.discount?.amount ?? 0,
+        result.vat,
+        result.pricing === "estimate" ? result.total : null,
+        input.payment,
+        tracking ? createHash("sha256").update(tracking).digest("hex") : null,
+        member ? input.idempotencyKey ?? null : null,
+      ],
+      tx,
+    );
+    const id = row!.id;
+    const names = new Map(rows.map((r) => [r.key, r]));
+    for (const [i, l] of result.lines.entries()) {
+      await tx.query(
+        `INSERT INTO booking_lines (booking_id, type_key, name_en, name_ar, hours, rate, amount, sort_order) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [id, l.k, names.get(l.k)?.name_en ?? l.k, names.get(l.k)?.name_ar ?? "", l.h || null, l.rate, result.pricing === "estimate" ? l.amount : null, i],
+      );
+    }
+    await tx.query(`INSERT INTO booking_events (booking_id, kind, status, actor_type, actor_id) VALUES ($1, 'status', 'received', 'customer', $2)`, [id, member?.id ?? null]);
+    // A partner's order fee, from the category's wallet (a quotation's when the customer accepts the final one)
+    if (result.pricing === "estimate") await takeOrderFee(tx, id);
+    // The company's bell
+    await tx.query(
+      `INSERT INTO company_notices (company_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, 'order_new', $2, $3, $4, $5, $6)`,
+      [company.id, "New order", "طلب جديد", `${row!.ref}: accept it at an exact arrival time.`, `${row!.ref}: اقبله وحدّد موعد الوصول.`, JSON.stringify({ bookingId: id })],
+    );
+    if (member) {
+      const n = customerNotice("booking_received", { ref: row!.ref, company: { en: company.name_en, ar: company.name_ar || company.name_en } });
+      await tx.query(`INSERT INTO notifications (member_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [
+        member.id,
+        n.kind,
+        n.title.en,
+        n.title.ar,
+        n.body.en,
+        n.body.ar,
+        JSON.stringify({ bookingId: id, ref: row!.ref }),
+      ]);
+    }
+    return { id, ref: row!.ref, day, window, tracking };
+  });
+
+  return created({
+    id: out.id,
+    ref: out.ref,
+    status: "received",
+    pricing: result.pricing,
+    total: result.pricing === "estimate" ? result.total : null,
+    preferredDate: out.day,
+    timeWindow: out.window,
+    /** Without an account: the private link's token (the website keeps it to show the booking) */
+    trackingToken: out.tracking,
+  });
+});
+
+// GET /api/v1/bookings -> { bookings } (the signed-in customer's, newest first)
+export const listRoute = route(async ({ member }) => {
+  const rows = await queryRows<{ id: string; ref: string; status: string; pricing: string; category_key: string; preferred_date: string | null; time_window: string | null; start_at: Date | null; total: string | null; company: string }>(
+    `SELECT b.id, b.ref, b.status, b.pricing, b.category_key, to_char(b.preferred_date, 'YYYY-MM-DD') AS preferred_date, b.time_window, b.start_at, b.total, co.name_en AS company
+       FROM bookings b JOIN companies co ON co.id = b.company_id WHERE b.member_id = $1 ORDER BY b.created_at DESC LIMIT 200`,
+    [member.id],
+    db,
+  );
+  return ok({
+    bookings: rows.map((r) => ({ id: r.id, ref: r.ref, status: r.status, pricing: r.pricing, categoryKey: r.category_key, preferredDate: r.preferred_date, timeWindow: r.time_window, startAt: r.start_at?.toISOString() ?? null, total: r.total === null ? null : Number(r.total), company: r.company })),
+  });
+});

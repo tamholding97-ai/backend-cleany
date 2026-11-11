@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { DAY_KEYS, type DayKey } from "@cleany/rules/settings";
-import { readBooking } from "@cleany/rules/settings";
-import { addDays, dayKey, isDay, openHours, qatarTime, shiftOn, shiftValid, type Busy, type Member, type Shift } from "@cleany/rules/team";
+import { readBooking, type WindowKey } from "@cleany/rules/settings";
+import { addDays, dayKey, isDay, openHours, qatarTime, shiftOn, shiftValid, type Busy, type Hold, type Member, type Shift } from "@cleany/rules/team";
 import { workHoursOf } from "./work-hours";
 import type { Queryable } from "./db";
 import { AppError } from "./errors";
@@ -248,13 +248,33 @@ async function itemsBetween(q: Queryable, companyId: string, from: Date, to: Dat
 }
 
 /** What the availability rules need: the active members, and what they're busy with in [from, to) */
-export async function availabilityInputs(q: Queryable, companyId: string, from: Date, to: Date) {
-  const [{ rows }, items] = await Promise.all([
+export async function availabilityInputs(q: Queryable, companyId: string, from: Date, to: Date, exceptBooking?: string) {
+  const [{ rows }, items, waiting, settings] = await Promise.all([
     q.query<StaffRow>(`SELECT ${STAFF_COLUMNS} FROM company_staff WHERE company_id = $1 AND status = 'active'`, [companyId]),
     itemsBetween(q, companyId, from, to),
+    // Work waiting for a team: requests to accept (their time of day), confirmed visits without a team (their time)
+    q.query<{ status: string; start_at: Date | null; end_at: Date | null; workers: number | null; day: string | null; time_window: WindowKey | null }>(
+      `SELECT b.status, b.start_at, b.end_at, b.workers, to_char(b.preferred_date, 'YYYY-MM-DD') AS day, b.time_window
+         FROM bookings b
+        WHERE b.company_id = $1 AND b.pricing = 'estimate' AND b.id IS DISTINCT FROM $4::uuid
+          AND ((b.status IN ('received', 'reviewing') AND b.preferred_date BETWEEN ($2::timestamptz AT TIME ZONE 'Asia/Qatar')::date AND ($3::timestamptz AT TIME ZONE 'Asia/Qatar')::date)
+            OR (b.status = 'confirmed' AND b.start_at < $3 AND b.end_at > $2
+                AND NOT EXISTS (SELECT 1 FROM booking_assignments a WHERE a.booking_id = b.id AND a.removed_at IS NULL)))`,
+      [companyId, from, to, exceptBooking ?? null],
+    ),
+    q.query<{ value: unknown }>(`SELECT value FROM platform_settings WHERE key = 'booking'`),
   ]);
-  const busy: Busy[] = items.filter((i) => i.kind === "job" || i.status === "scheduled").map((i) => ({ staffId: i.staff_id, start: i.start_at, end: i.end_at }));
-  return { members: rows.map(asMember), busy, workHours: await workHoursOf(q, companyId) };
+  const windows = readBooking(settings.rows[0]?.value ?? null).windows;
+  const busy: Busy[] = items
+    .filter((i) => (i.kind === "job" || i.status === "scheduled") && i.booking_id !== exceptBooking)
+    .map((i) => ({ staffId: i.staff_id, start: i.start_at, end: i.end_at, bookingId: i.booking_id }));
+  const holds: Hold[] = waiting.rows.flatMap((b) => {
+    const workers = b.workers ?? 1;
+    if (b.start_at && b.end_at) return [{ start: b.start_at, end: b.end_at, workers }];
+    const w = windows.find((x) => x.k === b.time_window);
+    return b.day && w ? [{ start: qatarTime(b.day, w.from), end: qatarTime(b.day, w.to), workers }] : [];
+  });
+  return { members: rows.map(asMember), busy, holds, workHours: await workHoursOf(q, companyId) };
 }
 
 // ---------------------------------------------------------------- the schedule

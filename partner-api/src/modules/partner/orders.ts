@@ -1,0 +1,81 @@
+import {
+  acceptBody,
+  acceptOrder,
+  assignBody,
+  assignOrder,
+  checklistBody,
+  checklistOrder,
+  collectBody,
+  collectPayment,
+  listOrders,
+  loadOrder,
+  moveOrder,
+  orderCandidates,
+  ordersQuery,
+  unableBody,
+  unableOrder,
+  type OrderActor,
+} from "@cleany/server/orders";
+import { db, withTransaction } from "@/lib/db";
+import { ok } from "@/lib/response";
+import { parseBody, parseQuery, route } from "@/middleware/route";
+import type { AuthUser } from "@/modules/auth/auth.types";
+
+// The company's Orders (its company dashboard and the Team app; Cleany's own company too): its customers' bookings,
+// accepted at an exact arrival time, given a trained team, and run step by step. Owners and managers alike. The
+// engine is packages/server/src/orders.ts; its rules @cleany/rules/orders.
+
+const actor = (user: AuthUser): OrderActor => ({ type: "company_user", id: user.id, name: (user.name || user.email).slice(0, 120) });
+
+/** A step in a transaction, answering the order as it is now */
+const run = async (user: AuthUser, id: string, fn: (q: Parameters<Parameters<typeof withTransaction>[0]>[0]) => Promise<unknown>) => {
+  await withTransaction(fn);
+  return ok(await loadOrder(db, user.companyId, id));
+};
+
+// GET /api/v1/orders?tab=new|upcoming|active|past&q= -> { orders, counts }
+export const listRoute = route(async ({ req, user }) => ok(await listOrders(db, user.companyId, parseQuery(req, ordersQuery))), { empty: { orders: [], counts: {} } });
+
+// GET /api/v1/orders/:id -> { order, lines, team, payments, events, can }
+export const detailRoute = route<{ id: string }>(async ({ params, user }) => ok(await loadOrder(db, user.companyId, params.id)));
+
+// GET /api/v1/orders/:id/candidates -> { needed, members: [{ id, name, free, reason }] }
+export const candidatesRoute = route<{ id: string }>(async ({ params, user }) => ok(await orderCandidates(db, user.companyId, params.id)));
+
+// POST /api/v1/orders/:id/accept { start } -> the order (confirmed at that arrival time)
+export const acceptRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const body = await parseBody(req, acceptBody);
+  return run(user, params.id, (q) => acceptOrder(q, user.companyId, params.id, actor(user), body));
+});
+
+// POST /api/v1/orders/:id/assign { staffIds } -> the order (assigned)
+export const assignRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const body = await parseBody(req, assignBody);
+  return run(user, params.id, (q) => assignOrder(q, user.companyId, params.id, actor(user), body));
+});
+
+// POST /api/v1/orders/:id/on-the-way · /arrived · /start · /finish -> the order
+const moveRoute = (move: "onTheWay" | "arrive" | "start" | "finish") =>
+  route<{ id: string }>(async ({ params, user }) => run(user, params.id, (q) => moveOrder(q, user.companyId, params.id, actor(user), move)));
+export const onTheWayRoute = moveRoute("onTheWay");
+export const arriveRoute = moveRoute("arrive");
+export const startRoute = moveRoute("start");
+export const finishRoute = moveRoute("finish");
+
+// POST /api/v1/orders/:id/checklist { done: [line ids] } -> the order
+export const checklistRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const body = await parseBody(req, checklistBody);
+  return run(user, params.id, (q) => checklistOrder(q, user.companyId, params.id, actor(user), body));
+});
+
+// POST /api/v1/orders/:id/payment { method: cash | card_on_site, amount, note? } -> the order (collected)
+export const collectRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const body = await parseBody(req, collectBody);
+  return run(user, params.id, (q) => collectPayment(q, user.companyId, params.id, actor(user), body));
+});
+
+// POST /api/v1/orders/:id/unable { reason } -> the order (unable: the customer is told, the order fee goes back)
+export const unableRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const body = await parseBody(req, unableBody);
+  return run(user, params.id, (q) => unableOrder(q, user.companyId, params.id, actor(user), body));
+});

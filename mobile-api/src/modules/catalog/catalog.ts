@@ -270,10 +270,11 @@ interface PriceRow {
 //   (signed in or not: a signed-in customer's first booking gets its discount)
 //   -> { company, pricing: "estimate" | "quote", quote (why), lines: [{ k, name, h, n, rate, fixed, amount }], workers, hours,
 //        services, materials, discount, vat, total, firstBooking }
-export const estimateRoute = publicRoute(async ({ req, ip, locale }) => {
-  if (hitRateLimit(`estimate:${ip}`, 120, 60_000)) throw Errors.tooManyAttempts();
-  const input = await parseBody(req, estimateBody);
-  const member = await memberIfSignedIn(req);
+export type EstimateInput = z.infer<typeof estimateBody>;
+export const estimateInput = estimateBody;
+
+/** The price of a visit, as the estimate and a booking request both work it out (always on the server) */
+export async function estimateFor(input: EstimateInput, memberId: string | null) {
   const company = await queryOne<{ id: string; kind: string; name_en: string; name_ar: string; materials_per_hour: string }>(
     input.companyId
       ? `SELECT id, kind, name_en, name_ar, materials_per_hour FROM companies WHERE id = $1 AND deleted_at IS NULL`
@@ -303,8 +304,8 @@ export const estimateRoute = publicRoute(async ({ req, ip, locale }) => {
         : null;
     prices[r.key] = { priceType: r.price_type, price: n(r.price), minHours: n(r.min_hours) };
   }
-  const firstBooking = member
-    ? !(await queryOne<{ found: boolean }>(`SELECT EXISTS (SELECT 1 FROM bookings WHERE member_id = $1 AND status NOT IN ('cancelled', 'unable')) AS found`, [member.id]))?.found
+  const firstBooking = memberId
+    ? !(await queryOne<{ found: boolean }>(`SELECT EXISTS (SELECT 1 FROM bookings WHERE member_id = $1 AND status NOT IN ('cancelled', 'unable')) AS found`, [memberId]))?.found
     : false;
   const result = priceVisit(
     {
@@ -324,6 +325,14 @@ export const estimateRoute = publicRoute(async ({ req, ip, locale }) => {
     discounts,
     { firstBooking, date: input.date, window: input.window, wantsQuote: input.wantsQuote },
   );
+  return { company, rows, result, firstBooking, booking };
+}
+
+export const estimateRoute = publicRoute(async ({ req, ip, locale }) => {
+  if (hitRateLimit(`estimate:${ip}`, 120, 60_000)) throw Errors.tooManyAttempts();
+  const input = await parseBody(req, estimateBody);
+  const member = await memberIfSignedIn(req);
+  const { company, rows, result, firstBooking } = await estimateFor(input, member?.id ?? null);
   const names = new Map(rows.map((r) => [r.key, pick(r.name_en, r.name_ar, locale)]));
   return ok({
     company: { id: company.id, kind: company.kind, name: pick(company.name_en, company.name_ar, locale) },

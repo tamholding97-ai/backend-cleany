@@ -1,5 +1,5 @@
 import { getTranslations, setRequestLocale } from "next-intl/server";
-import { ComingSoon } from "@/components/layout/coming-soon";
+import { OrdersView } from "@/features/orders/orders-view";
 
 export async function generateMetadata({ params }) {
   const { locale } = await params;
@@ -7,8 +7,9 @@ export async function generateMetadata({ params }) {
   return { title: t("orders") };
 }
 
+// The company's orders (a partner's, and Cleany's own company's)
 export default async function Page({ params }) {
   const { locale } = await params;
   setRequestLocale(locale);
-  return <ComingSoon navKey="orders" area="company" />;
+  return <OrdersView />;
 }

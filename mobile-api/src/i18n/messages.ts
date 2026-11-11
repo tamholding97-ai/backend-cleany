@@ -80,6 +80,13 @@ const ERRORS: Record<string, Text> = {
   SERVICE_NOT_OFFERED: { en: "This company doesn't offer one of these services right now.", ar: "لا تقدّم هذه الشركة إحدى هذه الخدمات حاليًا." },
   TOO_MANY_SERVICES: { en: "Choose fewer services for one visit.", ar: "اختر عددًا أقل من الخدمات للزيارة الواحدة." },
   INTERNAL_SERVER_ERROR: { en: "Something went wrong. Please try again.", ar: "حدث خطأ ما. يرجى المحاولة مجددًا." },
+  // Bookings and orders
+  SLOT_TAKEN: { en: "No team is free for this time of day any more: choose another.", ar: "لم يعد هناك فريق متاح في هذه الفترة: اختر فترة أخرى." },
+  NO_TIME_FREE: { en: "Nothing is free today or tomorrow: choose a day.", ar: "لا يوجد وقت متاح اليوم أو غدًا: اختر يومًا." },
+  AREA_NOT_SERVED: { en: "This company doesn't work in that area.", ar: "هذه الشركة لا تعمل في تلك المنطقة." },
+  AREA_NOT_FOUND: { en: "Choose one of the areas Cleany serves.", ar: "اختر إحدى المناطق التي تخدمها كليني." },
+  DATE_OUT_OF_RANGE: { en: "Choose a day within the booking window.", ar: "اختر يومًا ضمن فترة الحجز المتاحة." },
+  ALT_DATE_INVALID: { en: "Choose another day as the alternative.", ar: "اختر يومًا آخر كبديل." },
 };
 
 /** Field names for validation messages. */

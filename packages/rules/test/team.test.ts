@@ -139,3 +139,13 @@ test("the company's own working hours, inside Cleany's service hours", async () 
   const monday = dayWindows({ day: MON, settings, closedDays: [], members: [maria, joy], busy: [], need: { types: [], hours: 2, teamSize: 1 }, now: earlyMorning, workHours: w });
   assert.ok(monday.every((x) => x.reason === "closed"));
 });
+
+test("work waiting for a team takes people out of what's free", () => {
+  const need = { types: ["res_regular"], hours: 2, teamSize: 1 };
+  // The afternoon: Maria and Joy both work
+  const afternoon = (holds: Array<{ start: Date; end: Date; workers: number }>) =>
+    dayWindows({ day: SUN, settings, closedDays: [], members: [maria, joy], busy: [], need, now: earlyMorning, holds })[1];
+  assert.equal(afternoon([]).ok, true);
+  assert.equal(afternoon([{ start: at(SUN, "12:00"), end: at(SUN, "17:00"), workers: 1 }]).ok, true, "one of two is held");
+  assert.equal(afternoon([{ start: at(SUN, "12:00"), end: at(SUN, "17:00"), workers: 2 }]).reason, "full");
+});
