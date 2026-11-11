@@ -233,6 +233,23 @@ function NextStep({ data }) {
   return (
     <section className="border-brand/30 bg-surface rounded-2xl border p-4 sm:p-5">
       <p className="text-muted text-[12px] font-semibold tracking-[0.14em] uppercase">{t("nextStep")}</p>
+      {data.cancellation?.status === "pending" && (
+        <div className="border-warning/40 bg-warning/10 mt-3 rounded-xl border p-3">
+          <p className="text-ink text-[13.5px] font-semibold">{t("cancel.title")}</p>
+          <p className="text-ink/80 mt-0.5 text-[13px]">{t(`cancel.reason.${data.cancellation.reason}`)}</p>
+          {data.cancellation.note && <p className="text-muted mt-0.5 text-[12.5px]" dir="auto">{data.cancellation.note}</p>}
+          <p className="text-muted mt-1 text-[12.5px]">
+            {data.cancellation.fee > 0 ? t("cancel.fee", { pct: data.cancellation.feePct, amount: formatMoney(data.cancellation.fee, locale) }) : t("cancel.free")}
+          </p>
+          <div className="mt-2.5 grid grid-cols-2 gap-2">
+            <Button size="sm" onClick={() => setDialog("cancel-accept")}>{t("cancel.accept")}</Button>
+            <Button size="sm" variant="secondary" onClick={() => setDialog("cancel-decline")}>{t("cancel.decline")}</Button>
+          </div>
+        </div>
+      )}
+      {data.cancellation && data.cancellation.status !== "pending" && o.status !== "cancelled" && (
+        <p className="text-muted mt-2 text-[12.5px]">{t(`cancel.was.${data.cancellation.status}`)}</p>
+      )}
       {(() => { const k = o.status === "completed" && o.money.paymentStatus !== "due" ? "completedPaid" : o.status; return t.has(`hint.${k}`) ? <p className="text-ink mt-1.5 text-[13.5px]">{t(`hint.${k}`)}</p> : null; })()}
 
       {data.team.length > 0 && (
@@ -280,6 +297,7 @@ function NextStep({ data }) {
       {dialog === "assign" && <AssignDialog order={o} current={data.team.map((m) => m.id)} onClose={() => setDialog(null)} run={run} />}
       {dialog === "collect" && <CollectDialog order={o} onClose={() => setDialog(null)} run={run} />}
       {dialog === "unable" && <UnableDialog onClose={() => setDialog(null)} run={run} />}
+      {(dialog === "cancel-accept" || dialog === "cancel-decline") && <CancelDecisionDialog accept={dialog === "cancel-accept"} onClose={() => setDialog(null)} run={run} />}
     </section>
   );
 }
@@ -476,6 +494,26 @@ function UnableDialog({ onClose, run }) {
   );
 }
 
+/** The company's answer to the customer's cancellation request (accepted: cancelled, the order fee back) */
+function CancelDecisionDialog({ accept, onClose, run }) {
+  const t = useTranslations("orders");
+  const [note, setNote] = useState("");
+  const [saving, submit] = useSubmit(run, onClose);
+  return (
+    <FormDialog
+      title={t(accept ? "cancel.acceptTitle" : "cancel.declineTitle")}
+      description={t(accept ? "cancel.acceptText" : "cancel.declineText")}
+      onClose={onClose}
+      saving={saving}
+      submitLabel={t(accept ? "cancel.accept" : "cancel.decline")}
+      onSubmit={submit("cancellation", () => ({ decision: accept ? "accept" : "decline", note: note.trim() || undefined }), accept ? "cancelAccepted" : "cancelDeclined")}
+    >
+      <Field label={t("noteToCustomer")} htmlFor="cd-note">
+        <textarea id="cd-note" rows={3} maxLength={500} className={cn(controlClass, "h-auto min-h-20 py-2")} value={note} onChange={(e) => setNote(e.target.value)} dir="auto" />
+      </Field>
+    </FormDialog>
+  );
+}
 
 // ---------------------------------------------------------------- a request priced by quotation
 

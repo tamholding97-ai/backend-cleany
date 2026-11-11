@@ -53,6 +53,7 @@ const ERRORS: Record<string, Text> = {
   // The partner program
   NOT_A_PARTNER: { en: "Cleany's own company doesn't apply to the partner program.", ar: "شركة كليني نفسها لا تقدّم طلب انضمام إلى برنامج الشركاء." },
   WRONG_STEP: { en: "This step isn't open now. Refresh the page to see where it stands.", ar: "هذه الخطوة غير متاحة الآن. حدّث الصفحة لترى آخر حالة." },
+  NO_CANCEL_REQUEST: { en: "There's no cancellation request waiting: refresh the page.", ar: "لا يوجد طلب إلغاء بانتظار الرد: حدّث الصفحة." },
   APPLICATION_LOCKED: { en: "Your application is with Cleany's team, so it can't be changed now.", ar: "طلبك لدى فريق كليني، لذا لا يمكن تعديله الآن." },
   APPLICATION_INCOMPLETE: { en: "Your application isn't complete yet. Fill in what's missing, then send it.", ar: "طلبك غير مكتمل بعد. أكمل البيانات الناقصة ثم أرسله." },
   CR_TAKEN: { en: "A company with this CR number has already applied. Contact Cleany if it's yours.", ar: "تقدّمت شركة بهذا الرقم في السجل التجاري من قبل. تواصل مع كليني إن كانت شركتك." },

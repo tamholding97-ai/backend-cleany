@@ -52,3 +52,19 @@ test("quotations: the steps, the tabs, the total and the work's day", async () =
   assert.equal(arrivalProblem(at("2026-11-23", "10:00"), { ...base, quotedFrom: "2026-11-23" }), null, "any time that day");
   assert.equal(arrivalProblem(at(SUN, "10:00"), { ...base, quotedFrom: "2026-11-23" }), "outside_window", "not before the day after the visit");
 });
+
+test("moving and cancelling: 24 hours, Cleany's services never cancelled, the fee fixed at the request", async () => {
+  const { bookingPolicy } = await import("../src/orders");
+  const start = at(SUN, "09:00");
+  const base2 = { status: "confirmed" as const, pricing: "estimate" as const, companyKind: "partner" as const, start, onTheWay: false, total: 200, cancelPending: false };
+  const early = bookingPolicy({ ...base2, now: at("2026-11-20", "09:00") });
+  assert.equal(early.reschedule.allowed, true);
+  assert.deepEqual([early.cancel.allowed, early.cancel.feePct, early.cancel.fee], [true, 0, 0]);
+  const late = bookingPolicy({ ...base2, now: at("2026-11-21", "12:00") });
+  assert.equal(late.reschedule.reason, "too_late");
+  assert.deepEqual([late.cancel.allowed, late.cancel.feePct, late.cancel.fee], [true, 50, 100]);
+  assert.equal(bookingPolicy({ ...base2, companyKind: "cleany", now: at("2026-11-20", "09:00") }).cancel.reason, "cleany");
+  assert.equal(bookingPolicy({ ...base2, onTheWay: true, status: "assigned", now: at("2026-11-20", "09:00") }).reschedule.reason, "on_the_way");
+  assert.equal(bookingPolicy({ ...base2, cancelPending: true, now: at("2026-11-20", "09:00") }).reschedule.reason, "cancel_pending");
+  assert.equal(orderTab("confirmed", start, at("2026-11-20", "09:00"), true), "new", "a cancellation request is the company's turn");
+});

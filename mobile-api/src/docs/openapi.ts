@@ -1911,6 +1911,55 @@ export const openApiSpec = {
         responses: { 200: ok("The booking", { type: "object" }, { booking: { status: "quote_declined" } }), 400: errors(400, [["WRONG_STEP", "Not waiting for this"]]) },
       },
     },
+    "/api/v1/bookings/{id}/policy": {
+      get: {
+        tags: ["Bookings"],
+        summary: "What the customer can do now: move the visit (until when) and ask to cancel it (with the fee)",
+        description:
+          "Moving: until 24 hours before the visit, while it isn't on the way and no cancellation request waits. Cancelling (a partner's booking " +
+          "only; Cleany's own visits are moved instead): free until 24 hours before, then 50 % of the total. Same owner rules as GET /bookings/{id}.",
+        responses: {
+          200: ok("The policy", { type: "object" }, {
+            reschedule: { allowed: true, reason: null, until: "2026-11-14T05:00:00.000Z" },
+            cancel: { allowed: true, reason: null, feePct: 0, fee: 0, freeUntil: "2026-11-14T05:00:00.000Z" },
+          }),
+          400: errors(400, [["BOOKING_NOT_FOUND", "Not this customer's booking"]]),
+        },
+      },
+    },
+    "/api/v1/bookings/{id}/reschedule": {
+      post: {
+        tags: ["Bookings"],
+        summary: "Move the visit to another free day and time of day: the price stays, the company accepts it again (→ received)",
+        requestBody: jsonBody({ type: "object", required: ["date", "window"] }, { date: "2026-11-18", window: "afternoon" }),
+        responses: {
+          200: ok("The booking", { type: "object" }, { booking: { status: "received", preferredDate: "2026-11-18", timeWindow: "afternoon" } }),
+          400: errors(400, [
+            ["TOO_LATE_TO_MOVE", "Less than 24 hours before the visit, or the team is on the way"],
+            ["CANCEL_PENDING", "A cancellation request waits"],
+            ["DATE_OUT_OF_RANGE", "Outside the booking window"],
+            ["SLOT_TAKEN", "No team free then"],
+            ["WRONG_STEP", "Not a booking that can be moved (done, cancelled, quoted)"],
+          ]),
+        },
+      },
+    },
+    "/api/v1/bookings/{id}/cancel-request": {
+      post: {
+        tags: ["Bookings"],
+        summary: "Ask the company to cancel (a partner's booking): free until 24 hours before, then a 50 % fee, fixed now",
+        description: "The company accepts (cancelled) or declines (the visit goes ahead). A request not answered when the visit starts closes by itself.",
+        requestBody: jsonBody({ type: "object", required: ["reason"] }, { reason: "plans", note: "We'll be travelling." }),
+        responses: {
+          200: ok("The booking", { type: "object" }, { booking: { status: "confirmed" } }),
+          400: errors(400, [
+            ["CANNOT_CANCEL", "Cleany's own visit: move it instead"],
+            ["CANCEL_PENDING", "Already asked"],
+            ["WRONG_STEP", "Started, done or cancelled"],
+          ]),
+        },
+      },
+    },
     "/api/v1/estimate": {
       post: {
         tags: ["Services"],

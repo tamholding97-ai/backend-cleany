@@ -946,6 +946,16 @@ const ROUTES: RouteDoc[] = [
     body: { issue: "Blocked drain line, cracked drain tray", work: ["Clear the drain line", "Replace the drain tray"], materials: [{ name: "Drain tray", qty: 1, price: 85 }], labour: 180, duration: { value: 3, unit: "hours" } },
     errors: [["QUOTE_EMPTY", "Adds up to nothing"], ["WRONG_STEP", "Before the inspection"]],
   },
+  {
+    method: "post",
+    path: "/api/v1/orders/{id}/cancellation",
+    tag: "Orders",
+    access: "signedIn",
+    summary: "Answer the customer's cancellation request: accept (→ cancelled, the team freed, the order fee back to the wallet) or decline (the visit goes ahead)",
+    description: "The fee was fixed when the customer asked (free until 24 hours before the visit, then 50 % of the total; shown in GET /orders/{id} as `cancellation`). The customer is told.",
+    body: { decision: "accept", note: "No problem, see you next time." },
+    errors: [["NO_CANCEL_REQUEST", "None waiting (already answered, or it closed when the visit started)"]],
+  },
   // ---------------------------------------------------------------- health
   { method: "get", path: "/api/v1/health", tag: "Health", access: "public", summary: "Uptime check", example: { status: "ok", database: "ok", databaseMs: 2 } },
 ];

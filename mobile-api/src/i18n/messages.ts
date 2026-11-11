@@ -82,6 +82,10 @@ const ERRORS: Record<string, Text> = {
   INTERNAL_SERVER_ERROR: { en: "Something went wrong. Please try again.", ar: "حدث خطأ ما. يرجى المحاولة مجددًا." },
   // Bookings and orders
   SLOT_TAKEN: { en: "No team is free for this time of day any more: choose another.", ar: "لم يعد هناك فريق متاح في هذه الفترة: اختر فترة أخرى." },
+  TOO_LATE_TO_MOVE: { en: "A visit can be moved until 24 hours before it starts.", ar: "يمكن تغيير موعد الزيارة حتى 24 ساعة قبل بدئها." },
+  CANCEL_PENDING: { en: "Your cancellation request is waiting for the company's answer.", ar: "طلب الإلغاء بانتظار رد الشركة." },
+  CANNOT_CANCEL: { en: "Cleany's own visits can't be cancelled here: move it to another time, or contact us.", ar: "لا يمكن إلغاء زيارات كليني من هنا: غيّر موعدها أو تواصل معنا." },
+  WRONG_STEP: { en: "This isn't possible for this booking now. Refresh to see where it stands.", ar: "هذا غير ممكن لهذا الحجز الآن. حدّث لترى آخر حالة." },
   NO_TIME_FREE: { en: "Nothing is free today or tomorrow: choose a day.", ar: "لا يوجد وقت متاح اليوم أو غدًا: اختر يومًا." },
   AREA_NOT_SERVED: { en: "This company doesn't work in that area.", ar: "هذه الشركة لا تعمل في تلك المنطقة." },
   AREA_NOT_FOUND: { en: "Choose one of the areas Cleany serves.", ar: "اختر إحدى المناطق التي تخدمها كليني." },

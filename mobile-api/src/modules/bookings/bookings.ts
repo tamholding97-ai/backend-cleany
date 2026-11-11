@@ -5,9 +5,12 @@ import { customerNotice } from "@cleany/rules/orders";
 import { WINDOW_KEYS } from "@cleany/rules/settings";
 import { BOOKING_STATUSES } from "@cleany/rules/statuses";
 import { addDays, dayWindows, isDay, nextFreeTimes, qatarDay, qatarTime } from "@cleany/rules/team";
-import { customerBooking, customerDecision, takeOrderFee } from "@cleany/server/orders";
+import { cancelRequestBody, customerBooking, customerDecision, customerPolicy, requestCancellation, rescheduleBody, rescheduleBooking, takeOrderFee } from "@cleany/server/orders";
 import { availabilityInputs } from "@cleany/server/team";
+import { bilingualMail, type MailLang } from "@cleany/server/mail-layout";
+import { env } from "@/config/env";
 import { db, queryOne, queryRows, withTransaction } from "@/lib/db";
+import { sendMail } from "@/lib/mailer";
 import { AppError, Errors } from "@/lib/errors";
 import { hitRateLimit } from "@/lib/rate-limit";
 import { created, ok } from "@/lib/response";
@@ -191,6 +194,8 @@ export const createRoute = publicRoute(async ({ req, ip, locale }) => {
     return { id, ref: row!.ref, day, window, tracking };
   });
 
+  void emailNewOrder(company.id, out.id, out.ref).catch((error) => console.error("[mobile-api] new order email", error));
+
   return created({
     id: out.id,
     ref: out.ref,
@@ -299,3 +304,46 @@ export const declineVisitRoute = decide("declineVisit");
 // POST /api/v1/bookings/:id/quote/accept · /quote/decline { reason? } -> the booking (the final quotation, within its 3 days)
 export const acceptQuoteRoute = decide("acceptFinal");
 export const declineQuoteRoute = decide("declineFinal");
+
+// GET /api/v1/bookings/:id/policy -> { reschedule: { allowed, reason, until }, cancel: { allowed, reason, feePct, fee, freeUntil } }
+export const policyRoute = publicRoute<{ id: string }>(async ({ req, params }) => ok(await customerPolicy(db, params.id, await bookingOwner(req))));
+
+// POST /api/v1/bookings/:id/reschedule { date, window, altDate? } -> the booking (back to received: the company accepts it again)
+export const rescheduleRoute = publicRoute<{ id: string }>(async ({ req, params }) => {
+  const who = await bookingOwner(req);
+  const body = await parseBody(req, rescheduleBody);
+  await withTransaction((tx) => rescheduleBooking(tx, params.id, who, body));
+  return ok(await customerBooking(db, params.id, who));
+});
+
+// POST /api/v1/bookings/:id/cancel-request { reason, note? } -> the booking (a partner's: the company accepts or declines)
+export const cancelRequestRoute = publicRoute<{ id: string }>(async ({ req, params }) => {
+  const who = await bookingOwner(req);
+  const body = await parseBody(req, cancelRequestBody);
+  await withTransaction((tx) => requestCancellation(tx, params.id, who, body));
+  return ok(await customerBooking(db, params.id, who));
+});
+
+/** The company's owners hear of a new order by email too (after it is saved; a failure is only logged) */
+async function emailNewOrder(companyId: string, bookingId: string, ref: string) {
+  const to = await queryRows<{ email: string; lang: MailLang }>(
+    `SELECT email, lang FROM company_users WHERE company_id = $1 AND role = 'owner' AND status = 'active'`,
+    [companyId],
+  );
+  const base = env().DASHBOARD_URL.replace(/\/$/, "");
+  await Promise.all(
+    to.map((r) =>
+      sendMail(
+        bilingualMail(
+          `New order ${ref} · طلب جديد ${ref}`,
+          r.email,
+          {
+            en: { title: `New order ${ref}`, lines: ["A customer booked your service on Cleany: accept it at an exact arrival time."], link: { href: `${base}/en/company/orders/${bookingId}`, label: "Open the order" } },
+            ar: { title: `طلب جديد ${ref}`, lines: ["حجز عميل خدمتكم على كليني: اقبلوا الطلب وحدّدوا موعد الوصول."], link: { href: `${base}/ar/company/orders/${bookingId}`, label: "فتح الطلب" } },
+          },
+          r.lang,
+        ),
+      ),
+    ),
+  );
+}

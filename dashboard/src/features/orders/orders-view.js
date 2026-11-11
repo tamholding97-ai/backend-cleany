@@ -121,6 +121,11 @@ export function OrdersView() {
                       <Badge tone={STATUS_TONE[o.status] ?? "neutral"} dot>
                         {t(`statuses.${o.status}`)}
                       </Badge>
+                      {o.cancelPending && (
+                        <Badge tone="warning" className="ms-1.5">
+                          {t("cancel.requested")}
+                        </Badge>
+                      )}
                     </Td>
                   </tr>
                 );

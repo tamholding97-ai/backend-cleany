@@ -45,7 +45,8 @@ export const canOrder = (move: OrderMove, status: BookingStatus) => (ORDER_MOVES
 export const ORDER_TABS = ["new", "upcoming", "active", "past"] as const;
 export type OrderTab = (typeof ORDER_TABS)[number];
 
-export function orderTab(status: BookingStatus, startAt: Date | null, now = new Date()): OrderTab {
+export function orderTab(status: BookingStatus, startAt: Date | null, now = new Date(), cancelPending = false): OrderTab {
+  if (cancelPending) return "new";
   if (["received", "reviewing", "visit_approved", "inspected", "quote_accepted"].includes(status)) return "new";
   if (status === "in_progress") return "active";
   if (["completed", "cancelled", "unable", "quote_declined"].includes(status)) return "past";
@@ -138,6 +139,16 @@ export function customerNotice(kind: string, v: { ref: string; company: { en: st
         title: { en: "Your final quotation is ready", ar: "عرض السعر النهائي جاهز" },
         body: { en: `${v.ref}: accept it within 3 days to confirm the work.`, ar: `${v.ref}: اقبله خلال 3 أيام لتأكيد العمل.` },
       };
+    case "booking_rescheduled":
+      return { kind, title: { en: "Your booking is moved", ar: "تم تغيير موعد حجزك" }, body: { en: `${v.ref}: ${c.en} will confirm the new arrival time.`, ar: `${v.ref}: ستؤكد ${c.ar} موعد الوصول الجديد.` } };
+    case "cancel_accepted":
+      return { kind, title: { en: "Your booking is cancelled", ar: "تم إلغاء حجزك" }, body: { en: `${v.ref}: ${c.en} accepted your cancellation request.`, ar: `${v.ref}: قبلت ${c.ar} طلب الإلغاء.` } };
+    case "cancel_declined":
+      return { kind, title: { en: "Your booking goes ahead", ar: "حجزك قائم" }, body: { en: `${v.ref}: ${c.en} declined the cancellation request; the visit stays as it is.`, ar: `${v.ref}: رفضت ${c.ar} طلب الإلغاء، وتبقى الزيارة كما هي.` } };
+    case "visit_reminder":
+      return { kind, title: { en: "Your visit is tomorrow", ar: "زيارتك غدًا" }, body: { en: `${v.ref}: ${c.en} arrives ${v.when?.en ?? ""}.`, ar: `${v.ref}: تصل ${c.ar} ${v.when?.ar ?? ""}.` } };
+    case "quote_expired":
+      return { kind, title: { en: "Your quotation expired", ar: "انتهت صلاحية عرض السعر" }, body: { en: `${v.ref}: ask ${c.en} for a new one if you still need the work.`, ar: `${v.ref}: اطلب عرضًا جديدًا من ${c.ar} إن كنت ما زلت تحتاج العمل.` } };
     case "booking_unable":
       return {
         kind,
@@ -178,3 +189,49 @@ export function finalQuoteTotal(q: FinalQuoteInput) {
 
 /** The work's length in hours, from the final quotation's time (a day of work: 8 hours) */
 export const workHours = (d: { value: number; unit: "hours" | "days" }) => (d.unit === "days" ? d.value * 8 : d.value);
+
+// ---------------------------------------------------------------- rescheduling and cancelling
+
+/** A visit can be moved until this many hours before it starts (the price stays; the company confirms again) */
+export const RESCHEDULE_HOURS = 24;
+/** A cancellation request is free until this many hours before the start; after, CANCEL_FEE_PCT of the total */
+export const CANCEL_FREE_HOURS = 24;
+export const CANCEL_FEE_PCT = 50;
+
+/** When the visit starts: the confirmed arrival, else the start of the customer's time of day */
+export function visitStart(o: { startAt: Date | null; preferredDate: string | null; timeWindow: WindowKey | null }, windows: Array<{ k: WindowKey; from: string }>) {
+  if (o.startAt) return o.startAt;
+  const w = windows.find((x) => x.k === o.timeWindow);
+  return o.preferredDate ? qatarTime(o.preferredDate, w?.from ?? "08:00") : null;
+}
+
+export interface PolicyInput {
+  status: BookingStatus;
+  pricing: "estimate" | "quote";
+  companyKind: "cleany" | "partner";
+  start: Date | null;
+  onTheWay: boolean;
+  total: number | null;
+  cancelPending: boolean;
+  now: Date;
+}
+
+/**
+ * What the customer can do now: move the visit (until 24 h before, before the team is on its way, not while a
+ * cancellation request waits) and ask to cancel it (a partner's booking only: Cleany's services are moved, never
+ * cancelled; free until 24 h before, 50 % of the total after, the fee fixed when the request is sent)
+ */
+export function bookingPolicy(i: PolicyInput) {
+  const hoursLeft = i.start ? (i.start.getTime() - i.now.getTime()) / 3_600_000 : Number.POSITIVE_INFINITY;
+  const movable = ["received", "reviewing", "confirmed", "assigned"].includes(i.status) && i.pricing === "estimate";
+  const reschedule =
+    !movable ? "status" : i.onTheWay ? "on_the_way" : i.cancelPending ? "cancel_pending" : hoursLeft < RESCHEDULE_HOURS ? "too_late" : null;
+  const cancellable = ["received", "reviewing", "visit_approval", "visit_approved", "visit_scheduled", "inspected", "quote_sent", "quote_accepted", "confirmed", "assigned"].includes(i.status);
+  const cancel = i.companyKind === "cleany" ? "cleany" : !cancellable || i.onTheWay ? "status" : i.cancelPending ? "pending" : hoursLeft <= 0 ? "started" : null;
+  const feePct = hoursLeft < CANCEL_FREE_HOURS ? CANCEL_FEE_PCT : 0;
+  const fee = Math.round((i.total ?? 0) * feePct) / 100;
+  return {
+    reschedule: { allowed: reschedule === null, reason: reschedule, until: i.start ? new Date(i.start.getTime() - RESCHEDULE_HOURS * 3_600_000).toISOString() : null },
+    cancel: { allowed: cancel === null, reason: cancel, feePct: cancel === null ? feePct : 0, fee: cancel === null ? fee : 0, freeUntil: i.start ? new Date(i.start.getTime() - CANCEL_FREE_HOURS * 3_600_000).toISOString() : null },
+  };
+}

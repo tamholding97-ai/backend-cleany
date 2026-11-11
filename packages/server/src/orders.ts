@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { arrivalProblem, canOrder, customerNotice, finalQuoteTotal, FINAL_QUOTE_DAYS, formatArrival, orderTab, ORDER_MOVES, ORDER_TABS, SITE_VISIT_MINUTES, workHours, type OrderMove, type OrderTab } from "@cleany/rules/orders";
+import { arrivalProblem, bookingPolicy, canOrder, customerNotice, finalQuoteTotal, FINAL_QUOTE_DAYS, formatArrival, orderTab, ORDER_MOVES, ORDER_TABS, SITE_VISIT_MINUTES, visitStart, workHours, type OrderMove, type OrderTab } from "@cleany/rules/orders";
 import { readBooking, type WindowKey } from "@cleany/rules/settings";
 import type { BookingStatus } from "@cleany/rules/statuses";
-import { availableMembers, qatarDay, qatarTime } from "@cleany/rules/team";
+import { addDays, availableMembers, dayWindows, qatarDay, qatarTime } from "@cleany/rules/team";
 import type { Queryable } from "./db";
 import { AppError } from "./errors";
 import { availabilityInputs } from "./team";
@@ -175,11 +175,12 @@ export const ordersQuery = z.object({
 /** The company's orders in a tab, newest first for the past, soonest first otherwise, and each tab's count */
 export async function listOrders(q: Queryable, companyId: string, query: z.infer<typeof ordersQuery>) {
   const like = query.q ? `%${query.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null;
-  const { rows } = await q.query<OrderRow & { team: string[] }>(
+  const { rows } = await q.query<OrderRow & { team: string[]; cancel_pending: boolean }>(
     `${ORDER_SELECT.replace(
       "b.payment_method, b.payment_status",
       `b.payment_method, b.payment_status,
-       ARRAY(SELECT s.name FROM booking_assignments a JOIN company_staff s ON s.id = a.staff_id WHERE a.booking_id = b.id AND a.removed_at IS NULL ORDER BY s.name) AS team`,
+       ARRAY(SELECT s.name FROM booking_assignments a JOIN company_staff s ON s.id = a.staff_id WHERE a.booking_id = b.id AND a.removed_at IS NULL ORDER BY s.name) AS team,
+       EXISTS (SELECT 1 FROM cancellation_requests cr WHERE cr.booking_id = b.id AND cr.status = 'pending') AS cancel_pending`,
     )}
       WHERE b.company_id = $1 AND (b.status NOT IN ('completed', 'cancelled', 'unable', 'quote_declined') OR b.status_at > now() - interval '60 days')
         AND ($2::text IS NULL OR b.ref ILIKE $2 OR b.contact_name ILIKE $2 OR b.contact_phone ILIKE $2)
@@ -188,7 +189,7 @@ export async function listOrders(q: Queryable, companyId: string, query: z.infer
     [companyId, like],
   );
   const now = new Date();
-  const tabbed = rows.map((r) => ({ r, tab: orderTab(r.status, r.start_at, now) }));
+  const tabbed = rows.map((r) => ({ r, tab: orderTab(r.status, r.start_at, now, r.cancel_pending) }));
   const counts = Object.fromEntries(ORDER_TABS.map((t) => [t, tabbed.filter((x) => x.tab === t).length])) as Record<OrderTab, number>;
   const list = tabbed.filter((x) => x.tab === query.tab).map((x) => x.r);
   if (query.tab === "past") list.reverse();
@@ -198,6 +199,7 @@ export async function listOrders(q: Queryable, companyId: string, query: z.infer
       id: r.id,
       ref: r.ref,
       status: r.status,
+      cancelPending: r.cancel_pending,
       category: { key: r.category_key, nameEn: r.category_en, nameAr: r.category_ar },
       customer: r.contact_name,
       area: r.area_en ? { nameEn: r.area_en, nameAr: r.area_ar } : null,
@@ -252,6 +254,13 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
     ),
   ]);
   const visit = visits.rows[0];
+  const cancel = (
+    await q.query<{ id: string; reason: string; note: string | null; fee_pct: string; fee_amount: string; status: string; decided_at: Date | null; decision_note: string | null; created_at: Date }>(
+      `SELECT id, reason, note, fee_pct, fee_amount, status, decided_at, decision_note, created_at FROM cancellation_requests WHERE booking_id = $1 ORDER BY created_at DESC LIMIT 1`,
+      [o.id],
+    )
+  ).rows[0];
+  const cancelPending = cancel?.status === "pending";
   // The checklist: the visit's services, each ticked when done
   const ticked = new Set((events.rows.find((e) => e.kind === "checklist")?.data?.done as string[] | undefined) ?? []);
   const collected = payments.rows.some((p) => p.kind === "charge" && p.status === "succeeded");
@@ -271,7 +280,7 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
       ref: o.ref,
       status: o.status,
       statusAt: iso(o.status_at),
-      tab: orderTab(o.status, o.start_at),
+      tab: orderTab(o.status, o.start_at, new Date(), cancelPending),
       source: o.source,
       pricing: o.pricing,
       category: { key: o.category_key, nameEn: o.category_en, nameAr: o.category_ar },
@@ -320,6 +329,10 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
       initial: presentQuote(quotes.rows.find((r) => r.kind === "initial" && r.status !== "replaced") ?? null),
       final: presentQuote(quotes.rows.find((r) => r.kind === "final" && r.status !== "replaced") ?? null),
     },
+    /** The customer's cancellation request: the one waiting for the company's decision, or the last one decided */
+    cancellation: cancel
+      ? { id: cancel.id, reason: cancel.reason, note: cancel.note, feePct: Number(cancel.fee_pct), fee: Number(cancel.fee_amount), status: cancel.status, decidedAt: iso(cancel.decided_at), decisionNote: cancel.decision_note, createdAt: iso(cancel.created_at) }
+      : null,
     siteVisit: visit
       ? { id: visit.id, start: iso(visit.start_at), end: iso(visit.end_at), status: visit.status, staffId: visit.staff_id, staff: visit.staff, issue: visit.issue, findings: visit.findings, inspectedAt: iso(visit.inspected_at) }
       : null,
@@ -327,7 +340,7 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
     team: team.rows.map((s) => ({ id: s.id, name: s.name, nameAr: s.name_ar, phone: s.phone, jobTitle: s.job_title })),
     payments: payments.rows.map((p) => ({ id: p.id, kind: p.kind, method: p.method, amount: Number(p.amount), status: p.status, createdAt: iso(p.created_at) })),
     events: events.rows.map((e) => ({ id: e.id, kind: e.kind, status: e.status, actorType: e.actor_type, by: (e.data?.by as string) ?? null, note: e.note, data: e.data, createdAt: iso(e.created_at) })),
-    can,
+    can: { ...can, decideCancel: cancelPending },
   };
 }
 
@@ -814,4 +827,163 @@ export async function customerBooking(q: Queryable, bookingId: string, who: { me
       declineFinal: canOrder("declineFinal", d.order.status),
     },
   };
+}
+
+// ---------------------------------------------------------------- rescheduling and cancelling
+
+type Who = { memberId: string | null; tokenHash: string | null };
+
+/** The customer's booking (theirs, or the one the private link opens), locked */
+async function lockCustomerBooking(q: Queryable, bookingId: string, who: Who) {
+  const o = /^[0-9a-f-]{36}$/i.test(bookingId)
+    ? (
+        await q.query<OrderRow & { company_kind: "cleany" | "partner" }>(
+          `${ORDER_SELECT.replace("co.name_ar AS company_ar,", "co.name_ar AS company_ar, co.kind AS company_kind,")}
+            WHERE b.id = $1 AND ((b.member_id IS NOT NULL AND b.member_id = $2) OR (b.tracking_token_hash IS NOT NULL AND b.tracking_token_hash = $3)) FOR UPDATE OF b`,
+          [bookingId, who.memberId, who.tokenHash],
+        )
+      ).rows[0]
+    : null;
+  if (!o) throw new AppError("BOOKING_NOT_FOUND", "This booking doesn't exist");
+  return o;
+}
+
+async function policyOf(q: Queryable, o: OrderRow & { company_kind: "cleany" | "partner" }) {
+  const settings = readBooking((await q.query<{ value: unknown }>(`SELECT value FROM platform_settings WHERE key = 'booking'`)).rows[0]?.value ?? null);
+  const pending = (await q.query(`SELECT 1 FROM cancellation_requests WHERE booking_id = $1 AND status = 'pending'`, [o.id])).rows.length > 0;
+  return bookingPolicy({
+    status: o.status,
+    pricing: o.pricing,
+    companyKind: o.company_kind,
+    start: visitStart({ startAt: o.start_at, preferredDate: o.preferred_date, timeWindow: o.time_window }, settings.windows),
+    onTheWay: Boolean(o.on_the_way_at),
+    total: num(o.total),
+    cancelPending: pending,
+    now: new Date(),
+  });
+}
+
+/** What the customer can do now: move it (until when) and ask to cancel it (with the fee) */
+export async function customerPolicy(q: Queryable, bookingId: string, who: Who) {
+  return policyOf(q, await lockCustomerBooking(q, bookingId, who));
+}
+
+export const rescheduleBody = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD"),
+  window: z.enum(["morning", "afternoon", "evening"]),
+  altDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+});
+
+/** The customer moves the visit: a free time of day again, the price kept, the company confirms the arrival again */
+export async function rescheduleBooking(q: Queryable, bookingId: string, who: Who, body: z.infer<typeof rescheduleBody>) {
+  const o = await lockCustomerBooking(q, bookingId, who);
+  const policy = await policyOf(q, o);
+  if (!policy.reschedule.allowed) throw new AppError(policy.reschedule.reason === "too_late" ? "TOO_LATE_TO_MOVE" : policy.reschedule.reason === "cancel_pending" ? "CANCEL_PENDING" : "WRONG_STEP", "This visit can't be moved now");
+  const settings = readBooking((await q.query<{ value: unknown }>(`SELECT value FROM platform_settings WHERE key = 'booking'`)).rows[0]?.value ?? null);
+  const now = new Date();
+  const today = qatarDay(now);
+  if (body.date < today || body.date > addDays(today, settings.daysAhead)) throw new AppError("DATE_OUT_OF_RANGE", "Choose a day within the booking window");
+  // The new time of day must be free (this booking's own team and hold left out)
+  await q.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [o.company_id]);
+  const types = (await q.query<{ type_key: string }>(`SELECT type_key FROM booking_lines WHERE booking_id = $1`, [o.id])).rows.map((r) => r.type_key);
+  const closed = (await q.query<{ day: string }>(`SELECT to_char(day, 'YYYY-MM-DD') AS day FROM service_closed_days WHERE day = $1::date`, [body.date])).rows.map((r) => r.day);
+  const inputs = await availabilityInputs(q, o.company_id, qatarTime(body.date, "00:00"), qatarTime(addDays(body.date, 1), "00:00"), o.id);
+  const w = dayWindows({ day: body.date, settings, closedDays: closed, ...inputs, need: { types, hours: Number(o.hours ?? 2), teamSize: o.workers ?? 1 }, now }).find((x) => x.k === body.window);
+  if (!w?.ok) throw new AppError("SLOT_TAKEN", "No team is free for that time of day: choose another");
+  await q.query(`UPDATE booking_assignments SET removed_at = now() WHERE booking_id = $1 AND removed_at IS NULL`, [o.id]);
+  await setStatus(
+    q,
+    o.id,
+    "received",
+    "booking_type = 'scheduled', preferred_date = $3, time_window = $4, alt_date = $5, start_at = NULL, end_at = NULL, time_confirmed_at = NULL, reminded_at = NULL, rescheduled_count = rescheduled_count + 1",
+    [body.date, body.window, body.altDate && body.altDate !== body.date ? body.altDate : null],
+  );
+  await q.query(`INSERT INTO booking_events (booking_id, kind, status, actor_type, actor_id, data) VALUES ($1, 'booking.rescheduled', 'received', 'customer', $2, $3)`, [
+    o.id,
+    who.memberId,
+    JSON.stringify({ from: { date: o.preferred_date, window: o.time_window, start: iso(o.start_at) }, to: body }),
+  ]);
+  await noticeCompany(q, o, "order_rescheduled", { en: "Order moved", ar: "تم تغيير موعد الطلب" }, { en: "the customer moved it: accept it again at an arrival time.", ar: "غيّر العميل الموعد: اقبله مجددًا بموعد وصول." });
+  await notifyCustomer(q, o, "booking_rescheduled");
+  return { id: o.id };
+}
+
+export const cancelRequestBody = z.object({
+  reason: z.enum(["plans", "mistake", "time", "price", "other"]),
+  note: z.string().trim().max(500).optional(),
+});
+
+/** The customer asks the company to cancel (a partner's booking): free until 24 h before, 50 % after, fixed now */
+export async function requestCancellation(q: Queryable, bookingId: string, who: Who, body: z.infer<typeof cancelRequestBody>) {
+  const o = await lockCustomerBooking(q, bookingId, who);
+  const policy = await policyOf(q, o);
+  if (!policy.cancel.allowed) throw new AppError(policy.cancel.reason === "cleany" ? "CANNOT_CANCEL" : policy.cancel.reason === "pending" ? "CANCEL_PENDING" : "WRONG_STEP", "This booking can't be cancelled now");
+  await q.query(`INSERT INTO cancellation_requests (booking_id, reason, note, fee_pct, fee_amount) VALUES ($1, $2, $3, $4, $5)`, [o.id, body.reason, body.note || null, policy.cancel.feePct, policy.cancel.fee]);
+  await q.query(`INSERT INTO booking_events (booking_id, kind, actor_type, actor_id, note, data) VALUES ($1, 'cancel.requested', 'customer', $2, $3, $4)`, [
+    o.id,
+    who.memberId,
+    body.note || null,
+    JSON.stringify({ reason: body.reason, feePct: policy.cancel.feePct, fee: policy.cancel.fee }),
+  ]);
+  await noticeCompany(q, o, "cancel_requested", { en: "Cancellation request", ar: "طلب إلغاء" }, { en: "the customer asks to cancel: accept or decline it.", ar: "يطلب العميل الإلغاء: اقبل الطلب أو ارفضه." });
+  return { id: o.id, feePct: policy.cancel.feePct, fee: policy.cancel.fee };
+}
+
+export const cancelDecisionBody = z.object({ decision: z.enum(["accept", "decline"]), note: z.string().trim().max(500).optional() });
+
+/** The company accepts (cancelled; the order fee back; a late request's fee due) or declines a cancellation request */
+export async function decideCancellation(q: Queryable, companyId: string, id: string, actor: OrderActor, body: z.infer<typeof cancelDecisionBody>) {
+  const o = await lockOrder(q, companyId, id);
+  const r = (await q.query<{ id: string; fee_amount: string; fee_pct: string }>(`SELECT id, fee_amount, fee_pct FROM cancellation_requests WHERE booking_id = $1 AND status = 'pending' FOR UPDATE`, [o.id])).rows[0];
+  if (!r) throw new AppError("NO_CANCEL_REQUEST", "There's no cancellation request waiting");
+  const accept = body.decision === "accept";
+  await q.query(`UPDATE cancellation_requests SET status = $2, decided_at = now(), decided_by_type = $3, decided_by = $4, decision_note = $5 WHERE id = $1`, [r.id, accept ? "accepted" : "declined", actor.type, actor.id, body.note || null]);
+  if (accept) {
+    const fee = Number(r.fee_amount);
+    await q.query(`UPDATE booking_assignments SET removed_at = now() WHERE booking_id = $1 AND removed_at IS NULL`, [o.id]);
+    await setStatus(q, o.id, "cancelled", "cancelled_at = now(), cancel_reason = $3, payment_status = CASE WHEN $4::numeric > 0 THEN 'due' ELSE 'void' END", [body.note || "Cancelled at the customer's request", fee]);
+    await refundOrderFee(q, o.id);
+  }
+  await addEvent(q, o.id, actor, accept ? "cancel.accepted" : "cancel.declined", { status: accept ? "cancelled" : null, note: body.note || null, data: { fee: Number(r.fee_amount) } });
+  await notifyCustomer(q, o, accept ? "cancel_accepted" : "cancel_declined");
+}
+
+// ---------------------------------------------------------------- background jobs (the Dashboard API runs them)
+
+/** A cancellation request still waiting when the visit starts lapses (declined by itself); the visit goes ahead */
+export async function lapseCancellations(q: Queryable) {
+  const { rows } = await q.query<{ booking_id: string }>(
+    `UPDATE cancellation_requests r SET status = 'lapsed', decided_at = now(), decided_by_type = 'system'
+       FROM bookings b
+      WHERE r.booking_id = b.id AND r.status = 'pending' AND b.start_at IS NOT NULL AND b.start_at <= now()
+      RETURNING r.booking_id`,
+  );
+  for (const r of rows) await q.query(`INSERT INTO booking_events (booking_id, kind, actor_type) VALUES ($1, 'cancel.lapsed', 'system')`, [r.booking_id]);
+  return { lapsed: rows.length };
+}
+
+/** The customer's reminder the day before a confirmed visit (once) */
+export async function remindVisits(q: Queryable) {
+  const { rows } = await q.query<OrderRow>(
+    `${ORDER_SELECT}
+      WHERE b.status IN ('confirmed', 'assigned') AND b.reminded_at IS NULL AND b.start_at BETWEEN now() + interval '20 hours' AND now() + interval '26 hours'
+      LIMIT 500`,
+  );
+  for (const o of rows) {
+    await q.query(`UPDATE bookings SET reminded_at = now() WHERE id = $1`, [o.id]);
+    await notifyCustomer(q, o, "visit_reminder", o.start_at);
+  }
+  return { reminded: rows.length };
+}
+
+/** Final quotations past their 3 days: expired (the company can send a new one) */
+export async function expireQuotes(q: Queryable) {
+  const { rows } = await q.query<{ booking_id: string }>(`UPDATE booking_quotes SET status = 'expired' WHERE kind = 'final' AND status = 'sent' AND valid_until < now() RETURNING booking_id`);
+  for (const r of rows) {
+    const o = (await q.query<OrderRow>(`${ORDER_SELECT} WHERE b.id = $1`, [r.booking_id])).rows[0];
+    if (!o) continue;
+    await q.query(`INSERT INTO booking_events (booking_id, kind, actor_type) VALUES ($1, 'quote.expired', 'system')`, [o.id]);
+    await notifyCustomer(q, o, "quote_expired");
+  }
+  return { expired: rows.length };
 }

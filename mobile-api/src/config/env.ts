@@ -99,6 +99,8 @@ const schema = z.object({
   UPLOADS_DIR: z.preprocess(blankToUndefined, z.string().trim().optional()),
   // The API's public address (e.g. https://api.example.com), for links in emails. Empty: taken from the request.
   PUBLIC_API_URL: z.preprocess(blankToUndefined, z.string().trim().url().optional()),
+  // The dashboard's address (the company's email about a new order links to it)
+  DASHBOARD_URL: z.preprocess(blankToUndefined, z.string().trim().url().default("http://localhost:3030")),
   // Swagger UI / OpenAPI spec
   API_DOCS: onOff(process.env.NODE_ENV === "production" ? "off" : "on"),
   // How long answers shared by every member are kept in memory (lib/cache); dashboard changes show in

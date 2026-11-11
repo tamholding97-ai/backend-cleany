@@ -1,3 +1,4 @@
+import { expireQuotes, lapseCancellations, remindVisits } from "@cleany/server/orders";
 import { env } from "@/config/env";
 import { SUPER_ADMIN_ROLE } from "@/config/constants";
 import { audit } from "@/lib/audit";
@@ -24,6 +25,24 @@ export interface Job {
 }
 
 export const JOBS: Job[] = [
+  {
+    name: "booking-reminders",
+    description: "Reminds customers of a confirmed visit the day before (once per visit; moving it reminds again)",
+    everyMinutes: 30,
+    run: () => withTransaction((tx) => remindVisits(tx)),
+  },
+  {
+    name: "cancellation-lapse",
+    description: "Closes cancellation requests the company didn't answer before the visit started: the visit goes ahead",
+    everyMinutes: 10,
+    run: () => withTransaction((tx) => lapseCancellations(tx)),
+  },
+  {
+    name: "quote-expiry",
+    description: "Marks final quotations unanswered after 3 days as expired and tells the customer",
+    everyMinutes: 60,
+    run: () => withTransaction((tx) => expireQuotes(tx)),
+  },
   {
     name: "push-retry",
     description: "Sends again the push notifications that failed or got stuck in the last 6 hours",

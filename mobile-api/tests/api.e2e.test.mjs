@@ -446,10 +446,89 @@ describe("a request priced by quotation, from the initial quotation to the work 
     const accepted = data(await guest("POST", `${C()}/quote/accept`, guestToken, {}));
     assert.deepEqual([accepted.booking.status, accepted.booking.money.total, accepted.booking.hours], ["quote_accepted", 290, 3]);
     expectError(await company("POST", `${O()}/accept`, { token: cleany, body: { start: `${visitDay}T15:00:00+03:00` } }), 400, "TIME_OUTSIDE_WINDOW");
-    const next = new Date(Date.parse(visitDay) + 86400_000).toISOString().slice(0, 10);
+    // two days after the visit (the day after can clash with the demo data's booked jobs)
+    const next = new Date(Date.parse(visitDay) + 2 * 86400_000).toISOString().slice(0, 10);
     const booked = data(await company("POST", `${O()}/accept`, { token: cleany, body: { start: `${next}T13:00:00+03:00` } }));
     assert.equal(booked.order.status, "confirmed");
     const events = data(await guest("GET", C(), guestToken)).events.map((e) => e.kind);
     for (const k of ["quote.initial_sent", "visit.approved", "visit.scheduled", "visit.inspected", "quote.final_sent", "quote.accepted"]) assert.ok(events.includes(k), k);
+  });
+});
+
+describe("moving and cancelling a booking (Sidra), and Cleany's own visits", () => {
+  let sidra, id, token, balance;
+  const day = nextDay(0, 4);
+  const later = nextDay(0, 11);
+  const C = () => `/api/v1/bookings/${id}`;
+  const O = () => `/api/v1/orders/${id}`;
+  const balanceNow = async () => data(await company("GET", "/api/v1/me", { token: sidra })).company.balance;
+
+  test("the customer moves it: back to received, the company accepts it again", async () => {
+    sidra = await companyLogin("ops@sidra.qa");
+    balance = await balanceNow();
+    const b = data(
+      await call("POST", "/api/v1/bookings", {
+        body: {
+          companyId: "5a1d0000-0000-4000-8000-000000000001",
+          category: "residential_cleaning",
+          types: ["res_regular"],
+          rooms: 1,
+          bathrooms: 1,
+          schedule: { type: "scheduled", date: day, window: "afternoon" },
+          contact: { name: "E2E Mover", phone: "+974 5555 0102" },
+          address: { area: "al_sadd", street: "Street 7" },
+          payment: "cash",
+        },
+      }),
+      201,
+    );
+    id = b.id;
+    token = b.trackingToken;
+    data(await company("POST", `${O()}/accept`, { token: sidra, body: { start: `${day}T13:00:00+03:00` } }));
+    const policy = data(await guest("GET", `${C()}/policy`, token));
+    assert.deepEqual([policy.reschedule.allowed, policy.cancel.allowed, policy.cancel.fee], [true, true, 0]);
+    expectError(await guest("POST", `${C()}/reschedule`, token, { date: "2020-01-01", window: "morning" }), 400, "DATE_OUT_OF_RANGE");
+    const moved = data(await guest("POST", `${C()}/reschedule`, token, { date: later, window: "morning" }));
+    assert.deepEqual([moved.booking.status, moved.booking.preferredDate, moved.booking.timeWindow], ["received", later, "morning"]);
+    const order = data(await company("GET", O(), { token: sidra }));
+    assert.equal(order.can.accept, true);
+    assert.equal(data(await company("POST", `${O()}/accept`, { token: sidra, body: { start: `${later}T09:00:00+03:00` } })).order.status, "confirmed");
+  });
+
+  test("a cancellation request: declined, asked again, accepted; the order fee back", async () => {
+    data(await guest("POST", `${C()}/cancel-request`, token, { reason: "plans" }));
+    expectError(await guest("POST", `${C()}/cancel-request`, token, { reason: "plans" }), 400, "CANCEL_PENDING");
+    expectError(await guest("POST", `${C()}/reschedule`, token, { date: later, window: "afternoon" }), 400, "CANCEL_PENDING");
+    const o = data(await company("GET", O(), { token: sidra }));
+    assert.deepEqual([o.cancellation.status, o.cancellation.fee, o.can.decideCancel, o.order.tab], ["pending", 0, true, "new"]);
+    assert.ok(data(await company("GET", "/api/v1/orders?tab=new", { token: sidra })).orders.find((x) => x.id === id).cancelPending);
+    assert.equal(data(await company("POST", `${O()}/cancellation`, { token: sidra, body: { decision: "decline" } })).order.status, "confirmed");
+    expectError(await company("POST", `${O()}/cancellation`, { token: sidra, body: { decision: "accept" } }), 400, "NO_CANCEL_REQUEST");
+    data(await guest("POST", `${C()}/cancel-request`, token, { reason: "mistake", note: "Wrong week" }));
+    const done = data(await company("POST", `${O()}/cancellation`, { token: sidra, body: { decision: "accept" } }));
+    assert.deepEqual([done.order.status, done.order.money.paymentStatus, done.cancellation.status], ["cancelled", "void", "accepted"]);
+    assert.ok(Math.abs((await balanceNow()) - balance) < 0.011, "the order fee came back");
+    expectError(await guest("POST", `${C()}/reschedule`, token, { date: later, window: "afternoon" }), 400, "WRONG_STEP");
+  });
+
+  test("Cleany's own visits are moved, never cancelled here", async () => {
+    const b = data(
+      await call("POST", "/api/v1/bookings", {
+        body: {
+          category: "residential_cleaning",
+          types: ["res_regular"],
+          rooms: 1,
+          bathrooms: 1,
+          schedule: { type: "scheduled", date: later, window: "afternoon" },
+          contact: { name: "E2E Cleany", phone: "+974 5555 0103" },
+          address: { area: "al_sadd", street: "Street 8" },
+          payment: "cash",
+        },
+      }),
+      201,
+    );
+    const policy = data(await guest("GET", `/api/v1/bookings/${b.id}/policy`, b.trackingToken));
+    assert.deepEqual([policy.reschedule.allowed, policy.cancel.allowed, policy.cancel.reason], [true, false, "cleany"]);
+    expectError(await guest("POST", `/api/v1/bookings/${b.id}/cancel-request`, b.trackingToken, { reason: "plans" }), 400, "CANNOT_CANCEL");
   });
 });

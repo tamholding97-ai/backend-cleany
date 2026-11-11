@@ -1,5 +1,7 @@
 import {
   acceptBody,
+  cancelDecisionBody,
+  decideCancellation,
   acceptOrder,
   assignBody,
   assignOrder,
@@ -118,4 +120,10 @@ export const inspectionRoute = route<{ id: string }>(async ({ req, params, user 
 export const finalQuoteRoute = route<{ id: string }>(async ({ req, params, user }) => {
   const body = await parseBody(req, finalQuoteBody);
   return run(user, params.id, (q) => sendFinalQuote(q, user.companyId, params.id, actor(user), body));
+});
+
+// POST /api/v1/orders/:id/cancellation { decision: accept|decline, note? } -> the order (the customer's cancellation request)
+export const cancellationRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const body = await parseBody(req, cancelDecisionBody);
+  return run(user, params.id, (q) => decideCancellation(q, user.companyId, params.id, actor(user), body));
 });
