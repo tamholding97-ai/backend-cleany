@@ -4,12 +4,14 @@ import { CalendarDays, Clock, ChartColumn, ClipboardList, FileText, KeyRound, La
 // `group` -> messages company.nav.groups.<group>, `key` -> messages company.nav.items.<key>
 // `ownerOnly` -> only the company's owner sees it (managers do everything else)
 // `untilActive` -> shown until Cleany activates the company (Getting started)
+// `partnerOnly` -> not for Cleany's own company (it uses this dashboard for its team, hours, schedule and orders;
+//   its services, prices and profile are kept in the main dashboard, and it has no wallet or agreement)
 // Pages not built yet show "Coming soon" until their section is built.
 export const COMPANY_NAV_GROUPS = [
   {
     group: "main",
     items: [
-      { key: "gettingStarted", href: "/company/getting-started", icon: Rocket, untilActive: true },
+      { key: "gettingStarted", href: "/company/getting-started", icon: Rocket, untilActive: true, partnerOnly: true },
       { key: "overview", href: "/company", icon: LayoutGrid },
     ],
   },
@@ -25,15 +27,15 @@ export const COMPANY_NAV_GROUPS = [
   {
     group: "company",
     items: [
-      { key: "services", href: "/company/services", icon: Sparkles },
-      { key: "profile", href: "/company/profile", icon: Store },
+      { key: "services", href: "/company/services", icon: Sparkles, partnerOnly: true },
+      { key: "profile", href: "/company/profile", icon: Store, partnerOnly: true },
       { key: "reviews", href: "/company/reviews", icon: Star },
     ],
   },
   {
     group: "money",
     items: [
-      { key: "wallet", href: "/company/wallet", icon: Wallet },
+      { key: "wallet", href: "/company/wallet", icon: Wallet, partnerOnly: true },
       { key: "reports", href: "/company/reports", icon: ChartColumn },
     ],
   },
@@ -41,7 +43,7 @@ export const COMPANY_NAV_GROUPS = [
     group: "account",
     items: [
       { key: "users", href: "/company/users", icon: UserCog, ownerOnly: true },
-      { key: "documents", href: "/company/documents", icon: FileText },
+      { key: "documents", href: "/company/documents", icon: FileText, partnerOnly: true },
       { key: "security", href: "/company/security", icon: KeyRound },
     ],
   },

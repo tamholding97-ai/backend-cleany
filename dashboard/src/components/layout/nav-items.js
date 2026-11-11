@@ -54,12 +54,12 @@ export const NAV_GROUPS = [
     items: [{ key: "overview", href: "/dashboard", icon: LayoutGrid }],
   },
   {
-    // Bookings from the app and the website, Cleany's own team, and what customers ask for
+    // Bookings from the app and the website, every team's schedule (to oversee: Cleany's own team works in its
+    // company dashboard, /company, like a partner), and what customers ask for
     group: "operations",
     items: [
       { key: "bookings", href: "/bookings", icon: CalendarCheck, permission: "bookings.view" },
       { key: "schedule", href: "/schedule", icon: CalendarDays, permission: "schedule.view" },
-      { key: "team", href: "/team", icon: UsersRound, permission: "team.view" },
       { key: "cancellations", href: "/cancellations", icon: CalendarX, permission: "bookings.view" },
       { key: "supportRequests", href: "/support-requests", icon: Headset, permission: "supportRequests.manage" },
     ],

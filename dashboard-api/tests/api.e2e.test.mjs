@@ -510,45 +510,17 @@ describe("docs", () => {
   });
 });
 
-describe("Cleany team and the schedule", () => {
+describe("the schedule (an overview of every company's team)", () => {
   const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
-  let id;
 
-  test("Cleany's team: added with a shift, skills and days off; changed; checked", async () => {
-    const before = data(await call("GET", "/api/v1/team", { token }));
-    assert.ok(before.services.length > 10, "Cleany can train for every service");
-    const day = new Date(Date.now() + 5 * 86400_000).toISOString().slice(0, 10);
-    const m = data(
-      await call("POST", "/api/v1/team", {
-        token,
-        body: { name: `Test Cleaner ${unique()}`, phone: "+974 5500 1122", skills: ["res_regular"], shift: { days: ["sun", "mon"], from: "08:00", to: "16:00" }, daysOff: [day] },
-      }),
-      201,
-    );
-    id = m.id;
-    assert.deepEqual([m.status, m.phone, m.daysOff], ["active", "+97455001122", [day]]);
-    expectError(await call("POST", "/api/v1/team", { token, body: { name: "X", shift: { days: [], from: "08:00", to: "16:00" } } }), 400, "SHIFT_INVALID");
-    expectError(await call("POST", "/api/v1/team", { token, body: { name: "X", shift: { days: ["sun"], from: "17:00", to: "08:00" } } }), 400, "VALIDATION_ERROR");
-    expectError(await call("PATCH", `/api/v1/team/${id}`, { token, body: { skills: ["nope"] } }), 400, "SKILL_NOT_OFFERED");
-    const changed = data(await call("PATCH", `/api/v1/team/${id}`, { token, body: { status: "inactive", jobTitle: "Team leader" } }));
-    assert.deepEqual([changed.status, changed.jobTitle], ["inactive", "Team leader"]);
-    expectError(await call("PATCH", `/api/v1/team/${SIDRA}`, { token, body: { status: "active" } }), 400, "STAFF_NOT_FOUND");
-  });
-
-  test("the schedule: Cleany's team by default, or a partner's", async () => {
+  test("Cleany's team by default, a partner's on request; Cleany's own team is changed in its company dashboard", async () => {
     const mine = data(await call("GET", "/api/v1/schedule?days=7", { token }));
     assert.equal(mine.days.length, 7);
+    assert.equal(mine.open.length, 7, "the company's hours each day");
     assert.ok(mine.companies.find((c) => c.cleany && c.id === mine.companyId));
-    const member = mine.members.find((m) => m.id === id);
-    assert.equal(member.days.length, 7);
     const sidra = data(await call("GET", `/api/v1/schedule?companyId=${SIDRA}&days=3`, { token }));
     assert.deepEqual(sidra.members.map((m) => m.name).sort(), ["Grace Wanjiru", "Joy Mendoza", "Maria Santos"]);
     expectError(await call("GET", "/api/v1/schedule?companyId=00000000-0000-4000-8000-000000000000", { token }), 400, "COMPANY_NOT_FOUND");
-  });
-
-  test("removed: off the team and the schedule", async () => {
-    data(await call("DELETE", `/api/v1/team/${id}`, { token }));
-    assert.ok(!data(await call("GET", "/api/v1/team", { token })).members.some((m) => m.id === id));
-    expectError(await call("DELETE", `/api/v1/team/${id}`, { token }), 400, "STAFF_NOT_FOUND");
+    assert.equal((await call("GET", "/api/v1/team", { token })).body.code, "ROUTE_NOT_FOUND");
   });
 });

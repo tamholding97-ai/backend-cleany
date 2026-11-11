@@ -161,6 +161,24 @@ async function seed({ demo = false, demoIfLoaded = false } = {}) {
     else console.log(`  created ${account.roleKey}  ${account.email}${given ? "" : `  password: ${password}  (shown once: sign in and change it)`}`);
   }
 
+  // Cleany's own company dashboard (/company: its team, working hours, schedule and orders): its first login, the
+  // owner (SEED_CLEANY_OWNER_EMAIL), who invites the others from Users. The password: SEED_ADMIN_PASSWORD, or one
+  // made up and shown once.
+  const cleanyOwner = process.env.SEED_CLEANY_OWNER_EMAIL;
+  if (cleanyOwner) {
+    const { rows } = await client.query("SELECT 1 FROM company_users WHERE lower(email) = lower($1) AND status <> 'removed'", [cleanyOwner]);
+    if (rows.length) console.log(`  ${cleanyOwner} already exists (unchanged)`);
+    else {
+      const password = given || randomBytes(12).toString("base64url");
+      await client.query(
+        `INSERT INTO company_users (company_id, email, name, role, status, password_hash, email_verified_at)
+         SELECT id, lower($1), $2, 'owner', 'active', $3, now() FROM companies WHERE kind = 'cleany'`,
+        [cleanyOwner, process.env.SEED_CLEANY_OWNER_NAME || "Cleany Operations", await bcrypt.hash(password, 12)],
+      );
+      console.log(`  created Cleany's company owner  ${cleanyOwner}${given ? "" : `  password: ${password}  (shown once: sign in and change it)`}`);
+    }
+  }
+
   // The demo files only add what's missing, so loading them again into a database that has the sample data
   // brings in what was added to them since, and leaves the rest as it is
   if (!demo && demoIfLoaded && process.env.NODE_ENV !== "production" && (await hasDemo())) {

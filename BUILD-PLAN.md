@@ -65,9 +65,13 @@ and a customer only their own bookings.
 - **Field staff** (cleaners, technicians) have no login for now: they are the company's team members, the
   office assigns them and runs the job steps (on the way, arrived, start, checklist, finish). A staff app can
   come later.
-- **Cleany is company no. 1** (`companies.kind = 'cleany'`): its own team, no wallet, no order fees. Its orders
-  run on the same order engine as the partners'; Cleany's operations staff work them in the main dashboard
-  (Operations), which also sees, and can step into, every partner order.
+- **Cleany is company no. 1** (`companies.kind = 'cleany'`): its own team, no wallet, no order fees. **Decided 11 November:
+  Cleany's own operations run in its own company dashboard** (admin.cleany.qa/company, its own logins, like a
+  partner's): its team, working hours, schedule and, with Bookings, its orders. The main dashboard runs the platform
+  (partners, catalogue and prices, Cleany's services, customers, the app and the website, reports, settings) and
+  oversees every company (the Schedule, and later Bookings, across companies). Cleany's company pages hide what is a
+  partner's only (Getting started, Services & prices, Company profile, Wallet, Documents & agreement). Its first login
+  is SEED_CLEANY_OWNER_EMAIL (database/scripts/db.mjs); the sample one is ops@cleany.qa.
 - **Order fees (v1.8, no packages):** each order a customer books with a partner takes the commission in the
   company's agreement (15 % by default) from its wallet when the order arrives; a request priced by quotation is
   charged when the customer accepts the final quotation. A cancelled or unfulfilled order gives the fee back. An
@@ -122,7 +126,7 @@ and a customer only their own bookings.
 | Group | Page (address · permission) |
 | --- | --- |
 | | Overview (`/dashboard`) |
-| Operations | Bookings (`/bookings` · `bookings.view`) · Schedule (`/schedule` · `schedule.view`) · Cleany team (`/team` · `team.view`) · Cancellation requests (`/cancellations` · `bookings.view`) · Support requests (`/support-requests` · `supportRequests.manage`) |
+| Operations | Bookings (`/bookings` · `bookings.view`) · Schedule (`/schedule` · `schedule.view`: every company's, to oversee) · Cancellation requests (`/cancellations` · `bookings.view`) · Support requests (`/support-requests` · `supportRequests.manage`) |
 | Customers | Customers (`/members` · `members.view`) · Reviews (`/reviews` · `reviews.manage`) · Feedback (`/feedback` · `feedback.manage`) |
 | Partners | Applications (`/applications` · `applications.view`) · Companies (`/companies` · `companies.view`) · Services to review (`/service-reviews` · `companies.view`, deciding `companies.manage`) · Wallets (`/wallets` · `wallets.view`) |
 | Services & pricing | Categories & services (`/services` · `catalogue.view`) · Cleany's services (`/cleany-services` · `catalogue.view`) · Booking form & rates (`/booking-form` · `catalogue.view`) · Offers & discounts (`/offers` · `offers.manage`) · Areas & hours (`/areas` · `catalogue.view`); changes need `catalogue.manage` |

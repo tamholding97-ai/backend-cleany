@@ -70,6 +70,6 @@ export async function saveWorkHours(q: Queryable, companyId: string, body: z.inf
 export async function workHoursOf(q: Queryable, companyId: string): Promise<WorkHours | null> {
   const { rows } = await q.query<{ kind: string; work_hours: WorkHours }>(`SELECT kind, work_hours FROM companies WHERE id = $1`, [companyId]);
   const w = rows[0];
-  // Cleany's own hours are its service hours (Booking form & rates)
-  return w && w.kind !== "cleany" && Object.keys(w.work_hours?.week ?? {}).length ? w.work_hours : null;
+  // Cleany's own company sets them too, in its company dashboard (inside the service hours of Booking form & rates)
+  return w && Object.keys(w.work_hours?.week ?? {}).length ? w.work_hours : null;
 }

@@ -52,12 +52,13 @@ export function OverviewView() {
       </Panel>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        <Tile icon={Wallet} label={t("overview.balance")} value={formatMoney(company.balance, locale)} sub={account.pendingDeposits ? t("overview.pendingDeposits", { count: account.pendingDeposits }) : t("overview.balanceSub")} />
-        <Tile icon={BadgePercent} label={t("overview.fee")} value={`${company.commissionPct}%`} sub={t("overview.feeSub")} />
+        {/* Cleany's own company has no wallet and pays no order fee */}
+        {company.kind !== "cleany" && <Tile icon={Wallet} label={t("overview.balance")} value={formatMoney(company.balance, locale)} sub={account.pendingDeposits ? t("overview.pendingDeposits", { count: account.pendingDeposits }) : t("overview.balanceSub")} />}
+        {company.kind !== "cleany" && <Tile icon={BadgePercent} label={t("overview.fee")} value={`${company.commissionPct}%`} sub={t("overview.feeSub")} />}
         <Tile icon={Bell} label={t("overview.notices")} value={account.unreadNotices} sub={t("overview.noticesSub")} />
       </div>
 
-      {!checklist.activated && (
+      {!checklist.activated && company.kind !== "cleany" && (
         <Panel className="mt-5">
           <PanelHeader
             title={t("gettingStarted.title")}

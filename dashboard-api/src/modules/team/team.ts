@@ -1,15 +1,13 @@
 import { z } from "zod";
-import { createMember, listTeam, memberCreateBody, memberUpdateBody, removeMember, scheduleQuery, teamSchedule, updateMember } from "@cleany/server/team";
-import { audit } from "@/lib/audit";
+import { scheduleQuery, teamSchedule } from "@cleany/server/team";
 import { db, queryOne, queryRows } from "@/lib/db";
 import { AppError } from "@/lib/errors";
-import { created, ok } from "@/lib/response";
-import { parseBody, parseQuery, route } from "@/middleware/route";
+import { ok } from "@/lib/response";
+import { parseQuery, route } from "@/middleware/route";
 
-// Operations -> Cleany team (team.view, changes team.manage) and Schedule (schedule.view): Cleany's own cleaners
-// and technicians, and the day-by-day schedule of Cleany's team or any partner company's (Cleany's operations staff
-// can see, and later step into, every order). A partner's team is changed only by the partner. The shared code is in
-// packages/server/src/team.ts.
+// Operations -> Schedule (schedule.view): the day-by-day schedule of any company's team, Cleany's own included, to
+// oversee them. Each company (Cleany too, in its company dashboard at /company) keeps its own team, working hours
+// and schedule there. The shared code is in packages/server/src/team.ts.
 
 /** Cleany's own company (companies.kind = 'cleany') */
 async function cleanyId() {
@@ -17,41 +15,6 @@ async function cleanyId() {
   if (!row) throw new AppError("COMPANY_NOT_FOUND", "Cleany's own company is missing (run the seeds)");
   return row.id;
 }
-
-// GET /api/v1/team -> { members, services, days } (Cleany's team)
-export const listRoute = route(async () => ok(await listTeam(db, await cleanyId())), { permission: "team.view" });
-
-// POST /api/v1/team { name, nameAr?, phone?, jobTitle?, skills?, shift: { days, from, to }, daysOff?, status?, notes? } -> 201 the member
-export const createRoute = route(
-  async ({ req, user }) => {
-    const body = await parseBody(req, memberCreateBody);
-    const member = await createMember(db, await cleanyId(), body);
-    await audit(req, user.id, { action: "team.create", entityType: "company_staff", entityId: member.id, summary: member.name });
-    return created(member);
-  },
-  { permission: "team.manage" },
-);
-
-// PATCH /api/v1/team/:id { any of the fields } -> the member
-export const updateRoute = route<{ id: string }>(
-  async ({ req, params, user }) => {
-    const body = await parseBody(req, memberUpdateBody);
-    const member = await updateMember(db, await cleanyId(), params.id, body);
-    await audit(req, user.id, { action: "team.update", entityType: "company_staff", entityId: member.id, summary: `${member.name}: ${Object.keys(body).join(", ")}` });
-    return ok(member);
-  },
-  { permission: "team.manage" },
-);
-
-// DELETE /api/v1/team/:id -> { ok } (MEMBER_HAS_JOBS while they have work to come)
-export const removeRoute = route<{ id: string }>(
-  async ({ req, params, user }) => {
-    const out = await removeMember(db, await cleanyId(), params.id);
-    await audit(req, user.id, { action: "team.remove", entityType: "company_staff", entityId: params.id });
-    return ok(out);
-  },
-  { permission: "team.manage" },
-);
 
 const scheduleCompany = scheduleQuery.extend({ companyId: z.string().uuid().optional() });
 
