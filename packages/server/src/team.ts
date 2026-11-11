@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { DAY_KEYS, type DayKey } from "@cleany/rules/settings";
-import { addDays, isDay, qatarTime, shiftOn, shiftValid, type Busy, type Member, type Shift } from "@cleany/rules/team";
+import { readBooking } from "@cleany/rules/settings";
+import { addDays, dayKey, isDay, openHours, qatarTime, shiftOn, shiftValid, type Busy, type Member, type Shift } from "@cleany/rules/team";
+import { workHoursOf } from "./work-hours";
 import type { Queryable } from "./db";
 import { AppError } from "./errors";
 
@@ -245,7 +247,7 @@ export async function availabilityInputs(q: Queryable, companyId: string, from: 
     itemsBetween(q, companyId, from, to),
   ]);
   const busy: Busy[] = items.filter((i) => i.kind === "job" || i.status === "scheduled").map((i) => ({ staffId: i.staff_id, start: i.start_at, end: i.end_at }));
-  return { members: rows.map(asMember), busy };
+  return { members: rows.map(asMember), busy, workHours: await workHoursOf(q, companyId) };
 }
 
 // ---------------------------------------------------------------- the schedule
@@ -263,10 +265,15 @@ export async function teamSchedule(q: Queryable, companyId: string, query: { fro
   const today = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
   const from = query.from ?? today;
   const days = Array.from({ length: query.days }, (_, i) => addDays(from, i));
-  const [{ rows }, items] = await Promise.all([
+  const [{ rows }, items, workHours, settings, closed] = await Promise.all([
     q.query<StaffRow>(`SELECT ${STAFF_COLUMNS} FROM company_staff WHERE company_id = $1 AND status <> 'removed' ORDER BY status, name`, [companyId]),
     itemsBetween(q, companyId, qatarTime(from, "00:00"), qatarTime(addDays(from, query.days), "00:00")),
+    workHoursOf(q, companyId),
+    q.query<{ value: unknown }>(`SELECT value FROM platform_settings WHERE key = 'booking'`),
+    q.query<{ day: string }>(`SELECT to_char(day, 'YYYY-MM-DD') AS day FROM service_closed_days WHERE day BETWEEN $1::date AND $2::date`, [from, addDays(from, query.days)]),
   ]);
+  const service = readBooking(settings.rows[0]?.value ?? null).hours;
+  const holidays = new Set(closed.rows.map((r) => r.day));
   const dayOf = (at: Date) => new Date(at.getTime() + 3 * 3600_000).toISOString().slice(0, 10);
   const present = (i: ItemRow) => ({
     kind: i.kind,
@@ -283,6 +290,11 @@ export async function teamSchedule(q: Queryable, companyId: string, query: { fro
     from,
     days,
     today,
+    /** When the company takes visits each day (its hours inside Cleany's service hours), or null when it's closed */
+    open: days.map((d) => {
+      const h = holidays.has(d) ? null : openHours(service[dayKey(d)], workHours, d);
+      return { day: d, hours: h ? { from: h[0], to: h[1] } : null, holiday: holidays.has(d) };
+    }),
     members: rows.map((r) => {
       const m = asMember(r);
       const mine = items.filter((i) => i.staff_id === r.id);

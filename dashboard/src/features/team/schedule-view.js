@@ -87,11 +87,19 @@ export function ScheduleView({ service, useErrors, title, description, pickCompa
               <thead>
                 <tr className="border-line border-b">
                   <th className="text-muted sticky start-0 z-10 w-44 bg-[var(--color-surface)] px-3 py-2.5 text-start text-[12px] font-semibold">{t("member")}</th>
-                  {data.days.map((d) => (
-                    <th key={d} className={cn("px-2 py-2.5 text-start text-[12px] font-semibold", d === data.today ? "text-brand-strong" : "text-muted")}>
-                      {dayLabel(d)}
-                    </th>
-                  ))}
+                  {data.days.map((d) => {
+                    const open = data.open?.find((o) => o.day === d);
+                    return (
+                      <th key={d} className={cn("px-2 py-2.5 text-start text-[12px] font-semibold", d === data.today ? "text-brand-strong" : "text-muted")}>
+                        {dayLabel(d)}
+                        {open && (
+                          <span className={cn("block text-[11px] font-medium", open.hours ? "text-muted" : "text-danger")} dir="ltr">
+                            {open.hours ? `${open.hours.from}–${open.hours.to}` : open.holiday ? t("holiday") : t("companyClosed")}
+                          </span>
+                        )}
+                      </th>
+                    );
+                  })}
                 </tr>
               </thead>
               <tbody>

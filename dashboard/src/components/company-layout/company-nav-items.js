@@ -1,4 +1,4 @@
-import { CalendarDays, ChartColumn, ClipboardList, FileText, KeyRound, LayoutGrid, Rocket, Sparkles, Star, Store, UserCog, UsersRound, Wallet } from "lucide-react";
+import { CalendarDays, Clock, ChartColumn, ClipboardList, FileText, KeyRound, LayoutGrid, Rocket, Sparkles, Star, Store, UserCog, UsersRound, Wallet } from "lucide-react";
 
 // A partner company's menu, under /company (BUILD-PLAN.md lists every page).
 // `group` -> messages company.nav.groups.<group>, `key` -> messages company.nav.items.<key>
@@ -19,6 +19,7 @@ export const COMPANY_NAV_GROUPS = [
       { key: "orders", href: "/company/orders", icon: ClipboardList },
       { key: "schedule", href: "/company/schedule", icon: CalendarDays },
       { key: "team", href: "/company/team", icon: UsersRound },
+      { key: "hours", href: "/company/hours", icon: Clock },
     ],
   },
   {

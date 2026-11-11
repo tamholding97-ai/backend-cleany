@@ -11,6 +11,7 @@ import {
   teamSchedule,
   updateMember,
 } from "@cleany/server/team";
+import { loadWorkHours, saveWorkHours, workHoursBody } from "@cleany/server/work-hours";
 import { db } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { created, ok } from "@/lib/response";
@@ -58,4 +59,15 @@ export const freeRoute = route(async ({ req, user }) => {
   if (!(end > start)) throw new AppError("VALIDATION_ERROR", "end: after start");
   const { members, busy } = await availabilityInputs(db, user.companyId, new Date(start.getTime() - 86_400_000), new Date(end.getTime() + 86_400_000));
   return ok({ members: availableMembers(members, busy, { start, end, types: q.types }).map((m) => ({ id: m.id })) });
+});
+
+// ---------------------------------------------------------------- the company's working hours
+
+// GET /api/v1/work-hours -> { saved, week: { sat: { from, to } | null, … }, dates: { "2026-12-18": null | { from, to } }, service }
+export const workHoursRoute = route(async ({ user }) => ok(await loadWorkHours(db, user.companyId)));
+
+// PUT /api/v1/work-hours { week, dates } -> the same (the profile's simple hours follow)
+export const saveWorkHoursRoute = route(async ({ req, user }) => {
+  const body = await parseBody(req, workHoursBody);
+  return ok(await saveWorkHours(db, user.companyId, body));
 });

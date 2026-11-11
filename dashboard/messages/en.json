@@ -1450,7 +1450,8 @@
         "wallet": "Wallet",
         "reports": "Reports",
         "users": "Users",
-        "documents": "Documents & agreement"
+        "documents": "Documents & agreement",
+        "hours": "Working hours"
       }
     },
     "roles": {
@@ -1614,7 +1615,8 @@
       "STAFF_HAS_JOBS": "This team member has jobs to come: give them to someone else first.",
       "SKILL_NOT_OFFERED": "One of these services isn't in the categories you work in.",
       "SHIFT_INVALID": "Choose the shift's days, and a start before its end.",
-      "STAFF_NOT_FOUND": "This team member doesn't exist."
+      "STAFF_NOT_FOUND": "This team member doesn't exist.",
+      "HOURS_INVALID": "Check the hours: each start before its end, and open on at least one day."
     },
     "unnamed": "Your company",
     "partnerStatus": {
@@ -3410,6 +3412,8 @@
     "downloadPdf": "Download PDF"
   },
   "team": {
+    "holiday": "Holiday",
+    "companyClosed": "Closed",
     "perDay": "Different hours on some days",
     "dates": "Specific dates",
     "datesHint": "Other hours on a date, even on a day they usually don't work.",
@@ -3497,6 +3501,29 @@
       "wed": "Wed",
       "thu": "Thu",
       "fri": "Fri"
+    }
+  },
+  "workHours": {
+    "title": "Working hours",
+    "description": "When your company takes visits: each day of the week, and dates you close or open other hours. Customers can book only inside these hours, Cleany's service hours and a trained team member's shift.",
+    "week": "Every week",
+    "open": "Open",
+    "closed": "Closed",
+    "closedText": "No visits this day",
+    "otherHours": "Other hours",
+    "cleanyHours": "Cleany: {from}–{to}",
+    "cleanyClosed": "Cleany: closed",
+    "dates": "Dates",
+    "datesHint": "Holidays and days off, or a day with other hours (a short day, a Friday you open).",
+    "addDate": "Add the date",
+    "noDates": "No dates yet.",
+    "notSaved": "These are your profile's hours as a start: check them and save.",
+    "after": "Saving also updates the hours customers see on your profile.",
+    "saved": "Working hours saved.",
+    "loadFailed": "Working hours didn't load",
+    "errors": {
+      "noDay": "Open on at least one day.",
+      "hours": "Each day's hours must start before they end."
     }
   }
 }

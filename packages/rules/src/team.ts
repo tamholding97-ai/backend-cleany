@@ -169,12 +169,15 @@ export interface DayInput {
   busy: Busy[];
   need: VisitNeed;
   now: Date;
+  /** The company's own working hours (none: Cleany's service hours only) */
+  workHours?: WorkHours | null;
 }
 
 /** The day's times of day, each with whether a team can take the visit and the earliest start */
 export function dayWindows(input: DayInput): WindowAnswer[] {
   const { day, settings, need, now } = input;
-  const hours = settings.hours[dayKey(day)];
+  // Cleany's service hours that day, inside the company's own
+  const hours = openHours(settings.hours[dayKey(day)], input.workHours, day);
   const closed = !hours || input.closedDays.includes(day);
   const length = Math.max(15, Math.round(need.hours * 60));
   const earliest = now.getTime() + settings.leadMinutes * 60_000;
@@ -233,4 +236,58 @@ export function nextFreeTimes(input: Omit<DayInput, "day"> & { fromDay: string; 
 export function shiftOn(m: Member, day: string): { from: string; to: string; special: boolean } | "off" | "day_off" {
   if (m.daysOff.includes(day)) return "day_off";
   return hoursOn(m, day) ?? "off";
+}
+
+// ---------------------------------------------------------------- the company's own working hours
+
+/**
+ * A company's working hours (companies.work_hours): each weekday open from–to or closed (null), and dates with
+ * other hours or closed (holidays). A weekday that isn't in `week` follows Cleany's service hours.
+ */
+export interface WorkHours {
+  week?: Partial<Record<DayKey, Hours | null>>;
+  dates?: Record<string, Hours | null>;
+}
+
+/** Working hours that can be saved: real days, real times, each start before its end */
+export const workHoursValid = (w: WorkHours | null | undefined): w is WorkHours =>
+  Boolean(
+    w &&
+      Object.entries(w.week ?? {}).every(([d, h]) => DAY_KEYS.includes(d as DayKey) && (h === null || hoursValid(h))) &&
+      Object.entries(w.dates ?? {}).every(([d, h]) => isDay(d) && (h === null || hoursValid(h))),
+  );
+
+/**
+ * The company's hours on a day: the date's own, else the weekday's; null when it's closed, undefined when it has
+ * none of its own (then only Cleany's service hours count)
+ */
+export function companyHoursOn(w: WorkHours | null | undefined, day: string): Hours | null | undefined {
+  if (!w) return undefined;
+  if (w.dates && day in w.dates) return w.dates[day];
+  const key = dayKey(day);
+  if (w.week && key in w.week) return w.week[key] ?? null;
+  return undefined;
+}
+
+/** Cleany's service hours that day inside the company's own: [from, to], or null when either is closed */
+export function openHours(service: [string, string] | null | undefined, w: WorkHours | null | undefined, day: string): [string, string] | null {
+  if (!service) return null;
+  const own = companyHoursOn(w, day);
+  if (own === undefined) return service;
+  if (own === null) return null;
+  const from = own.from > service[0] ? own.from : service[0];
+  const to = own.to < service[1] ? own.to : service[1];
+  return from < to ? [from, to] : null;
+}
+
+/**
+ * The profile's simple hours (what customers read: the partner kit's days and one from–to) from the working hours:
+ * the days it opens and its earliest opening and latest closing
+ */
+export function profileHours(w: WorkHours): { days: "sun_thu" | "sat_thu" | "all_week"; from: string; to: string } | null {
+  const open = DAY_KEYS.map((d) => [d, w.week?.[d]] as const).filter(([, h]) => h) as Array<[DayKey, Hours]>;
+  if (!open.length) return null;
+  const has = (d: DayKey) => open.some(([x]) => x === d);
+  const days = has("fri") && has("sat") ? "all_week" : has("sat") ? "sat_thu" : "sun_thu";
+  return { days, from: open.map(([, h]) => h.from).sort()[0], to: open.map(([, h]) => h.to).sort().at(-1)! };
 }

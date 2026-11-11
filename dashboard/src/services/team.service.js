@@ -17,4 +17,9 @@ const make = (fetcher, scope) => ({
 });
 
 export const cleanyTeamService = make(apiFetch, "cleany");
-export const companyTeamService = make(companyFetch, "company");
+export const companyTeamService = {
+  ...make(companyFetch, "company"),
+  // -> { saved, week: { sat: { from, to } | null, … }, dates, service } (the company's working hours, and Cleany's service hours)
+  workHours: () => companyFetch("/api/v1/work-hours"),
+  saveWorkHours: (body) => companyFetch("/api/v1/work-hours", { method: "PUT", body }),
+};

@@ -113,3 +113,29 @@ test("other hours on some weekdays, and a date's own hours", () => {
   assert.equal(shiftValid({ ...lina.shift, hours: { mon: { from: "16:00", to: "12:00" } } }), false);
   assert.equal(shiftValid({ ...lina.shift, dates: { "2026-13-40": { from: "09:00", to: "12:00" } } }), false);
 });
+
+test("the company's own working hours, inside Cleany's service hours", async () => {
+  const { companyHoursOn, openHours, profileHours, workHoursValid } = await import("../src/team");
+  const MON = addDays(SUN, 1);
+  const THU = addDays(SUN, 4);
+  const w = { week: { sun: { from: "09:00", to: "18:00" }, thu: { from: "08:00", to: "14:00" }, fri: null }, dates: { [MON]: null, [FRI]: { from: "14:00", to: "22:00" } } };
+  assert.equal(workHoursValid(w), true);
+  assert.equal(workHoursValid({ week: { sun: { from: "18:00", to: "09:00" } } }), false);
+  assert.deepEqual(companyHoursOn(w, THU), { from: "08:00", to: "14:00" });
+  assert.equal(companyHoursOn(w, MON), null, "a closed date");
+  assert.equal(companyHoursOn(w, addDays(SUN, 2)), undefined, "Tuesday: none of its own");
+  assert.deepEqual(openHours(["08:00", "20:00"], w, SUN), ["09:00", "18:00"]);
+  assert.deepEqual(openHours(["13:00", "20:00"], w, FRI), ["14:00", "20:00"], "open that Friday, until Cleany's 20:00");
+  assert.equal(openHours(["08:00", "20:00"], w, MON), null);
+  assert.deepEqual(openHours(["08:00", "20:00"], null, MON), ["08:00", "20:00"]);
+  assert.deepEqual(profileHours(w), { days: "sun_thu", from: "08:00", to: "18:00" });
+
+  // The times of day follow: closed on the closed date, the morning starts at 09:00 on Sundays
+  const sunday = Object.fromEntries(dayWindows({ day: SUN, settings, closedDays: [], members: [maria, joy], busy: [], need: { types: [], hours: 2, teamSize: 1 }, now: earlyMorning, workHours: w }).map((x) => [x.k, x]));
+  assert.equal(sunday.morning.start, at(SUN, "09:00").toISOString());
+  assert.equal(sunday.evening.start, at(SUN, "16:00").toISOString(), "a 2-hour visit ends at 18:00, when it closes");
+  const long = Object.fromEntries(dayWindows({ day: SUN, settings, closedDays: [], members: [maria, joy], busy: [], need: { types: [], hours: 3, teamSize: 1 }, now: earlyMorning, workHours: w }).map((x) => [x.k, x]));
+  assert.equal(long.evening.reason, "full", "3 hours from 16:00 would end after 18:00");
+  const monday = dayWindows({ day: MON, settings, closedDays: [], members: [maria, joy], busy: [], need: { types: [], hours: 2, teamSize: 1 }, now: earlyMorning, workHours: w });
+  assert.ok(monday.every((x) => x.reason === "closed"));
+});

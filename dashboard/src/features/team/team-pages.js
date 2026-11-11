@@ -41,3 +41,5 @@ export function CompanyMemberPage({ id }) {
   const t = useTranslations("team");
   return <MemberPage service={companyTeamService} useErrors={useCompanyErrorMessage} canManage id={id} basePath="/company/team" listLabel={t("companyTitle")} />;
 }
+
+export { WorkHoursView as CompanyWorkHoursPage } from "./work-hours-view";
