@@ -4,7 +4,8 @@ import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { useRouter } from "@/i18n/navigation";
-import { AlertCircle, Check, Plus, UsersRound, X } from "lucide-react";
+import { AlertCircle, CalendarDays, Check, Plus, Power, PowerOff, Trash2, UserPen, UsersRound, X } from "lucide-react";
+import { ActionMenu } from "@/components/ui/action-menu";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -137,7 +138,7 @@ export function TeamView({ service, useErrors, canManage, title, description, ba
                     </Td>
                     {canManage && (
                       <Td className="text-end" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-                        <StatusSwitch member={m} service={service} errorMessage={errorMessage} />
+                        <MemberActions member={m} service={service} errorMessage={errorMessage} basePath={basePath} />
                       </Td>
                     )}
                   </tr>
@@ -527,11 +528,14 @@ export function MemberPage({ service, useErrors, canManage, id, basePath, listLa
   );
 }
 
-/** Active or inactive, straight from the list (inactive: kept on the team, given no work) */
-function StatusSwitch({ member, service, errorMessage }) {
+/** A member's actions from the list: open it, its schedule, active or inactive, remove (asked first) */
+function MemberActions({ member, service, errorMessage, basePath }) {
   const t = useTranslations("team");
   const locale = useLocale();
+  const router = useRouter();
+  const [confirm, confirmDialog] = useConfirm();
   const change = useTeamChange(service, service.update);
+  const remove = useTeamChange(service, service.remove);
   const active = member.status === "active";
   const name = pick(locale, member.name, member.nameAr);
   const flip = () =>
@@ -539,18 +543,23 @@ function StatusSwitch({ member, service, errorMessage }) {
       { id: member.id, status: active ? "inactive" : "active" },
       { onSuccess: () => toast.success(t(active ? "deactivated" : "activated", { name })), onError: (err) => toast.error(errorMessage(err)) },
     );
+  const removeMember = async () => {
+    if (!(await confirm({ title: t("remove.title"), description: t("remove.text", { name }), confirmLabel: t("remove.button") }))) return;
+    remove.mutate(member.id, { onSuccess: () => toast.success(t("removed", { name })), onError: (err) => toast.error(errorMessage(err)) });
+  };
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={active}
-      aria-label={t(active ? "deactivate" : "activate", { name })}
-      title={t(active ? "deactivate" : "activate", { name })}
-      disabled={change.isPending}
-      onClick={flip}
-      className={cn("relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-60", active ? "bg-success" : "bg-ink/20")}
-    >
-      <span className={cn("bg-surface inline-block size-5 rounded-full shadow transition-transform", active ? "translate-x-[22px] rtl:-translate-x-[22px]" : "translate-x-0.5 rtl:-translate-x-0.5")} />
-    </button>
+    <>
+      <ActionMenu
+        title={t("action")}
+        label={t("actionsFor", { name })}
+        items={[
+          { key: "open", label: t("openEdit"), icon: UserPen, onClick: () => router.push(basePath + "/" + member.id) },
+          { key: "schedule", label: t("scheduleTitle"), icon: CalendarDays, onClick: () => router.push(basePath.replace(/team$/, "schedule")) },
+          { key: "status", label: t(active ? "makeInactive" : "makeActive"), icon: active ? PowerOff : Power, onClick: flip, disabled: change.isPending },
+          { key: "remove", label: t("remove.button"), icon: Trash2, onClick: removeMember, danger: true, disabled: remove.isPending },
+        ]}
+      />
+      {confirmDialog}
+    </>
   );
 }

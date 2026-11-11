@@ -3412,6 +3412,11 @@
     "downloadPdf": "تنزيل PDF"
   },
   "team": {
+    "action": "إجراء",
+    "actionsFor": "إجراءات {name}",
+    "openEdit": "فتح وتعديل",
+    "makeActive": "تنشيط",
+    "makeInactive": "إيقاف",
     "actions": "إجراءات",
     "activate": "تنشيط {name}",
     "deactivate": "إيقاف {name}",

@@ -3412,6 +3412,11 @@
     "downloadPdf": "Download PDF"
   },
   "team": {
+    "action": "Action",
+    "actionsFor": "Actions for {name}",
+    "openEdit": "Open and edit",
+    "makeActive": "Make active",
+    "makeInactive": "Make inactive",
     "actions": "Actions",
     "activate": "Make {name} active",
     "deactivate": "Make {name} inactive",
