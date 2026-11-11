@@ -3410,6 +3410,14 @@
     "downloadPdf": "Download PDF"
   },
   "team": {
+    "perDay": "Different hours on some days",
+    "dates": "Specific dates",
+    "datesHint": "Other hours on a date, even on a day they usually don't work.",
+    "date": "Date",
+    "addDate": "Add the date",
+    "removeDate": "Remove {day}",
+    "noDates": "No specific dates.",
+    "varies": "some days differ",
     "details": "Details",
     "shiftHint": "Qatar time",
     "skillsCount": "{count, plural, =0 {None chosen} one {# service} other {# services}}",

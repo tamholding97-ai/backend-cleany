@@ -48,7 +48,8 @@ export function useShiftLabel() {
     const first = DAYS.indexOf(days[0]);
     const run = days.every((d, i) => DAYS.indexOf(d) === first + i);
     const label = run && days.length > 2 ? `${t(`dayShort.${days[0]}`)}–${t(`dayShort.${days.at(-1)}`)}` : days.map((d) => t(`dayShort.${d}`)).join(" ");
-    return `${label} · ${shift.from}–${shift.to}`;
+    const varies = Object.keys(shift.hours ?? {}).length > 0;
+    return `${label} · ${shift.from}–${shift.to}${varies ? ` (${t("varies")})` : ""}`;
   };
 }
 
@@ -144,7 +145,7 @@ export function TeamView({ service, useErrors, canManage, title, description, ba
   );
 }
 
-const EMPTY = { name: "", nameAr: "", phone: "", jobTitle: "", skills: [], shift: { days: ["sat", "sun", "mon", "tue", "wed", "thu"], from: "08:00", to: "17:00" }, daysOff: [], status: "active", notes: "" };
+const EMPTY = { name: "", nameAr: "", phone: "", jobTitle: "", skills: [], shift: { days: ["sat", "sun", "mon", "tue", "wed", "thu"], from: "08:00", to: "17:00", hours: {}, dates: {} }, daysOff: [], status: "active", notes: "" };
 
 function MemberForm({ service, useErrors, member, services, canManage, onDone }) {
   const t = useTranslations("team");
@@ -156,6 +157,9 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
   const remove = useTeamChange(service, service.remove);
   const [v, setV] = useState(() => (member ? { ...EMPTY, ...member, shift: { ...EMPTY.shift, ...member.shift } } : EMPTY));
   const [dayOff, setDayOff] = useState("");
+  // Other hours on some weekdays (shown when it has some), and the date being added with its hours
+  const [perDay, setPerDay] = useState(() => Object.keys(member?.shift?.hours ?? {}).length > 0);
+  const [special, setSpecial] = useState({ day: "", from: "09:00", to: "13:00" });
   const [error, setError] = useState(null);
   const set = (key) => (e) => setV((s) => ({ ...s, [key]: e.target.value }));
   const setShift = (patch) => setV((s) => ({ ...s, shift: { ...s.shift, ...patch } }));
@@ -176,7 +180,14 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
       phone: v.phone.trim(),
       jobTitle: v.jobTitle.trim(),
       skills: v.skills,
-      shift: { days: DAYS.filter((d) => v.shift.days.includes(d)), from: v.shift.from, to: v.shift.to },
+      shift: {
+        days: DAYS.filter((d) => v.shift.days.includes(d)),
+        from: v.shift.from,
+        to: v.shift.to,
+        // A weekday's own hours only when it's worked and they differ (turned off: the usual hours everywhere)
+        hours: perDay ? Object.fromEntries(Object.entries(v.shift.hours ?? {}).filter(([d, h]) => v.shift.days.includes(d) && h.from < h.to)) : {},
+        dates: v.shift.dates ?? {},
+      },
       daysOff: [...v.daysOff].sort(),
       status: v.status,
       notes: v.notes.trim(),
@@ -257,6 +268,82 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
                 <Input id="tm-to" type="time" dir="ltr" value={v.shift.to} onChange={(e) => setShift({ to: e.target.value })} />
               </Field>
             </div>
+          </div>
+
+          {/* Other hours on some weekdays */}
+          <label className="text-ink mt-4 inline-flex cursor-pointer items-center gap-2 text-[13px] font-medium">
+            <input type="checkbox" className="size-4 accent-[var(--color-brand)]" checked={perDay} onChange={(e) => setPerDay(e.target.checked)} />
+            {t("perDay")}
+          </label>
+          {perDay && (
+            <div className="mt-3 grid gap-2 md:grid-cols-2">
+              {DAYS.filter((d) => v.shift.days.includes(d)).map((d) => {
+                const h = v.shift.hours?.[d] ?? { from: v.shift.from, to: v.shift.to };
+                const own = Boolean(v.shift.hours?.[d]);
+                const setDay = (patch) => {
+                  const next = { ...h, ...patch };
+                  setV((s) => {
+                    const hours = { ...(s.shift.hours ?? {}) };
+                    if (next.from === s.shift.from && next.to === s.shift.to) delete hours[d];
+                    else hours[d] = next;
+                    return { ...s, shift: { ...s.shift, hours } };
+                  });
+                };
+                return (
+                  <div key={d} className={cn("border-line flex items-center gap-2 rounded-xl border px-3 py-2", own && "border-brand bg-brand-soft/30")}>
+                    <span className="text-ink w-16 shrink-0 text-[13px] font-semibold">{t(`dayShort.${d}`)}</span>
+                    <Input type="time" dir="ltr" className="h-9 min-w-0 flex-1" value={h.from} onChange={(e) => setDay({ from: e.target.value })} aria-label={`${t(`dayShort.${d}`)} ${t("from")}`} />
+                    <span className="text-muted" aria-hidden>
+                      –
+                    </span>
+                    <Input type="time" dir="ltr" className="h-9 min-w-0 flex-1" value={h.to} onChange={(e) => setDay({ to: e.target.value })} aria-label={`${t(`dayShort.${d}`)} ${t("to")}`} />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* A date's own hours (worked even on a day that isn't a shift day) */}
+          <div className="border-line mt-4 border-t pt-4">
+            <p className="text-ink text-[13px] font-semibold">{t("dates")}</p>
+            <p className="text-muted mb-2.5 text-[12.5px]">{t("datesHint")}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input type="date" dir="ltr" className="w-44" value={special.day} onChange={(e) => setSpecial((x) => ({ ...x, day: e.target.value }))} aria-label={t("date")} />
+              <Input type="time" dir="ltr" className="w-32" value={special.from} onChange={(e) => setSpecial((x) => ({ ...x, from: e.target.value }))} aria-label={t("from")} />
+              <Input type="time" dir="ltr" className="w-32" value={special.to} onChange={(e) => setSpecial((x) => ({ ...x, to: e.target.value }))} aria-label={t("to")} />
+              <Button
+                variant="secondary"
+                disabled={!special.day || !(special.from < special.to)}
+                onClick={() => {
+                  setV((s) => ({ ...s, shift: { ...s.shift, dates: { ...(s.shift.dates ?? {}), [special.day]: { from: special.from, to: special.to } } } }));
+                  setSpecial((x) => ({ ...x, day: "" }));
+                }}
+              >
+                <Plus className="size-4" aria-hidden />
+                {t("addDate")}
+              </Button>
+            </div>
+            {Object.keys(v.shift.dates ?? {}).length > 0 ? (
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {Object.entries(v.shift.dates)
+                  .sort(([a], [b]) => a.localeCompare(b))
+                  .map(([d, h]) => (
+                    <span key={d} className="border-brand/40 bg-brand-soft/40 text-ink inline-flex items-center gap-1 rounded-full border py-0.5 ps-2.5 pe-1 text-[12.5px]" dir="ltr">
+                      {d} · {h.from}–{h.to}
+                      <button
+                        type="button"
+                        onClick={() => setV((s) => ({ ...s, shift: { ...s.shift, dates: Object.fromEntries(Object.entries(s.shift.dates).filter(([x]) => x !== d)) } }))}
+                        aria-label={t("removeDate", { day: d })}
+                        className="hover:bg-ink/10 rounded-full p-0.5"
+                      >
+                        <X className="size-3" aria-hidden />
+                      </button>
+                    </span>
+                  ))}
+              </div>
+            ) : (
+              <p className="text-muted mt-2 text-[12.5px]">{t("noDates")}</p>
+            )}
           </div>
         </section>
 

@@ -28,7 +28,7 @@ test("a shift: days, hours, days off", () => {
   assert.equal(onShift(maria, at(SUN, "15:00"), at(SUN, "17:30")), false, "runs past the shift");
   assert.equal(onShift(maria, at(FRI, "13:00"), at(FRI, "15:00")), false, "not a shift day");
   assert.equal(onShift({ ...maria, daysOff: [SUN] }, at(SUN, "08:00"), at(SUN, "10:00")), false, "a day off");
-  assert.deepEqual(shiftOn(maria, SUN), { from: "08:00", to: "17:00" });
+  assert.deepEqual(shiftOn(maria, SUN), { from: "08:00", to: "17:00", special: false });
   assert.equal(shiftOn(maria, FRI), "off");
   assert.equal(shiftOn({ ...maria, daysOff: [SUN] }, SUN), "day_off");
 });
@@ -92,4 +92,24 @@ test("the next free times: up to four, in order", () => {
     [addDays(SUN, 1), "morning"],
   ]);
   assert.deepEqual(nextFreeTimes({ fromDay: SUN, days: 7, settings, closedDays: [], members: [joy], busy: [], need: { types: ["deep_home"], hours: 2, teamSize: 1 }, now: earlyMorning }), [], "nobody trained");
+});
+
+test("other hours on some weekdays, and a date's own hours", () => {
+  const MON = addDays(SUN, 1);
+  const lina: Member = {
+    id: "l",
+    skills: ["res_regular"],
+    // Sun–Thu 08:00–17:00, Mondays 12:00–16:00; one Friday 09:00–13:00; a Sunday 14:00–18:00
+    shift: { days: ["sun", "mon", "tue", "wed", "thu"], from: "08:00", to: "17:00", hours: { mon: { from: "12:00", to: "16:00" } }, dates: { [FRI]: { from: "09:00", to: "13:00" }, [SUN]: { from: "14:00", to: "18:00" } } },
+    daysOff: [],
+  };
+  assert.deepEqual(shiftOn(lina, MON), { from: "12:00", to: "16:00", special: false });
+  assert.deepEqual(shiftOn(lina, FRI), { from: "09:00", to: "13:00", special: true }, "works a Friday that date");
+  assert.deepEqual(shiftOn(lina, SUN), { from: "14:00", to: "18:00", special: true }, "the date replaces the week's hours");
+  assert.equal(onShift(lina, at(MON, "09:00"), at(MON, "11:00")), false);
+  assert.equal(onShift(lina, at(MON, "12:00"), at(MON, "16:00")), true);
+  assert.equal(onShift(lina, at(SUN, "08:00"), at(SUN, "10:00")), false);
+  assert.equal(onShift({ ...lina, daysOff: [FRI] }, at(FRI, "09:00"), at(FRI, "11:00")), false, "a day off still wins");
+  assert.equal(shiftValid({ ...lina.shift, hours: { mon: { from: "16:00", to: "12:00" } } }), false);
+  assert.equal(shiftValid({ ...lina.shift, dates: { "2026-13-40": { from: "09:00", to: "12:00" } } }), false);
 });

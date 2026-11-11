@@ -19,12 +19,22 @@ export const MIN_WINDOW_MINUTES = 60;
 /** Qatar is UTC+3 all year (no daylight saving) */
 const QATAR_OFFSET_MS = 3 * 3600_000;
 
-export interface Shift {
-  /** The days of the week worked */
-  days: DayKey[];
+export interface Hours {
   /** "08:00" */
   from: string;
   to: string;
+}
+
+export interface Shift {
+  /** The days of the week worked */
+  days: DayKey[];
+  /** The usual hours: "08:00" */
+  from: string;
+  to: string;
+  /** Other hours on some of those days (a shorter Thursday) */
+  hours?: Partial<Record<DayKey, Hours>>;
+  /** Hours on a date ("2026-11-20"), worked or not that weekday: they replace the week's */
+  dates?: Record<string, Hours>;
 }
 
 export interface Member {
@@ -52,9 +62,33 @@ export const isDay = (v: unknown): v is string => typeof v === "string" && DAY.t
 const minutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 
-/** A shift that can be worked: at least one day, and a start before its end */
+const hoursValid = (h: Partial<Hours> | null | undefined): h is Hours => Boolean(h && isTime(h.from) && isTime(h.to) && h.from < h.to);
+
+/** A shift that can be worked: at least one day, a start before its end, and so for its other hours and dates */
 export const shiftValid = (s: Partial<Shift> | null | undefined): s is Shift =>
-  Boolean(s && Array.isArray(s.days) && s.days.length > 0 && s.days.every((d) => DAY_KEYS.includes(d)) && isTime(s.from) && isTime(s.to) && s.from < s.to);
+  Boolean(
+    s &&
+      Array.isArray(s.days) &&
+      s.days.length > 0 &&
+      s.days.every((d) => DAY_KEYS.includes(d)) &&
+      hoursValid(s as Hours) &&
+      Object.entries(s.hours ?? {}).every(([d, h]) => DAY_KEYS.includes(d as DayKey) && hoursValid(h)) &&
+      Object.entries(s.dates ?? {}).every(([d, h]) => isDay(d) && hoursValid(h)),
+  );
+
+/**
+ * The hours a member works on a day, or null: a day off, else the date's own hours, else the weekday's (its own
+ * hours, or the usual ones) when it is a shift day
+ */
+export function hoursOn(m: Member, day: string): (Hours & { special: boolean }) | null {
+  if (m.daysOff.includes(day) || !shiftValid(m.shift)) return null;
+  const date = m.shift.dates?.[day];
+  if (date) return { ...date, special: true };
+  const key = dayKey(day);
+  if (!m.shift.days.includes(key)) return null;
+  const own = m.shift.hours?.[key];
+  return own ? { ...own, special: false } : { from: m.shift.from, to: m.shift.to, special: false };
+}
 
 // ---------------------------------------------------------------- Qatar days and times
 
@@ -82,10 +116,11 @@ export function onShift(m: Member, start: Date, end: Date) {
   if (!shiftValid(m.shift) || end <= start) return false;
   const day = qatarDay(start);
   if (qatarDay(new Date(end.getTime() - 1)) !== day) return false;
-  if (!m.shift.days.includes(dayKey(day)) || m.daysOff.includes(day)) return false;
+  const hours = hoursOn(m, day);
+  if (!hours) return false;
   const from = qatarMinutes(start);
   const to = from + Math.round((end.getTime() - start.getTime()) / 60_000);
-  return from >= minutes(m.shift.from) && to <= minutes(m.shift.to);
+  return from >= minutes(hours.from) && to <= minutes(hours.to);
 }
 
 /** Trained for every service in the visit */
@@ -194,9 +229,8 @@ export function nextFreeTimes(input: Omit<DayInput, "day"> & { fromDay: string; 
   return out;
 }
 
-/** A member's shift on a day, for the schedule: its hours, or why there's none */
-export function shiftOn(m: Member, day: string): { from: string; to: string } | "off" | "day_off" {
+/** A member's shift on a day, for the schedule: its hours (special: that date's own), or why there's none */
+export function shiftOn(m: Member, day: string): { from: string; to: string; special: boolean } | "off" | "day_off" {
   if (m.daysOff.includes(day)) return "day_off";
-  if (!shiftValid(m.shift) || !m.shift.days.includes(dayKey(day))) return "off";
-  return { from: m.shift.from, to: m.shift.to };
+  return hoursOn(m, day) ?? "off";
 }

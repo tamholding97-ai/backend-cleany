@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { DAY_KEYS, type DayKey } from "@cleany/rules/settings";
-import { addDays, isDay, qatarTime, shiftOn, shiftValid, type Busy, type Member } from "@cleany/rules/team";
+import { addDays, isDay, qatarTime, shiftOn, shiftValid, type Busy, type Member, type Shift } from "@cleany/rules/team";
 import type { Queryable } from "./db";
 import { AppError } from "./errors";
 
@@ -11,10 +11,22 @@ import { AppError } from "./errors";
 // ---------------------------------------------------------------- a team member
 
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM");
-const shift = z
-  .object({ days: z.array(z.enum(DAY_KEYS as [DayKey, ...DayKey[]])).max(7), from: time, to: time })
-  .refine((s) => s.from < s.to, { message: "The shift ends after it starts", path: ["to"] });
 const day = z.string().refine(isDay, "Use YYYY-MM-DD");
+const hours = z.object({ from: time, to: time }).refine((h) => h.from < h.to, { message: "The hours end after they start", path: ["to"] });
+const dayKeyEnum = z.enum(DAY_KEYS as [DayKey, ...DayKey[]]);
+const shift = z
+  .object({
+    days: z.array(dayKeyEnum).max(7),
+    from: time,
+    to: time,
+    // Other hours on some weekdays, and a date's own hours
+    hours: z.record(dayKeyEnum, hours).default({}),
+    dates: z
+      .record(day, hours)
+      .refine((d) => Object.keys(d).length <= 120, "Up to 120 dates")
+      .default({}),
+  })
+  .refine((s) => s.from < s.to, { message: "The shift ends after it starts", path: ["to"] });
 
 const fields = {
   name: z.string().trim().min(1, "Enter the name").max(100),
@@ -57,7 +69,7 @@ interface StaffRow {
   phone: string | null;
   job_title: string;
   skills: string[];
-  shift: { days?: DayKey[]; from?: string; to?: string };
+  shift: { days?: DayKey[]; from?: string; to?: string; hours?: Shift["hours"]; dates?: Shift["dates"] };
   days_off: string[];
   status: "active" | "inactive" | "removed";
   notes: string;
@@ -67,7 +79,14 @@ interface StaffRow {
 const STAFF_COLUMNS = `id, name, name_ar, phone, job_title, skills, shift, ARRAY(SELECT to_char(d, 'YYYY-MM-DD') FROM unnest(days_off) d ORDER BY d) AS days_off,
   status, notes, created_at`;
 
-const shiftOf = (r: StaffRow) => ({ days: r.shift?.days ?? [], from: r.shift?.from ?? "", to: r.shift?.to ?? "" });
+const shiftOf = (r: StaffRow) => ({
+  days: r.shift?.days ?? [],
+  from: r.shift?.from ?? "",
+  to: r.shift?.to ?? "",
+  // Only the shift days' own hours count; dates from a week ago on are shown (older ones are kept)
+  hours: Object.fromEntries(Object.entries(r.shift?.hours ?? {}).filter(([d]) => (r.shift?.days ?? []).includes(d as DayKey))),
+  dates: r.shift?.dates ?? {},
+});
 
 export const presentMember = (r: StaffRow) => ({
   id: r.id,
@@ -76,7 +95,7 @@ export const presentMember = (r: StaffRow) => ({
   phone: r.phone ?? "",
   jobTitle: r.job_title,
   skills: r.skills,
-  shift: shiftOf(r),
+  shift: { ...shiftOf(r), dates: Object.fromEntries(Object.entries(shiftOf(r).dates).filter(([d]) => d >= addDays(new Date().toISOString().slice(0, 10), -7)).sort()) },
   /** Days off from a week ago on (older ones are kept, not shown) */
   daysOff: r.days_off.filter((d) => d >= addDays(new Date().toISOString().slice(0, 10), -7)),
   status: r.status,

@@ -123,7 +123,7 @@ function ScheduleCell({ cell }) {
   const off = cell.shift === "off" || cell.shift === "day_off";
   return (
     <div className="flex min-h-14 flex-col gap-1">
-      <span className={cn("text-[11.5px] font-medium", off ? "text-muted" : "text-ink/70")} dir="ltr">
+      <span className={cn("w-fit rounded text-[11.5px] font-medium", off ? "text-muted" : "text-ink/70", cell.shift?.special && "bg-gold/20 text-ink px-1")} dir="ltr" title={cell.shift?.special ? t("dates") : undefined}>
         {cell.shift === "off" ? t("off") : cell.shift === "day_off" ? t("dayOff") : `${cell.shift.from}–${cell.shift.to}`}
       </span>
       {cell.items.map((i) => (
