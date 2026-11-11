@@ -250,11 +250,11 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
           {services.length === 0 ? (
             <p className="text-muted text-sm">{t("noServices")}</p>
           ) : (
-            <div className="flex max-h-64 flex-col gap-3 overflow-y-auto pe-1">
+            <div className="flex flex-col gap-4">
               {Object.entries(groups).map(([key, g]) => (
                 <div key={key}>
                   <p className="text-muted mb-1 text-[11.5px] font-semibold tracking-wide uppercase">{g.name}</p>
-                  <div className="grid gap-1.5 sm:grid-cols-2">
+                  <div className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
                     {g.items.map((s) => (
                       <label key={s.key} className={cn("border-line flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-1.5 text-[13px]", v.skills.includes(s.key) && "border-brand bg-brand-soft/40")}>
                         <input type="checkbox" className="size-4 accent-[var(--color-brand)]" checked={v.skills.includes(s.key)} onChange={() => setV((x) => ({ ...x, skills: toggle(x.skills, s.key) }))} />
@@ -373,7 +373,7 @@ export function MemberPage({ service, useErrors, canManage, id, basePath, listLa
       ) : !adding && !member ? (
         <StateMessage icon={UsersRound} title={t("notFound")} action={<Button variant="secondary" onClick={back}>{t("back")}</Button>} />
       ) : (
-        <div className="max-w-4xl">
+        <div>
           <MemberForm key={member?.id ?? "new"} service={service} useErrors={useErrors} member={member} services={data.services} canManage={canManage && (adding || member)} onDone={back} />
         </div>
       )}
