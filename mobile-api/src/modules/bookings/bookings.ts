@@ -5,7 +5,8 @@ import { customerNotice } from "@cleany/rules/orders";
 import { WINDOW_KEYS } from "@cleany/rules/settings";
 import { BOOKING_STATUSES } from "@cleany/rules/statuses";
 import { addDays, dayWindows, isDay, nextFreeTimes, qatarDay, qatarTime } from "@cleany/rules/team";
-import { cancelRequestBody, customerBooking, customerDecision, customerPolicy, requestCancellation, rescheduleBody, rescheduleBooking, takeOrderFee } from "@cleany/server/orders";
+import { cancelRequestBody, customerBooking, customerDecision, customerPolicy, customerReceipt, requestCancellation, rescheduleBody, rescheduleBooking, reviewBody, reviewBooking, takeOrderFee } from "@cleany/server/orders";
+import { receiptHtml } from "./receipt-html";
 import { availabilityInputs } from "@cleany/server/team";
 import { bilingualMail, type MailLang } from "@cleany/server/mail-layout";
 import { env } from "@/config/env";
@@ -18,6 +19,7 @@ import { authenticate } from "@/middleware/auth.middleware";
 import { parseBody, parseQuery, publicRoute, route } from "@/middleware/route";
 import { optionalText, paged, pageQuery } from "@/utils/paging";
 import { estimateFor, estimateInput } from "@/modules/catalog/catalog";
+import { savedAddress } from "@/modules/addresses/addresses";
 
 // A booking request from the booking form (the app, and the website without an account): priced on the server like
 // the estimate, checked against the company's free times of day (a team trained for every service, on shift and
@@ -25,6 +27,16 @@ import { estimateFor, estimateInput } from "@/modules/catalog/catalog";
 // company dashboard (packages/server/src/orders.ts). A partner's order fee is taken from the category's wallet now.
 
 const text = (max: number) => z.string().trim().max(max);
+
+const addressBody = z.object({
+  area: text(60).min(1, "Choose the area"),
+  zone: text(20).default(""),
+  street: text(120).default(""),
+  building: text(60).default(""),
+  unit: text(60).default(""),
+  mapLink: z.union([z.literal(""), z.string().trim().url().max(500)]).default(""),
+  notes: text(500).default(""),
+});
 
 const bookingBody = estimateInput.omit({ date: true, window: true }).extend({
   schedule: z.discriminatedUnion("type", [
@@ -46,15 +58,9 @@ const bookingBody = estimateInput.omit({ date: true, window: true }).extend({
     business: text(160).default(""),
     vat: text(40).default(""),
   }),
-  address: z.object({
-    area: text(60).min(1, "Choose the area"),
-    zone: text(20).default(""),
-    street: text(120).default(""),
-    building: text(60).default(""),
-    unit: text(60).default(""),
-    mapLink: z.union([z.literal(""), z.string().trim().url().max(500)]).default(""),
-    notes: text(500).default(""),
-  }),
+  /** The address, or (signed in) `addressId`: one of the customer's saved addresses */
+  address: addressBody.optional(),
+  addressId: z.string().uuid().optional(),
   instructions: text(1000).default(""),
   /** Online payment comes with the card gateway (Go live) */
   payment: z.enum(["cash", "card_on_site"]).default("cash"),
@@ -79,7 +85,14 @@ export const createRoute = publicRoute(async ({ req, ip, locale }) => {
     if (again) return created({ id: again.id, ref: again.ref, status: again.status, pricing: again.pricing, total: again.total === null ? null : Number(again.total), preferredDate: again.preferred_date, timeWindow: again.time_window, trackingToken: null });
   }
 
-  const area = await queryOne<{ key: string }>(`SELECT key FROM service_areas WHERE key = $1 AND is_active`, [input.address.area]);
+  // A saved address (signed in), or the one typed in
+  if (input.addressId) {
+    if (!member) throw Errors.authRequired();
+    input.address = addressBody.parse(await savedAddress(member.id, input.addressId));
+  }
+  if (!input.address) throw new AppError("ADDRESS_REQUIRED", "Choose a saved address or enter one");
+  const address = input.address;
+  const area = await queryOne<{ key: string }>(`SELECT key FROM service_areas WHERE key = $1 AND is_active`, [address.area]);
   if (!area) throw new AppError("AREA_NOT_FOUND", "Choose one of the areas Cleany serves");
   const scheduled = input.schedule.type === "scheduled" ? input.schedule : null;
   const priced = await estimateFor({ ...input, date: scheduled?.date ?? null, window: scheduled?.window ?? null }, member?.id ?? null);
@@ -140,7 +153,7 @@ export const createRoute = publicRoute(async ({ req, ip, locale }) => {
         result.pricing,
         JSON.stringify({ rooms: input.rooms, bathrooms: input.bathrooms, size: input.size, workers: input.workers, hours: input.hours, materials: input.materials, wantsQuote: input.wantsQuote }),
         input.instructions || null,
-        JSON.stringify({ zone: input.address.zone, street: input.address.street, building: input.address.building, unit: input.address.unit, mapLink: input.address.mapLink, notes: input.address.notes }),
+        JSON.stringify({ zone: address.zone, street: address.street, building: address.building, unit: address.unit, mapLink: address.mapLink, notes: address.notes }),
         area.key,
         scheduled ? "scheduled" : "immediate",
         day,
@@ -347,3 +360,46 @@ async function emailNewOrder(companyId: string, bookingId: string, ref: string) 
     ),
   );
 }
+
+// POST /api/v1/bookings/:id/review { rating 1–5, tags?, comment? } -> the booking (rated: once, a completed visit, within 30 days)
+export const reviewRoute = publicRoute<{ id: string }>(async ({ req, params }) => {
+  const who = await bookingOwner(req);
+  const body = await parseBody(req, reviewBody);
+  await withTransaction((tx) => reviewBooking(tx, params.id, who, body));
+  return ok(await customerBooking(db, params.id, who));
+});
+
+// GET /api/v1/bookings/:id/receipt -> { number, issuedAt, company, customer, address, visit, lines, money, payments, paid, due }
+//   ?format=html: the printable receipt (English and Arabic)
+export const receiptRoute = publicRoute<{ id: string }>(async ({ req, params }) => {
+  const receipt = await customerReceipt(db, params.id, await bookingOwner(req));
+  if (req.nextUrl.searchParams.get("format") === "html") return new Response(receiptHtml(receipt), { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "private, no-store" } });
+  return ok(receipt);
+});
+
+const paymentsQuery = z.object({ ...pageQuery });
+
+// GET /api/v1/payments?page&pageSize (signed in) -> { items: [{ id, bookingId, ref, kind, method, amount, status, createdAt }], total, page, pageSize, pages }
+export const paymentsRoute = route(
+  async ({ req, member }) => {
+    const q = parseQuery(req, paymentsQuery);
+    const [rows, count] = await Promise.all([
+      queryRows<{ id: string; booking_id: string; ref: string; kind: string; method: string; amount: string; status: string; created_at: Date }>(
+        `SELECT p.id, p.booking_id, b.ref, p.kind, p.method, p.amount, p.status, p.created_at
+           FROM booking_payments p JOIN bookings b ON b.id = p.booking_id
+          WHERE b.member_id = $1 ORDER BY p.created_at DESC LIMIT $2 OFFSET $3`,
+        [member.id, q.pageSize, (q.page - 1) * q.pageSize],
+      ),
+      queryOne<{ n: string }>(`SELECT count(*) AS n FROM booking_payments p JOIN bookings b ON b.id = p.booking_id WHERE b.member_id = $1`, [member.id]),
+    ]);
+    return ok(
+      paged(
+        rows.map((r) => ({ id: r.id, bookingId: r.booking_id, ref: r.ref, kind: r.kind, method: r.method, amount: Number(r.amount), status: r.status, createdAt: r.created_at.toISOString() })),
+        Number(count?.n ?? 0),
+        q.page,
+        q.pageSize,
+      ),
+    );
+  },
+  { empty: { items: [], total: 0, page: 1, pageSize: 20, pages: 1 } },
+);

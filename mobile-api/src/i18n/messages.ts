@@ -82,6 +82,12 @@ const ERRORS: Record<string, Text> = {
   INTERNAL_SERVER_ERROR: { en: "Something went wrong. Please try again.", ar: "حدث خطأ ما. يرجى المحاولة مجددًا." },
   // Bookings and orders
   SLOT_TAKEN: { en: "No team is free for this time of day any more: choose another.", ar: "لم يعد هناك فريق متاح في هذه الفترة: اختر فترة أخرى." },
+  ADDRESS_NOT_FOUND: { en: "This address doesn't exist.", ar: "هذا العنوان غير موجود." },
+  TOO_MANY_ADDRESSES: { en: "You can save up to 20 addresses: delete one first.", ar: "يمكنك حفظ 20 عنوانًا كحد أقصى: احذف عنوانًا أولًا." },
+  ADDRESS_REQUIRED: { en: "Choose a saved address or enter one.", ar: "اختر عنوانًا محفوظًا أو أدخل عنوانًا." },
+  ALREADY_REVIEWED: { en: "You've already rated this visit.", ar: "لقد قيّمت هذه الزيارة من قبل." },
+  CANNOT_REVIEW: { en: "You can rate a visit once it's completed, within 30 days.", ar: "يمكنك تقييم الزيارة بعد اكتمالها، خلال 30 يومًا." },
+  NO_RECEIPT_YET: { en: "The receipt is ready once the visit is completed or paid.", ar: "يصبح الإيصال جاهزًا بعد اكتمال الزيارة أو الدفع." },
   TOO_LATE_TO_MOVE: { en: "A visit can be moved until 24 hours before it starts.", ar: "يمكن تغيير موعد الزيارة حتى 24 ساعة قبل بدئها." },
   CANCEL_PENDING: { en: "Your cancellation request is waiting for the company's answer.", ar: "طلب الإلغاء بانتظار رد الشركة." },
   CANNOT_CANCEL: { en: "Cleany's own visits can't be cancelled here: move it to another time, or contact us.", ar: "لا يمكن إلغاء زيارات كليني من هنا: غيّر موعدها أو تواصل معنا." },

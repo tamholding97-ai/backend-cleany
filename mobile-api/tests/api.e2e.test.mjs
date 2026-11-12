@@ -600,3 +600,75 @@ describe("a team member signs in to the Team app and runs the job (Sidra)", () =
     expectError(await company("GET", "/api/v1/staff/me", { token: staff }), 401, "SESSION_ENDED");
   });
 });
+
+describe("a customer's addresses, rating a visit, the receipt and payments", () => {
+  let token, home, office, sidra, id, total;
+  const day = nextDay(3, 4);
+
+  test("saved addresses: the first is the default; another made default; deleting the default passes it on", async () => {
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Aisha Customer", phone, password: PASSWORD, acceptedLegal: legal } }));
+    token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    expectError(await call("POST", "/api/v1/addresses", { token, body: { area: "nowhere" } }), 400, "AREA_NOT_SERVED");
+    home = data(await call("POST", "/api/v1/addresses", { token, body: { label: "Home", area: "al_sadd", zone: "38", street: "Al Sadd St", building: "12", unit: "Flat 4" } }), 201);
+    assert.equal(home.isDefault, true);
+    office = data(await call("POST", "/api/v1/addresses", { token, body: { label: "Office", area: "al_sadd", street: "C Ring Rd", isDefault: true } }), 201);
+    let list = data(await call("GET", "/api/v1/addresses", { token })).items;
+    assert.deepEqual(list.map((a) => [a.label, a.isDefault]), [["Office", true], ["Home", false]]);
+    assert.equal(data(await call("PATCH", `/api/v1/addresses/${home.id}`, { token, body: { label: "My home", isDefault: true } })).isDefault, true);
+    data(await call("DELETE", `/api/v1/addresses/${home.id}`, { token }));
+    list = data(await call("GET", "/api/v1/addresses", { token })).items;
+    assert.deepEqual(list.map((a) => [a.label, a.isDefault]), [["Office", true]]);
+    expectError(await call("DELETE", `/api/v1/addresses/${home.id}`, { token }), 400, "ADDRESS_NOT_FOUND");
+  });
+
+  test("booking with a saved address; done and paid; the receipt; rated once; the company's reviews", async () => {
+    sidra = await companyLogin("ops@sidra.qa");
+    const b = data(
+      await call("POST", "/api/v1/bookings", {
+        token,
+        body: {
+          companyId: "5a1d0000-0000-4000-8000-000000000001",
+          category: "residential_cleaning",
+          types: ["res_regular"],
+          rooms: 1,
+          bathrooms: 1,
+          schedule: { type: "scheduled", date: day, window: "morning" },
+          contact: { name: "Aisha Customer", phone: "+974 5555 0105" },
+          addressId: office.id,
+          payment: "cash",
+        },
+      }),
+      201,
+    );
+    id = b.id;
+    total = b.total;
+    const C = `/api/v1/bookings/${id}`;
+    const O = `/api/v1/orders/${id}`;
+    assert.equal(data(await call("GET", C, { token })).booking.address.street, "C Ring Rd");
+    expectError(await call("GET", `${C}/receipt`, { token }), 200, "NO_RECEIPT_YET");
+    expectError(await call("POST", `${C}/review`, { token, body: { rating: 5 } }), 400, "CANNOT_REVIEW");
+    data(await company("POST", `${O}/accept`, { token: sidra, body: { start: `${day}T09:00:00+03:00` } }));
+    const c = data(await company("GET", `${O}/candidates`, { token: sidra }));
+    data(await company("POST", `${O}/assign`, { token: sidra, body: { staffIds: c.members.filter((m) => m.free).map((m) => m.id).slice(0, c.needed) } }));
+    for (const s of ["on-the-way", "arrived", "start", "finish"]) data(await company("POST", `${O}/${s}`, { token: sidra }));
+    data(await company("POST", `${O}/payment`, { token: sidra, body: { method: "cash", amount: total } }));
+
+    const receipt = data(await call("GET", `${C}/receipt`, { token }));
+    assert.deepEqual([receipt.number, receipt.money.total, receipt.paid, receipt.due], [b.ref, total, total, 0]);
+    const page = await fetch(`${API_URL}${C}/receipt?format=html`, { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get("content-type"), /text\/html/);
+    assert.match(await page.text(), new RegExp(b.ref));
+
+    const rated = data(await call("POST", `${C}/review`, { token, body: { rating: 5, tags: ["On time"], comment: "Very careful team" } }));
+    assert.deepEqual([rated.review.rating, rated.review.status, rated.can.review], [5, "published", false]);
+    expectError(await call("POST", `${C}/review`, { token, body: { rating: 4 } }), 400, "ALREADY_REVIEWED");
+    const reviews = data(await call("GET", "/api/v1/companies/5a1d0000-0000-4000-8000-000000000001/reviews"));
+    assert.ok(reviews.items.some((r) => r.comment === "Very careful team" && r.name === "Aisha"));
+    assert.ok(reviews.average >= 1 && reviews.count >= 1);
+    const payments = data(await call("GET", "/api/v1/payments", { token }));
+    assert.deepEqual([payments.total, payments.items[0].ref, payments.items[0].amount], [1, b.ref, total]);
+  });
+});

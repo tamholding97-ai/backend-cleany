@@ -811,11 +811,19 @@ export async function customerBooking(q: Queryable, bookingId: string, who: { me
     : null;
   if (!row) throw new AppError("BOOKING_NOT_FOUND", "This booking doesn't exist");
   const d = await loadOrder(q, row.company_id, bookingId);
+  const review = (
+    await q.query<{ rating: number; tags: string[]; comment: string | null; status: string; reply: string | null; created_at: Date }>(
+      `SELECT rating, tags, comment, status, reply, created_at FROM reviews WHERE booking_id = $1`,
+      [bookingId],
+    )
+  ).rows[0];
   // What the customer reads: no internal notes, no order fee, the team by name only
   return {
+    review: review ? { rating: review.rating, tags: review.tags, comment: review.comment, status: review.status, reply: review.reply, createdAt: iso(review.created_at) } : null,
     booking: { ...d.order, money: { ...d.order.money, feePct: undefined, fee: undefined }, customer: undefined },
     company: { nameEn: (await q.query<{ name_en: string; name_ar: string }>(`SELECT name_en, name_ar FROM companies WHERE id = $1`, [row.company_id])).rows[0] },
     lines: d.lines,
+    payments: d.payments,
     team: d.team.map((m) => ({ name: m.name, nameAr: m.nameAr })),
     quotes: d.quotes,
     siteVisit: d.siteVisit ? { start: d.siteVisit.start, end: d.siteVisit.end, status: d.siteVisit.status, technician: d.siteVisit.staff, issue: d.siteVisit.issue, findings: d.siteVisit.findings } : null,
@@ -825,7 +833,74 @@ export async function customerBooking(q: Queryable, bookingId: string, who: { me
       declineVisit: canOrder("declineVisit", d.order.status),
       acceptFinal: canOrder("acceptFinal", d.order.status) && !d.quotes.final?.expired,
       declineFinal: canOrder("declineFinal", d.order.status),
+      /** Rate the visit: once it's completed, once, within REVIEW_DAYS */
+      review: !review && d.order.status === "completed" && Boolean(d.order.completedAt) && Date.now() - Date.parse(d.order.completedAt!) < REVIEW_DAYS * 86_400_000,
+      /** The receipt (GET /bookings/:id/receipt): a completed visit, or anything paid */
+      receipt: d.order.status === "completed" || d.payments.some((p) => p.kind === "charge" && p.status === "succeeded"),
     },
+  };
+}
+
+// ---------------------------------------------------------------- the customer's rating, and the receipt
+
+/** How long after the visit it can be rated */
+export const REVIEW_DAYS = 30;
+
+export const reviewBody = z.object({
+  rating: z.number().int().min(1).max(5),
+  tags: z.array(z.string().trim().min(1).max(30)).max(6).default([]),
+  comment: z.string().trim().max(1000).optional(),
+});
+
+/** The customer rates a completed visit, once. A comment with a link waits for Cleany's moderation. */
+export async function reviewBooking(q: Queryable, bookingId: string, who: { memberId: string | null; tokenHash: string | null }, body: z.infer<typeof reviewBody>) {
+  const view = await customerBooking(q, bookingId, who);
+  if (view.review) throw new AppError("ALREADY_REVIEWED", "You've already rated this visit");
+  if (!view.can.review) throw new AppError("CANNOT_REVIEW", "Only a completed visit can be rated, within 30 days");
+  const o = (await q.query<OrderRow>(`${ORDER_SELECT} WHERE b.id = $1 FOR UPDATE OF b`, [bookingId])).rows[0];
+  const comment = body.comment || null;
+  const withLink = Boolean(comment && /(https?:\/\/|www\.|\.[a-z]{2,}\/)/i.test(comment));
+  await q.query(
+    `INSERT INTO reviews (booking_id, company_id, member_id, rating, tags, comment, status) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [o.id, o.company_id, o.member_id, body.rating, [...new Set(body.tags)], comment, withLink ? "pending_moderation" : "published"],
+  );
+  await q.query(`INSERT INTO booking_events (booking_id, kind, actor_type, actor_id, data) VALUES ($1, 'review.added', 'customer', $2, $3)`, [
+    o.id,
+    who.memberId,
+    JSON.stringify({ rating: body.rating }),
+  ]);
+  await noticeCompany(q, o, "review_added", { en: "New rating", ar: "تقييم جديد" }, { en: `the customer rated the visit ${body.rating}/5.`, ar: `قيّم العميل الزيارة ${body.rating}/5.` });
+}
+
+/** The receipt of a booking, as its customer sees it (the app's and the website's printable receipt) */
+export async function customerReceipt(q: Queryable, bookingId: string, who: { memberId: string | null; tokenHash: string | null }) {
+  const view = await customerBooking(q, bookingId, who);
+  if (!view.can.receipt) throw new AppError("NO_RECEIPT_YET", "The receipt is ready once the visit is completed or paid");
+  const extra = (
+    await q.query<{ name_en: string; name_ar: string; cr_number: string | null; contact_name: string; contact_phone: string; business_name: string; vat_number_customer: string | null }>(
+      `SELECT COALESCE(NULLIF(c.name_en, ''), c.legal_name) AS name_en, c.name_ar, c.cr_number,
+              b.contact_name, b.contact_phone, b.business_name, b.vat_number AS vat_number_customer
+         FROM bookings b JOIN companies c ON c.id = b.company_id WHERE b.id = $1`,
+      [bookingId],
+    )
+  ).rows[0];
+  const b = view.booking;
+  const paid = view.payments.filter((p) => p.kind === "charge" && p.status === "succeeded").reduce((sum, p) => sum + p.amount, 0);
+  const total = b.money.total ?? 0;
+  return {
+    number: b.ref,
+    issuedAt: b.completedAt ?? new Date().toISOString(),
+    company: { nameEn: extra.name_en, nameAr: extra.name_ar || extra.name_en, crNumber: extra.cr_number },
+    customer: { name: extra.contact_name, phone: extra.contact_phone, business: extra.business_name || null, vatNumber: extra.vat_number_customer || null },
+    address: b.address,
+    area: b.area,
+    visit: { start: b.startAt, completedAt: b.completedAt },
+    category: b.category,
+    lines: view.lines.map((l) => ({ nameEn: l.nameEn, nameAr: l.nameAr, hours: l.hours, amount: l.amount })),
+    money: { subtotal: b.money.subtotal, discount: b.money.discount, vat: b.money.vat, total, currency: "QAR" },
+    payments: view.payments.filter((p) => p.status === "succeeded").map((p) => ({ kind: p.kind, method: p.method, amount: p.amount, at: p.createdAt })),
+    paid: Math.round(paid * 100) / 100,
+    due: Math.max(0, Math.round((total - paid) * 100) / 100),
   };
 }
 

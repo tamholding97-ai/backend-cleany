@@ -3772,7 +3772,8 @@
       "visit_scheduled": "Site visit scheduled",
       "visit_moved": "Site visit moved",
       "visit_inspected": "Inspection recorded",
-      "staff_issue": "Issue reported by the team"
+      "staff_issue": "Issue reported by the team",
+      "review_added": "Rated by the customer"
     },
     "quotation": "Quotation",
     "initialQuote": "Initial quotation",

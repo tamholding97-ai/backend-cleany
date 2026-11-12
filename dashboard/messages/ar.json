@@ -3772,7 +3772,8 @@
       "visit_scheduled": "تمت جدولة زيارة الموقع",
       "visit_moved": "تم تغيير موعد الزيارة",
       "visit_inspected": "تم تسجيل المعاينة",
-      "staff_issue": "أبلغ الفريق عن مشكلة"
+      "staff_issue": "أبلغ الفريق عن مشكلة",
+      "review_added": "قيّم العميل الزيارة"
     },
     "quotation": "عرض السعر",
     "initialQuote": "عرض السعر المبدئي",

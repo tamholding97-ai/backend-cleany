@@ -381,6 +381,7 @@ export const openApiSpec = {
       description: "Registration, sign-in, tokens and passwords",
     },
     { name: "Profile", description: "The signed-in member" },
+    { name: "Addresses", description: "The customer's saved addresses (the booking form's step 3 can use one: `addressId`)" },
     {
       name: "Two-factor",
       description:
@@ -1802,7 +1803,7 @@ export const openApiSpec = {
         summary: "Send a booking request (the six-step booking form)",
         description:
           "Signed in or not (the website). The estimate's fields, plus `schedule` (immediate, or a date, a time of day and an optional alternative day), " +
-          "`contact`, `address` (an area Cleany and the company serve), `instructions` and `payment` (cash or card to the team; online comes with the card " +
+          "`contact`, `address` (an area Cleany and the company serve; signed in, `addressId` instead: a saved address), `instructions` and `payment` (cash or card to the team; online comes with the card " +
           "gateway). Priced here like POST /estimate, and checked against the free times of day (Immediate takes the earliest free today or tomorrow). " +
           "The company accepts it at an exact arrival time in its company dashboard. A partner's order fee is taken from the category's wallet now. " +
           "Without an account the answer has `trackingToken` (the website's private link). The same `idempotencyKey` from a signed-in customer makes one booking.",
@@ -1958,6 +1959,87 @@ export const openApiSpec = {
             ["WRONG_STEP", "Started, done or cancelled"],
           ]),
         },
+      },
+    },
+    "/api/v1/addresses": {
+      get: {
+        tags: ["Addresses"],
+        summary: "The customer's saved addresses (the default first)",
+        security: [{ bearerAuth: [] }],
+        responses: { 200: ok("The addresses", { type: "object" }, { items: [{ id: "…", ...{ label: "Home", area: "al_sadd", zone: "38", street: "Al Sadd St", building: "12", buildingName: "Tower B", unit: "Flat 1204", mapUrl: "https://maps.app.goo.gl/abc", lat: 25.2854, lng: 51.531, accessNotes: "Gate code 2580", isDefault: true }, area: { key: "al_sadd", name: "Al Sadd" } }] }) },
+      },
+      post: {
+        tags: ["Addresses"],
+        summary: "Save an address (the first one becomes the default; up to 20)",
+        security: [{ bearerAuth: [] }],
+        requestBody: jsonBody({ type: "object", required: ["area"] }, { label: "Home", area: "al_sadd", zone: "38", street: "Al Sadd St", building: "12", buildingName: "Tower B", unit: "Flat 1204", mapUrl: "https://maps.app.goo.gl/abc", lat: 25.2854, lng: 51.531, accessNotes: "Gate code 2580", isDefault: true }),
+        responses: { 201: ok("The address", { type: "object" }, { id: "…", isDefault: true }), 400: errors(400, [["AREA_NOT_SERVED", "An area Cleany doesn't serve"], ["TOO_MANY_ADDRESSES", "Already 20"]]) },
+      },
+    },
+    "/api/v1/addresses/{id}": {
+      patch: {
+        tags: ["Addresses"],
+        summary: "Change an address (any of the fields); isDefault: true makes it the default",
+        security: [{ bearerAuth: [] }],
+        requestBody: jsonBody({ type: "object" }, { label: "Office", isDefault: true }),
+        responses: { 200: ok("The address", { type: "object" }, { id: "…", label: "Office", isDefault: true }), 400: errors(400, [["ADDRESS_NOT_FOUND", "Not this customer's"]]) },
+      },
+      delete: {
+        tags: ["Addresses"],
+        summary: "Delete an address (the newest other one becomes the default)",
+        security: [{ bearerAuth: [] }],
+        responses: { 200: ok("Done", { type: "object" }, { ok: true }), 400: errors(400, [["ADDRESS_NOT_FOUND", "Not this customer's"]]) },
+      },
+    },
+    "/api/v1/bookings/{id}/review": {
+      post: {
+        tags: ["Bookings"],
+        summary: "Rate a completed visit (1–5, tags, a comment): once, within 30 days",
+        description: "Signed in, or the private link's `X-Booking-Token`. A comment with a link waits for Cleany's moderation; the others are published at once. The booking answers with `review`, and `can.review` says when rating is open.",
+        requestBody: jsonBody({ type: "object", required: ["rating"] }, { rating: 5, tags: ["On time", "Thorough"], comment: "Great team, very careful." }),
+        responses: {
+          200: ok("The booking", { type: "object" }, { review: { rating: 5, tags: ["On time"], comment: "Great team", status: "published" }, can: { review: false } }),
+          400: errors(400, [["ALREADY_REVIEWED", "Rated already"], ["CANNOT_REVIEW", "Not completed, or more than 30 days ago"]]),
+        },
+      },
+    },
+    "/api/v1/bookings/{id}/receipt": {
+      get: {
+        tags: ["Bookings"],
+        summary: "The booking's receipt (a completed visit, or anything paid); ?format=html: the printable page in English and Arabic",
+        description: "Signed in, or the private link's `X-Booking-Token` (or `?token=`, for opening the page in a browser).",
+        parameters: [{ name: "format", in: "query", schema: { type: "string", enum: ["html"] } }],
+        responses: {
+          200: ok("The receipt", { type: "object" }, {
+            number: "CLN-40012",
+            issuedAt: "2026-11-15T11:02:00.000Z",
+            company: { nameEn: "Sidra Cleaning", nameAr: "سدرة", crNumber: "123456" },
+            customer: { name: "Aisha", phone: "+97455550101", business: null, vatNumber: null },
+            lines: [{ nameEn: "Regular cleaning", nameAr: "تنظيف دوري", hours: 3, amount: 135 }],
+            money: { subtotal: 135, discount: 0, vat: 0, total: 135, currency: "QAR" },
+            payments: [{ kind: "charge", method: "cash", amount: 135, at: "…" }],
+            paid: 135,
+            due: 0,
+          }),
+          400: errors(400, [["NO_RECEIPT_YET", "Not completed or paid yet"], ["BOOKING_NOT_FOUND", "Not this customer's"]]),
+        },
+      },
+    },
+    "/api/v1/payments": {
+      get: {
+        tags: ["Bookings"],
+        summary: "The customer's payments, newest first (each with its booking, for its receipt)",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "page", in: "query", schema: { type: "integer", minimum: 1, default: 1 } }, { name: "pageSize", in: "query", schema: { type: "integer", minimum: 1, maximum: 50, default: 20 } }],
+        responses: { 200: ok("A page of payments", { type: "object" }, { items: [{ id: "…", bookingId: "…", ref: "CLN-40012", kind: "charge", method: "cash", amount: 135, status: "succeeded", createdAt: "…" }], total: 1, page: 1, pageSize: 20, pages: 1 }) },
+      },
+    },
+    "/api/v1/companies/{id}/reviews": {
+      get: {
+        tags: ["Services"],
+        summary: "A company's published reviews, newest first, with its average rating (no sign-in)",
+        parameters: [{ name: "page", in: "query", schema: { type: "integer", minimum: 1, default: 1 } }, { name: "pageSize", in: "query", schema: { type: "integer", minimum: 1, maximum: 50, default: 20 } }],
+        responses: { 200: ok("A page of reviews", { type: "object" }, { average: 4.8, count: 37, items: [{ rating: 5, tags: ["On time"], comment: "Great team", reply: null, name: "Aisha", createdAt: "…" }], total: 37, page: 1, pageSize: 20, pages: 2 }) },
       },
     },
     "/api/v1/estimate": {

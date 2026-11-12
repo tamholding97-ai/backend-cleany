@@ -9,7 +9,7 @@ import { AppError } from "@/lib/errors";
 import { picturesFor } from "@/lib/media";
 import { ok } from "@/lib/response";
 import { parseQuery, publicRoute } from "@/middleware/route";
-import { optionalText, pageOf, pageQuery } from "@/utils/paging";
+import { optionalText, pageOf, paged, pageQuery } from "@/utils/paging";
 
 // The partner companies customers can book (the app's Companies, a category's companies and a company's own
 // page; the website's too). A company shows while it is an active partner (its profile published by Cleany),
@@ -203,4 +203,37 @@ export const companyRoute = publicRoute<{ id: string }>(
     return ok(await cached(`company:${locale}:${params.id}`, ttl(), () => loadCompany(params.id, locale)));
   },
   { empty: null },
+);
+
+const reviewsQuery = z.object({ ...pageQuery });
+
+// GET /api/v1/companies/:id/reviews?page&pageSize (public) -> { average, count, items: [{ rating, tags, comment, reply, name, createdAt }], total, page, pageSize, pages }
+// Published reviews, newest first; the customer by first name only. Cleany's own company works too.
+export const reviewsRoute = publicRoute<{ id: string }>(
+  async ({ req, params }) => {
+    if (!z.string().uuid().safeParse(params.id).success) throw new AppError("COMPANY_NOT_FOUND", "This company isn't available");
+    const q = parseQuery(req, reviewsQuery);
+    const [rows, summary] = await Promise.all([
+      queryRows<{ rating: number; tags: string[]; comment: string | null; reply: string | null; first_name: string | null; created_at: Date }>(
+        `SELECT r.rating, r.tags, r.comment, r.reply, split_part(btrim(COALESCE(m.name, b.contact_name, '')), ' ', 1) AS first_name, r.created_at
+           FROM reviews r JOIN bookings b ON b.id = r.booking_id LEFT JOIN members m ON m.id = r.member_id
+          WHERE r.company_id = $1 AND r.status = 'published'
+          ORDER BY r.created_at DESC LIMIT $2 OFFSET $3`,
+        [params.id, q.pageSize, (q.page - 1) * q.pageSize],
+      ),
+      queryRows<{ n: string; avg: string | null }>(`SELECT count(*) AS n, round(avg(rating), 1) AS avg FROM reviews WHERE company_id = $1 AND status = 'published'`, [params.id]),
+    ]);
+    const total = Number(summary[0]?.n ?? 0);
+    return ok({
+      average: summary[0]?.avg === null || summary[0]?.avg === undefined ? null : Number(summary[0].avg),
+      count: total,
+      ...paged(
+        rows.map((r) => ({ rating: r.rating, tags: r.tags, comment: r.comment, reply: r.reply, name: r.first_name || null, createdAt: r.created_at.toISOString() })),
+        total,
+        q.page,
+        q.pageSize,
+      ),
+    });
+  },
+  { empty: { average: null, count: 0, items: [], total: 0, page: 1, pageSize: 20, pages: 1 } },
 );

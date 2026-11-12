@@ -27,6 +27,8 @@ const SECURITY_HEADERS: Record<string, string> = {
   "Cache-Control": "no-store",
 };
 const API_CSP = "default-src 'none'; frame-ancestors 'none'";
+// The printable receipt (GET /bookings/:id/receipt?format=html): its own styles, no scripts
+const RECEIPT_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'";
 const DOCS_CSP = [
   "default-src 'none'",
   "script-src 'self' https://cdn.jsdelivr.net",
@@ -47,7 +49,8 @@ export function middleware(req: NextRequest) {
     for (const [key, value] of Object.entries(CORS_HEADERS)) res.headers.set(key, value);
   }
   for (const [key, value] of Object.entries(SECURITY_HEADERS)) res.headers.set(key, value);
-  res.headers.set("Content-Security-Policy", req.nextUrl.pathname.startsWith("/api/docs") ? DOCS_CSP : API_CSP);
+  const path = req.nextUrl.pathname;
+  res.headers.set("Content-Security-Policy", path.startsWith("/api/docs") ? DOCS_CSP : path.endsWith("/receipt") ? RECEIPT_CSP : API_CSP);
   if (process.env.NODE_ENV === "production") {
     res.headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   }
