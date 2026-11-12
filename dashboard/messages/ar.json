@@ -323,7 +323,8 @@
     "STAFF_LOGIN_OFF": "تسجيل دخول هذا العضو متوقف.",
     "BOOKING_NOT_FOUND": "هذا الحجز غير موجود.",
     "NO_CANCEL_REQUEST": "لا يوجد طلب إلغاء بانتظار الرد: حدّث الصفحة.",
-    "REVIEW_NOT_FOUND": "هذا التقييم غير موجود."
+    "REVIEW_NOT_FOUND": "هذا التقييم غير موجود.",
+    "REQUEST_NOT_FOUND": "هذا الطلب غير موجود."
   },
   "users": {
     "title": "المسؤولون",
@@ -3969,5 +3970,66 @@
     "replyRemoved": "تم حذف الرد",
     "companyEmpty": "لا توجد تقييمات بعد",
     "companyEmptyHint": "يمكن للعملاء تقييم الزيارة بعد اكتمالها."
+  },
+  "supportRequests": {
+    "title": "طلبات الدعم",
+    "description": "ما يرسله العملاء من «المساعدة ← الطلبات» في التطبيق. أجب عنها هنا: يصل ردك إلى العميل في التطبيق وبإشعار وبالبريد.",
+    "request": "طلب",
+    "statusLabel": "الحالة",
+    "status": {
+      "open": "مفتوح",
+      "in_review": "قيد المراجعة",
+      "resolved": "تم الحل",
+      "all": "الكل"
+    },
+    "setStatus": {
+      "open": "إعادة الفتح",
+      "in_review": "وضعه قيد المراجعة",
+      "resolved": "تعليمه كمحلول"
+    },
+    "statusHint": "يُبلَّغ العميل عند تغيّر الحالة. إذا كتب العميل مجددًا يُعاد فتح الطلب المحلول.",
+    "type": "النوع",
+    "allTypes": "كل الأنواع",
+    "types": {
+      "booking": "حجز",
+      "team": "الفريق",
+      "damage": "ضرر",
+      "payment": "الدفع",
+      "app": "التطبيق",
+      "account": "حسابي",
+      "other": "أمر آخر"
+    },
+    "search": "بحث",
+    "searchHint": "SR-1001، الحجز، العميل، الهاتف",
+    "columns": {
+      "request": "الطلب",
+      "customer": "العميل",
+      "about": "الحجز",
+      "activity": "آخر نشاط",
+      "status": "الحالة"
+    },
+    "waiting": "بانتظار الرد",
+    "loadFailed": "تعذّر تحميل الطلبات",
+    "empty": "لا شيء يطابق.",
+    "nothingOpen": "لا توجد طلبات مفتوحة.",
+    "sent": "أُرسل {when}",
+    "photo": "صورة {n}",
+    "conversation": "المحادثة",
+    "noReplyYet": "لم يرد أحد بعد.",
+    "statusChanged": "{status} · {who} · {when}",
+    "customer": "العميل",
+    "team": "فريق كليني",
+    "internal": "داخلي",
+    "message": "الرسالة",
+    "replyPlaceholder": "اكتب إلى العميل…",
+    "notePlaceholder": "ملاحظة للفريق (لا يراها العميل)…",
+    "internalNote": "ملاحظة داخلية (يراها الفريق فقط)",
+    "sendReply": "إرسال الرد",
+    "saveNote": "حفظ الملاحظة",
+    "replyAndResolve": "الرد وإغلاق الطلب",
+    "replySent": "تم إرسال الرد: أُبلغ العميل",
+    "noteSaved": "تم حفظ الملاحظة",
+    "statusSaved": "تغيّرت الحالة: أُبلغ العميل",
+    "about": "بخصوص"
   }
 }

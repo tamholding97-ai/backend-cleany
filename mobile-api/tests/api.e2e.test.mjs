@@ -679,3 +679,48 @@ describe("a customer's addresses, rating a visit, the receipt and payments", () 
     assert.deepEqual([payments.total, payments.items[0].ref, payments.items[0].amount], [1, b.ref, total]);
   });
 });
+
+describe("support requests (the app's Help → Requests)", () => {
+  let token, id, photoId;
+
+  test("a request with a photo, about nothing in particular; the photo is private to the customer", async () => {
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Support Customer", phone, password: PASSWORD, acceptedLegal: legal } }));
+    token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    expectError(await call("POST", "/api/v1/support-requests", { token, body: { type: "other", description: "Hi" } }), 400, "VALIDATION_ERROR");
+    expectError(await call("POST", "/api/v1/support-requests", { token, body: { type: "booking", description: "About my visit", bookingId: "00000000-0000-4000-8000-000000000000" } }), 400, "BOOKING_NOT_FOUND");
+
+    const sharp = (await import("sharp")).default;
+    const png = await sharp({ create: { width: 64, height: 48, channels: 3, background: { r: 200, g: 120, b: 40 } } }).png().toBuffer();
+    const form = new FormData();
+    form.set("type", "damage");
+    form.set("description", "A scratch on the kitchen table after the visit.");
+    form.set("contactPhone", "+974 5555 0199");
+    form.append("photos", new Blob([png], { type: "image/png" }), "table.png");
+    const res = await fetch(`${API_URL}/api/v1/support-requests`, { method: "POST", headers: { Authorization: `Bearer ${token}`, ...DEVICE }, body: form });
+    const made = data({ status: res.status, body: await res.json() }, 201);
+    assert.match(made.ref, /^SR-\d{4,}$/);
+    assert.deepEqual([made.status, made.type, made.contactPhone, made.photos.length], ["open", "damage", "+97455550199", 1]);
+    id = made.id;
+    photoId = made.photos[0].id;
+    const photo = await fetch(`${API_URL}${made.photos[0].url}`, { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(photo.status, 200);
+    assert.equal(photo.headers.get("content-type"), "image/webp");
+  });
+
+  test("listed, opened, and added to; another customer can't open it", async () => {
+    const list = data(await call("GET", "/api/v1/support-requests", { token }));
+    assert.equal(list.items[0].id, id);
+    const added = data(await call("POST", `/api/v1/support-requests/${id}/messages`, { token, body: { body: "It's about 10 cm long." } }));
+    assert.deepEqual(added.messages.map((m) => [m.from, m.body]), [["you", "It's about 10 cm long."]]);
+
+    const other = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Other Customer", phone: other, password: PASSWORD, acceptedLegal: legal } }));
+    const otherToken = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone: other, code: await codeSentTo(other) } }), 201).accessToken;
+    expectError(await call("GET", `/api/v1/support-requests/${id}`, { token: otherToken }), 200, "REQUEST_NOT_FOUND");
+    const photo = await fetch(`${API_URL}/api/v1/support-requests/${id}/photos/${photoId}`, { headers: { Authorization: `Bearer ${otherToken}` } });
+    assert.notEqual(photo.headers.get("content-type"), "image/webp");
+  });
+});

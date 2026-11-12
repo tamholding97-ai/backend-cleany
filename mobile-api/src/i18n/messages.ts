@@ -82,6 +82,11 @@ const ERRORS: Record<string, Text> = {
   INTERNAL_SERVER_ERROR: { en: "Something went wrong. Please try again.", ar: "حدث خطأ ما. يرجى المحاولة مجددًا." },
   // Bookings and orders
   SLOT_TAKEN: { en: "No team is free for this time of day any more: choose another.", ar: "لم يعد هناك فريق متاح في هذه الفترة: اختر فترة أخرى." },
+REQUEST_NOT_FOUND: { en: "This request doesn't exist.", ar: "هذا الطلب غير موجود." },
+  TOO_MANY_PHOTOS: { en: "You can add up to 4 photos.", ar: "يمكنك إضافة 4 صور كحد أقصى." },
+  FILE_TOO_LARGE: { en: "Each photo can be up to 10 MB.", ar: "يمكن أن يصل حجم كل صورة إلى 10 ميغابايت." },
+  FILE_NOT_ALLOWED: { en: "Add photos (JPG, PNG, WebP or HEIC).", ar: "أضف صورًا (JPG أو PNG أو WebP أو HEIC)." },
+  FILE_NOT_FOUND: { en: "This photo doesn't exist.", ar: "هذه الصورة غير موجودة." },
   ADDRESS_NOT_FOUND: { en: "This address doesn't exist.", ar: "هذا العنوان غير موجود." },
   TOO_MANY_ADDRESSES: { en: "You can save up to 20 addresses: delete one first.", ar: "يمكنك حفظ 20 عنوانًا كحد أقصى: احذف عنوانًا أولًا." },
   ADDRESS_REQUIRED: { en: "Choose a saved address or enter one.", ar: "اختر عنوانًا محفوظًا أو أدخل عنوانًا." },

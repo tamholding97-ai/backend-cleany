@@ -2042,6 +2042,54 @@ export const openApiSpec = {
         responses: { 200: ok("A page of reviews", { type: "object" }, { average: 4.8, count: 37, items: [{ rating: 5, tags: ["On time"], comment: "Great team", reply: null, name: "Aisha", createdAt: "…" }], total: 37, page: 1, pageSize: 20, pages: 2 }) },
       },
     },
+    "/api/v1/support-requests": {
+      get: {
+        tags: ["Help & Support"],
+        summary: "The customer's support requests, latest activity first (hasReply: Cleany replied since they last wrote)",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "status", in: "query", schema: { type: "string", enum: ["open", "in_review", "resolved"] } }, { name: "page", in: "query", schema: { type: "integer", default: 1 } }, { name: "pageSize", in: "query", schema: { type: "integer", default: 20, maximum: 50 } }],
+        responses: { 200: ok("A page of requests", { type: "object" }, { items: [{ id: "…", ref: "SR-1001", type: "damage", status: "in_review", booking: null, hasReply: true }], total: 1, page: 1, pageSize: 20, pages: 1 }) },
+      },
+      post: {
+        tags: ["Help & Support"],
+        summary: "Send a support request: type, what happened, optionally a booking of theirs, a phone to call back (the account's by default) and up to 4 photos",
+        description: "multipart/form-data with the fields and `photos` (up to 4 files, 10 MB each; cleaned of metadata, resized, kept private), or JSON without photos. Types: booking · team · damage · payment · app · account · other.",
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            "multipart/form-data": { schema: { type: "object", required: ["type", "description"], properties: { type: { type: "string" }, description: { type: "string" }, bookingId: { type: "string", format: "uuid" }, contactPhone: { type: "string" }, photos: { type: "array", items: { type: "string", format: "binary" } } } } },
+            "application/json": { schema: { type: "object" }, example: { type: "booking", description: "The team arrived late.", bookingId: "…" } },
+          },
+        },
+        responses: { 201: ok("The request", { type: "object" }, { id: "…", ref: "SR-1001", status: "open", photos: [{ id: "…", url: "/api/v1/support-requests/…/photos/…" }], messages: [] }), 400: errors(400, [["BOOKING_NOT_FOUND", "Not this customer's booking"], ["TOO_MANY_PHOTOS", "More than 4"], ["FILE_TOO_LARGE", "Over 10 MB"], ["FILE_NOT_ALLOWED", "Not a photo"]]) },
+      },
+    },
+    "/api/v1/support-requests/{id}": {
+      get: {
+        tags: ["Help & Support"],
+        summary: "One request: its photos and the conversation with Cleany (status changes included)",
+        security: [{ bearerAuth: [] }],
+        responses: { 200: ok("The request", { type: "object" }, { ref: "SR-1001", status: "in_review", messages: [{ kind: "message", from: "cleany", body: "We have asked the team.", createdAt: "…" }] }), 400: errors(400, [["REQUEST_NOT_FOUND", "Not this customer's"]]) },
+      },
+    },
+    "/api/v1/support-requests/{id}/messages": {
+      post: {
+        tags: ["Help & Support"],
+        summary: "Add to a request (a resolved one opens again)",
+        security: [{ bearerAuth: [] }],
+        requestBody: jsonBody({ type: "object", required: ["body"] }, { body: "It is about 10 cm long." }),
+        responses: { 200: ok("The request", { type: "object" }, { status: "open" }), 400: errors(400, [["REQUEST_NOT_FOUND", "Not this customer's"]]) },
+      },
+    },
+    "/api/v1/support-requests/{id}/photos/{photoId}": {
+      get: {
+        tags: ["Help & Support"],
+        summary: "A photo of the customer's request (WebP)",
+        security: [{ bearerAuth: [] }],
+        responses: { 200: { description: "The photo", content: { "image/webp": {} } }, 400: errors(400, [["FILE_NOT_FOUND", "No such photo"]]) },
+      },
+    },
     "/api/v1/estimate": {
       post: {
         tags: ["Services"],

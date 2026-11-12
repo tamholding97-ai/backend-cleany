@@ -575,3 +575,14 @@ describe("reviews (moderation of every company's)", () => {
     }
   });
 });
+
+describe("support requests (Operations)", () => {
+  test("by status with counts; an unknown request; nothing to send", async () => {
+    const all = data(await call("GET", "/api/v1/support-requests?status=all", { token }));
+    const n = all.counts;
+    assert.equal(n.open + n.in_review + n.resolved, n.all);
+    assert.equal(data(await call("GET", "/api/v1/support-requests", { token })).total, n.open, "open ones by default");
+    expectError(await call("GET", "/api/v1/support-requests/00000000-0000-4000-8000-000000000000", { token }), 400, "REQUEST_NOT_FOUND");
+    expectError(await call("POST", "/api/v1/support-requests/00000000-0000-4000-8000-000000000000/messages", { token, body: {} }), 400, "VALIDATION_ERROR");
+  });
+});

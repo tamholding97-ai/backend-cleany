@@ -97,6 +97,9 @@ const schema = z.object({
   // Where uploaded files are kept: the same folder as the Dashboard API's UPLOADS_DIR (members' photos are
   // saved there and served at MEDIA_BASE_URL). Default: uploads/ at the repo root.
   UPLOADS_DIR: z.preprocess(blankToUndefined, z.string().trim().optional()),
+  // Private files (support requests' photos): the same folder as the Dashboard API's PRIVATE_UPLOADS_DIR, never served
+  // publicly. Default: uploads-private/ at the repo root.
+  PRIVATE_UPLOADS_DIR: z.preprocess(blankToUndefined, z.string().trim().optional()),
   // The API's public address (e.g. https://api.example.com), for links in emails. Empty: taken from the request.
   PUBLIC_API_URL: z.preprocess(blankToUndefined, z.string().trim().url().optional()),
   // The dashboard's address (the company's email about a new order links to it)

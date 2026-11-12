@@ -323,7 +323,8 @@
     "STAFF_LOGIN_OFF": "This member's sign-in is turned off.",
     "BOOKING_NOT_FOUND": "This booking doesn't exist.",
     "NO_CANCEL_REQUEST": "There's no cancellation request waiting: refresh the page.",
-    "REVIEW_NOT_FOUND": "This review doesn't exist."
+    "REVIEW_NOT_FOUND": "This review doesn't exist.",
+    "REQUEST_NOT_FOUND": "This request doesn't exist."
   },
   "users": {
     "title": "Admins",
@@ -3969,5 +3970,66 @@
     "replyRemoved": "Reply removed",
     "companyEmpty": "No reviews yet",
     "companyEmptyHint": "Customers can rate a visit once it's completed."
+  },
+  "supportRequests": {
+    "title": "Support requests",
+    "description": "What customers send from the app's Help → Requests. Answer them here: the customer gets your reply in the app, by push and by email.",
+    "request": "Request",
+    "statusLabel": "Status",
+    "status": {
+      "open": "Open",
+      "in_review": "In review",
+      "resolved": "Resolved",
+      "all": "All"
+    },
+    "setStatus": {
+      "open": "Open again",
+      "in_review": "Mark in review",
+      "resolved": "Mark resolved"
+    },
+    "statusHint": "The customer is told when the status changes. A customer writing again opens a resolved request.",
+    "type": "Type",
+    "allTypes": "All types",
+    "types": {
+      "booking": "A booking",
+      "team": "The team",
+      "damage": "Damage",
+      "payment": "Payment",
+      "app": "The app",
+      "account": "My account",
+      "other": "Something else"
+    },
+    "search": "Search",
+    "searchHint": "SR-1001, booking, customer, phone",
+    "columns": {
+      "request": "Request",
+      "customer": "Customer",
+      "about": "Booking",
+      "activity": "Last activity",
+      "status": "Status"
+    },
+    "waiting": "Waiting for a reply",
+    "loadFailed": "The requests couldn't be loaded",
+    "empty": "Nothing matches.",
+    "nothingOpen": "No open requests.",
+    "sent": "Sent {when}",
+    "photo": "Photo {n}",
+    "conversation": "Conversation",
+    "noReplyYet": "Nobody has replied yet.",
+    "statusChanged": "{status} · {who} · {when}",
+    "customer": "Customer",
+    "team": "Cleany team",
+    "internal": "internal",
+    "message": "Message",
+    "replyPlaceholder": "Write to the customer…",
+    "notePlaceholder": "A note for the team (the customer doesn't see it)…",
+    "internalNote": "Internal note (only the team sees it)",
+    "sendReply": "Send reply",
+    "saveNote": "Save note",
+    "replyAndResolve": "Reply and resolve",
+    "replySent": "Reply sent: the customer is told",
+    "noteSaved": "Note saved",
+    "statusSaved": "Status changed: the customer is told",
+    "about": "About"
   }
 }

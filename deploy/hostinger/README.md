@@ -80,6 +80,7 @@ Fill them in (`nano dashboard-api/.env.production`, etc.):
 | | `MIN_APP_VERSION_*`, `LATEST_APP_VERSION_*`, `STORE_URL_*` | optional: the dashboard's Super Admin → App versions replaces them once saved |
 | | `API_DOCS` | `off` unless you want Swagger public |
 | | `MEDIA_BASE_URL` | the same `https://api.cleany.qa/media` |
+| | `PRIVATE_UPLOADS_DIR` | `/home/cleany/uploads-private`, the same as the Dashboard API's (customers' support request photos, never served publicly) |
 | `partner-api/.env.production` (the Companies API) | `JWT_SECRET` | a **third, different** `openssl rand -base64 48` |
 | | `SMTP_*`, `MAIL_FROM` | **required**: companies' sign-up codes and password links are emailed |
 | | `DASHBOARD_URL` | `https://admin.cleany.qa` (links in the emails open its company pages) |
