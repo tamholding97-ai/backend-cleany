@@ -2090,6 +2090,31 @@ export const openApiSpec = {
         responses: { 200: { description: "The photo", content: { "image/webp": {} } }, 400: errors(400, [["FILE_NOT_FOUND", "No such photo"]]) },
       },
     },
+    "/api/v1/app/config": {
+      get: {
+        tags: ["App"],
+        summary: "What the dashboard sets for the app's Home: the categories in order (visible or not), the next free times pop-up's rules, the Shop switches",
+        description: "No sign-in. `nextAvailable.when`: open (when the app opens) · browse (back on Home after looking at a service); `who`: all · no_upcoming; at most once every `everyDays`; free times looked for `aheadDays` ahead (GET /api/v1/availability).",
+        responses: { 200: ok("The config", { type: "object" }, { categories: [{ key: "residential_cleaning", visible: true }], nextAvailable: { enabled: true, when: "open", who: "no_upcoming", everyDays: 1, aheadDays: 3 }, shop: { enabled: true, homeBanner: true } }) },
+      },
+    },
+    "/api/v1/updates": {
+      get: {
+        tags: ["App"],
+        summary: "Offers & news (behind the bell): what shows now, pinned first, in the app's language; signed in: `unseen` and each item's `isNew`",
+        description: "No sign-in needed (a guest gets `unseen: null`). `link`: category (open its page: the key) · company (its page: the id) · url (a web page).",
+        parameters: [{ name: "kind", in: "query", schema: { type: "string", enum: ["offer", "news", "tip"] } }, { name: "page", in: "query", schema: { type: "integer", default: 1 } }, { name: "pageSize", in: "query", schema: { type: "integer", default: 20, maximum: 50 } }],
+        responses: { 200: ok("A page of items", { type: "object" }, { unseen: 2, items: [{ id: "…", kind: "offer", title: "10% off deep cleaning", body: "This week only.", photo: { small: "…", medium: "…", large: "…" }, link: { kind: "category", value: "residential_cleaning" }, startsAt: "…", endsAt: "…", isNew: true }], total: 1, page: 1, pageSize: 20, pages: 1 }) },
+      },
+    },
+    "/api/v1/updates/seen": {
+      post: {
+        tags: ["App"],
+        summary: "The customer opened Offers & news: the unseen count goes back to 0",
+        security: [{ bearerAuth: [] }],
+        responses: { 200: ok("Done", { type: "object" }, { unseen: 0 }) },
+      },
+    },
     "/api/v1/estimate": {
       post: {
         tags: ["Services"],

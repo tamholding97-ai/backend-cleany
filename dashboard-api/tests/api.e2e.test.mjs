@@ -604,3 +604,29 @@ describe("a company's wallet: history and adjustments", () => {
     expectError(await call("POST", `/api/v1/companies/${cleany}/wallet/adjustments`, { token, body: { amount: 5, reason: "E2E nothing" } }), 400, "NO_WALLET");
   });
 });
+
+describe("the customer app's Home & pop-up and Offers & news", () => {
+  test("Home: the categories made whole, saved in a new order and back; at least one shown", async () => {
+    const before = data(await call("GET", "/api/v1/app-home", { token }));
+    assert.equal(before.home.categories.length, before.categories.length);
+    const reversed = { ...before.home, categories: [...before.home.categories].reverse(), nextAvailable: { ...before.home.nextAvailable, when: "browse", everyDays: 3 } };
+    const saved = data(await call("PUT", "/api/v1/app-home", { token, body: reversed }));
+    assert.equal(saved.home.categories[0].key, reversed.categories[0].key);
+    assert.deepEqual([saved.home.nextAvailable.when, saved.home.nextAvailable.everyDays], ["browse", 3]);
+    expectError(await call("PUT", "/api/v1/app-home", { token, body: { ...before.home, categories: before.home.categories.map((c) => ({ ...c, visible: false })) } }), 400, "NO_CATEGORY");
+    expectError(await call("PUT", "/api/v1/app-home", { token, body: { ...before.home, nextAvailable: { ...before.home.nextAvailable, everyDays: 5 } } }), 400, "VALIDATION_ERROR");
+    data(await call("PUT", "/api/v1/app-home", { token, body: before.home }));
+  });
+
+  test("an offer: a draft, published, edited, its link checked, deleted", async () => {
+    const made = data(await call("POST", "/api/v1/app-updates", { token, body: { kind: "offer", titleEn: "E2E 10% off deep cleaning", titleAr: "خصم 10%", link: { kind: "category", value: "residential_cleaning" } } }), 201);
+    assert.deepEqual([made.status, made.stage, made.link.kind], ["draft", "draft", "category"]);
+    expectError(await call("POST", "/api/v1/app-updates", { token, body: { kind: "news", titleEn: "E2E bad link", link: { kind: "category", value: "nope" } } }), 400, "LINK_NOT_FOUND");
+    expectError(await call("PATCH", `/api/v1/app-updates/${made.id}`, { token, body: { endsAt: "2020-01-01T00:00:00Z" } }), 400, "BAD_DATES");
+    const live = data(await call("PATCH", `/api/v1/app-updates/${made.id}`, { token, body: { status: "published", pinned: true } }));
+    assert.deepEqual([live.stage, live.pinned], ["live", true]);
+    assert.ok(data(await call("GET", "/api/v1/app-updates?stage=live", { token })).items.some((u) => u.id === made.id));
+    data(await call("DELETE", `/api/v1/app-updates/${made.id}`, { token }));
+    expectError(await call("GET", `/api/v1/app-updates/${made.id}`, { token }), 400, "UPDATE_NOT_FOUND");
+  });
+});

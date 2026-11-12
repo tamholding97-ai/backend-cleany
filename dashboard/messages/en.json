@@ -327,7 +327,11 @@
     "REQUEST_NOT_FOUND": "This request doesn't exist.",
     "TX_NOT_FOUND": "This transaction doesn't exist.",
     "NO_RECEIPT": "Only a successful transaction has a receipt.",
-    "NO_WALLET": "Cleany's own company has no wallet."
+    "NO_WALLET": "Cleany's own company has no wallet.",
+    "NO_CATEGORY": "Show at least one category on Home.",
+    "UPDATE_NOT_FOUND": "This item doesn't exist.",
+    "LINK_NOT_FOUND": "The link doesn't lead anywhere: check it.",
+    "BAD_DATES": "The end must be after the start."
   },
   "users": {
     "title": "Admins",
@@ -4089,5 +4093,96 @@
     "creditButton": "Add to the wallet",
     "debitButton": "Take from the wallet",
     "adjusted": "Adjustment {ref} saved: the company is told"
+  },
+  "appHome": {
+    "title": "Home & pop-up",
+    "description": "What the customer app's Home shows: the categories and their order, the next free times pop-up, and the Shop.",
+    "loadFailed": "The settings couldn't be loaded",
+    "categories": "Home categories",
+    "categoriesText": "Drag to reorder (or use the arrows). Hidden ones don't show on Home or in Search's categories.",
+    "drag": "Drag {name}",
+    "up": "Move up",
+    "down": "Move down",
+    "shown": "Shown",
+    "hidden": "Hidden",
+    "inactive": "(switched off in the catalogue)",
+    "popup": "Next free times pop-up",
+    "popupText": "Offers up to four free times of day for the service the customer looked at (else their last booking, else home cleaning).",
+    "when": "When it opens",
+    "whenOptions": {
+      "open": "When the app opens",
+      "browse": "Back on Home after looking at a service"
+    },
+    "who": "To whom",
+    "whoOptions": {
+      "no_upcoming": "Customers without an upcoming booking",
+      "all": "Everyone"
+    },
+    "every": "At most once every",
+    "ahead": "Looks ahead",
+    "days": "{count, plural, one {# day} other {# days}}",
+    "shop": "Cleany Shop",
+    "shopTab": "Show the Shop tab",
+    "shopBanner": "Show the Shop banner on Home",
+    "shopText": "The Shop itself comes with the Cleany Shop section.",
+    "noCategory": "Show at least one category.",
+    "saved": "Saved: the app shows it at its next start"
+  },
+  "appNews": {
+    "title": "Offers & news",
+    "description": "What the customer app shows behind the bell: offers, news and tips, in English and Arabic, from their start until their end.",
+    "add": "Add",
+    "stageLabel": "Show",
+    "stages": {
+      "all": "All",
+      "live": "Showing now",
+      "scheduled": "Scheduled",
+      "draft": "Drafts",
+      "ended": "Ended"
+    },
+    "kinds": {
+      "offer": "Offer",
+      "news": "News",
+      "tip": "Tip"
+    },
+    "linkKinds": {
+      "none": "No link",
+      "category": "A category",
+      "company": "A company",
+      "url": "A web page"
+    },
+    "pinned": "Pinned first",
+    "showsFrom": "From {from}",
+    "showsFromTo": "{from} → {to}",
+    "loadFailed": "The items couldn't be loaded",
+    "empty": "Nothing yet",
+    "emptyHint": "Add an offer, a news item or a tip for the app.",
+    "emptyStage": "Nothing here.",
+    "deleteTitle": "Delete this item?",
+    "deleteText": "“{title}” leaves the app at once.",
+    "delete": "Delete",
+    "deleted": "Deleted",
+    "addTitle": "New offer, news or tip",
+    "editTitle": "Edit",
+    "photo": "Picture",
+    "photoHint": "Landscape, at least 1200 px wide.",
+    "kind": "Type",
+    "pinFirst": "Pin first",
+    "titleEn": "Title (English)",
+    "titleAr": "Title (Arabic)",
+    "bodyEn": "Text (English)",
+    "bodyAr": "Text (Arabic)",
+    "link": "Opens",
+    "choose": "Choose…",
+    "startsAt": "Shows from",
+    "endsAt": "Until",
+    "endsHint": "Empty: until it's deleted.",
+    "saveDraft": "Save as draft",
+    "unpublish": "Back to draft",
+    "publish": "Publish",
+    "savePublished": "Save",
+    "published": "Published",
+    "savedDraft": "Saved as a draft",
+    "edit": "Edit"
   }
 }

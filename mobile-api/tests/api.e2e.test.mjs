@@ -724,3 +724,24 @@ describe("support requests (the app's Help → Requests)", () => {
     assert.notEqual(photo.headers.get("content-type"), "image/webp");
   });
 });
+
+describe("the app's config, and Offers & news", () => {
+  test("the config: every active category once, the pop-up's rules and the Shop switches; the feed for a guest and a customer", async () => {
+    const config = data(await call("GET", "/api/v1/app/config"));
+    const keys = config.categories.map((c) => c.key);
+    assert.equal(new Set(keys).size, keys.length);
+    assert.ok(config.categories.some((c) => c.visible));
+    assert.ok(["open", "browse"].includes(config.nextAvailable.when));
+    assert.equal(typeof config.shop.enabled, "boolean");
+    const guest = data(await call("GET", "/api/v1/updates"));
+    assert.equal(guest.unseen, null);
+    assert.ok(Array.isArray(guest.items));
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Feed Customer", phone, password: PASSWORD, acceptedLegal: legal } }));
+    const token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    assert.equal(typeof data(await call("GET", "/api/v1/updates", { token })).unseen, "number");
+    data(await call("POST", "/api/v1/updates/seen", { token }));
+    assert.equal(data(await call("GET", "/api/v1/updates", { token })).unseen, 0);
+  });
+});

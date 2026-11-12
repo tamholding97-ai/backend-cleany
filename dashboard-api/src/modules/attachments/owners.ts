@@ -26,4 +26,6 @@ export const OWNERS: Record<string, OwnerRule> = {
   // A company's service: its photo on the company's page in the app (Cleany's, set by the team; a partner's
   // own photos come with its profile, and wait for the team like its new text)
   company_service: { table: "company_services", folder: "services", permission: "catalogue.manage", purposes: { photo: { single: true } } },
+  // Customer app -> Offers & news: an offer, news item or tip's picture
+  app_update: { table: "app_updates", folder: "app", permission: "appContent.manage", purposes: { photo: { single: true } } },
 };
