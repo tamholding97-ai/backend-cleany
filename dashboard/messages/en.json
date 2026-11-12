@@ -322,7 +322,8 @@
     "WRONG_EMPLOYEE_LOGIN": "Wrong employee ID or password.",
     "STAFF_LOGIN_OFF": "This member's sign-in is turned off.",
     "BOOKING_NOT_FOUND": "This booking doesn't exist.",
-    "NO_CANCEL_REQUEST": "There's no cancellation request waiting: refresh the page."
+    "NO_CANCEL_REQUEST": "There's no cancellation request waiting: refresh the page.",
+    "REVIEW_NOT_FOUND": "This review doesn't exist."
   },
   "users": {
     "title": "Admins",
@@ -3922,5 +3923,51 @@
     "asked": "asked {when}",
     "free": "Free",
     "byCleany": "by Cleany's team"
+  },
+  "customerReviews": {
+    "title": "Reviews",
+    "description": "Customers' ratings of their visits, every company's. A comment with a link waits here before customers see it; any review can be hidden or published again.",
+    "statusLabel": "Status",
+    "tabs": {
+      "all": "All",
+      "pending_moderation": "To check",
+      "published": "Published",
+      "hidden": "Hidden"
+    },
+    "status": {
+      "pending_moderation": "Waiting for Cleany",
+      "published": "Published",
+      "hidden": "Hidden by Cleany"
+    },
+    "search": "Search",
+    "searchHint": "Booking reference, customer or words in the comment",
+    "company": "Company",
+    "rating": "Rating",
+    "any": "Any",
+    "customer": "Customer",
+    "openBooking": "Open the booking",
+    "publish": "Publish",
+    "hide": "Hide",
+    "published": "Review published",
+    "hidden": "Review hidden",
+    "moderatedBy": "checked by {name}",
+    "companyReply": "The company's reply",
+    "loadFailed": "The reviews couldn't be loaded",
+    "empty": "No reviews yet.",
+    "emptyFiltered": "Nothing matches.",
+    "nothingWaiting": "No reviews waiting to be checked.",
+    "companyTitle": "Reviews",
+    "companyDescription": "What your customers say after each visit. Your reply shows under the review in the Cleany app.",
+    "basedOn": "{count, plural, =0 {No published reviews yet} one {# published review} other {# published reviews}}",
+    "onlyUnanswered": "Only without a reply ({count})",
+    "reply": "Reply",
+    "editReply": "Change the reply",
+    "replyHint": "Thank the customer, or answer what they raised. Customers see it under the review.",
+    "saveReply": "Save the reply",
+    "removeReply": "Remove the reply",
+    "replySaved": "Reply saved",
+    "replyRemoved": "Reply removed",
+    "companyEmpty": "No reviews yet",
+    "companyEmptyHint": "Customers can rate a visit once it's completed."
   }
 }

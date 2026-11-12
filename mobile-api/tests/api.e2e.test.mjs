@@ -668,6 +668,13 @@ describe("a customer's addresses, rating a visit, the receipt and payments", () 
     const reviews = data(await call("GET", "/api/v1/companies/5a1d0000-0000-4000-8000-000000000001/reviews"));
     assert.ok(reviews.items.some((r) => r.comment === "Very careful team" && r.name === "Aisha"));
     assert.ok(reviews.average >= 1 && reviews.count >= 1);
+    // The company sees it on its Reviews page, with its average, and replies; customers see the reply
+    const own = data(await company("GET", "/api/v1/reviews", { token: sidra }));
+    const mine = own.items.find((r) => r.booking.ref === b.ref);
+    assert.ok(mine && own.average >= 1 && own.spread["5"] >= 1);
+    expectError(await company("PUT", "/api/v1/reviews/00000000-0000-4000-8000-000000000000/reply", { token: sidra, body: { reply: "Thanks" } }), 400, "REVIEW_NOT_FOUND");
+    assert.equal(data(await company("PUT", `/api/v1/reviews/${mine.id}/reply`, { token: sidra, body: { reply: "Thank you, Aisha!" } })).reply, "Thank you, Aisha!");
+    assert.ok(data(await call("GET", "/api/v1/companies/5a1d0000-0000-4000-8000-000000000001/reviews")).items.some((r) => r.reply === "Thank you, Aisha!"));
     const payments = data(await call("GET", "/api/v1/payments", { token }));
     assert.deepEqual([payments.total, payments.items[0].ref, payments.items[0].amount], [1, b.ref, total]);
   });

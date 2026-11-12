@@ -322,7 +322,8 @@
     "WRONG_EMPLOYEE_LOGIN": "رقم الموظف أو كلمة المرور غير صحيحة.",
     "STAFF_LOGIN_OFF": "تسجيل دخول هذا العضو متوقف.",
     "BOOKING_NOT_FOUND": "هذا الحجز غير موجود.",
-    "NO_CANCEL_REQUEST": "لا يوجد طلب إلغاء بانتظار الرد: حدّث الصفحة."
+    "NO_CANCEL_REQUEST": "لا يوجد طلب إلغاء بانتظار الرد: حدّث الصفحة.",
+    "REVIEW_NOT_FOUND": "هذا التقييم غير موجود."
   },
   "users": {
     "title": "المسؤولون",
@@ -3922,5 +3923,51 @@
     "asked": "طُلب {when}",
     "free": "مجاني",
     "byCleany": "من فريق كليني"
+  },
+  "customerReviews": {
+    "title": "التقييمات",
+    "description": "تقييمات العملاء لزياراتهم لدى كل الشركات. التعليق الذي يحتوي رابطًا ينتظر هنا قبل أن يراه العملاء؛ ويمكن إخفاء أي تقييم أو نشره مجددًا.",
+    "statusLabel": "الحالة",
+    "tabs": {
+      "all": "الكل",
+      "pending_moderation": "للمراجعة",
+      "published": "منشورة",
+      "hidden": "مخفية"
+    },
+    "status": {
+      "pending_moderation": "بانتظار كليني",
+      "published": "منشور",
+      "hidden": "أخفته كليني"
+    },
+    "search": "بحث",
+    "searchHint": "مرجع الحجز أو العميل أو كلمات من التعليق",
+    "company": "الشركة",
+    "rating": "التقييم",
+    "any": "الكل",
+    "customer": "عميل",
+    "openBooking": "فتح الحجز",
+    "publish": "نشر",
+    "hide": "إخفاء",
+    "published": "تم نشر التقييم",
+    "hidden": "تم إخفاء التقييم",
+    "moderatedBy": "راجعه {name}",
+    "companyReply": "رد الشركة",
+    "loadFailed": "تعذّر تحميل التقييمات",
+    "empty": "لا توجد تقييمات بعد.",
+    "emptyFiltered": "لا شيء يطابق.",
+    "nothingWaiting": "لا توجد تقييمات بانتظار المراجعة.",
+    "companyTitle": "التقييمات",
+    "companyDescription": "ما يقوله عملاؤك بعد كل زيارة. يظهر ردك تحت التقييم في تطبيق كليني.",
+    "basedOn": "{count, plural, =0 {لا توجد تقييمات منشورة بعد} one {تقييم منشور واحد} two {تقييمان منشوران} few {# تقييمات منشورة} many {# تقييمًا منشورًا} other {# تقييم منشور}}",
+    "onlyUnanswered": "دون رد فقط ({count})",
+    "reply": "رد",
+    "editReply": "تعديل الرد",
+    "replyHint": "اشكر العميل أو أجب عمّا ذكره. يرى العملاء الرد تحت التقييم.",
+    "saveReply": "حفظ الرد",
+    "removeReply": "حذف الرد",
+    "replySaved": "تم حفظ الرد",
+    "replyRemoved": "تم حذف الرد",
+    "companyEmpty": "لا توجد تقييمات بعد",
+    "companyEmptyHint": "يمكن للعملاء تقييم الزيارة بعد اكتمالها."
   }
 }

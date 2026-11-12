@@ -557,3 +557,21 @@ describe("bookings and cancellation requests (an overview of every company's)", 
     expectError(await call("GET", "/api/v1/bookings"), 401, "AUTH_REQUIRED");
   });
 });
+
+describe("reviews (moderation of every company's)", () => {
+  test("by status with counts; a review hidden and published again; an unknown one", async () => {
+    const all = data(await call("GET", "/api/v1/reviews?status=all", { token }));
+    const n = all.counts;
+    assert.equal(n.pending_moderation + n.published + n.hidden, n.all);
+    assert.equal(data(await call("GET", "/api/v1/reviews?status=hidden", { token })).total, n.hidden);
+    expectError(await call("PATCH", "/api/v1/reviews/00000000-0000-4000-8000-000000000000", { token, body: { status: "hidden" } }), 400, "REVIEW_NOT_FOUND");
+    expectError(await call("PATCH", "/api/v1/reviews/00000000-0000-4000-8000-000000000000", { token, body: { status: "deleted" } }), 400, "VALIDATION_ERROR");
+    const one = all.items.find((r) => r.status === "published");
+    if (one) {
+      assert.equal(data(await call("PATCH", `/api/v1/reviews/${one.id}`, { token, body: { status: "hidden" } })).status, "hidden");
+      const back = data(await call("PATCH", `/api/v1/reviews/${one.id}`, { token, body: { status: "published" } }));
+      assert.equal(back.status, "published");
+      assert.ok(back.moderatedBy);
+    }
+  });
+});
