@@ -587,3 +587,20 @@ describe("support requests (Operations)", () => {
     expectError(await call("POST", "/api/v1/support-requests/00000000-0000-4000-8000-000000000000/messages", { token, body: {} }), 400, "VALIDATION_ERROR");
   });
 });
+
+describe("a company's wallet: history and adjustments", () => {
+  const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
+  test("the ledger; a credit and the same debit back, told to the company; Cleany's own company has no wallet", async () => {
+    const before = data(await call("GET", `/api/v1/companies/${SIDRA}/wallet/history?pageSize=5`, { token }));
+    assert.ok(before.total >= 1);
+    expectError(await call("POST", `/api/v1/companies/${SIDRA}/wallet/adjustments`, { token, body: { amount: 0, reason: "nothing" } }), 400, "VALIDATION_ERROR");
+    const credit = data(await call("POST", `/api/v1/companies/${SIDRA}/wallet/adjustments`, { token, body: { amount: 12.5, reason: "E2E goodwill credit" } }), 201);
+    data(await call("POST", `/api/v1/companies/${SIDRA}/wallet/adjustments`, { token, body: { amount: -12.5, reason: "E2E credit taken back" } }), 201);
+    const after = data(await call("GET", `/api/v1/companies/${SIDRA}/wallet/history?kind=adjustment&pageSize=5`, { token }));
+    assert.ok(after.items.some((r) => r.ref === credit.ref && r.amount === 12.5 && r.wallet === null));
+    const res = await fetch(`${API_URL}/api/v1/companies/${SIDRA}/wallet/history/${credit.id}/receipt`, { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(res.status, 200);
+    const cleany = data(await call("GET", "/api/v1/schedule?days=1", { token })).companies.find((c) => c.cleany).id;
+    expectError(await call("POST", `/api/v1/companies/${cleany}/wallet/adjustments`, { token, body: { amount: 5, reason: "E2E nothing" } }), 400, "NO_WALLET");
+  });
+});

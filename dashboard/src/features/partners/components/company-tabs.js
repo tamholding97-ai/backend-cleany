@@ -32,6 +32,8 @@ import {
   useKitLabel,
 } from "../partners-ui";
 import { TransfersTable } from "./transfers-table";
+import { WalletHistory } from "@/features/wallet/wallet-history";
+import { adminWalletHistory } from "@/services/wallet-history.service";
 
 // The tabs of a company page (Partners -> Applications and Companies): its application, documents, agreement,
 // profile, services, wallet, logins and timeline.
@@ -734,6 +736,7 @@ export function ServicesTab({ detail }) {
 // ---------------------------------------------------------------- the wallet
 
 export function WalletTab({ detail }) {
+  const errorMessage = useErrorMessage();
   const t = useTranslations("partners.page");
   const tc = useTranslations("common");
   const locale = useLocale();
@@ -803,6 +806,19 @@ export function WalletTab({ detail }) {
           <TransfersTable transfers={data.transfers} showCompany={false} />
         )}
       </Section>
+      {canSee && (
+        <Section title={t("historyTitle")}>
+          <WalletHistory
+            service={adminWalletHistory(detail.company.id)}
+            wallets={[...new Set([...w.categories.map((c) => c.key), ...w.other.map((c) => c.key)])].map((key) => {
+              const c = detail.categories.find((x) => x.key === key);
+              return { key, nameEn: c?.nameEn ?? key, nameAr: c?.nameAr ?? key };
+            })}
+            errorMessage={errorMessage}
+            adjust={can("wallets.manage")}
+          />
+        </Section>
+      )}
     </div>
   );
 }

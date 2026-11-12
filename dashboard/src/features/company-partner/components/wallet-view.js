@@ -23,6 +23,8 @@ import { formatMoney } from "@/lib/money";
 import { companyPartnerService } from "@/services/company-partner.service";
 import { DOCUMENT_ACCEPT, MAX_DOCUMENT_BYTES } from "./document-upload";
 import { useCompanyTransfers, useSendTransfer } from "../hooks/use-company-partner";
+import { WalletHistory } from "@/features/wallet/wallet-history";
+import { companyWalletHistory } from "@/services/wallet-history.service";
 
 /**
  * Wallet: the main wallet and each category's, money moved between them (the owner), and adding funds by bank
@@ -104,6 +106,12 @@ export function WalletView() {
             </div>
           </Panel>
           <TransfersPanel transfers={transfers} />
+          <Panel>
+            <PanelHeader title={t("history")} description={t("historyText")} />
+            <div className="p-5">
+              <WalletHistory service={companyWalletHistory} wallets={wallets.categories} errorMessage={errorMessage} />
+            </div>
+          </Panel>
         </div>
         <aside className="flex flex-col gap-5">
           <AddFunds transfers={transfers} />

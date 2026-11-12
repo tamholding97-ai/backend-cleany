@@ -15,6 +15,8 @@ const SECURITY_HEADERS: Record<string, string> = {
   "Cache-Control": "no-store",
 };
 const API_CSP = "default-src 'none'; frame-ancestors 'none'";
+// Printable receipts (…/receipt): their own styles, no scripts
+const RECEIPT_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'";
 // Swagger UI (/api/docs) loads its files from jsDelivr
 const DOCS_CSP = [
   "default-src 'none'",
@@ -28,7 +30,7 @@ const DOCS_CSP = [
 
 function withHeaders(res: NextResponse, origin: string | null, path: string) {
   for (const [key, value] of Object.entries(SECURITY_HEADERS)) res.headers.set(key, value);
-  res.headers.set("Content-Security-Policy", path.startsWith("/api/docs") ? DOCS_CSP : API_CSP);
+  res.headers.set("Content-Security-Policy", path.startsWith("/api/docs") ? DOCS_CSP : path.endsWith("/receipt") ? RECEIPT_CSP : API_CSP);
   if (process.env.NODE_ENV === "production") {
     res.headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   }

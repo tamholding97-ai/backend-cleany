@@ -324,7 +324,10 @@
     "BOOKING_NOT_FOUND": "This booking doesn't exist.",
     "NO_CANCEL_REQUEST": "There's no cancellation request waiting: refresh the page.",
     "REVIEW_NOT_FOUND": "This review doesn't exist.",
-    "REQUEST_NOT_FOUND": "This request doesn't exist."
+    "REQUEST_NOT_FOUND": "This request doesn't exist.",
+    "TX_NOT_FOUND": "This transaction doesn't exist.",
+    "NO_RECEIPT": "Only a successful transaction has a receipt.",
+    "NO_WALLET": "Cleany's own company has no wallet."
   },
   "users": {
     "title": "Admins",
@@ -1636,7 +1639,10 @@
       "PAID_ONLINE": "This booking is paid online.",
       "QUOTE_EMPTY": "The quotation adds up to nothing.",
       "QUOTE_EXPIRED": "This quotation has expired: send a new one.",
-      "NO_CANCEL_REQUEST": "There's no cancellation request waiting: refresh the page."
+      "NO_CANCEL_REQUEST": "There's no cancellation request waiting: refresh the page.",
+      "TX_NOT_FOUND": "This transaction doesn't exist.",
+      "NO_RECEIPT": "Only a successful transaction has a receipt.",
+      "NO_WALLET": "Cleany's own company has no wallet."
     },
     "unnamed": "Your company",
     "partnerStatus": {
@@ -2245,7 +2251,9 @@
           "failed": "Not confirmed",
           "refunded": "Refunded"
         }
-      }
+      },
+      "history": "History",
+      "historyText": "Every movement of your wallets, month by month, with a receipt for each."
     },
     "notices": {
       "label": "Notifications",
@@ -2903,7 +2911,8 @@
       "note": "Add a note",
       "notePlaceholder": "Only Cleany's team sees notes.",
       "noteHint": "The company never sees notes.",
-      "addNote": "Add note"
+      "addNote": "Add note",
+      "historyTitle": "History"
     },
     "agreement": {
       "none": "No agreement yet",
@@ -4034,5 +4043,51 @@
     "noteSaved": "Note saved",
     "statusSaved": "Status changed: the customer is told",
     "about": "About"
+  },
+  "walletHistory": {
+    "type": "Type",
+    "allTypes": "All types",
+    "wallet": "Wallet",
+    "allWallets": "All wallets",
+    "main": "Main wallet",
+    "allMonths": "All months",
+    "kinds": {
+      "deposit": "Funds added",
+      "move": "Moved between wallets",
+      "order_fee": "Order fee",
+      "order_payment": "Order payment",
+      "payout": "Payout",
+      "refund": "Refund",
+      "adjustment": "Adjustment by Cleany"
+    },
+    "statuses": {
+      "successful": "Successful",
+      "pending": "Pending",
+      "failed": "Failed",
+      "refunded": "Refunded"
+    },
+    "columns": {
+      "when": "When",
+      "what": "What",
+      "wallet": "Wallet",
+      "amount": "Amount",
+      "status": "Status"
+    },
+    "refundOf": "refund of {ref}",
+    "receipt": "Receipt",
+    "loadFailed": "The history couldn't be loaded",
+    "empty": "Nothing here yet.",
+    "adjust": "Adjust",
+    "adjustTitle": "Adjust the wallet",
+    "adjustText": "Add to or take from the company's main wallet or a category's. The company sees it in its history and bell, with your reason.",
+    "direction": "Credit or debit",
+    "credit": "Add (credit)",
+    "debit": "Take (debit)",
+    "amount": "Amount (QAR)",
+    "reason": "Reason",
+    "reasonHint": "The company reads it.",
+    "creditButton": "Add to the wallet",
+    "debitButton": "Take from the wallet",
+    "adjusted": "Adjustment {ref} saved: the company is told"
   }
 }

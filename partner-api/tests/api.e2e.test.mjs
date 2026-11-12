@@ -1119,3 +1119,23 @@ describe("the envelope", () => {
     expectError(await call("GET", "/api/v1/me"), 401, "AUTH_REQUIRED");
   });
 });
+
+describe("the wallet's history and receipts (Sidra)", () => {
+  test("month by month, filtered, with a printable receipt for a successful row", async () => {
+    const sidra = data(await call("POST", "/api/v1/auth/login", { body: { email: "ops@sidra.qa", password: "cleany123" } })).accessToken;
+    const h = data(await call("GET", "/api/v1/wallets/history?pageSize=50", { token: sidra }));
+    assert.ok(h.months.length >= 1 && h.items.length >= 1);
+    for (const m of h.months) assert.match(m.month, /^\d{4}-\d{2}$/);
+    const deposits = data(await call("GET", "/api/v1/wallets/history?kind=deposit", { token: sidra }));
+    assert.ok(deposits.items.every((r) => r.kind === "deposit"));
+    const main = data(await call("GET", "/api/v1/wallets/history?wallet=main", { token: sidra }));
+    assert.ok(main.items.every((r) => r.wallet === null));
+    const done = h.items.find((r) => r.receipt);
+    const res = await fetch(`${API_URL}/api/v1/wallets/history/${done.id}/receipt`, { headers: { Authorization: `Bearer ${sidra}` } });
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type"), /text\/html/);
+    assert.match(await res.text(), new RegExp(done.ref));
+    expectError(await call("GET", "/api/v1/wallets/history/00000000-0000-4000-8000-000000000000/receipt", { token: sidra }), 200, "TX_NOT_FOUND");
+    expectError(await call("GET", "/api/v1/wallets/history?month=2026-13", { token: sidra }), 200, "VALIDATION_ERROR");
+  });
+});

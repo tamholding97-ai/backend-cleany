@@ -1,3 +1,4 @@
+import { lowBalanceNotices } from "@cleany/server/wallet-history";
 import { expireQuotes, lapseCancellations, remindVisits } from "@cleany/server/orders";
 import { env } from "@/config/env";
 import { SUPER_ADMIN_ROLE } from "@/config/constants";
@@ -25,6 +26,12 @@ export interface Job {
 }
 
 export const JOBS: Job[] = [
+  {
+    name: "low-balance",
+    description: "Tells a partner when a category wallet is below the low-balance amount (once every 3 days while it stays low)",
+    everyMinutes: 60,
+    run: () => withTransaction((tx) => lowBalanceNotices(tx)),
+  },
   {
     name: "booking-reminders",
     description: "Reminds customers of a confirmed visit the day before (once per visit; moving it reminds again)",

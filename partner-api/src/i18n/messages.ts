@@ -54,6 +54,8 @@ const ERRORS: Record<string, Text> = {
   NOT_A_PARTNER: { en: "Cleany's own company doesn't apply to the partner program.", ar: "شركة كليني نفسها لا تقدّم طلب انضمام إلى برنامج الشركاء." },
   WRONG_STEP: { en: "This step isn't open now. Refresh the page to see where it stands.", ar: "هذه الخطوة غير متاحة الآن. حدّث الصفحة لترى آخر حالة." },
   NO_CANCEL_REQUEST: { en: "There's no cancellation request waiting: refresh the page.", ar: "لا يوجد طلب إلغاء بانتظار الرد: حدّث الصفحة." },
+  TX_NOT_FOUND: { en: "This transaction doesn't exist.", ar: "هذه العملية غير موجودة." },
+  NO_RECEIPT: { en: "Only a successful transaction has a receipt.", ar: "الإيصال متاح للعمليات الناجحة فقط." },
   REVIEW_NOT_FOUND: { en: "This review doesn't exist.", ar: "هذا التقييم غير موجود." },
   WRONG_EMPLOYEE_LOGIN: { en: "Wrong employee ID or password.", ar: "رقم الموظف أو كلمة المرور غير صحيحة." },
   STAFF_LOGIN_OFF: { en: "Your company has turned off your sign-in. Ask your manager.", ar: "أوقفت شركتك تسجيل دخولك. تواصل مع مديرك." },
