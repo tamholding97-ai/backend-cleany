@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Pagination } from "@/components/ui/pagination";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Spinner } from "@/components/ui/spinner";
 import { StateMessage } from "@/components/ui/state-message";
@@ -30,7 +31,9 @@ export function WalletsView() {
   const tc = useTranslations("common");
   const errorMessage = useErrorMessage();
   const [status, setStatus] = useState("pending");
-  const { data, isPending, isError, error, refetch, isFetching } = useTransfers({ status });
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const { data, isPending, isError, error, refetch, isFetching } = useTransfers({ status, page, pageSize });
   const pending = data?.counts.pending ?? 0;
 
   return (
@@ -42,7 +45,7 @@ export function WalletsView() {
             <StatusTabs
               label={t("tabs")}
               value={status}
-              onChange={setStatus}
+              onChange={(k) => (setStatus(k), setPage(1))}
               options={[
                 { value: "pending", label: t("tab.pending", { count: pending }) },
                 { value: "decided", label: t("tab.decided") },
@@ -64,6 +67,7 @@ export function WalletsView() {
                 <TransfersTable transfers={data.transfers} />
               </div>
             )}
+            {data?.transfers?.length > 0 && <Pagination page={page} pageSize={pageSize} total={data.total ?? 0} onPageChange={setPage} onPageSizeChange={(n) => (setPageSize(n), setPage(1))} />}
           </Panel>
         </div>
         <SettingsPanel />

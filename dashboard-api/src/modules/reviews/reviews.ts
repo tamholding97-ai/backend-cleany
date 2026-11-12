@@ -18,9 +18,19 @@ const listQuery = z.object({
   rating: z.preprocess(blank, z.coerce.number().int().min(1).max(5).optional()),
   /** The booking's reference, the customer's name, or words in the comment */
   q: z.preprocess(blank, z.string().trim().max(100).optional()),
+  /** queue (waiting for moderation first, then newest; the default) · newest · oldest · highest · lowest */
+  sort: z.preprocess(blank, z.enum(["queue", "newest", "oldest", "highest", "lowest"]).default("queue")),
   page: z.preprocess(blank, z.coerce.number().int().min(1).default(1)),
   pageSize: z.preprocess(blank, z.coerce.number().int().min(1).max(100).default(20)),
 });
+
+const REVIEW_SORT = {
+  queue: "(r.status = 'pending_moderation') DESC, r.created_at DESC",
+  newest: "r.created_at DESC",
+  oldest: "r.created_at",
+  highest: "r.rating DESC, r.created_at DESC",
+  lowest: "r.rating, r.created_at DESC",
+} as const;
 
 interface ReviewRow {
   id: string;
@@ -79,7 +89,7 @@ export const listRoute = route(
     const [rows, counts] = await Promise.all([
       queryRows<ReviewRow>(
         `${SELECT} WHERE ${where} AND ($4::text = 'all' OR r.status = $4)
-          ORDER BY (r.status = 'pending_moderation') DESC, r.created_at DESC LIMIT $5 OFFSET $6`,
+          ORDER BY ${REVIEW_SORT[q.sort]} LIMIT $5 OFFSET $6`,
         [...values, q.status, q.pageSize, (q.page - 1) * q.pageSize],
       ),
       queryOne<{ all: string; pending_moderation: string; published: string; hidden: string }>(

@@ -145,18 +145,29 @@ const listQuery = z.object({
   stock: z.preprocess(blank, z.enum(["all", "low", "out", "inactive"]).default("all")),
   category: z.preprocess(blank, z.string().trim().max(60).optional()),
   q: z.preprocess(blank, z.string().trim().max(100).optional()),
+  /** shelf (category, then the app's order; the default) · name · price · price_desc · stock (lowest first) · sold (most first) · newest */
+  sort: z.preprocess(blank, z.enum(["shelf", "name", "price", "price_desc", "stock", "sold", "newest"]).default("shelf")),
   page: z.preprocess(blank, z.coerce.number().int().min(1).default(1)),
   pageSize: z.preprocess(blank, z.coerce.number().int().min(1).max(100).default(50)),
 });
+const PRODUCT_SORT = {
+  shelf: "c.sort_order, p.sort_order, p.name_en",
+  name: "p.name_en",
+  price: "p.price, p.name_en",
+  price_desc: "p.price DESC, p.name_en",
+  stock: "p.stock, p.name_en",
+  sold: "sold DESC, p.name_en",
+  newest: "p.created_at DESC",
+} as const;
 
-// GET /api/v1/shop/products?stock=all|low|out|inactive&category&q&page&pageSize -> { items, total, page, pageSize, counts }
+// GET /api/v1/shop/products?stock=all|low|out|inactive&category&q&sort=shelf|name|price|price_desc|stock|sold|newest&page&pageSize -> { items, total, page, pageSize, counts }
 export const listRoute = route(
   async ({ req }) => {
     const q = parseQuery(req, listQuery);
     const like = q.q ? `%${q.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null;
     const where = `p.deleted_at IS NULL AND ($1::text IS NULL OR p.category_key = $1) AND ($2::text IS NULL OR p.name_en ILIKE $2 OR p.name_ar ILIKE $2 OR p.search_words ILIKE $2)`;
     const [rows, counts] = await Promise.all([
-      queryRows<ProductRow>(`${SELECT} WHERE ${where} AND ${STOCK_SQL[q.stock]} ORDER BY c.sort_order, p.sort_order, p.name_en LIMIT $3 OFFSET $4`, [q.category ?? null, like, q.pageSize, (q.page - 1) * q.pageSize]),
+      queryRows<ProductRow>(`${SELECT} WHERE ${where} AND ${STOCK_SQL[q.stock]} ORDER BY ${PRODUCT_SORT[q.sort]} LIMIT $3 OFFSET $4`, [q.category ?? null, like, q.pageSize, (q.page - 1) * q.pageSize]),
       queryOne<Record<keyof typeof STOCK_SQL, string>>(`SELECT ${Object.entries(STOCK_SQL).map(([k, s]) => `count(*) FILTER (WHERE ${s}) AS ${k}`).join(", ")} FROM shop_products p WHERE ${where}`, [q.category ?? null, like]),
     ]);
     const n = Object.fromEntries(Object.keys(STOCK_SQL).map((k) => [k, Number(counts?.[k as keyof typeof STOCK_SQL] ?? 0)])) as Record<keyof typeof STOCK_SQL, number>;

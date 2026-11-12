@@ -13,6 +13,8 @@ const listQuery = z.object({
   rating: z.preprocess(blank, z.coerce.number().int().min(1).max(5).optional()),
   /** Only the ones without a reply yet */
   unanswered: z.preprocess((v) => v === "true" || v === "1", z.boolean().default(false)),
+  /** newest (the default) · oldest · highest · lowest */
+  sort: z.preprocess(blank, z.enum(["newest", "oldest", "highest", "lowest"]).default("newest")),
   page: z.preprocess(blank, z.coerce.number().int().min(1).default(1)),
   pageSize: z.preprocess(blank, z.coerce.number().int().min(1).max(50).default(20)),
 });
@@ -54,7 +56,7 @@ export const listRoute = route(
     const q = parseQuery(req, listQuery);
     const filter = `r.company_id = $1 AND ($2::int IS NULL OR r.rating = $2) AND (NOT $3::boolean OR r.reply IS NULL)`;
     const [rows, total, summary] = await Promise.all([
-      queryRows<Row>(`${SELECT} WHERE ${filter} ORDER BY r.created_at DESC LIMIT $4 OFFSET $5`, [user.companyId, q.rating ?? null, q.unanswered, q.pageSize, (q.page - 1) * q.pageSize]),
+      queryRows<Row>(`${SELECT} WHERE ${filter} ORDER BY ${{ newest: "r.created_at DESC", oldest: "r.created_at", highest: "r.rating DESC, r.created_at DESC", lowest: "r.rating, r.created_at DESC" }[q.sort]} LIMIT $4 OFFSET $5`, [user.companyId, q.rating ?? null, q.unanswered, q.pageSize, (q.page - 1) * q.pageSize]),
       queryOne<{ n: string }>(`SELECT count(*) AS n FROM reviews r WHERE ${filter}`, [user.companyId, q.rating ?? null, q.unanswered]),
       queryRows<{ rating: number; n: string; unanswered: string }>(
         `SELECT rating, count(*) FILTER (WHERE status = 'published') AS n, count(*) FILTER (WHERE reply IS NULL AND status <> 'hidden') AS unanswered

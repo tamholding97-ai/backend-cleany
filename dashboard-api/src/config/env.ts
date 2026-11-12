@@ -33,7 +33,7 @@ const schema = z.object({
   ),
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
-  MAIL_FROM: z.string().trim().default(`${APP_NAME.en} <noreply@example.com>`),
+  MAIL_FROM: z.string().trim().default(`${APP_NAME.en} <noreply@cleany.qa>`),
   // Background jobs (modules/jobs), run inside this API process. "off" on every instance but one
   // if you run several (they also take turns through a database lock, so "on" everywhere is safe)
   JOBS: z.preprocess(

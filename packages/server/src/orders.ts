@@ -167,35 +167,67 @@ async function refundOrderFee(q: Queryable, bookingId: string) {
 
 // ---------------------------------------------------------------- the list
 
+const blankToUndefined = (v: unknown) => (v === "" || v === null ? undefined : v);
 export const ordersQuery = z.object({
   tab: z.enum(ORDER_TABS).default("new"),
+  /** The reference, the customer's name or phone */
   q: z.string().trim().max(100).optional(),
+  category: z.preprocess(blankToUndefined, z.string().trim().max(60).optional()),
+  /** The visit's day from / to (YYYY-MM-DD) */
+  from: z.preprocess(blankToUndefined, z.string().regex(/^d{4}-d{2}-d{2}$/).optional()),
+  to: z.preprocess(blankToUndefined, z.string().regex(/^d{4}-d{2}-d{2}$/).optional()),
+  /** visit (soonest first; the default, latest first in Past) · newest (sent) · oldest · total */
+  sort: z.preprocess(blankToUndefined, z.enum(["visit", "newest", "oldest", "total"]).default("visit")),
+  page: z.preprocess(blankToUndefined, z.coerce.number().int().min(1).max(10_000).default(1)),
+  pageSize: z.preprocess(blankToUndefined, z.coerce.number().int().min(1).max(100).default(50)),
 });
 
-/** The company's orders in a tab, newest first for the past, soonest first otherwise, and each tab's count */
+/** The tabs in SQL, as orderTab() (@cleany/rules/orders) puts them: a pending cancellation request is New */
+const CANCEL_PENDING = `EXISTS (SELECT 1 FROM cancellation_requests cr WHERE cr.booking_id = b.id AND cr.status = 'pending')`;
+const ORDER_TAB_SQL = `CASE
+  WHEN ${CANCEL_PENDING} OR b.status IN ('received', 'reviewing', 'visit_approved', 'inspected', 'quote_accepted') THEN 'new'
+  WHEN b.status IN ('completed', 'cancelled', 'unable', 'quote_declined') THEN 'past'
+  WHEN b.status = 'in_progress' OR (b.status = 'assigned' AND b.start_at IS NOT NULL AND (b.start_at AT TIME ZONE 'Asia/Qatar')::date <= (now() AT TIME ZONE 'Asia/Qatar')::date) THEN 'active'
+  ELSE 'upcoming' END`;
+const VISIT_AT = "COALESCE(b.start_at, b.preferred_date::timestamptz, b.created_at)";
+
+/** The company's orders in a tab, a page at a time (soonest visit first; Past latest first), and each tab's count */
 export async function listOrders(q: Queryable, companyId: string, query: z.infer<typeof ordersQuery>) {
   const like = query.q ? `%${query.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null;
-  const { rows } = await q.query<OrderRow & { team: string[]; cancel_pending: boolean }>(
-    `${ORDER_SELECT.replace(
-      "b.payment_method, b.payment_status",
-      `b.payment_method, b.payment_status,
-       ARRAY(SELECT s.name FROM booking_assignments a JOIN company_staff s ON s.id = a.staff_id WHERE a.booking_id = b.id AND a.removed_at IS NULL ORDER BY s.name) AS team,
-       EXISTS (SELECT 1 FROM cancellation_requests cr WHERE cr.booking_id = b.id AND cr.status = 'pending') AS cancel_pending`,
-    )}
-      WHERE b.company_id = $1 AND (b.status NOT IN ('completed', 'cancelled', 'unable', 'quote_declined') OR b.status_at > now() - interval '60 days')
-        AND ($2::text IS NULL OR b.ref ILIKE $2 OR b.contact_name ILIKE $2 OR b.contact_phone ILIKE $2)
-      ORDER BY COALESCE(b.start_at, b.preferred_date::timestamptz, b.created_at)
-      LIMIT 1000`,
-    [companyId, like],
-  );
-  const now = new Date();
-  const tabbed = rows.map((r) => ({ r, tab: orderTab(r.status, r.start_at, now, r.cancel_pending) }));
-  const counts = Object.fromEntries(ORDER_TABS.map((t) => [t, tabbed.filter((x) => x.tab === t).length])) as Record<OrderTab, number>;
-  const list = tabbed.filter((x) => x.tab === query.tab).map((x) => x.r);
-  if (query.tab === "past") list.reverse();
+  const where = `b.company_id = $1 AND ($2::text IS NULL OR b.ref ILIKE $2 OR b.contact_name ILIKE $2 OR b.contact_phone ILIKE $2)
+                 AND ($3::text IS NULL OR b.category_key = $3)
+                 AND ($4::date IS NULL OR (${VISIT_AT} AT TIME ZONE 'Asia/Qatar')::date >= $4::date)
+                 AND ($5::date IS NULL OR (${VISIT_AT} AT TIME ZONE 'Asia/Qatar')::date <= $5::date)`;
+  const values = [companyId, like, query.category ?? null, query.from ?? null, query.to ?? null];
+  const order = {
+    visit: query.tab === "past" ? `${VISIT_AT} DESC` : VISIT_AT,
+    newest: "b.created_at DESC",
+    oldest: "b.created_at",
+    total: "b.total DESC NULLS LAST",
+  }[query.sort];
+  const [counted, page] = await Promise.all([
+    q.query<{ tab: OrderTab; n: string }>(`SELECT ${ORDER_TAB_SQL} AS tab, count(*) AS n FROM bookings b WHERE ${where} GROUP BY 1`, values),
+    q.query<OrderRow & { team: string[]; cancel_pending: boolean }>(
+      `${ORDER_SELECT.replace(
+        "b.payment_method, b.payment_status",
+        `b.payment_method, b.payment_status,
+         ARRAY(SELECT s.name FROM booking_assignments a JOIN company_staff s ON s.id = a.staff_id WHERE a.booking_id = b.id AND a.removed_at IS NULL ORDER BY s.name) AS team,
+         ${CANCEL_PENDING} AS cancel_pending`,
+      )}
+        WHERE ${where} AND (${ORDER_TAB_SQL}) = $6
+        ORDER BY ${order}, b.created_at DESC LIMIT $7 OFFSET $8`,
+      [...values, query.tab, query.pageSize, (query.page - 1) * query.pageSize],
+    ),
+  ]);
+  const counts = Object.fromEntries(ORDER_TABS.map((t) => [t, Number(counted.rows.find((c) => c.tab === t)?.n ?? 0)])) as Record<OrderTab, number>;
+  const list = page.rows;
   return {
     counts,
-    orders: list.slice(0, 300).map((r) => ({
+    total: counts[query.tab],
+    page: query.page,
+    pageSize: query.pageSize,
+    pages: Math.max(1, Math.ceil(counts[query.tab] / query.pageSize)),
+    orders: list.map((r) => ({
       id: r.id,
       ref: r.ref,
       status: r.status,

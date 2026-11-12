@@ -387,6 +387,11 @@ describe("a booking priced by estimate, from the request to paid (Sidra)", () =>
     const paid = data(await company("POST", `${O}/payment`, { token: sidra, body: { method: "cash", amount: total } }));
     assert.equal(paid.order.money.paymentStatus, "collected");
     const past = data(await company("GET", "/api/v1/orders?tab=past", { token: sidra }));
+    assert.deepEqual([past.page, past.pageSize, past.total], [1, 50, past.counts.past]);
+    const one = data(await company("GET", "/api/v1/orders?tab=past&pageSize=1&sort=newest", { token: sidra }));
+    assert.equal(one.orders.length, 1);
+    assert.equal(one.pages, past.counts.past);
+    assert.ok(data(await company("GET", "/api/v1/orders?tab=past&category=nope", { token: sidra })).orders.length === 0);
     assert.ok(past.orders.some((o) => o.id === id));
   });
 });
@@ -802,6 +807,9 @@ describe("Cleany Shop: the catalogue, a guest's cart joining the customer's, che
     assert.ok(data(await shop("GET", "/orders?active=true", { token })).items.some((o) => o.id === order.id));
     assert.equal(data(await shop("GET", `/orders/${order.id}/track`, { token })).tracking.phase, "waiting");
     assert.ok(data(await call("GET", "/api/v1/notifications", { token })).items.some((n) => n.kind === "shop_placed"));
+    const bell = data(await call("GET", "/api/v1/notifications?group=shop", { token })).items;
+    assert.ok(bell.length > 0 && bell.every((n) => n.kind.startsWith("shop_")));
+    assert.ok(data(await call("GET", "/api/v1/notifications?group=bookings", { token })).items.every((n) => !n.kind.startsWith("shop_")));
   });
 
   test("cancelled until packed (the stock back), then bought again", async () => {
@@ -812,6 +820,88 @@ describe("Cleany Shop: the catalogue, a guest's cart joining the customer's, che
     assert.deepEqual([again.added, again.cart.count], [[degreaser.id], 2]);
     data(await shop("POST", "/cart", { token, body: { productId: degreaser.id, qty: 0 } }));
     expectError(await shop("GET", `/orders/${randomUUID()}`, { token }), 200, "SHOP_ORDER_NOT_FOUND");
+  });
+});
+
+describe("Search: everything in one box, recent and trending searches, recently viewed, companies near you", () => {
+  test("search all kinds in English and Arabic (letter forms don't matter); one kind a page at a time", async () => {
+    const all = data(await call("GET", "/api/v1/search?q=clean"));
+    assert.ok(all.total > 0);
+    for (const k of ["categories", "services", "companies", "products"]) assert.equal(typeof all[k].total, "number");
+    assert.ok(all.categories.items.some((c) => c.key === "residential_cleaning"));
+    // أ / ا and diacritics: "منظف الزجاج" finds the glass cleaner
+    const ar = data(await call("GET", "/api/v1/search?q=" + encodeURIComponent("مُنظف الزجاج") + "&type=products", { lang: "ar" }));
+    assert.ok(ar.items.some((p) => p.name === "منظف الزجاج"));
+    const services = data(await call("GET", "/api/v1/search?q=cleaning&type=services&pageSize=2"));
+    assert.deepEqual([services.items.length, services.pageSize], [2, 2]);
+    assert.ok(services.total > 2 && services.pages > 1);
+    assert.ok(services.items[0].category.key);
+    const cheap = data(await call("GET", "/api/v1/search?q=cleaner&type=products&sort=price_asc")).items.map((p) => p.price);
+    assert.deepEqual(cheap, [...cheap].sort((a, b) => a - b));
+    expectError(await call("GET", "/api/v1/search?q="), 200, "VALIDATION_ERROR");
+  });
+
+  test("suggestions as you type; recent searches (the ×, clear all); trending", async () => {
+    const sug = data(await call("GET", "/api/v1/search/suggest?q=deep"));
+    assert.ok(sug.items.length > 0 && sug.items.some((i) => i.kind === "category" || i.kind === "service"));
+    data(await call("GET", "/api/v1/search?q=Sofa"));
+    data(await call("GET", "/api/v1/search?q=oud"));
+    data(await call("GET", "/api/v1/search?q=OUD"));
+    data(await call("GET", "/api/v1/search?q=nothing-like-this&record=false"));
+    let recent = data(await call("GET", "/api/v1/search/recent")).items;
+    assert.deepEqual(recent.slice(0, 2).map((r) => r.query.toLowerCase()), ["oud", "sofa"]);
+    assert.ok(!recent.some((r) => r.query === "nothing-like-this"));
+    data(await call("DELETE", `/api/v1/search/recent/${recent[0].id}`));
+    recent = data(await call("GET", "/api/v1/search/recent")).items;
+    assert.ok(!recent.some((r) => r.query.toLowerCase() === "oud"));
+    expectError(await call("DELETE", "/api/v1/search/recent/999999999"), 400, "SEARCH_NOT_FOUND");
+    data(await call("DELETE", "/api/v1/search/recent"));
+    assert.equal(data(await call("GET", "/api/v1/search/recent")).items.length, 0);
+    assert.ok(data(await call("GET", "/api/v1/search/trending?days=1")).items.some((t) => t.query.toLowerCase() === "oud"));
+  });
+
+  test("recently viewed fills as pages open; the Search screen in one call; clearing", async () => {
+    const product = data(await call("GET", "/api/v1/shop?q=Reed")).products[0];
+    data(await call("GET", `/api/v1/shop/products/${product.id}`));
+    data(await call("GET", "/api/v1/catalog/deep_cleaning"));
+    const seen = data(await call("GET", "/api/v1/search/recently-viewed")).items;
+    assert.deepEqual(seen.slice(0, 2).map((i) => i.kind), ["category", "product"]);
+    assert.equal(data(await call("GET", "/api/v1/search/recently-viewed?kind=product")).items[0].item.id, product.id);
+    const home = data(await call("GET", "/api/v1/search/home"));
+    assert.ok(home.popular.length > 0 && home.categories.length > 0);
+    assert.equal(home.recentlyViewed.length, seen.length);
+    data(await call("DELETE", "/api/v1/search/recently-viewed"));
+    assert.equal(data(await call("GET", "/api/v1/search/recently-viewed")).items.length, 0);
+  });
+
+  test("companies near you: by area; a signed-in customer's default address; none chosen", async () => {
+    const near = data(await call("GET", "/api/v1/companies/nearby?area=al_sadd&sort=name"));
+    assert.equal(near.area.key, "al_sadd");
+    assert.ok(near.items.every((c) => c.areas.some((a) => a.key === "al_sadd")));
+    expectError(await call("GET", "/api/v1/companies/nearby"), 200, "AREA_REQUIRED");
+    expectError(await call("GET", "/api/v1/companies/nearby?area=nowhere"), 200, "AREA_NOT_FOUND");
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Near Customer", phone, password: PASSWORD, acceptedLegal: legal } }));
+    const token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    data(await call("POST", "/api/v1/addresses", { token, body: { area: "al_sadd", street: "Near St" } }), 201);
+    assert.equal(data(await call("GET", "/api/v1/companies/nearby", { token })).area.key, "al_sadd");
+    // signed in, their own recent searches
+    data(await call("GET", "/api/v1/search?q=diffuser", { token }));
+    assert.equal(data(await call("GET", "/api/v1/search/recent", { token })).items[0].query, "diffuser");
+  });
+
+  test("lists: the shop's sort, filters and pages; the bell's filter; a company's reviews by stars", async () => {
+    const page = data(await call("GET", "/api/v1/shop?sort=price_desc&inStock=true&pageSize=3"));
+    assert.equal(page.products.length, 3);
+    assert.ok(page.total >= 3 && page.pages >= 1);
+    assert.ok(page.products[0].price >= page.products[1].price && page.products.every((p) => p.stock.state !== "out"));
+    assert.ok(data(await call("GET", "/api/v1/shop?bestSeller=true")).products.every((p) => p.bestSeller));
+    assert.ok(data(await call("GET", "/api/v1/shop?minPrice=20&maxPrice=30")).products.every((p) => p.price >= 20 && p.price <= 30));
+    const sidra = data(await call("GET", "/api/v1/companies?q=Sidra")).items[0];
+    const five = data(await call("GET", `/api/v1/companies/${sidra.id}/reviews?rating=5&sort=lowest`));
+    assert.ok(five.items.every((r) => r.rating === 5));
+    assert.equal(typeof five.spread["5"], "number");
   });
 });
 

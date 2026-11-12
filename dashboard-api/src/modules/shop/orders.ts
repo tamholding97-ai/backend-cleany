@@ -33,22 +33,33 @@ const listQuery = z.object({
   /** CS-2026-0141, the customer's name, phone or email */
   q: z.preprocess(blank, z.string().trim().max(100).optional()),
   memberId: z.preprocess(blank, z.string().uuid().optional()),
+  /** online · card_on_delivery · cash */
+  payMethod: z.preprocess(blank, z.enum(["online", "card_on_delivery", "cash"]).optional()),
+  /** Placed from / to (YYYY-MM-DD, Qatar time) */
+  from: z.preprocess(blank, z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()),
+  to: z.preprocess(blank, z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()),
+  /** delivery (soonest first; the default for waiting work, newest for done) · newest · oldest · total */
+  sort: z.preprocess(blank, z.enum(["delivery", "newest", "oldest", "total"]).optional()),
   page: z.preprocess(blank, z.coerce.number().int().min(1).default(1)),
   pageSize: z.preprocess(blank, z.coerce.number().int().min(1).max(100).default(20)),
 });
 
-// GET /api/v1/shop/orders?tab=to_pack|to_send|out|delivered|cancelled|all&day&slot=w10|w14|w18|visit&q&memberId&page&pageSize -> { items, total, page, pageSize, counts }
+// GET /api/v1/shop/orders?tab=to_pack|to_send|out|delivered|cancelled|all&day&slot=w10|w14|w18|visit&q&memberId&payMethod&from&to&sort=delivery|newest|oldest|total&page&pageSize -> { items, total, page, pageSize, counts }
 export const listRoute = route(
   async ({ req }) => {
     const q = parseQuery(req, listQuery);
     const like = q.q ? `%${q.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null;
     const where = `($1::date IS NULL OR o.delivery_day = $1) AND ($2::text IS NULL OR ($2 = 'visit' AND o.delivery_type = 'visit') OR o.delivery_slot = $2)
-                   AND ($3::text IS NULL OR o.ref ILIKE $3 OR m.name ILIKE $3 OR m.phone ILIKE $3 OR m.email ILIKE $3) AND ($4::uuid IS NULL OR o.member_id = $4)`;
-    const values = [q.day ?? null, q.slot ?? null, like, q.memberId ?? null];
+                   AND ($3::text IS NULL OR o.ref ILIKE $3 OR m.name ILIKE $3 OR m.phone ILIKE $3 OR m.email ILIKE $3) AND ($4::uuid IS NULL OR o.member_id = $4)
+                   AND ($5::text IS NULL OR o.pay_method = $5)
+                   AND ($6::date IS NULL OR (o.created_at AT TIME ZONE 'Asia/Qatar')::date >= $6::date)
+                   AND ($7::date IS NULL OR (o.created_at AT TIME ZONE 'Asia/Qatar')::date <= $7::date)`;
+    const values = [q.day ?? null, q.slot ?? null, like, q.memberId ?? null, q.payMethod ?? null, q.from ?? null, q.to ?? null];
     // Waiting work: soonest delivery first; done: newest first
-    const order = ["delivered", "cancelled", "all"].includes(q.tab) ? "o.created_at DESC" : "o.delivery_day, o.delivery_slot NULLS FIRST, o.created_at";
+    const sort = q.sort ?? (["delivered", "cancelled", "all"].includes(q.tab) ? "newest" : "delivery");
+    const order = { delivery: "o.delivery_day, o.delivery_slot NULLS FIRST, o.created_at", newest: "o.created_at DESC", oldest: "o.created_at", total: "o.total DESC, o.created_at DESC" }[sort];
     const [rows, counts] = await Promise.all([
-      queryRows<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE ${where} AND ${TAB_SQL[q.tab]} ORDER BY ${order} LIMIT $5 OFFSET $6`, [...values, q.pageSize, (q.page - 1) * q.pageSize]),
+      queryRows<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE ${where} AND ${TAB_SQL[q.tab]} ORDER BY ${order} LIMIT $8 OFFSET $9`, [...values, q.pageSize, (q.page - 1) * q.pageSize]),
       queryOne<Record<keyof typeof TAB_SQL, string>>(
         `SELECT ${Object.entries(TAB_SQL).map(([k, s]) => `count(*) FILTER (WHERE ${s}) AS ${k}`).join(", ")} FROM shop_orders o JOIN members m ON m.id = o.member_id WHERE ${where}`,
         values,

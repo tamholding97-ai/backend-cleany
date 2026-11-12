@@ -8,6 +8,7 @@ import { queryRows } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { picturesFor } from "@/lib/media";
 import { ok } from "@/lib/response";
+import { noteViewed } from "@/lib/viewed";
 import { parseQuery, publicRoute } from "@/middleware/route";
 import { optionalText, pageOf, paged, pageQuery } from "@/utils/paging";
 
@@ -198,16 +199,24 @@ async function loadCompany(id: string, locale: Locale) {
 
 // GET /api/v1/companies/:id (no sign-in) -> { company: { …, about, website }, materialsPerHour, categories: [{ key, name, pricing, services }] }
 export const companyRoute = publicRoute<{ id: string }>(
-  async ({ params, locale }) => {
+  async ({ req, params, locale, client }) => {
     if (!z.string().uuid().safeParse(params.id).success) throw new AppError("COMPANY_NOT_FOUND", "This company isn't available");
-    return ok(await cached(`company:${locale}:${params.id}`, ttl(), () => loadCompany(params.id, locale)));
+    const company = await cached(`company:${locale}:${params.id}`, ttl(), () => loadCompany(params.id, locale));
+    await noteViewed(req, client.deviceId, "company", params.id);
+    return ok(company);
   },
   { empty: null },
 );
 
-const reviewsQuery = z.object({ ...pageQuery });
+const reviewsQuery = z.object({
+  /** newest (the default) · highest · lowest */
+  sort: z.preprocess((v) => (v === "" ? undefined : v), z.enum(["newest", "highest", "lowest"]).default("newest")),
+  /** Only this many stars */
+  rating: z.preprocess((v) => (v === "" ? undefined : v), z.coerce.number().int().min(1).max(5).optional()),
+  ...pageQuery,
+});
 
-// GET /api/v1/companies/:id/reviews?page&pageSize (public) -> { average, count, items: [{ rating, tags, comment, reply, name, createdAt }], total, page, pageSize, pages }
+// GET /api/v1/companies/:id/reviews?sort=newest|highest|lowest&rating&page&pageSize (public; `count` and `average` are all the company's reviews, `total` the filtered ones) -> { average, count, items: [{ rating, tags, comment, reply, name, createdAt }], total, page, pageSize, pages }
 // Published reviews, newest first; the customer by first name only. Cleany's own company works too.
 export const reviewsRoute = publicRoute<{ id: string }>(
   async ({ req, params }) => {
@@ -217,16 +226,23 @@ export const reviewsRoute = publicRoute<{ id: string }>(
       queryRows<{ rating: number; tags: string[]; comment: string | null; reply: string | null; first_name: string | null; created_at: Date }>(
         `SELECT r.rating, r.tags, r.comment, r.reply, split_part(btrim(COALESCE(m.name, b.contact_name, '')), ' ', 1) AS first_name, r.created_at
            FROM reviews r JOIN bookings b ON b.id = r.booking_id LEFT JOIN members m ON m.id = r.member_id
-          WHERE r.company_id = $1 AND r.status = 'published'
-          ORDER BY r.created_at DESC LIMIT $2 OFFSET $3`,
-        [params.id, q.pageSize, (q.page - 1) * q.pageSize],
+          WHERE r.company_id = $1 AND r.status = 'published' AND ($4::int IS NULL OR r.rating = $4)
+          ORDER BY ${{ newest: "r.created_at DESC", highest: "r.rating DESC, r.created_at DESC", lowest: "r.rating, r.created_at DESC" }[q.sort]} LIMIT $2 OFFSET $3`,
+        [params.id, q.pageSize, (q.page - 1) * q.pageSize, q.rating ?? null],
       ),
-      queryRows<{ n: string; avg: string | null }>(`SELECT count(*) AS n, round(avg(rating), 1) AS avg FROM reviews WHERE company_id = $1 AND status = 'published'`, [params.id]),
+      queryRows<{ n: string; shown: string; avg: string | null; spread: Record<string, number> }>(
+        `SELECT count(*) AS n, count(*) FILTER (WHERE $2::int IS NULL OR rating = $2) AS shown, round(avg(rating), 1) AS avg,
+                jsonb_build_object('5', count(*) FILTER (WHERE rating = 5), '4', count(*) FILTER (WHERE rating = 4), '3', count(*) FILTER (WHERE rating = 3), '2', count(*) FILTER (WHERE rating = 2), '1', count(*) FILTER (WHERE rating = 1)) AS spread
+           FROM reviews WHERE company_id = $1 AND status = 'published'`,
+        [params.id, q.rating ?? null],
+      ),
     ]);
-    const total = Number(summary[0]?.n ?? 0);
+    const total = Number(summary[0]?.shown ?? 0);
     return ok({
       average: summary[0]?.avg === null || summary[0]?.avg === undefined ? null : Number(summary[0].avg),
-      count: total,
+      count: Number(summary[0]?.n ?? 0),
+      /** How many of each star (the rating filter's chips) */
+      spread: summary[0]?.spread ?? { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 },
       ...paged(
         rows.map((r) => ({ rating: r.rating, tags: r.tags, comment: r.comment, reply: r.reply, name: r.first_name || null, createdAt: r.created_at.toISOString() })),
         total,
@@ -237,3 +253,8 @@ export const reviewsRoute = publicRoute<{ id: string }>(
   },
   { empty: { average: null, count: 0, items: [], total: 0, page: 1, pageSize: 20, pages: 1 } },
 );
+
+/** The partner companies customers can book now, as the list shows them (for Search and Nearby) */
+export async function companyCards(locale: Locale) {
+  return (await cached(`companies:${locale}:`, ttl(), () => loadList(locale, null))).companies;
+}

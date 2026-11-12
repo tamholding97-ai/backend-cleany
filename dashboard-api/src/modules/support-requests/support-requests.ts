@@ -21,6 +21,8 @@ const listQuery = z.object({
   type: z.preprocess(blank, z.enum(TYPES).optional()),
   /** SR-1001, the booking's reference, the customer's name, phone or email */
   q: z.preprocess(blank, z.string().trim().max(100).optional()),
+  /** activity (latest activity first; the default) · newest · oldest */
+  sort: z.preprocess(blank, z.enum(["activity", "newest", "oldest"]).default("activity")),
   page: z.preprocess(blank, z.coerce.number().int().min(1).default(1)),
   pageSize: z.preprocess(blank, z.coerce.number().int().min(1).max(100).default(20)),
 });
@@ -86,7 +88,7 @@ export const listRoute = route(
        AND ($2::text IS NULL OR s.ref ILIKE $2 OR b.ref ILIKE $2 OR m.name ILIKE $2 OR m.phone ILIKE $2 OR m.email ILIKE $2 OR s.contact_phone ILIKE $2)`;
     const values = [q.type ?? null, like];
     const [rows, counts] = await Promise.all([
-      queryRows<Row>(`${SELECT} WHERE ${where} AND ($3::text = 'all' OR s.status = $3) ORDER BY s.last_activity_at DESC LIMIT $4 OFFSET $5`, [...values, q.status, q.pageSize, (q.page - 1) * q.pageSize]),
+      queryRows<Row>(`${SELECT} WHERE ${where} AND ($3::text = 'all' OR s.status = $3) ORDER BY ${{ activity: "s.last_activity_at DESC", newest: "s.created_at DESC", oldest: "s.created_at" }[q.sort]} LIMIT $4 OFFSET $5`, [...values, q.status, q.pageSize, (q.page - 1) * q.pageSize]),
       queryOne<{ open: string; in_review: string; resolved: string; all: string }>(
         `SELECT count(*) FILTER (WHERE s.status = 'open') AS open, count(*) FILTER (WHERE s.status = 'in_review') AS in_review,
                 count(*) FILTER (WHERE s.status = 'resolved') AS resolved, count(*) AS all

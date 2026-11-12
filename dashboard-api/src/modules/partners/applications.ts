@@ -26,10 +26,23 @@ const TABS = {
   all: APPLICATION_STAGE,
 } as const satisfies Record<string, readonly PartnerStatus[]>;
 
+const blank = (v: unknown) => (v === "" || v === null ? undefined : v);
 const listQuery = z.object({
   tab: z.enum(["waiting", "company", "declined", "all"]).default("waiting"),
   q: z.string().trim().max(100).optional(),
+  /** A category the company applied for */
+  category: z.preprocess(blank, z.string().trim().max(60).optional()),
+  /** waiting (longest waiting first; the default) · newest · oldest · name */
+  sort: z.preprocess(blank, z.enum(["waiting", "newest", "oldest", "name"]).default("waiting")),
+  page: z.preprocess(blank, z.coerce.number().int().min(1).max(10_000).default(1)),
+  pageSize: z.preprocess(blank, z.coerce.number().int().min(1).max(100).default(50)),
 });
+const APP_SORT = {
+  waiting: "c.partner_status_at NULLS LAST, c.submitted_at, c.created_at",
+  newest: "COALESCE(c.submitted_at, c.applied_at, c.created_at) DESC",
+  oldest: "COALESCE(c.submitted_at, c.applied_at, c.created_at)",
+  name: "COALESCE(NULLIF(c.name_en, ''), c.legal_name)",
+} as const;
 
 interface ListRow {
   id: string;
@@ -54,21 +67,22 @@ const INVITED = `(c.partner_status = 'draft' AND c.source = 'dashboard')`;
 
 const SEARCH = `($2::text IS NULL OR c.name_en ILIKE $2 OR c.name_ar ILIKE $2 OR c.legal_name ILIKE $2 OR c.ref ILIKE $2 OR c.cr_number ILIKE $2 OR c.contact_email ILIKE $2 OR c.contact_name ILIKE $2)`;
 
-// GET /api/v1/applications?tab=waiting|company|declined|all&q= -> { applications, counts }
+// GET /api/v1/applications?tab=waiting|company|declined|all&q&category&sort=waiting|newest|oldest|name&page&pageSize
+//   -> { applications, counts, total, page, pageSize, pages }
 export const listRoute = route(
   async ({ req }) => {
-    const { tab, q } = parseQuery(req, listQuery);
+    const { tab, q, category, sort, page, pageSize } = parseQuery(req, listQuery);
     const like = q ? `%${q.replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null;
-    const rows = await queryRows<ListRow>(
-      `SELECT c.id, c.ref, c.legal_name, c.name_en, c.name_ar, c.partner_status, c.partner_status_at, c.submitted_at, c.applied_at, c.categories, c.city,
+    const rows = await queryRows<ListRow & { full_count: number }>(
+      `SELECT count(*) OVER ()::int AS full_count, c.id, c.ref, c.legal_name, c.name_en, c.name_ar, c.partner_status, c.partner_status_at, c.submitted_at, c.applied_at, c.categories, c.city,
               c.contact_name, c.contact_email, c.source,
               (SELECT count(*)::int FROM attachments a WHERE a.owner_type = 'company' AND a.owner_id = c.id AND a.status = 'active' AND a.purpose LIKE 'doc\\_%') AS documents
          FROM companies c
         WHERE c.kind = 'partner' AND c.deleted_at IS NULL AND ${SEARCH}
-          AND (c.partner_status = ANY($1::text[]) OR ($3 AND ${INVITED}))
-        ORDER BY c.partner_status_at NULLS LAST, c.submitted_at, c.created_at
-        LIMIT 500`,
-      [TABS[tab], like, tab === "company" || tab === "all"],
+          AND (c.partner_status = ANY($1::text[]) OR ($3 AND ${INVITED})) AND ($4::text IS NULL OR $4 = ANY(c.categories))
+        ORDER BY ${APP_SORT[sort]}, c.ref
+        LIMIT $5 OFFSET $6`,
+      [TABS[tab], like, tab === "company" || tab === "all", category ?? null, pageSize, (page - 1) * pageSize],
     );
     const counts = await queryOne<{ waiting: number; company: number; declined: number; all: number }>(
       `SELECT count(*) FILTER (WHERE partner_status = ANY($1::text[]))::int AS waiting,
@@ -103,6 +117,10 @@ export const listRoute = route(
         invited: r.partner_status === "draft" && r.source === "dashboard",
       })),
       counts: counts ?? { waiting: 0, company: 0, declined: 0, all: 0 },
+      total: rows[0]?.full_count ?? 0,
+      page,
+      pageSize,
+      pages: Math.max(1, Math.ceil((rows[0]?.full_count ?? 0) / pageSize)),
     });
   },
   { permission: "applications.view" },

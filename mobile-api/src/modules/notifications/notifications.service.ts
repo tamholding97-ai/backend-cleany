@@ -18,7 +18,7 @@ const present = (row: NotificationRow, locale: Locale): InboxItem => ({
 });
 
 export async function getInbox(memberId: string, query: ListInboxQuery, locale: Locale) {
-  const { rows, total, unread } = await listInbox(memberId, query.page, query.pageSize, query.unreadOnly);
+  const { rows, total, unread } = await listInbox(memberId, query.page, query.pageSize, query.unreadOnly, query.group);
   return { items: rows.map((row) => present(row, locale)), total, unreadCount: unread, page: query.page, pageSize: query.pageSize };
 }
 

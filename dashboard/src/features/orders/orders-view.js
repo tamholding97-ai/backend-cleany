@@ -8,6 +8,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Pagination } from "@/components/ui/pagination";
 import { Panel } from "@/components/ui/panel";
 import { Spinner } from "@/components/ui/spinner";
 import { StateMessage } from "@/components/ui/state-message";
@@ -58,10 +59,12 @@ export function OrdersView() {
   const errorMessage = useCompanyErrorMessage();
   const [tab, setTab] = useState("new");
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
   const q = useDebouncedValue(search.trim(), 300);
   const { data, isPending, isError, error, refetch, isFetching } = useQuery({
-    queryKey: ["orders", tab, q],
-    queryFn: () => ordersService.list({ tab, q: q || undefined }),
+    queryKey: ["orders", tab, q, page, pageSize],
+    queryFn: () => ordersService.list({ tab, q: q || undefined, page, pageSize }),
     placeholderData: keepPreviousData,
     refetchInterval: 60_000,
   });
@@ -72,10 +75,10 @@ export function OrdersView() {
     <>
       <PageHeader title={t("title")} description={t("description")} />
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <StatusTabs label={t("tabs")} value={tab} onChange={setTab} options={ORDER_TABS.map((k) => ({ value: k, label: t(`tab.${k}`, { count: counts[k] ?? 0 }), tooltip: t(`tabHint.${k}`) }))} />
+        <StatusTabs label={t("tabs")} value={tab} onChange={(k) => (setTab(k), setPage(1))} options={ORDER_TABS.map((k) => ({ value: k, label: t(`tab.${k}`, { count: counts[k] ?? 0 }), tooltip: t(`tabHint.${k}`) }))} />
         <div className="relative w-full sm:w-72">
           <Search className="text-muted pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2" aria-hidden />
-          <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("search")} aria-label={t("search")} className="ps-9" />
+          <Input value={search} onChange={(e) => (setSearch(e.target.value), setPage(1))} placeholder={t("search")} aria-label={t("search")} className="ps-9" />
         </div>
       </div>
       <Panel>
@@ -133,6 +136,7 @@ export function OrdersView() {
             </tbody>
           </Table>
         )}
+        {rows.length > 0 && <Pagination page={page} pageSize={pageSize} total={data?.total ?? rows.length} onPageChange={setPage} onPageSizeChange={(n) => (setPageSize(n), setPage(1))} />}
       </Panel>
     </>
   );

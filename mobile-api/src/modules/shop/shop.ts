@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { addDays, qatarDay } from "@cleany/rules/team";
 import { cartTotals, deliveryDays, PAY_METHODS, paymentOnPlace, shopNotice, SLOT_IDS, standardWindow, stockState, visitFits, windowLabel, type DeliveryType, type ShopSettings } from "@cleany/rules/shop";
+import { likePattern, normalizeSearch, normSql } from "@cleany/server/search-text";
 import { cancelShopOrder, moveStock, presentShopOrder, SHOP_ORDER_SELECT, shopOpen, shopOrderItems, shopSettings, takenWindows, type ShopOrderRow } from "@cleany/server/shop";
 import type { Locale } from "@/config/constants";
 import { errorMessage } from "@/i18n/messages";
@@ -9,6 +10,7 @@ import { db, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/
 import { AppError } from "@/lib/errors";
 import { picturesFor } from "@/lib/media";
 import { created, ok } from "@/lib/response";
+import { noteViewed } from "@/lib/viewed";
 import { authenticate } from "@/middleware/auth.middleware";
 import { parseBody, parseQuery, publicRoute, route, type PublicContext } from "@/middleware/route";
 import { savedAddress } from "@/modules/addresses/addresses";
@@ -50,7 +52,7 @@ async function assertOpen(q: Queryable = db) {
 
 // ---------------------------------------------------------------- the catalogue
 
-interface ProductRow {
+export interface ProductRow {
   id: string;
   category_key: string;
   name_en: string;
@@ -67,11 +69,11 @@ interface ProductRow {
   best_seller: boolean;
 }
 
-const PRODUCT_SELECT = `SELECT p.id, p.category_key, p.name_en, p.name_ar, p.size_en, p.size_ar, p.price, p.stock, p.low_stock, p.desc_en, p.desc_ar, p.how_en, p.how_ar, p.best_seller
+export const PRODUCT_SELECT = `SELECT p.id, p.category_key, p.name_en, p.name_ar, p.size_en, p.size_ar, p.price, p.stock, p.low_stock, p.desc_en, p.desc_ar, p.how_en, p.how_ar, p.best_seller
                           FROM shop_products p JOIN shop_categories c ON c.key = p.category_key
                          WHERE p.deleted_at IS NULL AND p.is_active AND c.is_active`;
 
-async function presentProducts(rows: ProductRow[], locale: Locale, full = false) {
+export async function presentProducts(rows: ProductRow[], locale: Locale, full = false) {
   const pics = await picturesFor("shop_product", rows.map((r) => r.id));
   return rows.map((r) => {
     const state = stockState(r.stock, r.low_stock);
@@ -94,38 +96,63 @@ const settingsView = (s: ShopSettings) => ({ fee: s.fee, freeOver: s.freeOver, f
 
 const catalogQuery = z.object({
   category: z.preprocess(blank, z.string().trim().max(60).optional()),
-  /** Search: the name, size and search words in both languages */
+  /** Search: the name, size, description and search words, in English or Arabic */
   q: z.preprocess(blank, z.string().trim().max(60).optional()),
+  /** featured (the shop's order; the default) · best_sellers · price_asc · price_desc · name · newest */
+  sort: z.preprocess(blank, z.enum(["featured", "best_sellers", "price_asc", "price_desc", "name", "newest"]).default("featured")),
+  /** true: only what can be ordered now */
+  inStock: z.preprocess(blank, z.enum(["true", "false"]).optional()),
+  /** true: only the best sellers */
+  bestSeller: z.preprocess(blank, z.enum(["true", "false"]).optional()),
+  minPrice: z.preprocess(blank, z.coerce.number().min(0).optional()),
+  maxPrice: z.preprocess(blank, z.coerce.number().min(0).optional()),
+  page: z.preprocess(blank, z.coerce.number().int().min(1).max(10_000).default(1)),
+  pageSize: z.preprocess(blank, z.coerce.number().int().min(1).max(100).default(50)),
 });
+const CATALOG_SORT = {
+  featured: "c.sort_order, p.sort_order, p.name_en",
+  best_sellers: "p.best_seller DESC, (SELECT COALESCE(sum(i.qty), 0) FROM shop_order_items i JOIN shop_orders o ON o.id = i.order_id WHERE i.product_id = p.id AND o.status <> 'cancelled') DESC, p.name_en",
+  price_asc: "p.price, p.name_en",
+  price_desc: "p.price DESC, p.name_en",
+  name: "p.name_en",
+  newest: "p.created_at DESC",
+} as const;
 
-// GET /api/v1/shop?category&q (public) -> { open, categories: [{ key, name, description, products }], products, settings }
+// GET /api/v1/shop?category&q&sort=featured|best_sellers|price_asc|price_desc|name|newest&inStock&bestSeller&minPrice&maxPrice&page&pageSize (public)
+//   -> { open, categories: [{ key, name, description, products }], products, total, page, pageSize, pages, settings }
 export const catalogRoute = publicRoute(
   async ({ req, locale }) => {
     const q = parseQuery(req, catalogQuery);
-    const like = q.q ? `%${q.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null;
-    const [open, settings, cats, rows] = await Promise.all([
+    const like = q.q ? likePattern(normalizeSearch(q.q)) : null;
+    const where = `${PRODUCT_SELECT} AND ($1::text IS NULL OR p.category_key = $1)
+           AND ($2::text IS NULL OR ${["p.name_en", "p.name_ar", "p.size_en", "p.size_ar", "p.search_words", "p.desc_en", "p.desc_ar"].map((c) => `${normSql(c)} LIKE $2`).join(" OR ")})
+           AND ($3::boolean IS NULL OR NOT $3 OR p.stock > 0) AND ($4::boolean IS NULL OR NOT $4 OR p.best_seller)
+           AND ($5::numeric IS NULL OR p.price >= $5) AND ($6::numeric IS NULL OR p.price <= $6)`;
+    const values = [q.category ?? null, like, q.inStock ? q.inStock === "true" : null, q.bestSeller ? q.bestSeller === "true" : null, q.minPrice ?? null, q.maxPrice ?? null];
+    const [open, settings, cats, rows, count] = await Promise.all([
       shopOpen(db),
       shopSettings(db),
       queryRows<{ key: string; name_en: string; name_ar: string; desc_en: string; desc_ar: string; n: number }>(
         `SELECT c.key, c.name_en, c.name_ar, c.desc_en, c.desc_ar, (SELECT count(*)::int FROM shop_products p WHERE p.category_key = c.key AND p.is_active AND p.deleted_at IS NULL) AS n
            FROM shop_categories c WHERE c.is_active ORDER BY c.sort_order, c.name_en`,
       ),
-      queryRows<ProductRow>(
-        `${PRODUCT_SELECT} AND ($1::text IS NULL OR p.category_key = $1)
-           AND ($2::text IS NULL OR p.name_en ILIKE $2 OR p.name_ar ILIKE $2 OR p.size_en ILIKE $2 OR p.search_words ILIKE $2 OR p.desc_en ILIKE $2)
-         ORDER BY c.sort_order, p.sort_order, p.name_en`,
-        [q.category ?? null, like],
-      ),
+      queryRows<ProductRow>(`${where} ORDER BY ${CATALOG_SORT[q.sort]} LIMIT $7 OFFSET $8`, [...values, q.pageSize, (q.page - 1) * q.pageSize]),
+      queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM (${where}) x`, values),
     ]);
+    const total = count?.n ?? 0;
     return ok({
       /** The Shop's switch (Customer app -> Home & pop-up): off, the app hides the Shop tab */
       open,
       categories: cats.map((c) => ({ key: c.key, name: pick(locale, c.name_en, c.name_ar), description: pick(locale, c.desc_en, c.desc_ar), products: c.n })),
       products: await presentProducts(rows, locale),
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      pages: Math.max(1, Math.ceil(total / q.pageSize)),
       settings: settingsView(settings),
     });
   },
-  { empty: { open: false, categories: [], products: [], settings: null } },
+  { empty: { open: false, categories: [], products: [], total: 0, page: 1, pageSize: 50, pages: 1, settings: null } },
 );
 
 async function productRow(id: string, q: Queryable = db) {
@@ -136,8 +163,9 @@ async function productRow(id: string, q: Queryable = db) {
 
 // GET /api/v1/shop/products/:id (public) -> the product with its description and how to use, and `related` (You may also like)
 export const productRoute = publicRoute<{ id: string }>(
-  async ({ params, locale }) => {
+  async ({ req, params, locale, client }) => {
     const r = await productRow(params.id);
+    await noteViewed(req, client.deviceId, "product", r.id);
     const related = await queryRows<ProductRow>(`${PRODUCT_SELECT} AND p.category_key = $1 AND p.id <> $2 AND p.stock > 0 ORDER BY p.best_seller DESC, p.sort_order LIMIT 4`, [r.category_key, r.id]);
     const [product] = await presentProducts([r], locale, true);
     return ok({ ...product, related: await presentProducts(related, locale) });
@@ -435,14 +463,15 @@ export const placeRoute = route(async ({ req, member, locale }) =>
 const ordersQuery = z.object({
   /** true: the ones on their way (Bookings -> Upcoming, the Shop tab's card) */
   active: z.preprocess(blank, z.enum(["true", "false"]).optional()),
+  status: z.preprocess(blank, z.enum(["confirmed", "packed", "out_for_delivery", "delivered", "cancelled"]).optional()),
   ...pageQuery,
 });
 
-// GET /api/v1/shop/orders?active=true&page&pageSize (signed in) -> { items, total, page, pageSize, pages }, newest first
+// GET /api/v1/shop/orders?active=true&status&page&pageSize (signed in) -> { items, total, page, pageSize, pages }, newest first
 export const ordersRoute = route(
   async ({ req, member, locale }) => {
     const q = parseQuery(req, ordersQuery);
-    const where = `o.member_id = $1 ${q.active === "true" ? "AND o.status IN ('confirmed', 'packed', 'out_for_delivery')" : ""}`;
+    const where = `o.member_id = $1 ${q.active === "true" ? "AND o.status IN ('confirmed', 'packed', 'out_for_delivery')" : ""} ${q.status ? `AND o.status = '${q.status}'` : ""}`;
     const [rows, count] = await Promise.all([
       queryRows<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE ${where} ORDER BY ${q.active === "true" ? "o.delivery_day, o.delivery_slot" : "o.created_at DESC"} LIMIT $2 OFFSET $3`, [member.id, q.pageSize, (q.page - 1) * q.pageSize]),
       queryOne<{ n: string }>(`SELECT count(*) AS n FROM shop_orders o WHERE ${where}`, [member.id]),

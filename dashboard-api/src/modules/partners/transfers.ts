@@ -67,29 +67,46 @@ const present = (r: TransferRow) => ({
   slip: r.slip_id ? { id: r.slip_id, name: r.slip_name, mimeType: r.slip_mime } : null,
 });
 
+const blank = (v: unknown) => (v === "" || v === null ? undefined : v);
 const listQuery = z.object({
   status: z.enum(["pending", "decided", "all"]).default("pending"),
   companyId: z.string().uuid().optional(),
+  /** The transfer's or company's reference, the company's name, the bank reference */
+  q: z.preprocess(blank, z.string().trim().max(100).optional()),
+  /** queue (waiting first, oldest first; the default) · newest · oldest · amount (largest first) */
+  sort: z.preprocess(blank, z.enum(["queue", "newest", "oldest", "amount"]).default("queue")),
+  page: z.preprocess(blank, z.coerce.number().int().min(1).max(10_000).default(1)),
+  pageSize: z.preprocess(blank, z.coerce.number().int().min(1).max(100).default(50)),
 });
+const TRANSFER_SORT = {
+  queue: "CASE WHEN t.status = 'pending' THEN 0 ELSE 1 END, CASE WHEN t.status = 'pending' THEN t.created_at END, t.decided_at DESC NULLS LAST, t.created_at DESC",
+  newest: "t.created_at DESC",
+  oldest: "t.created_at",
+  amount: "t.amount DESC, t.created_at DESC",
+} as const;
 
-// GET /api/v1/transfers?status=pending|decided|all&companyId= -> { transfers, counts: { pending } }
+// GET /api/v1/transfers?status=pending|decided|all&companyId&q&sort=queue|newest|oldest|amount&page&pageSize
+//   -> { transfers, counts: { pending }, total, page, pageSize, pages }
 export const listRoute = route(
   async ({ req }) => {
-    const { status, companyId } = parseQuery(req, listQuery);
-    const rows = await queryRows<TransferRow>(
-      `${SELECT}
+    const { status, companyId, q, sort, page, pageSize } = parseQuery(req, listQuery);
+    const like = q ? `%${q.replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null;
+    const rows = await queryRows<TransferRow & { full_count: number }>(
+      `${SELECT.replace("SELECT t.id,", "SELECT count(*) OVER ()::int AS full_count, t.id,")}
         WHERE t.kind = 'deposit' AND c.deleted_at IS NULL
           AND ($1 = 'all' OR ($1 = 'pending' AND t.status = 'pending') OR ($1 = 'decided' AND t.status <> 'pending'))
           AND ($2::uuid IS NULL OR t.company_id = $2::uuid)
-        ORDER BY CASE WHEN t.status = 'pending' THEN 0 ELSE 1 END, CASE WHEN t.status = 'pending' THEN t.created_at END, t.decided_at DESC NULLS LAST, t.created_at DESC
-        LIMIT 300`,
-      [status, companyId ?? null],
+          AND ($3::text IS NULL OR t.ref ILIKE $3 OR c.ref ILIKE $3 OR c.name_en ILIKE $3 OR c.name_ar ILIKE $3 OR t.reference ILIKE $3)
+        ORDER BY ${TRANSFER_SORT[sort]}
+        LIMIT $4 OFFSET $5`,
+      [status, companyId ?? null, like, pageSize, (page - 1) * pageSize],
     );
     const counts = await queryOne<{ pending: number }>(
       `SELECT count(*)::int AS pending FROM wallet_tx t JOIN companies c ON c.id = t.company_id WHERE t.kind = 'deposit' AND t.status = 'pending' AND c.deleted_at IS NULL`,
       [],
     );
-    return ok({ transfers: rows.map(present), counts: { pending: counts?.pending ?? 0 } });
+    const total = rows[0]?.full_count ?? 0;
+    return ok({ transfers: rows.map(present), counts: { pending: counts?.pending ?? 0 }, total, page, pageSize, pages: Math.max(1, Math.ceil(total / pageSize)) });
   },
   { permission: "wallets.view" },
 );

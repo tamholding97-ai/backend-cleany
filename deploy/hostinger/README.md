@@ -76,6 +76,7 @@ Fill them in (`nano dashboard-api/.env.production`, etc.):
 | | `TWO_FACTOR_ENCRYPTION_KEY` | a **different** `openssl rand -hex 32` (members' two-step verification) |
 | | `CORS_ORIGINS` | only when the app has a web version: `https://app.cleany.qa` |
 | | `SMS_PROVIDER=twilio`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_MESSAGING_SERVICE_SID` (or `TWILIO_FROM`) | SMS codes through Twilio (or the Qatar provider chosen in the Customer app section); until set, SMS codes aren't sent: the app gets "code sent" and the code is in `pm2 logs cleany-mobile-api` (temporary) |
+| | `SMS_FIXED_CODE=123456` | **Temporary, until an SMS gateway is connected** (only while `SMS_PROVIDER` is empty): every code by phone is this one and no SMS is sent. Anyone who knows it can sign in with any number: remove it at go-live |
 | | `DASHBOARD_URL` | `https://admin.cleany.qa` (the company's email about each new order links to its order page) |
 | | `MIN_APP_VERSION_*`, `LATEST_APP_VERSION_*`, `STORE_URL_*` | optional: the dashboard's Super Admin → App versions replaces them once saved |
 | | `API_DOCS` | `off` unless you want Swagger public |

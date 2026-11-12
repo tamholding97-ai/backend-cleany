@@ -1,5 +1,6 @@
 import { lowBalanceNotices } from "@cleany/server/wallet-history";
 import { followVisits } from "@cleany/server/shop";
+import { trimSearchHistory } from "@/modules/app-content/search-settings";
 import { expireQuotes, lapseCancellations, remindVisits } from "@cleany/server/orders";
 import { env } from "@/config/env";
 import { SUPER_ADMIN_ROLE } from "@/config/constants";
@@ -27,6 +28,12 @@ export interface Job {
 }
 
 export const JOBS: Job[] = [
+  {
+    name: "search-cleanup",
+    description: "Deletes searches older than a year and guests' recently viewed older than 90 days",
+    everyMinutes: 1440,
+    run: trimSearchHistory,
+  },
   {
     name: "shop-visit-orders",
     description: "Cleany Shop orders coming with a visit: a rescheduled visit takes its order along; a cancelled one sends it in the next day's first delivery time (free) and tells the customer",

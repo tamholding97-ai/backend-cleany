@@ -36,7 +36,7 @@ const schema = z.object({
   SMTP_SECURE: trueFalse,
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
-  MAIL_FROM: z.string().trim().default(`${APP_NAME.en} <noreply@example.com>`),
+  MAIL_FROM: z.string().trim().default(`${APP_NAME.en} <noreply@cleany.qa>`),
   // Development and tests only: every email is also posted here as JSON ({ to, subject, text })
   MAIL_CATCHER_URL: z.preprocess(blankToUndefined, z.string().url().optional()),
   // The dashboard's address (companies sign in there too), for the links in emails (password reset, invitations)

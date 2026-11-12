@@ -1,4 +1,5 @@
 import {
+  TextSearch,
   BadgePercent,
   Bell,
   Bug,
@@ -106,6 +107,7 @@ export const NAV_GROUPS = [
     items: [
       { key: "appHome", href: "/app-home", icon: LayoutTemplate, permission: "appContent.manage" },
       { key: "appNews", href: "/app-news", icon: Megaphone, permission: "appContent.manage" },
+      { key: "appSearch", href: "/app-search", icon: TextSearch, permission: "appContent.manage" },
       { key: "notifications", href: "/notifications", icon: Bell, permission: "notifications.send", feature: "pushNotifications" },
       { key: "support", href: "/support", icon: LifeBuoy, permission: "support.manage", feature: "appUsers" },
       { key: "legal", href: "/legal", icon: FileText, permission: "support.manage", feature: "appUsers" },

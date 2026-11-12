@@ -58,11 +58,14 @@ const schema = z.object({
   ),
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
-  MAIL_FROM: z.string().trim().default(`${APP_NAME.en} <noreply@example.com>`),
+  MAIL_FROM: z.string().trim().default(`${APP_NAME.en} <noreply@cleany.qa>`),
   // One-time codes by SMS: "twilio" sends through Twilio (TWILIO_*); "webhook" posts { to, message }
   // to SMS_WEBHOOK_URL; "log" (development only) writes them to the server log. Empty = log in
   // development, SMS unavailable in production.
   SMS_PROVIDER: z.preprocess(blankToUndefined, z.enum(["brevo", "twilio", "webhook", "log"]).optional()),
+  // Until an SMS gateway is connected: every code by phone is this one (6 digits, e.g. 123456) and no SMS is sent.
+  // Only while SMS_PROVIDER is empty; anyone who knows it can sign in with any number, so remove it at go-live.
+  SMS_FIXED_CODE: z.preprocess(blankToUndefined, z.string().regex(/^\d{6}$/).optional()),
   // Brevo transactional SMS (SMS_PROVIDER=brevo): the API key (secret) and the sender name shown on
   // the phone (up to 11 letters / digits; it may need registering for Qatar). BREVO_API_URL only for tests.
   BREVO_API_KEY: z.preprocess(blankToUndefined, z.string().optional()),

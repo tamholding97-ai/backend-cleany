@@ -10,4 +10,7 @@ export const appContentService = {
   createUpdate: (body) => apiFetch("/api/v1/app-updates", { method: "POST", body }),
   saveUpdate: ({ id, ...body }) => apiFetch(`/api/v1/app-updates/${id}`, { method: "PATCH", body }),
   removeUpdate: (id) => apiFetch(`/api/v1/app-updates/${id}`, { method: "DELETE" }),
+  // { days: 7 | 30 | 90 } -> { popular: [{ en, ar }], updatedAt, days, searches, people, top, noResults }
+  search: (query) => apiFetch("/api/v1/search-settings", { query }),
+  saveSearch: (body) => apiFetch("/api/v1/search-settings", { method: "PUT", body }),
 };

@@ -23,8 +23,15 @@ export type OtpPurpose = "register" | "login" | "reset_password" | "change_phone
 
 const isProduction = () => process.env.NODE_ENV === "production";
 
-function smsProvider(): "brevo" | "twilio" | "webhook" | "log" | null {
+/** The code every SMS sign-in uses while no SMS gateway is connected (SMS_FIXED_CODE), or null */
+export function fixedSmsCode() {
   const e = env();
+  return !e.SMS_PROVIDER && e.SMS_FIXED_CODE ? e.SMS_FIXED_CODE : null;
+}
+
+function smsProvider(): "brevo" | "twilio" | "webhook" | "log" | "fixed" | null {
+  const e = env();
+  if (fixedSmsCode()) return "fixed";
   if (e.SMS_PROVIDER === "brevo" && e.BREVO_API_KEY) return "brevo";
   if (e.SMS_PROVIDER === "twilio" && e.TWILIO_ACCOUNT_SID && e.TWILIO_AUTH_TOKEN && (e.TWILIO_MESSAGING_SERVICE_SID || e.TWILIO_FROM)) {
     return "twilio";
@@ -102,6 +109,10 @@ export async function deliverOtp(input: {
 
   const text = SMS_TEXT[purpose][locale](code, minutes);
   const message = input.appSignature ? `${text}\n\n${input.appSignature}` : text;
+  if (smsProvider() === "fixed") {
+    console.info(`[otp] (no SMS gateway: the fixed code) ${purpose} code for ${to}`);
+    return;
+  }
   if (smsProvider() === "log") {
     console.info(`[otp] (no SMS provider yet, not sent) SMS to ${to}: ${message}`);
     return;

@@ -280,6 +280,6 @@ the company pages.
 | --- | --- |
 | Card payments: a gateway licensed in Qatar (hosted page, webhooks, refunds by API) | Online payment off; wallets funded by bank transfer |
 | SMS: a Qatar gateway with a registered sender name | Codes written to the App API's log |
-| Email: Hostinger mail (`no-reply@cleany.qa`) | Emails written to the log |
+| Email: Hostinger mail (`noreply@cleany.qa`) | Emails written to the log |
 | Push: Firebase (customer app and Team app) | Inbox only |
 | Maps: Google Maps (address pin, delivery tracking) | Address fields and a Google Maps link |

@@ -90,6 +90,8 @@ REQUEST_NOT_FOUND: { en: "This request doesn't exist.", ar: "هذا الطلب �
   ADDRESS_NOT_FOUND: { en: "This address doesn't exist.", ar: "هذا العنوان غير موجود." },
   TOO_MANY_ADDRESSES: { en: "You can save up to 20 addresses: delete one first.", ar: "يمكنك حفظ 20 عنوانًا كحد أقصى: احذف عنوانًا أولًا." },
   ADDRESS_REQUIRED: { en: "Choose a saved address or enter one.", ar: "اختر عنوانًا محفوظًا أو أدخل عنوانًا." },
+  AREA_REQUIRED: { en: "Choose your area to see the companies near you.", ar: "اختر منطقتك لترى الشركات القريبة منك." },
+  SEARCH_NOT_FOUND: { en: "This search isn't in your recent searches.", ar: "هذا البحث غير موجود في عمليات البحث الأخيرة." },
   SHOP_CLOSED: { en: "Cleany Shop is closed for now. Please come back soon.", ar: "متجر كليني مغلق حاليًا. يرجى العودة قريبًا." },
   PRODUCT_NOT_FOUND: { en: "This product isn't available.", ar: "هذا المنتج غير متاح." },
   OUT_OF_STOCK: { en: "Not enough in stock: the quantity left is shown.", ar: "الكمية المتوفرة غير كافية: تظهر الكمية المتبقية." },

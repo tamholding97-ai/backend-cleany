@@ -44,7 +44,8 @@ const run = async (user: AuthUser, id: string, fn: (q: Parameters<Parameters<typ
   return ok(await loadOrder(db, user.companyId, id));
 };
 
-// GET /api/v1/orders?tab=new|upcoming|active|past&q= -> { orders, counts }
+// GET /api/v1/orders?tab=new|upcoming|active|past&q&category&from&to&sort=visit|newest|oldest|total&page&pageSize
+//   -> { orders, counts, total, page, pageSize, pages }
 export const listRoute = route(async ({ req, user }) => ok(await listOrders(db, user.companyId, parseQuery(req, ordersQuery))), { empty: { orders: [], counts: {} } });
 
 // GET /api/v1/orders/:id -> { order, lines, team, payments, events, can }

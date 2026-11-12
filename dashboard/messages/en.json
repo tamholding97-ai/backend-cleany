@@ -65,7 +65,8 @@
       "visitors": "Visitors",
       "reports": "Reports",
       "cleanyServices": "Cleany's services",
-      "serviceReviews": "Services to review"
+      "serviceReviews": "Services to review",
+      "appSearch": "Search"
     },
     "badges": {
       "feedback": "{count, plural, one {# new feedback} other {# new feedback}}",
@@ -1439,7 +1440,8 @@
     "website": "Every section of cleany.qa in English and Arabic, edited as a draft and published.",
     "inquiries": "Messages from the website and company profile downloads.",
     "visitors": "Who visits cleany.qa, counted without cookies.",
-    "reports": "Bookings, revenue, payments, order fees, payouts and how each company performs, by month."
+    "reports": "Bookings, revenue, payments, order fees, payouts and how each company performs, by month.",
+    "appSearch": "The popular searches in the app and what customers search for."
   },
   "company": {
     "brand": {
@@ -4418,5 +4420,34 @@
       "vanPlate": "Van plate",
       "active": "Takes orders"
     }
+  },
+  "appSearch": {
+    "title": "Search",
+    "description": "The popular searches the app suggests, and what customers search for: the most searched words and the ones that found nothing.",
+    "loadFailed": "Search couldn't be loaded",
+    "saved": "Popular searches saved",
+    "popular": "Popular searches",
+    "popularText": "Shown on the app's Search screen before typing, in this order.",
+    "english": "English",
+    "arabic": "Arabic",
+    "up": "Move up",
+    "down": "Move down",
+    "remove": "Remove",
+    "none": "No popular searches: the app shows trending searches only.",
+    "add": "Add",
+    "max": "Up to {count}",
+    "period": "Period",
+    "lastDays": "Last {count} days",
+    "totals": "{searches, plural, one {# search} other {# searches}} by {people, plural, one {# person} other {# people}}",
+    "top": "Most searched",
+    "noSearches": "No searches in this period.",
+    "words": "Words",
+    "people": "People",
+    "searches": "Searches",
+    "results": "Results",
+    "noResults": "Searched, found nothing",
+    "noResultsText": "A service or product people want, or words to add to a product's search words.",
+    "allFound": "Every search found something",
+    "last": "Last"
   }
 }

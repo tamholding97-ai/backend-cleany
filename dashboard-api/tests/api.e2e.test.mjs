@@ -671,3 +671,43 @@ describe("Cleany Shop: products & stock, delivery & drivers, orders", () => {
     expectError(await call("POST", "/api/v1/shop/orders/00000000-0000-4000-8000-000000000000/cancel", { token, body: { reason: "x" } }), 400, "SHOP_ORDER_NOT_FOUND");
   });
 });
+
+describe("lists: pages, sorting and filters; search in the app", () => {
+  test("applications, companies and transfers come a page at a time, sorted and filtered", async () => {
+    const apps = data(await call("GET", "/api/v1/applications?tab=all&sort=name&pageSize=1", { token }));
+    assert.deepEqual([apps.page, apps.pageSize, apps.applications.length <= 1], [1, 1, true]);
+    assert.equal(apps.total, apps.counts.all);
+    const companies = data(await call("GET", "/api/v1/companies?tab=all&sort=newest&pageSize=1", { token }));
+    assert.equal(companies.companies.length, Math.min(1, companies.total));
+    assert.equal(companies.pages, Math.max(1, companies.total));
+    const inSadd = data(await call("GET", "/api/v1/companies?tab=all&area=al_sadd", { token }));
+    assert.ok(inSadd.total <= companies.total);
+    const transfers = data(await call("GET", "/api/v1/transfers?status=all&sort=amount&pageSize=5", { token }));
+    assert.ok(transfers.transfers.length <= 5 && typeof transfers.total === "number");
+    const amounts = transfers.transfers.map((t) => t.amount);
+    assert.deepEqual(amounts, [...amounts].sort((a, b) => b - a));
+    expectError(await call("GET", "/api/v1/transfers?sort=nope", { token }), 400, "VALIDATION_ERROR");
+  });
+
+  test("shop products by price; shop orders by total; reviews and support requests sorted", async () => {
+    const prices = data(await call("GET", "/api/v1/shop/products?sort=price_desc", { token })).items.map((p) => p.price);
+    assert.deepEqual(prices, [...prices].sort((a, b) => b - a));
+    const totals = data(await call("GET", "/api/v1/shop/orders?tab=all&sort=total&payMethod=cash", { token })).items;
+    assert.ok(totals.every((o) => o.payment.method === "cash"));
+    assert.deepEqual(totals.map((o) => o.total), [...totals.map((o) => o.total)].sort((a, b) => b - a));
+    const low = data(await call("GET", "/api/v1/reviews?sort=lowest", { token })).items.map((r) => r.rating);
+    assert.deepEqual(low, [...low].sort((a, b) => a - b));
+    data(await call("GET", "/api/v1/support-requests?status=all&sort=oldest", { token }));
+  });
+
+  test("search in the app: the popular searches saved and back; what customers search", async () => {
+    const before = data(await call("GET", "/api/v1/search-settings?days=7", { token }));
+    assert.equal(before.days, 7);
+    assert.ok(Array.isArray(before.top) && Array.isArray(before.noResults));
+    const saved = data(await call("PUT", "/api/v1/search-settings", { token, body: { popular: [{ en: "E2E words", ar: "" }, ...before.popular] } }));
+    assert.equal(saved.popular[0].en, "E2E words");
+    expectError(await call("PUT", "/api/v1/search-settings", { token, body: { popular: [{ en: "", ar: "عود" }] } }), 400, "VALIDATION_ERROR");
+    expectError(await call("GET", "/api/v1/search-settings?days=5", { token }), 400, "VALIDATION_ERROR");
+    data(await call("PUT", "/api/v1/search-settings", { token, body: { popular: before.popular } }));
+  });
+});

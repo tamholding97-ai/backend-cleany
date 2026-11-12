@@ -10,6 +10,7 @@ import { AppError, Errors } from "@/lib/errors";
 import { picturesFor, type Picture } from "@/lib/media";
 import { hitRateLimit } from "@/lib/rate-limit";
 import { ok } from "@/lib/response";
+import { noteViewed } from "@/lib/viewed";
 import { authenticate } from "@/middleware/auth.middleware";
 import { parseBody, publicRoute } from "@/middleware/route";
 
@@ -222,7 +223,11 @@ async function loadCategory(key: string, locale: Locale) {
 
 // GET /api/v1/catalog/:category (no sign-in) -> { category, types, providers: [{ company, materialsPerHour, services }] }
 export const categoryRoute = publicRoute<{ category: string }>(
-  async ({ params, locale }) => ok(await cached(`catalog:${locale}:${params.category}`, ttl(), () => loadCategory(params.category, locale))),
+  async ({ req, params, locale, client }) => {
+    const category = await cached(`catalog:${locale}:${params.category}`, ttl(), () => loadCategory(params.category, locale));
+    await noteViewed(req, client.deviceId, "category", params.category);
+    return ok(category);
+  },
   { empty: null },
 );
 
@@ -342,3 +347,8 @@ export const estimateRoute = publicRoute(async ({ req, ip, locale }) => {
     firstBooking,
   });
 });
+
+/** The categories as the catalog shows them (for Search and its Browse categories) */
+export async function catalogCategories(locale: Locale) {
+  return (await cached(`catalog:${locale}`, ttl(), () => loadCatalog(locale))).categories;
+}

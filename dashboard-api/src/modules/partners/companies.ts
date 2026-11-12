@@ -28,7 +28,18 @@ export const detailRoute = route<{ id: string }>(async ({ params, user }) => {
 // ---------------------------------------------------------------- the list
 
 const TABS = ["ready", "profiles", "active", "waiting", "suspended", "all"] as const;
-const listQuery = z.object({ tab: z.enum(TABS).default("all"), q: z.string().trim().max(100).optional() });
+const blank = (v: unknown) => (v === "" || v === null ? undefined : v);
+const listQuery = z.object({
+  tab: z.enum(TABS).default("all"),
+  q: z.string().trim().max(100).optional(),
+  /** A category it works in · an area it serves */
+  category: z.preprocess(blank, z.string().trim().max(60).optional()),
+  area: z.preprocess(blank, z.string().trim().max(60).optional()),
+  /** name (the default) · newest (joined) · activated (latest first) · balance (lowest first) */
+  sort: z.preprocess(blank, z.enum(["name", "newest", "activated", "balance"]).default("name")),
+  page: z.preprocess(blank, z.coerce.number().int().min(1).max(10_000).default(1)),
+  pageSize: z.preprocess(blank, z.coerce.number().int().min(1).max(100).default(50)),
+});
 
 interface ListRow {
   id: string;
@@ -49,10 +60,11 @@ interface ListRow {
   pending_transfers: number;
 }
 
-// GET /api/v1/companies?tab=ready|profiles|active|waiting|suspended|all&q= -> { companies, counts }
+// GET /api/v1/companies?tab=ready|profiles|active|waiting|suspended|all&q&category&area&sort=name|newest|activated|balance&page&pageSize
+//   -> { companies, counts, total, page, pageSize, pages }
 export const listRoute = route(
   async ({ req }) => {
-    const { tab, q } = parseQuery(req, listQuery);
+    const { tab, q, category, area, sort, page, pageSize } = parseQuery(req, listQuery);
     const like = q ? `%${q.replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null;
     const [rows, settings] = await Promise.all([
       queryRows<ListRow>(
@@ -63,8 +75,9 @@ export const listRoute = route(
            FROM companies co
           WHERE co.kind = 'partner' AND co.deleted_at IS NULL AND co.partner_status = ANY($1::text[])
             AND ($2::text IS NULL OR co.name_en ILIKE $2 OR co.name_ar ILIKE $2 OR co.legal_name ILIKE $2 OR co.ref ILIKE $2 OR co.cr_number ILIKE $2 OR co.contact_email ILIKE $2)
+            AND ($3::text IS NULL OR $3 = ANY(co.categories)) AND ($4::text IS NULL OR $4 = ANY(co.areas))
           ORDER BY co.name_en, co.ref`,
-        [COMPANY_STAGE, like],
+        [COMPANY_STAGE, like, category ?? null, area ?? null],
       ),
       queryOne<{ activation_amount: number | null }>(`SELECT (value->>'activation_amount')::numeric AS activation_amount FROM platform_settings WHERE key = 'wallet'`, []),
     ]);
@@ -104,8 +117,16 @@ export const listRoute = route(
       suspended: (c: (typeof all)[number]) => c.accountStatus === "suspended",
       all: () => true,
     };
+    const sorted = all.filter(inTab[tab]);
+    if (sort === "newest") sorted.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    if (sort === "activated") sorted.sort((a, b) => (b.activatedAt ?? "").localeCompare(a.activatedAt ?? ""));
+    if (sort === "balance") sorted.sort((a, b) => a.balance - b.balance);
     return ok({
-      companies: all.filter(inTab[tab]),
+      companies: sorted.slice((page - 1) * pageSize, page * pageSize),
+      total: sorted.length,
+      page,
+      pageSize,
+      pages: Math.max(1, Math.ceil(sorted.length / pageSize)),
       counts: Object.fromEntries(TABS.map((t) => [t, all.filter(inTab[t]).length])) as Record<(typeof TABS)[number], number>,
     });
   },

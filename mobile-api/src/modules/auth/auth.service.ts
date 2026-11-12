@@ -8,7 +8,7 @@ import { verifyAppleIdentityToken } from "@/lib/apple";
 import { verifyGoogleIdToken } from "@/lib/google";
 import { acceptLegal, assertLegalCurrent } from "@/modules/legal/legal";
 import { signAccessToken } from "@/lib/jwt";
-import { assertChannelAvailable, deliverOtp, maskDestination, type OtpChannel, type OtpPurpose } from "@/lib/otp-delivery";
+import { assertChannelAvailable, deliverOtp, maskDestination, type OtpChannel, type OtpPurpose, fixedSmsCode } from "@/lib/otp-delivery";
 import { hashPassword, verifyPassword } from "@/lib/password";
 import { hitRateLimit, resetRateLimit } from "@/lib/rate-limit";
 import { hashResetCode, hashToken, newRefreshToken, newResetCode, sameHash } from "@/lib/secrets";
@@ -141,7 +141,8 @@ async function sendCode(input: {
   appSignature?: string;
 }) {
   const { purpose, contact } = input;
-  const code = newResetCode();
+  // No SMS gateway yet: the fixed code (SMS_FIXED_CODE) for codes by phone
+  const code = (contact.channel === "sms" && fixedSmsCode()) || newResetCode();
   const id = randomUUID();
   const waitSeconds = await withTransaction(async (tx) => {
     const stats = await otpSendStats(purpose, contact.destination, tx);

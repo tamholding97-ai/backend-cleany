@@ -8,6 +8,7 @@ import { AddCompanyButton } from "./add-company";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Pagination } from "@/components/ui/pagination";
 import { Panel } from "@/components/ui/panel";
 import { Spinner } from "@/components/ui/spinner";
 import { StateMessage } from "@/components/ui/state-message";
@@ -32,9 +33,11 @@ export function ApplicationsView() {
   const errorMessage = useErrorMessage();
   const [tab, setTab] = useState("waiting");
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
   const q = useDebouncedValue(search.trim(), 300);
   const [settings, setSettings] = useState(false);
-  const { data, isPending, isError, error, refetch, isFetching } = useApplications({ tab, q });
+  const { data, isPending, isError, error, refetch, isFetching } = useApplications({ tab, q, page, pageSize });
   const counts = data?.counts ?? { waiting: 0, company: 0, declined: 0, all: 0 };
   const rows = data?.applications ?? [];
   const when = (v) => (v ? format.relativeTime(new Date(v), now) : "—");
@@ -58,7 +61,7 @@ export function ApplicationsView() {
         <StatusTabs
           label={t("tabs")}
           value={tab}
-          onChange={setTab}
+          onChange={(k) => (setTab(k), setPage(1))}
           options={["waiting", "company", "declined", "all"].map((k) => ({
             value: k,
             label: t(`tab.${k}`, { count: counts[k] }),
@@ -72,7 +75,7 @@ export function ApplicationsView() {
           />
           <Input
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => (setSearch(e.target.value), setPage(1))}
             placeholder={t("search")}
             aria-label={t("search")}
             className="ps-9"
@@ -184,6 +187,7 @@ export function ApplicationsView() {
             </tbody>
           </Table>
         )}
+        {data?.applications?.length > 0 && <Pagination page={page} pageSize={pageSize} total={data.total ?? 0} onPageChange={setPage} onPageSizeChange={(n) => (setPageSize(n), setPage(1))} />}
       </Panel>
       {settings && <PartnerSettingsDialog onClose={() => setSettings(false)} />}
     </>

@@ -381,6 +381,7 @@ export const openApiSpec = {
       description: "Registration, sign-in, tokens and passwords",
     },
     { name: "Profile", description: "The signed-in member" },
+    { name: "Search", description: "One search box for the service categories, services, partner companies and shop products, in English or Arabic; recent searches (the customer's, or a guest's by X-Device-Id), popular and trending searches, recently viewed, and companies near you." },
     { name: "Cleany Shop", description: "The catalogue, the cart (a guest's by X-Device-Id joins the customer's at sign-in), delivery times, checkout and the customer's orders. Prices and stock are the server's." },
     { name: "Addresses", description: "The customer's saved addresses (the booking form's step 3 can use one: `addressId`)" },
     {
@@ -1962,13 +1963,114 @@ export const openApiSpec = {
         },
       },
     },
+    "/api/v1/search": {
+      get: {
+        tags: ["Search"],
+        summary: "Search everything: categories, services, companies and shop products (`type=all`: a few of each with each kind's total; one `type`: a page of it)",
+        description: "English or Arabic: letter forms (أ إ آ · ة · ى) and diacritics don't matter. Kept in Recent searches (signed in, or with X-Device-Id) unless `record=false` (search as you type: GET /search/suggest).",
+        parameters: [
+          { name: "q", in: "query", schema: {type: "string"} },
+          { name: "type", in: "query", schema: {type: "string",enum: ["all","categories","services","companies","products"],default: "all"} },
+          { name: "sort", in: "query", schema: {type: "string",enum: ["relevance","name","price_asc","price_desc"],default: "relevance"} },
+          { name: "record", in: "query", schema: {type: "boolean",default: true} },
+          { name: "page", in: "query", schema: {type: "integer",default: 1} },
+          { name: "pageSize", in: "query", schema: {type: "integer",default: 20,maximum: 50} },
+        ],
+        responses: { 200: ok("The results", { type: "object" }, { q: "deep", total: 9, categories: { items: [{ key: "deep_cleaning", name: "Deep Cleaning", photo: { small: "…" }, providers: 3, lowest: { hourly: 45, from: null } }], total: 1 }, services: { items: [{ key: "deep_home", name: "Full home deep cleaning", pricing: "estimate", category: { key: "deep_cleaning", name: "Deep Cleaning" } }], total: 4 }, companies: { items: [], total: 0 }, products: { items: [], total: 0 } }) },
+      },
+    },
+    "/api/v1/search/suggest": {
+      get: {
+        tags: ["Search"],
+        summary: "Suggestions as you type: popular or trending words, then categories, services, companies and products (nothing is remembered)",
+        parameters: [{ name: "q", in: "query", schema: {type: "string"} }, { name: "limit", in: "query", schema: {type: "integer",default: 8,maximum: 20} }],
+        responses: { 200: ok("Suggestions", { type: "object" }, { items: [{ kind: "query", text: "Deep cleaning" }, { kind: "category", text: "Deep Cleaning", key: "deep_cleaning" }, { kind: "service", text: "Full home deep cleaning", key: "deep_home", category: "deep_cleaning" }, { kind: "company", text: "Sidra Cleaning Services", id: "…" }, { kind: "product", text: "All-Purpose Degreaser", id: "…" }] }) },
+      },
+    },
+    "/api/v1/search/home": {
+      get: {
+        tags: ["Search"],
+        summary: "The Search screen in one call: recent searches, popular searches, trending, recently viewed, the categories to browse (the Home's order) and whether the Shop is open",
+        description: "Signed in, or a guest with X-Device-Id (otherwise empty).",
+        responses: { 200: ok("The Search screen", { type: "object" }, { recent: [{ id: "12", query: "sofa", at: "…" }], popular: ["Deep cleaning", "AC cleaning"], trending: [{ query: "pest control", searches: 18 }], recentlyViewed: [{ kind: "company", viewedAt: "…", item: { id: "…", name: "Sidra Cleaning Services" } }], categories: [{ key: "deep_cleaning", name: "Deep Cleaning", photo: { small: "…" }, providers: 3, lowest: { hourly: 45, from: null } }], shopOpen: true }) },
+      },
+    },
+    "/api/v1/search/recent": {
+      get: {
+        tags: ["Search"],
+        summary: "Recent searches (newest first, the same words once, up to 15)",
+        description: "Signed in, or a guest with X-Device-Id (otherwise empty).",
+        responses: { 200: ok("Recent searches", { type: "object" }, { items: [{ id: "12", query: "sofa", at: "…" }] }) },
+      },
+      delete: {
+        tags: ["Search"],
+        summary: "Clear all recent searches",
+        responses: { 200: ok("Done", { type: "object" }, { ok: true }) },
+      },
+    },
+    "/api/v1/search/recent/{id}": {
+      delete: {
+        tags: ["Search"],
+        summary: "Remove one recent search (the ×): those words are gone from Recent searches",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        responses: { 200: ok("Done", { type: "object" }, { ok: true }), 400: errors(400, [["SEARCH_NOT_FOUND", "Not in this person's recent searches"]]) },
+      },
+    },
+    "/api/v1/search/trending": {
+      get: {
+        tags: ["Search"],
+        summary: "Trending searches: what most people searched and found lately",
+        parameters: [{ name: "days", in: "query", schema: {type: "integer",default: 7,maximum: 90} }, { name: "limit", in: "query", schema: {type: "integer",default: 10,maximum: 30} }],
+        responses: { 200: ok("Trending", { type: "object" }, { items: [{ query: "pest control", searches: 18 }] }) },
+      },
+    },
+    "/api/v1/search/recently-viewed": {
+      get: {
+        tags: ["Search"],
+        summary: "Recently viewed: the companies, categories and products the customer opened (newest first; what no longer shows is left out)",
+        description: "Signed in, or a guest with X-Device-Id (otherwise empty). Opening GET /companies/{id}, /catalog/{category} or /shop/products/{id} adds to it.",
+        parameters: [{ name: "kind", in: "query", schema: {type: "string",enum: ["company","category","product"]} }, { name: "limit", in: "query", schema: {type: "integer",default: 15,maximum: 30} }],
+        responses: { 200: ok("Recently viewed", { type: "object" }, { items: [{ kind: "product", viewedAt: "…", item: { id: "…", name: "Reed Diffuser", price: 65 } }] }) },
+      },
+      delete: {
+        tags: ["Search"],
+        summary: "Clear recently viewed",
+        responses: { 200: ok("Done", { type: "object" }, { ok: true }) },
+      },
+    },
+    "/api/v1/companies/nearby": {
+      get: {
+        tags: ["Search"],
+        summary: "Companies near you: the partner companies that work in the customer's area",
+        description: "The area: `area`, or (signed in) `addressId`, or the default saved address.",
+        parameters: [
+          { name: "area", in: "query", schema: {type: "string"} },
+          { name: "addressId", in: "query", schema: {type: "string",format: "uuid"} },
+          { name: "category", in: "query", schema: {type: "string"} },
+          { name: "sort", in: "query", schema: {type: "string",enum: ["featured","name","price"],default: "featured"} },
+          { name: "page", in: "query", schema: {type: "integer",default: 1} },
+          { name: "pageSize", in: "query", schema: {type: "integer",default: 20,maximum: 50} },
+        ],
+        responses: { 200: ok("The companies", { type: "object" }, { area: { key: "al_sadd", name: "Al Sadd" }, items: [{ id: "…", name: "Sidra Cleaning Services" }], total: 1, page: 1, pageSize: 20, pages: 1 }), 400: errors(400, [["AREA_REQUIRED", "No area and no saved address"], ["AREA_NOT_FOUND", "Not an area Cleany serves"], ["ADDRESS_NOT_FOUND", "Not this customer's"]]) },
+      },
+    },
     "/api/v1/shop": {
       get: {
         tags: ["Cleany Shop"],
         summary: "The catalogue: the categories, the products (or a category's, or a search in English or Arabic), the delivery money; `open` false hides the Shop",
         description: "No sign-in. Stock: `in` · `low` (`left`: Only 3 left) · `out`.",
-        parameters: [{ name: "category", in: "query", schema: { type: "string" } }, { name: "q", in: "query", schema: { type: "string" } }],
-        responses: { 200: ok("The catalogue", { type: "object" }, { open: true, categories: [{ key: "kitchen_care", name: "Kitchen Care", description: "Degreasers and dish care.", products: 3 }], products: [{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3 }, bestSeller: true, photo: { small: "…", medium: "…", large: "…" } }], settings: { fee: 10, freeOver: 150, freeAll: false, maxPerProduct: 10 } }) },
+        parameters: [
+          { name: "category", in: "query", schema: { type: "string" } },
+          { name: "q", in: "query", schema: { type: "string" } },
+          { name: "sort", in: "query", schema: {type: "string",enum: ["featured","best_sellers","price_asc","price_desc","name","newest"],default: "featured"} },
+          { name: "inStock", in: "query", schema: {type: "boolean"} },
+          { name: "bestSeller", in: "query", schema: {type: "boolean"} },
+          { name: "minPrice", in: "query", schema: {type: "number"} },
+          { name: "maxPrice", in: "query", schema: {type: "number"} },
+          { name: "page", in: "query", schema: {type: "integer",default: 1} },
+          { name: "pageSize", in: "query", schema: {type: "integer",default: 50,maximum: 100} },
+        ],
+        responses: { 200: ok("The catalogue", { type: "object" }, { open: true, categories: [{ key: "kitchen_care", name: "Kitchen Care", description: "Degreasers and dish care.", products: 3 }], products: [{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3 }, bestSeller: true, photo: { small: "…", medium: "…", large: "…" } }], total: 1, page: 1, pageSize: 50, pages: 1, settings: { fee: 10, freeOver: 150, freeAll: false, maxPerProduct: 10 } }) },
       },
     },
     "/api/v1/shop/products/{id}": {
@@ -2016,7 +2118,7 @@ export const openApiSpec = {
         tags: ["Cleany Shop"],
         summary: "The customer's orders, newest first; `active=true`: the ones on their way (Bookings → Upcoming), soonest first",
         security: [{ bearerAuth: [] }],
-        parameters: [{ name: "active", in: "query", schema: { type: "boolean" } }, { name: "page", in: "query", schema: { type: "integer" } }, { name: "pageSize", in: "query", schema: { type: "integer" } }],
+        parameters: [{ name: "active", in: "query", schema: { type: "boolean" } }, { name: "status", in: "query", schema: {type: "string",enum: ["confirmed","packed","out_for_delivery","delivered","cancelled"]} }, { name: "page", in: "query", schema: { type: "integer" } }, { name: "pageSize", in: "query", schema: { type: "integer" } }],
         responses: { 200: ok("A page of orders", { type: "object" }, { items: [{ id: "…", ref: "CS-2026-0141", status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Rashid", phone: "+974 5550 1201", plate: "123456" }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, times: { placed: "…", packed: "…", out: "…", delivered: null, cancelled: null }, can: { cancel: false, buyAgain: false } }], total: 1, page: 1, pageSize: 20, pages: 1 }) },
       },
       post: {
@@ -2145,9 +2247,9 @@ export const openApiSpec = {
     "/api/v1/companies/{id}/reviews": {
       get: {
         tags: ["Services"],
-        summary: "A company's published reviews, newest first, with its average rating (no sign-in)",
-        parameters: [{ name: "page", in: "query", schema: { type: "integer", minimum: 1, default: 1 } }, { name: "pageSize", in: "query", schema: { type: "integer", minimum: 1, maximum: 50, default: 20 } }],
-        responses: { 200: ok("A page of reviews", { type: "object" }, { average: 4.8, count: 37, items: [{ rating: 5, tags: ["On time"], comment: "Great team", reply: null, name: "Aisha", createdAt: "…" }], total: 37, page: 1, pageSize: 20, pages: 2 }) },
+        summary: "A company's published reviews with its average rating and how the stars spread (no sign-in); `total` counts the filtered ones",
+        parameters: [{ name: "sort", in: "query", schema: {type: "string",enum: ["newest","highest","lowest"],default: "newest"} }, { name: "rating", in: "query", schema: {type: "integer",minimum: 1,maximum: 5} }, { name: "page", in: "query", schema: { type: "integer", minimum: 1, default: 1 } }, { name: "pageSize", in: "query", schema: { type: "integer", minimum: 1, maximum: 50, default: 20 } }],
+        responses: { 200: ok("A page of reviews", { type: "object" }, { average: 4.8, count: 37, spread: { 5: 31, 4: 5, 3: 1, 2: 0, 1: 0 }, items: [{ rating: 5, tags: ["On time"], comment: "Great team", reply: null, name: "Aisha", createdAt: "…" }], total: 37, page: 1, pageSize: 20, pages: 2 }) },
       },
     },
     "/api/v1/support-requests": {
@@ -2577,6 +2679,7 @@ export const openApiSpec = {
             in: "query",
             schema: { type: "boolean", default: false },
           },
+          { name: "group", in: "query", description: "The bell's filter", schema: { type: "string", enum: ["bookings", "shop", "support", "messages"] } },
         ],
         responses: {
           200: ok(
