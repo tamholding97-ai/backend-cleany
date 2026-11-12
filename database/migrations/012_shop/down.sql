@@ -1,0 +1,12 @@
+UPDATE platform_settings SET value = value - 'capacity' - 'closed_days' WHERE key = 'shop';
+UPDATE attachments SET status = 'removed' WHERE owner_type = 'shop_product';
+DROP TABLE shop_stock_moves;
+DROP TABLE shop_order_events;
+DROP TABLE shop_order_items;
+DROP TABLE shop_orders;
+DROP SEQUENCE shop_order_seq;
+DROP TABLE shop_cart_lines;
+DROP TABLE shop_carts;
+DROP TABLE shop_drivers;
+DROP TABLE shop_products;
+DROP TABLE shop_categories;

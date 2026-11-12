@@ -169,7 +169,7 @@ INSERT INTO platform_settings (key, value) VALUES
   ('fees', '{"default_commission_pct":15,"default_settlement_days":14,"notice_days":30,"term_months":12}'::jsonb),
   ('wallet', '{"activation_amount":500,"min_deposit":100,"low_balance":100,"max_pending_transfers":3,"methods":["bank_transfer"],"bank":{"bank":"","name":"Cleany Facility Services W.L.L.","iban":"","swift":""},"refund_policy_en":"","refund_policy_ar":""}'::jsonb),
   ('app.next_available', '{"enabled":true,"when":"open","who":"no_upcoming","every_days":1,"ahead_days":3}'::jsonb),
-  ('shop', '{"enabled":true,"home_banner":true,"fee":10,"free_over":150,"free_all":false,"standard_days":2,"max_per_product":10}'::jsonb),
+  ('shop', '{"fee":10,"free_over":150,"free_all":false,"standard_days":2,"max_per_product":10,"capacity":0,"closed_days":[]}'::jsonb),
   ('ranking', '{"rating":70,"reviews":15,"jobs":15,"prior_reviews":50,"prior_rating":4.5}'::jsonb),
   ('support', '{"phone":"+974 3133 3973","email":"info@cleany.qa","partners_email":"partners@cleany.qa","hours":{"en":"Daily, 10:00 am – 6:30 pm","ar":"يوميًا، 10:00 ص – 6:30 م"},"address":{"en":"Marina Twins Tower A, Floor 23, No. 234, Lusail, Doha, Qatar","ar":"برج مارينا توينز A، الطابق 23، رقم 234، لوسيل، الدوحة، قطر"}}'::jsonb)
 ON CONFLICT (key) DO NOTHING;

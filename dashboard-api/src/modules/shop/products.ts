@@ -1,0 +1,299 @@
+import { z } from "zod";
+import { stockState, STOCK_REASONS } from "@cleany/rules/shop";
+import { moveStock } from "@cleany/server/shop";
+import { audit } from "@/lib/audit";
+import { queryOne, queryRows, withTransaction } from "@/lib/db";
+import { AppError } from "@/lib/errors";
+import { created, ok } from "@/lib/response";
+import { parseBody, parseQuery, route } from "@/middleware/route";
+import { picturesFor } from "@/modules/attachments/attachments.service";
+
+// Cleany Shop -> Products & stock (shop.view; changes shop.manage): the products in their categories, in English and
+// Arabic, with a picture (POST /api/v1/attachments, ownerType shop_product, purpose photo), the price, the stock and
+// its low-stock line; every stock change is kept (an order, a cancelled order, a count, a delivery, damage).
+
+const blank = (v: unknown) => (v === "" || v === null ? undefined : v);
+const UUID = /^[0-9a-f-]{36}$/i;
+
+// ---------------------------------------------------------------- categories
+
+interface CategoryRow {
+  key: string;
+  name_en: string;
+  name_ar: string;
+  desc_en: string;
+  desc_ar: string;
+  sort_order: number;
+  is_active: boolean;
+  products: number;
+}
+const presentCategory = (c: CategoryRow) => ({ key: c.key, nameEn: c.name_en, nameAr: c.name_ar, descEn: c.desc_en, descAr: c.desc_ar, sortOrder: c.sort_order, active: c.is_active, products: c.products });
+const categories = () =>
+  queryRows<CategoryRow>(
+    `SELECT c.key, c.name_en, c.name_ar, c.desc_en, c.desc_ar, c.sort_order, c.is_active,
+            (SELECT count(*)::int FROM shop_products p WHERE p.category_key = c.key AND p.deleted_at IS NULL) AS products
+       FROM shop_categories c ORDER BY c.sort_order, c.name_en`,
+  );
+
+// GET /api/v1/shop/categories -> [{ key, nameEn, nameAr, descEn, descAr, sortOrder, active, products }]
+export const categoriesRoute = route(async () => ok((await categories()).map(presentCategory)), { permission: "shop.view" });
+
+const categoryBody = z
+  .object({
+    nameEn: z.string().trim().min(1).max(60),
+    nameAr: z.string().trim().max(60),
+    descEn: z.string().trim().max(300),
+    descAr: z.string().trim().max(300),
+    sortOrder: z.number().int().min(0).max(1000),
+    active: z.boolean(),
+  })
+  .partial();
+
+// PATCH /api/v1/shop/categories/:key { nameEn?, nameAr?, descEn?, descAr?, sortOrder?, active? } -> the category
+export const updateCategoryRoute = route<{ key: string }>(
+  async ({ req, params, user }) => {
+    const b = await parseBody(req, categoryBody);
+    const cols: Array<[string, unknown]> = [
+      ["name_en", b.nameEn],
+      ["name_ar", b.nameAr],
+      ["desc_en", b.descEn],
+      ["desc_ar", b.descAr],
+      ["sort_order", b.sortOrder],
+      ["is_active", b.active],
+    ];
+    const set = cols.filter(([, v]) => v !== undefined);
+    const r = await queryOne<{ key: string }>(
+      set.length ? `UPDATE shop_categories SET ${set.map(([c], i) => `${c} = $${i + 2}`).join(", ")} WHERE key = $1 RETURNING key` : `SELECT key FROM shop_categories WHERE key = $1`,
+      [params.key, ...set.map(([, v]) => v)],
+    );
+    if (!r) throw new AppError("SHOP_CATEGORY_NOT_FOUND", "This category doesn't exist");
+    await audit(req, user.id, { action: "shop_category.update", entityType: "shop_category", entityId: null, summary: `${r.key}${b.active === undefined ? "" : b.active ? " on" : " off"}` });
+    return ok(presentCategory((await categories()).find((c) => c.key === r.key)!));
+  },
+  { permission: "shop.manage" },
+);
+
+// ---------------------------------------------------------------- products
+
+interface ProductRow {
+  id: string;
+  category_key: string;
+  category_en: string;
+  category_ar: string;
+  name_en: string;
+  name_ar: string;
+  size_en: string;
+  size_ar: string;
+  price: string;
+  stock: number;
+  low_stock: number;
+  desc_en: string;
+  desc_ar: string;
+  how_en: string;
+  how_ar: string;
+  search_words: string;
+  best_seller: boolean;
+  sort_order: number;
+  is_active: boolean;
+  sold: number;
+  created_at: Date;
+  updated_at: Date;
+}
+
+const SELECT = `SELECT p.id, p.category_key, c.name_en AS category_en, c.name_ar AS category_ar, p.name_en, p.name_ar, p.size_en, p.size_ar, p.price, p.stock,
+                       p.low_stock, p.desc_en, p.desc_ar, p.how_en, p.how_ar, p.search_words, p.best_seller, p.sort_order, p.is_active,
+                       (SELECT COALESCE(sum(i.qty), 0)::int FROM shop_order_items i JOIN shop_orders o ON o.id = i.order_id WHERE i.product_id = p.id AND o.status <> 'cancelled') AS sold,
+                       p.created_at, p.updated_at
+                  FROM shop_products p JOIN shop_categories c ON c.key = p.category_key`;
+
+async function present(rows: ProductRow[]) {
+  const pics = await picturesFor("shop_product", rows.map((r) => r.id));
+  return rows.map((r) => ({
+    id: r.id,
+    category: { key: r.category_key, nameEn: r.category_en, nameAr: r.category_ar },
+    nameEn: r.name_en,
+    nameAr: r.name_ar,
+    sizeEn: r.size_en,
+    sizeAr: r.size_ar,
+    price: Number(r.price),
+    stock: r.stock,
+    lowStock: r.low_stock,
+    stockState: stockState(r.stock, r.low_stock),
+    descEn: r.desc_en,
+    descAr: r.desc_ar,
+    howEn: r.how_en,
+    howAr: r.how_ar,
+    searchWords: r.search_words,
+    bestSeller: r.best_seller,
+    sortOrder: r.sort_order,
+    active: r.is_active,
+    sold: r.sold,
+    photo: pics.get(r.id)?.photo ?? null,
+    createdAt: r.created_at.toISOString(),
+    updatedAt: r.updated_at.toISOString(),
+  }));
+}
+
+const STOCK_SQL = {
+  all: "true",
+  low: "p.stock > 0 AND p.stock <= p.low_stock",
+  out: "p.stock = 0",
+  inactive: "NOT p.is_active",
+} as const;
+
+const listQuery = z.object({
+  stock: z.preprocess(blank, z.enum(["all", "low", "out", "inactive"]).default("all")),
+  category: z.preprocess(blank, z.string().trim().max(60).optional()),
+  q: z.preprocess(blank, z.string().trim().max(100).optional()),
+  page: z.preprocess(blank, z.coerce.number().int().min(1).default(1)),
+  pageSize: z.preprocess(blank, z.coerce.number().int().min(1).max(100).default(50)),
+});
+
+// GET /api/v1/shop/products?stock=all|low|out|inactive&category&q&page&pageSize -> { items, total, page, pageSize, counts }
+export const listRoute = route(
+  async ({ req }) => {
+    const q = parseQuery(req, listQuery);
+    const like = q.q ? `%${q.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null;
+    const where = `p.deleted_at IS NULL AND ($1::text IS NULL OR p.category_key = $1) AND ($2::text IS NULL OR p.name_en ILIKE $2 OR p.name_ar ILIKE $2 OR p.search_words ILIKE $2)`;
+    const [rows, counts] = await Promise.all([
+      queryRows<ProductRow>(`${SELECT} WHERE ${where} AND ${STOCK_SQL[q.stock]} ORDER BY c.sort_order, p.sort_order, p.name_en LIMIT $3 OFFSET $4`, [q.category ?? null, like, q.pageSize, (q.page - 1) * q.pageSize]),
+      queryOne<Record<keyof typeof STOCK_SQL, string>>(`SELECT ${Object.entries(STOCK_SQL).map(([k, s]) => `count(*) FILTER (WHERE ${s}) AS ${k}`).join(", ")} FROM shop_products p WHERE ${where}`, [q.category ?? null, like]),
+    ]);
+    const n = Object.fromEntries(Object.keys(STOCK_SQL).map((k) => [k, Number(counts?.[k as keyof typeof STOCK_SQL] ?? 0)])) as Record<keyof typeof STOCK_SQL, number>;
+    return ok({ items: await present(rows), total: n[q.stock], page: q.page, pageSize: q.pageSize, counts: n });
+  },
+  { permission: "shop.view" },
+);
+
+async function one(id: string) {
+  const r = UUID.test(id) ? await queryOne<ProductRow>(`${SELECT} WHERE p.id = $1 AND p.deleted_at IS NULL`, [id]) : null;
+  if (!r) throw new AppError("PRODUCT_NOT_FOUND", "This product doesn't exist");
+  return (await present([r]))[0];
+}
+
+async function moves(id: string) {
+  const rows = await queryRows<{ id: string; change: number; stock_after: number; reason: string; order_id: string | null; order_ref: string | null; note: string | null; user_name: string | null; created_at: Date }>(
+    `SELECT m.id, m.change, m.stock_after, m.reason, m.order_id, o.ref AS order_ref, m.note, u.name AS user_name, m.created_at
+       FROM shop_stock_moves m LEFT JOIN shop_orders o ON o.id = m.order_id LEFT JOIN users u ON u.id = m.user_id
+      WHERE m.product_id = $1 ORDER BY m.created_at DESC, m.id DESC LIMIT 30`,
+    [id],
+  );
+  return rows.map((m) => ({ id: m.id, change: m.change, stockAfter: m.stock_after, reason: m.reason, order: m.order_id ? { id: m.order_id, ref: m.order_ref } : null, note: m.note, by: m.user_name, at: m.created_at.toISOString() }));
+}
+
+// GET /api/v1/shop/products/:id -> the product with its last 30 stock changes (`moves`)
+export const detailRoute = route<{ id: string }>(async ({ params }) => ok({ ...(await one(params.id)), moves: await moves(params.id) }), { permission: "shop.view" });
+
+const text = (max: number) => z.string().trim().max(max);
+const fields = {
+  category: z.string().trim().min(1).max(60),
+  nameEn: text(100).min(1, "Write the English name"),
+  nameAr: text(100).default(""),
+  sizeEn: text(40).default(""),
+  sizeAr: text(40).default(""),
+  price: z.number().positive().max(100_000),
+  lowStock: z.number().int().min(0).max(10_000).default(5),
+  descEn: text(2000).default(""),
+  descAr: text(2000).default(""),
+  howEn: text(2000).default(""),
+  howAr: text(2000).default(""),
+  searchWords: text(300).default(""),
+  bestSeller: z.boolean().default(false),
+  sortOrder: z.number().int().min(0).max(10_000).default(0),
+  active: z.boolean().default(true),
+};
+const createBody = z.object({ ...fields, stock: z.number().int().min(0).max(100_000).default(0) });
+const patchBody = z.object(fields).partial();
+
+async function checkCategory(key: string | undefined) {
+  if (key !== undefined && !(await queryOne(`SELECT 1 FROM shop_categories WHERE key = $1`, [key]))) throw new AppError("SHOP_CATEGORY_NOT_FOUND", "This category doesn't exist");
+}
+
+// POST /api/v1/shop/products { category, nameEn, nameAr?, sizeEn?, sizeAr?, price, stock?, lowStock?, descEn?, descAr?, howEn?, howAr?, searchWords?, bestSeller?, sortOrder?, active? } -> 201 the product
+export const createRoute = route(
+  async ({ req, user }) => {
+    const b = await parseBody(req, createBody);
+    await checkCategory(b.category);
+    const id = await withTransaction(async (tx) => {
+      const row = await queryOne<{ id: string }>(
+        `INSERT INTO shop_products (category_key, name_en, name_ar, size_en, size_ar, price, low_stock, desc_en, desc_ar, how_en, how_ar, search_words, best_seller, sort_order, is_active, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id`,
+        [b.category, b.nameEn, b.nameAr, b.sizeEn, b.sizeAr, b.price, b.lowStock, b.descEn, b.descAr, b.howEn, b.howAr, b.searchWords, b.bestSeller, b.sortOrder, b.active, user.id],
+        tx,
+      );
+      if (b.stock > 0) await moveStock(tx, row!.id, b.stock, "received", { note: "Opening stock", userId: user.id });
+      return row!.id;
+    });
+    await audit(req, user.id, { action: "shop_product.create", entityType: "shop_product", entityId: id, summary: `${b.nameEn} · QAR ${b.price} · ${b.stock} in stock` });
+    return created(await one(id));
+  },
+  { permission: "shop.manage" },
+);
+
+// PATCH /api/v1/shop/products/:id { any of the fields but the stock } -> the product (the stock: POST …/stock)
+export const updateRoute = route<{ id: string }>(
+  async ({ req, params, user }) => {
+    const b = await parseBody(req, patchBody);
+    const cur = await one(params.id);
+    await checkCategory(b.category);
+    const cols: Array<[string, unknown]> = [
+      ["category_key", b.category],
+      ["name_en", b.nameEn],
+      ["name_ar", b.nameAr],
+      ["size_en", b.sizeEn],
+      ["size_ar", b.sizeAr],
+      ["price", b.price],
+      ["low_stock", b.lowStock],
+      ["desc_en", b.descEn],
+      ["desc_ar", b.descAr],
+      ["how_en", b.howEn],
+      ["how_ar", b.howAr],
+      ["search_words", b.searchWords],
+      ["best_seller", b.bestSeller],
+      ["sort_order", b.sortOrder],
+      ["is_active", b.active],
+    ];
+    const set = cols.filter(([, v]) => v !== undefined);
+    if (set.length) await queryOne(`UPDATE shop_products SET ${set.map(([c], i) => `${c} = $${i + 2}`).join(", ")} WHERE id = $1`, [cur.id, ...set.map(([, v]) => v)]);
+    const changed = [b.price !== undefined && b.price !== cur.price ? `price ${cur.price} → ${b.price}` : null, b.active === undefined || b.active === cur.active ? null : b.active ? "on" : "off"].filter(Boolean);
+    await audit(req, user.id, { action: "shop_product.update", entityType: "shop_product", entityId: cur.id, summary: [b.nameEn ?? cur.nameEn, ...changed].join(" · ") });
+    return ok(await one(cur.id));
+  },
+  { permission: "shop.manage" },
+);
+
+// DELETE /api/v1/shop/products/:id -> { ok } (gone from the app and the carts; kept for the orders that have it)
+export const removeRoute = route<{ id: string }>(
+  async ({ req, params, user }) => {
+    const cur = await one(params.id);
+    await withTransaction(async (tx) => {
+      await tx.query(`UPDATE shop_products SET deleted_at = now(), is_active = false WHERE id = $1`, [cur.id]);
+      await tx.query(`DELETE FROM shop_cart_lines WHERE product_id = $1`, [cur.id]);
+    });
+    await audit(req, user.id, { action: "shop_product.delete", entityType: "shop_product", entityId: cur.id, summary: cur.nameEn });
+    return ok({ ok: true });
+  },
+  { permission: "shop.manage" },
+);
+
+const stockBody = z.object({
+  /** count: the number on the shelf now · received: a delivery came (added) · damaged: taken out */
+  reason: z.enum(STOCK_REASONS),
+  qty: z.number().int().min(0).max(100_000),
+  note: text(300).default(""),
+});
+
+// POST /api/v1/shop/products/:id/stock { reason: count|received|damaged, qty, note? } -> the product with its moves
+export const stockRoute = route<{ id: string }>(
+  async ({ req, params, user }) => {
+    const b = await parseBody(req, stockBody);
+    const cur = await one(params.id);
+    const change = b.reason === "count" ? b.qty - cur.stock : b.reason === "received" ? b.qty : -b.qty;
+    if (change === 0) throw new AppError("NO_CHANGE", "The stock is already that");
+    if (cur.stock + change < 0) throw new AppError("OUT_OF_STOCK", `Only ${cur.stock} in stock`);
+    await withTransaction((tx) => moveStock(tx, cur.id, change, b.reason, { note: b.note || null, userId: user.id }));
+    await audit(req, user.id, { action: "shop_product.stock", entityType: "shop_product", entityId: cur.id, summary: `${cur.nameEn}: ${b.reason} ${change > 0 ? "+" : ""}${change} → ${cur.stock + change}` });
+    return ok({ ...(await one(cur.id)), moves: await moves(cur.id) });
+  },
+  { permission: "shop.manage" },
+);

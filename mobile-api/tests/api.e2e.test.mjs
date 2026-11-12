@@ -15,10 +15,10 @@ const API_URL = (process.env.API_URL || "http://localhost:4130").replace(/\/$/, 
 const SMS_PORT = Number(process.env.TEST_SMS_PORT) || 4199;
 const DEVICE = { "X-Device-Id": randomUUID(), "X-Platform": "android", "X-App-Version": "1.0.0" };
 
-async function call(method, path, { token, body, lang = "en" } = {}) {
+async function call(method, path, { token, body, lang = "en", headers = {} } = {}) {
   const res = await fetch(`${API_URL}${path}`, {
     method,
-    headers: { "Content-Type": "application/json", "Accept-Language": lang, ...DEVICE, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    headers: { "Content-Type": "application/json", "Accept-Language": lang, ...DEVICE, ...headers, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
@@ -743,5 +743,111 @@ describe("the app's config, and Offers & news", () => {
     assert.equal(typeof data(await call("GET", "/api/v1/updates", { token })).unseen, "number");
     data(await call("POST", "/api/v1/updates/seen", { token }));
     assert.equal(data(await call("GET", "/api/v1/updates", { token })).unseen, 0);
+  });
+});
+
+describe("Cleany Shop: the catalogue, a guest's cart joining the customer's, checkout, cancelling and buying again", () => {
+  let token, degreaser, order;
+  const shop = (method, path, opts) => call(method, `/api/v1/shop${path}`, opts);
+
+  test("the catalogue (public): six categories, search in both languages, a product with related ones, stock states", async () => {
+    const all = data(await shop("GET", ""));
+    assert.equal(all.open, true);
+    assert.ok(all.categories.length >= 6);
+    assert.deepEqual([all.settings.fee, all.settings.freeOver], [10, 150]);
+    assert.ok(data(await shop("GET", "?q=oud")).products.some((p) => p.name === "Oud Room Spray"));
+    assert.ok(data(await shop("GET", "?q=عود", { lang: "ar" })).products.some((p) => p.name === "بخاخ عود للغرف"));
+    degreaser = data(await shop("GET", "?q=Degreaser")).products[0];
+    const one = data(await shop("GET", `/products/${degreaser.id}`));
+    assert.ok(one.howToUse && Array.isArray(one.related));
+    const candle = data(await shop("GET", "?q=Scented Candle")).products[0];
+    assert.deepEqual(candle.stock, { state: "out", left: 0 });
+    expectError(await shop("POST", "/cart", { body: { productId: candle.id, qty: 1 } }), 400, "OUT_OF_STOCK");
+    expectError(await shop("POST", "/cart", { body: { productId: degreaser.id, qty: 11 } }), 400, "MAX_QTY");
+  });
+
+  test("a guest fills a cart; it joins the customer's at sign-in", async () => {
+    const cart = data(await shop("POST", "/cart", { body: { productId: degreaser.id, qty: 2 } }));
+    assert.deepEqual([cart.count, cart.subtotal, cart.fee, cart.total, cart.toFree], [2, 36, 10, 46, 114]);
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Shop Customer", phone, password: PASSWORD, acceptedLegal: legal } }));
+    token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    const mine = data(await shop("GET", "/cart", { token }));
+    assert.deepEqual(mine.lines.map((l) => [l.id, l.qty]), [[degreaser.id, 2]]);
+    assert.equal(data(await shop("POST", "/quote", { token, body: { delivery: { type: "standard" } } })).fee, 0);
+  });
+
+  test("checkout: refusals, then placed once with the same key; the cart emptied; tracked", async () => {
+    const address = data(await call("POST", "/api/v1/addresses", { token, body: { label: "Home", area: "al_sadd", street: "Shop St" } }), 201);
+    const times = data(await shop("GET", "/delivery", { token }));
+    assert.equal(times.days.length, 7);
+    const day = times.days.find((d) => d.slots.some((s) => s.open));
+    const slot = day.slots.find((s) => s.open).id;
+    const body = { delivery: { type: "window", day: day.day, slot }, addressId: address.id, payMethod: "cash", expectTotal: 46 };
+    expectError(await shop("POST", "/orders", { token, body: { ...body, payMethod: "online" } }), 400, "ONLINE_PAYMENT_OFF");
+    expectError(await shop("POST", "/orders", { token, body: { ...body, addressId: undefined } }), 400, "ADDRESS_REQUIRED");
+    const closed = times.days[0].slots.find((s) => !s.open);
+    if (closed) expectError(await shop("POST", "/orders", { token, body: { ...body, delivery: { type: "window", day: times.days[0].day, slot: closed.id } } }), 400, "WINDOW_CLOSED");
+    const changed = await shop("POST", "/orders", { token, body: { ...body, expectTotal: 40 } });
+    expectError(changed, 400, "PRICE_CHANGED");
+    assert.equal(changed.body.data.total, 46);
+    const key = randomUUID();
+    order = data(await shop("POST", "/orders", { token, body, headers: { "Idempotency-Key": key } }), 201);
+    assert.match(order.ref, /^CS-\d{4}-\d{4}$/);
+    assert.deepEqual([order.status, order.total, order.fee, order.payment.status, order.items.length, order.can.cancel], ["confirmed", 46, 10, "due", 1, true]);
+    assert.equal(data(await shop("POST", "/orders", { token, body, headers: { "Idempotency-Key": key } }), 201).id, order.id);
+    assert.equal(data(await shop("GET", "/cart", { token })).count, 0);
+    expectError(await shop("POST", "/orders", { token, body }), 400, "CART_EMPTY");
+    assert.ok(data(await shop("GET", "/orders?active=true", { token })).items.some((o) => o.id === order.id));
+    assert.equal(data(await shop("GET", `/orders/${order.id}/track`, { token })).tracking.phase, "waiting");
+    assert.ok(data(await call("GET", "/api/v1/notifications", { token })).items.some((n) => n.kind === "shop_placed"));
+  });
+
+  test("cancelled until packed (the stock back), then bought again", async () => {
+    const cancelled = data(await shop("POST", `/orders/${order.id}/cancel`, { token, body: { reason: "Changed my mind" } }));
+    assert.deepEqual([cancelled.status, cancelled.payment.status, cancelled.can.buyAgain], ["cancelled", "void", true]);
+    expectError(await shop("POST", `/orders/${order.id}/cancel`, { token, body: {} }), 400, "TOO_LATE");
+    const again = data(await shop("POST", `/orders/${order.id}/buy-again`, { token }));
+    assert.deepEqual([again.added, again.cart.count], [[degreaser.id], 2]);
+    data(await shop("POST", "/cart", { token, body: { productId: degreaser.id, qty: 0 } }));
+    expectError(await shop("GET", `/orders/${randomUUID()}`, { token }), 200, "SHOP_ORDER_NOT_FOUND");
+  });
+});
+
+// Cleany's team runs the order on the Dashboard API (skipped without DASHBOARD_API_URL and an admin's sign-in)
+const DASHBOARD_API_URL = (process.env.DASHBOARD_API_URL || "").replace(/\/$/, "");
+async function admin(method, path, { token, body } = {}) {
+  const res = await fetch(`${DASHBOARD_API_URL}${path}`, { method, headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+  return { status: res.status, body: await res.json() };
+}
+
+describe("Cleany Shop: Cleany's team packs the order, sends it with a driver and delivers it", { skip: !DASHBOARD_API_URL || !process.env.ADMIN_EMAIL }, () => {
+  test("packed → out for delivery (the driver shown, tracked) → delivered, cash collected; the customer told at each step", async () => {
+    const adminToken = data(await admin("POST", "/api/v1/auth/login", { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).accessToken;
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Shop Delivery", phone, password: PASSWORD, acceptedLegal: legal } }));
+    const token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    const product = data(await call("GET", "/api/v1/shop?q=Microfiber")).products[0];
+    data(await call("POST", "/api/v1/shop/cart", { token, body: { productId: product.id, qty: 1 } }));
+    const address = data(await call("POST", "/api/v1/addresses", { token, body: { area: "al_sadd", street: "Driver St" } }), 201);
+    const order = data(await call("POST", "/api/v1/shop/orders", { token, body: { delivery: { type: "standard" }, addressId: address.id, payMethod: "card_on_delivery" } }), 201);
+    assert.deepEqual([order.fee, order.delivery.type, order.payment.status], [0, "standard", "due"]);
+
+    const driver = data(await admin("POST", "/api/v1/shop/drivers", { token: adminToken, body: { name: "E2E Rashid", phone: "+974 5555 0201", vanPlate: "777777" } }), 201);
+    const step = (body) => admin("POST", `/api/v1/shop/orders/${order.id}/status`, { token: adminToken, body });
+    expectError(await step({ status: "delivered" }), 400, "WRONG_STEP");
+    assert.equal(data(await step({ status: "packed" })).status, "packed");
+    expectError(await call("POST", `/api/v1/shop/orders/${order.id}/cancel`, { token, body: {} }), 400, "TOO_LATE");
+    expectError(await step({ status: "out_for_delivery" }), 400, "DRIVER_REQUIRED");
+    assert.equal(data(await step({ status: "out_for_delivery", driverId: driver.id })).driver.name, "E2E Rashid");
+    const track = data(await call("GET", `/api/v1/shop/orders/${order.id}/track`, { token }));
+    assert.deepEqual([track.tracking.phase, track.driver.plate], ["driving", "777777"]);
+    const done = data(await step({ status: "delivered" }));
+    assert.deepEqual([done.status, done.payment.status, done.next, done.events.filter((e) => e.kind === "status").map((e) => e.status)], ["delivered", "collected", null, ["confirmed", "packed", "out_for_delivery", "delivered"]]);
+    const kinds = data(await call("GET", "/api/v1/notifications", { token })).items.map((n) => n.kind);
+    for (const k of ["shop_placed", "shop_packed", "shop_out", "shop_delivered"]) assert.ok(kinds.includes(k), k);
+    data(await admin("DELETE", `/api/v1/shop/drivers/${driver.id}`, { token: adminToken }));
   });
 });

@@ -1,0 +1,241 @@
+// Cleany Shop's rules (the app spec v1.8, "Cleany Shop API"), shared by the App API (the cart, delivery times,
+// checkout, tracking) and the Dashboard API (products, orders, delivery settings). Pure: no database, no clock of its
+// own (the caller passes `now`).
+
+import { round2 } from "./money";
+import { addDays, dayKey, qatarDay, qatarTime } from "./team";
+
+// ---------------------------------------------------------------- settings
+
+export interface ShopSettings {
+  /** The delivery fee for a chosen day and time (QAR) */
+  fee: number;
+  /** Free delivery from this much of products (QAR) */
+  freeOver: number;
+  /** Every delivery free (the dashboard's switch) */
+  freeAll: boolean;
+  /** "Free delivery in 2-3 days": the first open window this many days on */
+  standardDays: number;
+  /** At most this many of one product per order */
+  maxPerProduct: number;
+  /** Orders per delivery window (0: no limit) */
+  capacity: number;
+  /** Days without delivery ("2026-12-18") */
+  closedDays: string[];
+}
+
+export const SHOP_DEFAULTS: ShopSettings = { fee: 10, freeOver: 150, freeAll: false, standardDays: 2, maxPerProduct: 10, capacity: 0, closedDays: [] };
+
+const num = (v: unknown, fallback: number, min: number, max: number) => (typeof v === "number" && Number.isFinite(v) && v >= min && v <= max ? v : fallback);
+
+/** The saved settings (platform_settings 'shop', snake_case) made whole; anything wrong falls back to the default */
+export function readShopSettings(saved: unknown): ShopSettings {
+  const v = (saved && typeof saved === "object" ? saved : {}) as Record<string, unknown>;
+  const d = SHOP_DEFAULTS;
+  const days = Array.isArray(v.closed_days) ? v.closed_days.filter((x): x is string => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x)) : [];
+  return {
+    fee: num(v.fee, d.fee, 0, 1000),
+    freeOver: num(v.free_over, d.freeOver, 0, 100_000),
+    freeAll: typeof v.free_all === "boolean" ? v.free_all : d.freeAll,
+    standardDays: Math.round(num(v.standard_days, d.standardDays, 1, 7)),
+    maxPerProduct: Math.round(num(v.max_per_product, d.maxPerProduct, 1, 99)),
+    capacity: Math.round(num(v.capacity, d.capacity, 0, 10_000)),
+    closedDays: [...new Set(days)].sort(),
+  };
+}
+
+/** The settings as they are saved */
+export const shopSettingsRow = (s: ShopSettings) => ({
+  fee: s.fee,
+  free_over: s.freeOver,
+  free_all: s.freeAll,
+  standard_days: s.standardDays,
+  max_per_product: s.maxPerProduct,
+  capacity: s.capacity,
+  closed_days: s.closedDays,
+});
+
+// ---------------------------------------------------------------- products and stock
+
+export type StockState = "in" | "low" | "out";
+/** In stock · only a few left (from `low` down: "Only 3 left") · out of stock */
+export const stockState = (stock: number, low: number): StockState => (stock <= 0 ? "out" : stock <= low ? "low" : "in");
+
+export const STOCK_REASONS = ["count", "received", "damaged"] as const;
+
+// ---------------------------------------------------------------- the cart and the fee
+
+export const DELIVERY_TYPES = ["window", "standard", "visit"] as const;
+export type DeliveryType = (typeof DELIVERY_TYPES)[number];
+
+/** The delivery fee: free with a visit or in 2-3 days, with the free-for-all switch, or from `freeOver` of products */
+export function deliveryFee(subtotal: number, type: DeliveryType | null, s: ShopSettings) {
+  if (type === "visit" || type === "standard" || s.freeAll || subtotal <= 0) return 0;
+  return subtotal >= s.freeOver ? 0 : s.fee;
+}
+
+/** The cart's totals with a delivery (or, before one is chosen, a chosen day and time's) */
+export function cartTotals(lines: Array<{ price: number; qty: number }>, type: DeliveryType | null, s: ShopSettings) {
+  const subtotal = round2(lines.reduce((sum, l) => sum + l.price * l.qty, 0));
+  const fee = deliveryFee(subtotal, type ?? "window", s);
+  return {
+    count: lines.reduce((n, l) => n + l.qty, 0),
+    subtotal,
+    fee,
+    total: round2(subtotal + fee),
+    freeOver: s.freeOver,
+    freeAll: s.freeAll,
+    /** "Add QAR 49.00 more for free delivery" (0 when free already) */
+    toFree: s.freeAll || subtotal >= s.freeOver ? 0 : round2(s.freeOver - subtotal),
+  };
+}
+
+// ---------------------------------------------------------------- delivery times
+
+export const SHOP_SLOTS = [
+  { id: "w10", from: "10:00", to: "14:00" },
+  { id: "w14", from: "14:00", to: "18:00" },
+  { id: "w18", from: "18:00", to: "21:00" },
+] as const;
+export type SlotId = (typeof SHOP_SLOTS)[number]["id"];
+export const SLOT_IDS = SHOP_SLOTS.map((s) => s.id) as [SlotId, ...SlotId[]];
+/** A window closes this long before it starts */
+export const CLOSES_BEFORE_MS = 2 * 3600_000;
+
+export interface DeliverySlot {
+  id: SlotId;
+  from: string;
+  to: string;
+  open: boolean;
+  /** Why it's shut: friday (mornings) · closed (no delivery that day) · past (closed 2 hours before) · full */
+  why: "friday" | "closed" | "past" | "full" | null;
+}
+
+/**
+ * Today and the next days (7 by default) with their windows: Fridays from 2 PM, each closing two hours before it
+ * starts, none on the closed days, none once `capacity` orders take it (`taken`: "2026-11-20|w14" -> orders)
+ */
+export function deliveryDays(v: { now: Date; settings: ShopSettings; taken?: Map<string, number>; days?: number }) {
+  const today = qatarDay(v.now);
+  return Array.from({ length: v.days ?? 7 }, (_, i) => {
+    const day = addDays(today, i);
+    const closed = v.settings.closedDays.includes(day);
+    const friday = dayKey(day) === "fri";
+    const slots: DeliverySlot[] = SHOP_SLOTS.map((s) => {
+      const why: DeliverySlot["why"] = closed
+        ? "closed"
+        : friday && s.id === "w10"
+          ? "friday"
+          : qatarTime(day, s.from).getTime() - CLOSES_BEFORE_MS <= v.now.getTime()
+            ? "past"
+            : v.settings.capacity > 0 && (v.taken?.get(`${day}|${s.id}`) ?? 0) >= v.settings.capacity
+              ? "full"
+              : null;
+      return { id: s.id, from: s.from, to: s.to, open: why === null, why };
+    });
+    return { day, slots };
+  });
+}
+
+/** "Free delivery in 2-3 days": the first open window from `standardDays` on (null when none in two weeks) */
+export function standardWindow(v: { now: Date; settings: ShopSettings; taken?: Map<string, number> }) {
+  const first = addDays(qatarDay(v.now), v.settings.standardDays);
+  for (const d of deliveryDays({ ...v, days: 14 })) {
+    if (d.day < first) continue;
+    const s = d.slots.find((x) => x.open);
+    if (s) return { day: d.day, slot: s.id, from: s.from, to: s.to };
+  }
+  return null;
+}
+
+/** The first open window on the day after `day` or later (a cancelled visit's order moves there) */
+export function nextDayWindow(v: { now: Date; settings: ShopSettings; taken?: Map<string, number>; after: string }) {
+  for (const d of deliveryDays({ ...v, days: 14 })) {
+    if (d.day <= v.after) continue;
+    const s = d.slots.find((x) => x.open);
+    if (s) return { day: d.day, slot: s.id };
+  }
+  return null;
+}
+
+/** A visit the order can come with: Cleany's own team, at least 3 hours away and within 7 days */
+export const VISIT_MIN_MS = 3 * 3600_000;
+export const VISIT_MAX_DAYS = 7;
+export const visitFits = (startAt: Date, now: Date) => startAt.getTime() - now.getTime() >= VISIT_MIN_MS && startAt.getTime() - now.getTime() <= VISIT_MAX_DAYS * 86_400_000;
+
+// ---------------------------------------------------------------- orders
+
+export const SHOP_ORDER_STATUSES = ["confirmed", "packed", "out_for_delivery", "delivered", "cancelled"] as const;
+export type ShopOrderStatus = (typeof SHOP_ORDER_STATUSES)[number];
+/** The one step forward from each status (the dashboard's button) */
+export const SHOP_NEXT: Partial<Record<ShopOrderStatus, ShopOrderStatus>> = { confirmed: "packed", packed: "out_for_delivery", out_for_delivery: "delivered" };
+/** The customer cancels until it's packed; Cleany's team until it's delivered */
+export const customerCanCancel = (status: string) => status === "confirmed";
+export const teamCanCancel = (status: string) => status === "confirmed" || status === "packed" || status === "out_for_delivery";
+export const PAY_METHODS = ["online", "card_on_delivery", "cash"] as const;
+
+/** The payment's status when the order is placed, delivered or cancelled */
+export const paymentOnPlace = (method: string) => (method === "online" ? "paid" : "due");
+export const paymentOnDeliver = (current: string) => (current === "due" ? "collected" : current);
+export const paymentOnCancel = (current: string) => (current === "paid" ? "refunded" : current === "due" ? "void" : current);
+
+/**
+ * Where the order is, for the customer's tracking card. There's no live map position until Google Maps and the
+ * drivers' phones are connected: on its way, the arrival is estimated (an hour after it left, at the latest the
+ * window's end).
+ */
+export function trackOrder(o: { status: string; deliveryType: string; day: string; slot: string | null; outAt: Date | null; deliveredAt: Date | null; visitStart?: Date | null }, now: Date) {
+  if (o.status === "cancelled") return { phase: "cancelled" as const, progress: 0, eta: null, etaMin: null, leaves: null, at: null };
+  if (o.status === "delivered") return { phase: "delivered" as const, progress: 1, eta: null, etaMin: null, leaves: null, at: o.deliveredAt?.toISOString() ?? null };
+  if (o.deliveryType === "visit") return { phase: "visit" as const, progress: 0, eta: o.visitStart?.toISOString() ?? null, etaMin: null, leaves: null, at: null };
+  const slot = SHOP_SLOTS.find((s) => s.id === o.slot) ?? SHOP_SLOTS[0];
+  const start = qatarTime(o.day, slot.from);
+  const end = qatarTime(o.day, slot.to);
+  if (o.status !== "out_for_delivery" || !o.outAt) return { phase: "waiting" as const, progress: 0, eta: null, etaMin: null, leaves: start.toISOString(), at: null };
+  const eta = new Date(Math.min(o.outAt.getTime() + 60 * 60_000, Math.max(end.getTime(), o.outAt.getTime() + 15 * 60_000)));
+  const left = Math.max(0, eta.getTime() - now.getTime());
+  const progress = Math.min(0.95, Math.max(0.05, 1 - left / Math.max(1, eta.getTime() - o.outAt.getTime())));
+  return { phase: "driving" as const, progress: round2(progress), eta: eta.toISOString(), etaMin: Math.max(5, Math.round(left / 60_000)), leaves: null, at: null };
+}
+
+// ---------------------------------------------------------------- what the customer is told
+
+const DAY_FMT = { en: new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }), ar: new Intl.DateTimeFormat("ar", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC", numberingSystem: "latn" }) };
+const HOUR = { en: (t: string) => { const h = Number(t.slice(0, 2)); return `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`; }, ar: (t: string) => { const h = Number(t.slice(0, 2)); return `${h % 12 || 12} ${h < 12 ? "ص" : "م"}`; } };
+
+/** "Sat 14 Nov, 2 PM–6 PM" / its Arabic, for a day and window */
+export function windowLabel(day: string, slot: string | null) {
+  const s = SHOP_SLOTS.find((x) => x.id === slot);
+  const date = new Date(`${day}T00:00:00Z`);
+  return {
+    en: `${DAY_FMT.en.format(date)}${s ? `, ${HOUR.en(s.from)}–${HOUR.en(s.to)}` : ""}`,
+    ar: `${DAY_FMT.ar.format(date)}${s ? `، ${HOUR.ar(s.from)}–${HOUR.ar(s.to)}` : ""}`,
+  };
+}
+
+export const SHOP_NOTICE_KINDS = ["shop_placed", "shop_packed", "shop_out", "shop_delivered", "shop_cancelled", "shop_moved"] as const;
+
+/** The customer's notification at each step of a shop order */
+export function shopNotice(kind: (typeof SHOP_NOTICE_KINDS)[number], v: { ref: string; when?: { en: string; ar: string }; visit?: boolean; refund?: boolean }) {
+  const w = v.when ?? { en: "", ar: "" };
+  switch (kind) {
+    case "shop_placed":
+      return { kind, title: { en: "Order placed", ar: "تم تقديم طلبك" }, body: v.visit ? { en: `${v.ref}: your team brings it on your next visit.`, ar: `${v.ref}: يحضره فريقك في زيارتك القادمة.` } : { en: `${v.ref}: delivery ${w.en}.`, ar: `${v.ref}: التوصيل ${w.ar}.` } };
+    case "shop_packed":
+      return { kind, title: { en: "Your order is packed", ar: "تم تجهيز طلبك" }, body: { en: `${v.ref}: it's ready to go.`, ar: `${v.ref}: طلبك جاهز للانطلاق.` } };
+    case "shop_out":
+      return v.visit
+        ? { kind, title: { en: "Your team has your order", ar: "طلبك مع فريقك" }, body: { en: `${v.ref}: it comes with your visit.`, ar: `${v.ref}: يصلك مع زيارتك.` } }
+        : { kind, title: { en: "Your order is on its way", ar: "طلبك في الطريق" }, body: { en: `${v.ref}: track it in the app.`, ar: `${v.ref}: تابعه في التطبيق.` } };
+    case "shop_delivered":
+      return { kind, title: { en: "Delivered", ar: "تم التوصيل" }, body: { en: `${v.ref}: enjoy! Buy again any time from your orders.`, ar: `${v.ref}: استمتع! يمكنك الشراء مجددًا من طلباتك.` } };
+    case "shop_cancelled":
+      return {
+        kind,
+        title: { en: "Order cancelled", ar: "تم إلغاء الطلب" },
+        body: v.refund ? { en: `${v.ref}: your payment is being refunded to your card.`, ar: `${v.ref}: يجري رد المبلغ إلى بطاقتك.` } : { en: `${v.ref} was cancelled.`, ar: `تم إلغاء ${v.ref}.` },
+      };
+    case "shop_moved":
+      return { kind, title: { en: "Delivery moved", ar: "تم تغيير موعد التوصيل" }, body: { en: `${v.ref}: your visit was cancelled, so your order comes ${w.en}, still free.`, ar: `${v.ref}: أُلغيت زيارتك، لذا يصلك طلبك ${w.ar} مجانًا.` } };
+  }
+}

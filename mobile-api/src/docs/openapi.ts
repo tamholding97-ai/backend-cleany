@@ -381,6 +381,7 @@ export const openApiSpec = {
       description: "Registration, sign-in, tokens and passwords",
     },
     { name: "Profile", description: "The signed-in member" },
+    { name: "Cleany Shop", description: "The catalogue, the cart (a guest's by X-Device-Id joins the customer's at sign-in), delivery times, checkout and the customer's orders. Prices and stock are the server's." },
     { name: "Addresses", description: "The customer's saved addresses (the booking form's step 3 can use one: `addressId`)" },
     {
       name: "Two-factor",
@@ -1959,6 +1960,113 @@ export const openApiSpec = {
             ["WRONG_STEP", "Started, done or cancelled"],
           ]),
         },
+      },
+    },
+    "/api/v1/shop": {
+      get: {
+        tags: ["Cleany Shop"],
+        summary: "The catalogue: the categories, the products (or a category's, or a search in English or Arabic), the delivery money; `open` false hides the Shop",
+        description: "No sign-in. Stock: `in` · `low` (`left`: Only 3 left) · `out`.",
+        parameters: [{ name: "category", in: "query", schema: { type: "string" } }, { name: "q", in: "query", schema: { type: "string" } }],
+        responses: { 200: ok("The catalogue", { type: "object" }, { open: true, categories: [{ key: "kitchen_care", name: "Kitchen Care", description: "Degreasers and dish care.", products: 3 }], products: [{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3 }, bestSeller: true, photo: { small: "…", medium: "…", large: "…" } }], settings: { fee: 10, freeOver: 150, freeAll: false, maxPerProduct: 10 } }) },
+      },
+    },
+    "/api/v1/shop/products/{id}": {
+      get: {
+        tags: ["Cleany Shop"],
+        summary: "A product with its description and how to use, and `related` (You may also like)",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+        responses: { 200: ok("The product", { type: "object" }, { ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3 }, bestSeller: true, photo: { small: "…", medium: "…", large: "…" } }, description: "For hobs, hoods and greasy pans.", howToUse: "Spray, leave 2 minutes, wipe off.", related: [] }) },
+      },
+    },
+    "/api/v1/shop/cart": {
+      get: {
+        tags: ["Cleany Shop"],
+        summary: "The cart with its totals (the fee for a chosen day and time; `toFree`: how much more for free delivery)",
+        description: "Signed in, or a guest with X-Device-Id. Signing in with the same X-Device-Id joins the guest's cart to the customer's.",
+        responses: { 200: ok("The cart", { type: "object" }, { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3 }, bestSeller: true, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114 }) },
+      },
+      post: {
+        tags: ["Cleany Shop"],
+        summary: "Set a product's quantity in the cart (0 takes it out)",
+        description: "Signed in, or a guest with X-Device-Id.",
+        requestBody: jsonBody({ type: "object", required: ["productId", "qty"] }, { productId: "…", qty: 2 }),
+        responses: { 200: ok("The cart", { type: "object" }, { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3 }, bestSeller: true, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114 }), 400: errors(400, [["OUT_OF_STOCK", "data: { left }"], ["MAX_QTY", "data: { max }"], ["PRODUCT_NOT_FOUND", "Not available"], ["SHOP_CLOSED", "The Shop is off"], ["CART_NEEDS_DEVICE", "No X-Device-Id and not signed in"]]) },
+      },
+    },
+    "/api/v1/shop/delivery": {
+      get: {
+        tags: ["Cleany Shop"],
+        summary: "Delivery times: today and the next 6 days (10 AM–2 PM · 2–6 PM · 6–9 PM; Fridays from 2 PM; each closes 2 hours before), the free in 2-3 days window, and (signed in) the next visit by Cleany's team that can bring it",
+        description: "`why` when shut: friday · closed · past · full.",
+        responses: { 200: ok("The times", { type: "object" }, { days: [{ day: "2026-11-13", slots: [{ id: "w10", from: "10:00", to: "14:00", open: false, why: "friday" }, { id: "w14", from: "14:00", to: "18:00", open: true, why: null }] }], standard: { day: "2026-11-14", slot: "w10", from: "10:00", to: "14:00" }, visit: { bookingId: "…", ref: "CLN-40012", startAt: "…" } }) },
+      },
+    },
+    "/api/v1/shop/quote": {
+      post: {
+        tags: ["Cleany Shop"],
+        summary: "The cart's totals with a delivery: `window` (QAR 10 under QAR 150) · `standard` (free in 2-3 days) · `visit` (free)",
+        description: "Signed in, or a guest with X-Device-Id.",
+        requestBody: jsonBody({ type: "object" }, { delivery: { type: "standard" } }),
+        responses: { 200: ok("The cart", { type: "object" }, { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3 }, bestSeller: true, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114 }) },
+      },
+    },
+    "/api/v1/shop/orders": {
+      get: {
+        tags: ["Cleany Shop"],
+        summary: "The customer's orders, newest first; `active=true`: the ones on their way (Bookings → Upcoming), soonest first",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "active", in: "query", schema: { type: "boolean" } }, { name: "page", in: "query", schema: { type: "integer" } }, { name: "pageSize", in: "query", schema: { type: "integer" } }],
+        responses: { 200: ok("A page of orders", { type: "object" }, { items: [{ id: "…", ref: "CS-2026-0141", status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Rashid", phone: "+974 5550 1201", plate: "123456" }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, times: { placed: "…", packed: "…", out: "…", delivered: null, cancelled: null }, can: { cancel: false, buyAgain: false } }], total: 1, page: 1, pageSize: 20, pages: 1 }) },
+      },
+      post: {
+        tags: ["Cleany Shop"],
+        summary: "Place the order from the cart (prices and stock checked again; the stock is kept for it)",
+        description: "Header `Idempotency-Key`: the same key returns the first order. `delivery`: { type: window, day, slot } · { type: standard } · { type: visit, bookingId }. `addressId` for window and standard. `payMethod`: card_on_delivery · cash (online comes with the card gateway). `expectTotal`: the total the app showed.",
+        security: [{ bearerAuth: [] }],
+        requestBody: jsonBody({ type: "object", required: ["delivery", "payMethod"] }, { delivery: { type: "window", day: "2026-11-21", slot: "w14" }, addressId: "…", payMethod: "cash", expectTotal: 46 }),
+        responses: {
+          201: ok("The order", { type: "object" }, { id: "…", ref: "CS-2026-0141", status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Rashid", phone: "+974 5550 1201", plate: "123456" }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, times: { placed: "…", packed: "…", out: "…", delivered: null, cancelled: null }, can: { cancel: false, buyAgain: false } }),
+          400: errors(400, [["CART_EMPTY", "Nothing in the cart"], ["OUT_OF_STOCK", "data: { items: [{ id, left }] }"], ["WINDOW_CLOSED", "That time isn't open"], ["NO_DELIVERY_TIME", "Nothing free in two weeks"], ["VISIT_UNAVAILABLE", "Not a visit that can bring it"], ["ADDRESS_REQUIRED", "No addressId"], ["AREA_NOT_FOUND", "An area Cleany doesn't serve"], ["PRICE_CHANGED", "data: { total, subtotal, fee }"], ["ONLINE_PAYMENT_OFF", "Online payment isn't on yet"], ["SHOP_CLOSED", "The Shop is off"]]),
+        },
+      },
+    },
+    "/api/v1/shop/orders/{id}": {
+      get: {
+        tags: ["Cleany Shop"],
+        summary: "One order with its items (name, size and price at the time)",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+        responses: { 200: ok("The order", { type: "object" }, { ...{ id: "…", ref: "CS-2026-0141", status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Rashid", phone: "+974 5550 1201", plate: "123456" }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, times: { placed: "…", packed: "…", out: "…", delivered: null, cancelled: null }, can: { cancel: false, buyAgain: false } }, items: [{ productId: "…", name: "All-Purpose Degreaser", size: "750 ml", price: 18, qty: 2, total: 36, photo: null }] }) },
+      },
+    },
+    "/api/v1/shop/orders/{id}/track": {
+      get: {
+        tags: ["Cleany Shop"],
+        summary: "Where the order is: waiting (`leaves`) · driving (`eta`, `etaMin`, `progress`, the driver) · visit · delivered (`at`) · cancelled; ask again every few seconds while driving",
+        description: "The arrival is estimated until the drivers' live location is connected (Google Maps).",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+        responses: { 200: ok("The tracking", { type: "object" }, { status: "out_for_delivery", tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, driver: { name: "Rashid", phone: "+974 5550 1201", plate: "123456" } }) },
+      },
+    },
+    "/api/v1/shop/orders/{id}/cancel": {
+      post: {
+        tags: ["Cleany Shop"],
+        summary: "Cancel the order until it's packed (the stock back; an online payment refunded)",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+        requestBody: jsonBody({ type: "object" }, { reason: "Changed my mind" }),
+        responses: { 200: ok("The order", { type: "object" }, { status: "cancelled", payment: { method: "cash", status: "void" } }), 400: errors(400, [["TOO_LATE", "Packed already"], ["SHOP_ORDER_NOT_FOUND", "Not this customer's"]]) },
+      },
+    },
+    "/api/v1/shop/orders/{id}/buy-again": {
+      post: {
+        tags: ["Cleany Shop"],
+        summary: "Buy again: the order's products back in the cart (what's in stock, up to the per-product limit)",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+        responses: { 200: ok("Added and skipped, and the cart", { type: "object" }, { added: ["…"], skipped: [], cart: { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3 }, bestSeller: true, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114 } }) },
       },
     },
     "/api/v1/addresses": {

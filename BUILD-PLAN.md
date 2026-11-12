@@ -262,6 +262,12 @@ the company pages.
    App versions; the rest of the App API.
 8. **Cleany Shop:** products and stock, the cart and checkout endpoints, orders, delivery windows, fees, free
    delivery, drivers, tracking.
+   Done (12 November): migration `012_shop`, `packages/rules/src/shop.ts` (fees, delivery times, tracking, the
+   customer's notices) with tests; the App API's `/api/v1/shop/…` (catalogue, a guest's cart joining the
+   customer's, delivery times, checkout with `Idempotency-Key`, orders, tracking, cancel, buy again); the
+   Dashboard API's products & stock (every change kept), delivery settings and drivers, shop orders step by step;
+   the job `shop-visit-orders` (a cancelled visit's order moves to the next day). Still waiting: online payment
+   (the card gateway) and the driver's live position on a map (Google Maps); the arrival is estimated until then.
 9. **Website:** the design in English and Arabic, the booking form at /book, the partner application, the
    content editor (draft → Publish), inquiries and company profile downloads, visitors without cookies.
 10. **Reports:** bookings, revenue, payments, order fees, payouts, companies.

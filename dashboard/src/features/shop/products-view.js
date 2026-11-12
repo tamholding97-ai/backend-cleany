@@ -1,0 +1,473 @@
+"use client";
+
+import { useState } from "react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useFormatter, useLocale, useTranslations } from "next-intl";
+import { AlertCircle, Boxes, Package, Pencil, Plus, Star, Tags, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import { PageHeader } from "@/components/layout/page-header";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/ui/confirm";
+import { Dialog } from "@/components/ui/dialog";
+import { Field } from "@/components/ui/field";
+import { ImagePicker } from "@/components/ui/image-picker";
+import { controlClass, Input, Select } from "@/components/ui/input";
+import { Pagination } from "@/components/ui/pagination";
+import { Panel } from "@/components/ui/panel";
+import { Spinner } from "@/components/ui/spinner";
+import { StateMessage } from "@/components/ui/state-message";
+import { StatusTabs } from "@/components/ui/status-tabs";
+import { Switch } from "@/components/ui/switch";
+import { Table, Td, Th } from "@/components/ui/table";
+import { useAuth } from "@/features/auth/auth-provider";
+import { useErrorMessage } from "@/hooks/use-error-message";
+import { cn } from "@/lib/cn";
+import { savePicture } from "@/services/attachments.service";
+import { shopService } from "@/services/shop.service";
+
+// Cleany Shop -> Products & stock: the products by category, in English and Arabic, with a picture, the price, the
+// stock and its low-stock line. Stock changes (a count, a delivery, damage) are written down with a note; orders and
+// cancelled orders change it by themselves.
+
+const TABS = ["all", "low", "out", "inactive"];
+const STOCK_TONE = { in: "success", low: "warning", out: "danger" };
+const pick = (locale, en, ar) => (locale === "ar" ? ar || en : en);
+
+export function ProductsView() {
+  const t = useTranslations("shop.products");
+  const tc = useTranslations("common");
+  const locale = useLocale();
+  const format = useFormatter();
+  const errorMessage = useErrorMessage();
+  const { can } = useAuth();
+  const manage = can("shop.manage");
+  const [tab, setTab] = useState("all");
+  const [category, setCategory] = useState("");
+  const [q, setQ] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const [editing, setEditing] = useState(null);
+  const [stockFor, setStockFor] = useState(null);
+  const [categoriesOpen, setCategoriesOpen] = useState(false);
+  const query = { stock: tab, category, q: q.trim(), page, pageSize };
+  const cats = useQuery({ queryKey: ["shop", "categories"], queryFn: shopService.categories });
+  const { data, isPending, isError, error, refetch } = useQuery({ queryKey: ["shop", "products", query], queryFn: () => shopService.products(query), placeholderData: keepPreviousData });
+  const money = (n) => format.number(n, { style: "currency", currency: "QAR" });
+
+  return (
+    <>
+      <PageHeader
+        title={t("title")}
+        description={t("description")}
+        actions={
+          manage && (
+            <>
+              <Button variant="secondary" onClick={() => setCategoriesOpen(true)}>
+                <Tags className="size-4" aria-hidden />
+                {t("categories")}
+              </Button>
+              <Button onClick={() => setEditing("new")}>
+                <Plus className="size-4" aria-hidden />
+                {t("add")}
+              </Button>
+            </>
+          )
+        }
+      />
+      <Panel>
+        <div className="border-line flex flex-wrap items-center gap-3 border-b px-5 py-3">
+          <StatusTabs
+            label={t("stockLabel")}
+            value={tab}
+            onChange={(s) => {
+              setTab(s);
+              setPage(1);
+            }}
+            options={TABS.map((s) => ({ value: s, label: `${t(`tabs.${s}`)}${data?.counts?.[s] !== undefined ? ` ${data.counts[s]}` : ""}` }))}
+          />
+          <div className="ms-auto flex flex-wrap gap-2">
+            <Select aria-label={t("category")} value={category} onChange={(e) => (setCategory(e.target.value), setPage(1))} className="w-48">
+              <option value="">{t("allCategories")}</option>
+              {(cats.data ?? []).map((c) => (
+                <option key={c.key} value={c.key}>
+                  {pick(locale, c.nameEn, c.nameAr)}
+                </option>
+              ))}
+            </Select>
+            <Input type="search" aria-label={tc("searchList")} placeholder={t("search")} value={q} onChange={(e) => (setQ(e.target.value), setPage(1))} className="w-56" />
+          </div>
+        </div>
+        {isPending ? (
+          <div className="grid h-64 place-items-center">
+            <Spinner label={tc("loading")} />
+          </div>
+        ) : isError ? (
+          <StateMessage icon={AlertCircle} title={t("loadFailed")} description={errorMessage(error)} action={<Button variant="secondary" onClick={() => refetch()}>{tc("retry")}</Button>} />
+        ) : data.items.length === 0 ? (
+          <StateMessage icon={Package} title={tab === "all" && !q && !category ? t("empty") : t("noMatch")} description={tab === "all" && !q && !category && manage ? t("emptyHint") : undefined} />
+        ) : (
+          <>
+            <Table dense>
+              <thead>
+                <tr>
+                  <Th>{t("product")}</Th>
+                  <Th>{t("category")}</Th>
+                  <Th className="text-end">{t("price")}</Th>
+                  <Th>{t("stock")}</Th>
+                  <Th className="text-end">{t("sold")}</Th>
+                  <Th>
+                    <span className="sr-only">{tc("actions")}</span>
+                  </Th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.items.map((p) => (
+                  <tr key={p.id} className={cn(!p.active && "opacity-60")}>
+                    <Td>
+                      <div className="flex items-center gap-3">
+                        <div className="bg-paper size-11 shrink-0 overflow-hidden rounded-lg">
+                          {/* eslint-disable-next-line @next/next/no-img-element -- a stored WebP picture */}
+                          {p.photo?.urls?.small && <img src={p.photo.urls.small} alt="" className="h-full w-full object-cover" />}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-ink flex items-center gap-1.5 font-medium">
+                            {pick(locale, p.nameEn, p.nameAr)}
+                            {p.bestSeller && <Star className="text-warning size-3.5 fill-current" aria-label={t("bestSeller")} />}
+                          </p>
+                          <p className="text-muted text-[12px]">
+                            {pick(locale, p.sizeEn, p.sizeAr)}
+                            {!p.active && ` · ${t("hiddenInApp")}`}
+                          </p>
+                        </div>
+                      </div>
+                    </Td>
+                    <Td className="text-muted">{pick(locale, p.category.nameEn, p.category.nameAr)}</Td>
+                    <Td className="text-end tabular-nums">{money(p.price)}</Td>
+                    <Td>
+                      <Badge tone={STOCK_TONE[p.stockState]} dot>
+                        {p.stockState === "out" ? t("outOfStock") : t("inStock", { count: p.stock })}
+                      </Badge>
+                    </Td>
+                    <Td className="text-end tabular-nums">{p.sold}</Td>
+                    <Td>
+                      <div className="flex justify-end gap-1.5">
+                        <Button size="sm" variant="secondary" onClick={() => setStockFor(p)}>
+                          <Boxes className="size-4" aria-hidden />
+                          {t("stock")}
+                        </Button>
+                        {manage && (
+                          <Button size="sm" variant="ghost" onClick={() => setEditing(p)} aria-label={t("editNamed", { name: p.nameEn })}>
+                            <Pencil className="size-4" aria-hidden />
+                          </Button>
+                        )}
+                      </div>
+                    </Td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+            <Pagination page={page} pageSize={pageSize} total={data.total} onPageChange={setPage} onPageSizeChange={setPageSize} />
+          </>
+        )}
+      </Panel>
+      {editing && <ProductDialog item={editing === "new" ? null : editing} categories={cats.data ?? []} onClose={() => setEditing(null)} />}
+      {stockFor && <StockDialog product={stockFor} manage={manage} onClose={() => setStockFor(null)} />}
+      {categoriesOpen && <CategoriesDialog categories={cats.data ?? []} onClose={() => setCategoriesOpen(false)} />}
+    </>
+  );
+}
+
+function ProductDialog({ item, categories, onClose }) {
+  const t = useTranslations("shop.products");
+  const tc = useTranslations("common");
+  const locale = useLocale();
+  const errorMessage = useErrorMessage();
+  const queryClient = useQueryClient();
+  const [confirm, confirmDialog] = useConfirm();
+  const [v, setV] = useState(() => ({
+    category: item?.category.key ?? categories[0]?.key ?? "",
+    nameEn: item?.nameEn ?? "",
+    nameAr: item?.nameAr ?? "",
+    sizeEn: item?.sizeEn ?? "",
+    sizeAr: item?.sizeAr ?? "",
+    price: item ? String(item.price) : "",
+    stock: "0",
+    lowStock: String(item?.lowStock ?? 5),
+    descEn: item?.descEn ?? "",
+    descAr: item?.descAr ?? "",
+    howEn: item?.howEn ?? "",
+    howAr: item?.howAr ?? "",
+    searchWords: item?.searchWords ?? "",
+    bestSeller: item?.bestSeller ?? false,
+    active: item?.active ?? true,
+  }));
+  const [photo, setPhoto] = useState({});
+  const set = (k) => (e) => setV((x) => ({ ...x, [k]: e.target.value }));
+  const done = (message) => {
+    toast.success(message);
+    queryClient.invalidateQueries({ queryKey: ["shop"] });
+    onClose();
+  };
+  const save = useMutation({
+    mutationFn: async () => {
+      const body = {
+        category: v.category,
+        nameEn: v.nameEn.trim(),
+        nameAr: v.nameAr.trim(),
+        sizeEn: v.sizeEn.trim(),
+        sizeAr: v.sizeAr.trim(),
+        price: Number(v.price),
+        lowStock: Number(v.lowStock) || 0,
+        descEn: v.descEn.trim(),
+        descAr: v.descAr.trim(),
+        howEn: v.howEn.trim(),
+        howAr: v.howAr.trim(),
+        searchWords: v.searchWords.trim(),
+        bestSeller: v.bestSeller,
+        active: v.active,
+      };
+      const saved = item ? await shopService.saveProduct({ id: item.id, ...body }) : await shopService.createProduct({ ...body, stock: Number(v.stock) || 0 });
+      await savePicture({ ownerType: "shop_product", ownerId: saved.id, purpose: "photo", current: item?.photo ?? null, choice: photo });
+      return saved;
+    },
+    onSuccess: () => done(t(item ? "saved" : "added")),
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  const remove = useMutation({ mutationFn: () => shopService.removeProduct(item.id), onSuccess: () => done(t("deleted")), onError: (err) => toast.error(errorMessage(err)) });
+  const ready = v.nameEn.trim() && v.category && Number(v.price) > 0;
+  const area = (k, dir) => <textarea id={`sp-${k}`} rows={3} maxLength={2000} className={cn(controlClass, "h-auto min-h-20 py-2")} value={v[k]} onChange={set(k)} dir={dir} />;
+
+  return (
+    <Dialog open onClose={onClose} title={item ? t("editTitle") : t("addTitle")} closeLabel={tc("close")} wide>
+      <form noValidate className="flex flex-col gap-4" onSubmit={(e) => (e.preventDefault(), ready && save.mutate())}>
+        <div className="grid gap-4 md:grid-cols-[auto_minmax(0,1fr)]">
+          <ImagePicker label={t("photo")} hint={t("photoHint")} current={item?.photo ?? null} value={photo} onChange={setPhoto} aspect="aspect-square" width="w-44" />
+          <div className="grid gap-3">
+            <Field label={t("category")} htmlFor="sp-cat">
+              <Select id="sp-cat" value={v.category} onChange={set("category")}>
+                {categories.map((c) => (
+                  <option key={c.key} value={c.key}>
+                    {pick(locale, c.nameEn, c.nameAr)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label={t("nameEn")} htmlFor="sp-nen">
+                <Input id="sp-nen" maxLength={100} value={v.nameEn} onChange={set("nameEn")} dir="ltr" />
+              </Field>
+              <Field label={t("nameAr")} htmlFor="sp-nar">
+                <Input id="sp-nar" maxLength={100} value={v.nameAr} onChange={set("nameAr")} dir="rtl" />
+              </Field>
+              <Field label={t("sizeEn")} htmlFor="sp-sen" hint={t("sizeHint")}>
+                <Input id="sp-sen" maxLength={40} value={v.sizeEn} onChange={set("sizeEn")} dir="ltr" />
+              </Field>
+              <Field label={t("sizeAr")} htmlFor="sp-sar">
+                <Input id="sp-sar" maxLength={40} value={v.sizeAr} onChange={set("sizeAr")} dir="rtl" />
+              </Field>
+            </div>
+          </div>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field label={t("priceQar")} htmlFor="sp-price">
+            <Input id="sp-price" type="number" min="0.5" step="0.5" inputMode="decimal" value={v.price} onChange={set("price")} />
+          </Field>
+          {!item && (
+            <Field label={t("openingStock")} htmlFor="sp-stock">
+              <Input id="sp-stock" type="number" min="0" step="1" inputMode="numeric" value={v.stock} onChange={set("stock")} />
+            </Field>
+          )}
+          <Field label={t("lowStock")} htmlFor="sp-low" hint={t("lowStockHint")}>
+            <Input id="sp-low" type="number" min="0" step="1" inputMode="numeric" value={v.lowStock} onChange={set("lowStock")} />
+          </Field>
+        </div>
+        <div className="grid gap-3 md:grid-cols-2">
+          <Field label={t("descEn")} htmlFor="sp-descEn">
+            {area("descEn", "ltr")}
+          </Field>
+          <Field label={t("descAr")} htmlFor="sp-descAr">
+            {area("descAr", "rtl")}
+          </Field>
+          <Field label={t("howEn")} htmlFor="sp-howEn">
+            {area("howEn", "ltr")}
+          </Field>
+          <Field label={t("howAr")} htmlFor="sp-howAr">
+            {area("howAr", "rtl")}
+          </Field>
+        </div>
+        <Field label={t("searchWords")} htmlFor="sp-sw" hint={t("searchWordsHint")}>
+          <Input id="sp-sw" maxLength={300} value={v.searchWords} onChange={set("searchWords")} />
+        </Field>
+        <div className="flex flex-wrap gap-6">
+          <div className="text-ink flex items-center gap-2 text-[13px]">
+            <Switch checked={v.bestSeller} onChange={(on) => setV((x) => ({ ...x, bestSeller: on }))} label={t("bestSeller")} />
+            {t("bestSeller")}
+          </div>
+          <div className="text-ink flex items-center gap-2 text-[13px]">
+            <Switch checked={v.active} onChange={(on) => setV((x) => ({ ...x, active: on }))} label={t("showInApp")} />
+            {t("showInApp")}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {item && (
+            <Button
+              variant="ghost"
+              className="text-danger me-auto"
+              loading={remove.isPending}
+              onClick={async () => {
+                if (await confirm({ title: t("deleteTitle"), description: t("deleteText", { name: item.nameEn }), confirmLabel: t("delete") })) remove.mutate();
+              }}
+            >
+              <Trash2 className="size-4" aria-hidden />
+              {t("delete")}
+            </Button>
+          )}
+          <Button variant="secondary" onClick={onClose}>
+            {tc("cancel")}
+          </Button>
+          <Button type="submit" disabled={!ready} loading={save.isPending}>
+            {tc("save")}
+          </Button>
+        </div>
+      </form>
+      {confirmDialog}
+    </Dialog>
+  );
+}
+
+function StockDialog({ product, manage, onClose }) {
+  const t = useTranslations("shop.products");
+  const tc = useTranslations("common");
+  const locale = useLocale();
+  const format = useFormatter();
+  const errorMessage = useErrorMessage();
+  const queryClient = useQueryClient();
+  const { data, isPending } = useQuery({ queryKey: ["shop", "product", product.id], queryFn: () => shopService.product(product.id) });
+  const [v, setV] = useState({ reason: "received", qty: "", note: "" });
+  const save = useMutation({
+    mutationFn: () => shopService.moveStock({ id: product.id, reason: v.reason, qty: Number(v.qty), note: v.note.trim() }),
+    onSuccess: (fresh) => {
+      toast.success(t("stockSaved", { count: fresh.stock }));
+      queryClient.setQueryData(["shop", "product", product.id], fresh);
+      queryClient.invalidateQueries({ queryKey: ["shop", "products"] });
+      setV({ reason: v.reason, qty: "", note: "" });
+    },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  const p = data ?? product;
+  const ready = v.qty !== "" && Number.isInteger(Number(v.qty)) && Number(v.qty) >= 0;
+  return (
+    <Dialog open onClose={onClose} title={t("stockTitle", { name: pick(locale, p.nameEn, p.nameAr) })} closeLabel={tc("close")}>
+      <div className="flex flex-col gap-4">
+        <p className="text-ink text-[15px]">
+          {t("nowInStock")} <span className="font-semibold tabular-nums">{p.stock}</span>
+          <span className="text-muted text-[13px]"> · {t("lowFrom", { count: p.lowStock })}</span>
+        </p>
+        {manage && (
+          <form noValidate className="grid gap-3 sm:grid-cols-[1fr_110px]" onSubmit={(e) => (e.preventDefault(), ready && save.mutate())}>
+            <Field label={t("change")} htmlFor="st-reason">
+              <Select id="st-reason" value={v.reason} onChange={(e) => setV((x) => ({ ...x, reason: e.target.value }))}>
+                {["received", "count", "damaged"].map((r) => (
+                  <option key={r} value={r}>
+                    {t(`reasons.${r}`)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label={v.reason === "count" ? t("onShelf") : t("qty")} htmlFor="st-qty">
+              <Input id="st-qty" type="number" min="0" step="1" inputMode="numeric" value={v.qty} onChange={(e) => setV((x) => ({ ...x, qty: e.target.value }))} />
+            </Field>
+            <Field label={t("note")} htmlFor="st-note" className="sm:col-span-2">
+              <Input id="st-note" maxLength={300} value={v.note} onChange={(e) => setV((x) => ({ ...x, note: e.target.value }))} />
+            </Field>
+            <div className="flex justify-end sm:col-span-2">
+              <Button type="submit" disabled={!ready} loading={save.isPending}>
+                {t("saveStock")}
+              </Button>
+            </div>
+          </form>
+        )}
+        <div>
+          <h3 className="text-ink mb-2 text-[13px] font-semibold">{t("history")}</h3>
+          {isPending ? (
+            <Spinner label={tc("loading")} />
+          ) : !data?.moves?.length ? (
+            <p className="text-muted text-[13px]">{t("noHistory")}</p>
+          ) : (
+            <ul className="border-line divide-line max-h-72 divide-y overflow-y-auto rounded-lg border">
+              {data.moves.map((m) => (
+                <li key={m.id} className="flex items-center gap-3 px-3 py-2 text-[13px]">
+                  <span className={cn("w-12 font-semibold tabular-nums", m.change > 0 ? "text-success" : "text-danger")}>
+                    {m.change > 0 ? "+" : ""}
+                    {m.change}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="text-ink">{t(`reasons.${m.reason}`)}</span>
+                    {m.order && <span className="text-muted"> · {m.order.ref}</span>}
+                    {m.note && <span className="text-muted"> · {m.note}</span>}
+                    <span className="text-muted block text-[12px]">
+                      {format.dateTime(new Date(m.at), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false })}
+                      {m.by && ` · ${m.by}`}
+                    </span>
+                  </span>
+                  <span className="text-muted tabular-nums">{m.stockAfter}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+function CategoriesDialog({ categories, onClose }) {
+  const t = useTranslations("shop.products");
+  const tc = useTranslations("common");
+  const errorMessage = useErrorMessage();
+  const queryClient = useQueryClient();
+  const [rows, setRows] = useState(() => categories.map((c) => ({ ...c })));
+  const save = useMutation({
+    mutationFn: async () => {
+      for (const r of rows) {
+        const c = categories.find((x) => x.key === r.key);
+        if (c && (c.nameEn !== r.nameEn || c.nameAr !== r.nameAr || c.descEn !== r.descEn || c.descAr !== r.descAr || c.active !== r.active))
+          await shopService.saveCategory({ key: r.key, nameEn: r.nameEn.trim(), nameAr: r.nameAr.trim(), descEn: r.descEn.trim(), descAr: r.descAr.trim(), active: r.active });
+      }
+    },
+    onSuccess: () => {
+      toast.success(t("categoriesSaved"));
+      queryClient.invalidateQueries({ queryKey: ["shop"] });
+      onClose();
+    },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  const set = (key, k, value) => setRows((list) => list.map((r) => (r.key === key ? { ...r, [k]: value } : r)));
+  return (
+    <Dialog open onClose={onClose} title={t("categories")} description={t("categoriesText")} closeLabel={tc("close")} wide>
+      <ul className="flex flex-col gap-3">
+        {rows.map((r) => (
+          <li key={r.key} className={cn("border-line grid gap-2 rounded-xl border p-3 sm:grid-cols-2", !r.active && "bg-paper/50")}>
+            <Input aria-label={t("nameEn")} value={r.nameEn} maxLength={60} onChange={(e) => set(r.key, "nameEn", e.target.value)} dir="ltr" />
+            <Input aria-label={t("nameAr")} value={r.nameAr} maxLength={60} onChange={(e) => set(r.key, "nameAr", e.target.value)} dir="rtl" />
+            <Input aria-label={t("descEn")} value={r.descEn} maxLength={300} onChange={(e) => set(r.key, "descEn", e.target.value)} dir="ltr" />
+            <Input aria-label={t("descAr")} value={r.descAr} maxLength={300} onChange={(e) => set(r.key, "descAr", e.target.value)} dir="rtl" />
+            <div className="text-muted flex items-center gap-2 text-[13px] sm:col-span-2">
+              <Switch checked={r.active} onChange={(on) => set(r.key, "active", on)} label={t("showInApp")} />
+              {t("showInApp")} · {t("productsCount", { count: r.products })}
+            </div>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-4 flex justify-end gap-2">
+        <Button variant="secondary" onClick={onClose}>
+          {tc("cancel")}
+        </Button>
+        <Button disabled={rows.some((r) => !r.nameEn.trim())} loading={save.isPending} onClick={() => save.mutate()}>
+          {tc("save")}
+        </Button>
+      </div>
+    </Dialog>
+  );
+}

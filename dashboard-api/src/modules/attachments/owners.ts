@@ -28,4 +28,6 @@ export const OWNERS: Record<string, OwnerRule> = {
   company_service: { table: "company_services", folder: "services", permission: "catalogue.manage", purposes: { photo: { single: true } } },
   // Customer app -> Offers & news: an offer, news item or tip's picture
   app_update: { table: "app_updates", folder: "app", permission: "appContent.manage", purposes: { photo: { single: true } } },
+  // Cleany Shop -> Products & stock: a product's picture
+  shop_product: { table: "shop_products", folder: "shop", permission: "shop.manage", purposes: { photo: { single: true } } },
 };

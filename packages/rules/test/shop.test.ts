@@ -1,0 +1,69 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { cartTotals, deliveryDays, nextDayWindow, paymentOnCancel, paymentOnDeliver, readShopSettings, SHOP_DEFAULTS, shopNotice, standardWindow, stockState, trackOrder, visitFits, windowLabel } from "../src/shop";
+
+const at = (iso: string) => new Date(iso);
+
+test("shop settings: nothing saved is the defaults; bad values fall back; closed days kept tidy", () => {
+  assert.deepEqual(readShopSettings(null), SHOP_DEFAULTS);
+  const s = readShopSettings({ fee: 15, free_over: -1, free_all: true, standard_days: 9, capacity: 20, closed_days: ["2026-12-18", "nope", "2026-12-01", "2026-12-18"] });
+  assert.deepEqual([s.fee, s.freeOver, s.freeAll, s.standardDays, s.capacity, s.closedDays], [15, 150, true, 2, 20, ["2026-12-01", "2026-12-18"]]);
+});
+
+test("the cart: QAR 10 under QAR 150, free from it, with a visit, in 2-3 days or for everyone", () => {
+  const s = SHOP_DEFAULTS;
+  const small = cartTotals([{ price: 18, qty: 2 }, { price: 65, qty: 1 }], null, s);
+  assert.deepEqual([small.count, small.subtotal, small.fee, small.total, small.toFree], [3, 101, 10, 111, 49]);
+  assert.equal(cartTotals([{ price: 18, qty: 2 }], "visit", s).fee, 0);
+  assert.equal(cartTotals([{ price: 18, qty: 2 }], "standard", s).fee, 0);
+  assert.equal(cartTotals([{ price: 75, qty: 2 }], "window", s).fee, 0);
+  const all = cartTotals([{ price: 18, qty: 1 }], "window", { ...s, freeAll: true });
+  assert.deepEqual([all.fee, all.toFree], [0, 0]);
+  assert.deepEqual([cartTotals([], null, s).fee, cartTotals([], null, s).total], [0, 0]);
+});
+
+test("delivery times: Friday mornings shut, each closes 2 hours before, closed days and full windows", () => {
+  // Thursday 19 Nov 2026, 09:30 in Qatar (06:30 UTC): today's 10 AM window closed at 8 AM
+  const now = at("2026-11-19T06:30:00Z");
+  const taken = new Map([["2026-11-21|w14", 5]]);
+  const days = deliveryDays({ now, settings: { ...SHOP_DEFAULTS, capacity: 5, closedDays: ["2026-11-22"] }, taken });
+  assert.equal(days.length, 7);
+  assert.equal(days[0].day, "2026-11-19");
+  assert.deepEqual(days[0].slots.map((s) => s.why), ["past", null, null]);
+  assert.deepEqual(days[1].slots.map((s) => s.why), ["friday", null, null]);
+  assert.deepEqual(days[2].slots.map((s) => s.why), [null, "full", null]);
+  assert.deepEqual(days[3].slots.map((s) => s.why), ["closed", "closed", "closed"]);
+});
+
+test("free delivery in 2-3 days takes the first open window two days on; a cancelled visit's order the next day's first", () => {
+  const now = at("2026-11-19T06:30:00Z");
+  // two days on is Saturday 21 Nov, 10 AM
+  assert.deepEqual(standardWindow({ now, settings: SHOP_DEFAULTS }), { day: "2026-11-21", slot: "w10", from: "10:00", to: "14:00" });
+  // Saturday closed: Sunday
+  assert.equal(standardWindow({ now, settings: { ...SHOP_DEFAULTS, closedDays: ["2026-11-21"] } })?.day, "2026-11-22");
+  // after Thursday: Friday from 2 PM
+  assert.deepEqual(nextDayWindow({ now, settings: SHOP_DEFAULTS, after: "2026-11-19" }), { day: "2026-11-20", slot: "w14" });
+});
+
+test("stock, visits, payments and tracking", () => {
+  assert.deepEqual([stockState(0, 5), stockState(3, 5), stockState(6, 5)], ["out", "low", "in"]);
+  const now = at("2026-11-19T06:00:00Z");
+  assert.equal(visitFits(at("2026-11-19T08:00:00Z"), now), false);
+  assert.equal(visitFits(at("2026-11-19T10:00:00Z"), now), true);
+  assert.equal(visitFits(at("2026-11-27T10:00:00Z"), now), false);
+  assert.deepEqual([paymentOnDeliver("due"), paymentOnCancel("paid"), paymentOnCancel("due")], ["collected", "refunded", "void"]);
+
+  const base = { deliveryType: "window", day: "2026-11-19", slot: "w14", outAt: null, deliveredAt: null };
+  assert.equal(trackOrder({ ...base, status: "packed" }, now).phase, "waiting");
+  assert.equal(trackOrder({ ...base, status: "packed" }, now).leaves, "2026-11-19T11:00:00.000Z");
+  const driving = trackOrder({ ...base, status: "out_for_delivery", outAt: at("2026-11-19T11:00:00Z") }, at("2026-11-19T11:30:00Z"));
+  assert.deepEqual([driving.phase, driving.eta, driving.etaMin, driving.progress], ["driving", "2026-11-19T12:00:00.000Z", 30, 0.5]);
+  assert.equal(trackOrder({ ...base, status: "confirmed", deliveryType: "visit", slot: null }, now).phase, "visit");
+});
+
+test("what the customer is told", () => {
+  assert.equal(windowLabel("2026-11-21", "w14").en, "Sat 21 Nov, 2 PM–6 PM");
+  assert.match(windowLabel("2026-11-21", "w14").ar, /2 م–6 م/);
+  assert.equal(shopNotice("shop_placed", { ref: "CS-2026-0141", when: windowLabel("2026-11-21", "w14") }).body.en, "CS-2026-0141: delivery Sat 21 Nov, 2 PM–6 PM.");
+  assert.match(shopNotice("shop_cancelled", { ref: "CS-2026-0141", refund: true }).body.en, /refunded/);
+});

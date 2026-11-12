@@ -1,4 +1,5 @@
 import { lowBalanceNotices } from "@cleany/server/wallet-history";
+import { followVisits } from "@cleany/server/shop";
 import { expireQuotes, lapseCancellations, remindVisits } from "@cleany/server/orders";
 import { env } from "@/config/env";
 import { SUPER_ADMIN_ROLE } from "@/config/constants";
@@ -26,6 +27,12 @@ export interface Job {
 }
 
 export const JOBS: Job[] = [
+  {
+    name: "shop-visit-orders",
+    description: "Cleany Shop orders coming with a visit: a rescheduled visit takes its order along; a cancelled one sends it in the next day's first delivery time (free) and tells the customer",
+    everyMinutes: 15,
+    run: () => withTransaction((tx) => followVisits(tx)),
+  },
   {
     name: "low-balance",
     description: "Tells a partner when a category wallet is below the low-balance amount (once every 3 days while it stays low)",

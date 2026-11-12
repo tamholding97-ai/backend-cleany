@@ -1,0 +1,509 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { z } from "zod";
+import { addDays, qatarDay } from "@cleany/rules/team";
+import { cartTotals, deliveryDays, PAY_METHODS, paymentOnPlace, shopNotice, SLOT_IDS, standardWindow, stockState, visitFits, windowLabel, type DeliveryType, type ShopSettings } from "@cleany/rules/shop";
+import { cancelShopOrder, moveStock, presentShopOrder, SHOP_ORDER_SELECT, shopOpen, shopOrderItems, shopSettings, takenWindows, type ShopOrderRow } from "@cleany/server/shop";
+import type { Locale } from "@/config/constants";
+import { errorMessage } from "@/i18n/messages";
+import { db, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
+import { AppError } from "@/lib/errors";
+import { picturesFor } from "@/lib/media";
+import { created, ok } from "@/lib/response";
+import { authenticate } from "@/middleware/auth.middleware";
+import { parseBody, parseQuery, publicRoute, route, type PublicContext } from "@/middleware/route";
+import { savedAddress } from "@/modules/addresses/addresses";
+import { paged, pageQuery } from "@/utils/paging";
+
+// Cleany Shop in the app (the app spec v1.8, "Cleany Shop API"): the catalogue and a product (public), the cart (a
+// customer's, or a guest's by X-Device-Id, joining the customer's at sign-in), the delivery times, checkout and the
+// customer's orders (tracking, cancelling until packed, buy again). Prices and stock are the server's: the app sends
+// products and quantities only. Products, stock, delivery settings and the orders are run in the dashboard
+// (Cleany Shop).
+
+const blank = (v: unknown) => (v === "" || v === null ? undefined : v);
+const pick = (locale: Locale, en: string, ar: string) => (locale === "ar" ? ar || en : en);
+const memberIfSignedIn = async (req: NextRequest) => (req.headers.get("authorization") ? authenticate(req) : null);
+const UUID = /^[0-9a-f-]{36}$/i;
+
+/** An expected refusal that carries what the app needs to show (the quantity left, the new total) */
+class ShopError extends AppError {
+  constructor(
+    code: string,
+    message: string,
+    readonly data: unknown,
+  ) {
+    super(code, message);
+  }
+}
+async function answer(locale: Locale, fn: () => Promise<Response>) {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof ShopError) return NextResponse.json({ success: false, data: e.data, code: e.code, message: errorMessage(e.code, locale, e.message) }, { status: 400 });
+    throw e;
+  }
+}
+
+async function assertOpen(q: Queryable = db) {
+  if (!(await shopOpen(q))) throw new AppError("SHOP_CLOSED", "Cleany Shop is closed for now");
+}
+
+// ---------------------------------------------------------------- the catalogue
+
+interface ProductRow {
+  id: string;
+  category_key: string;
+  name_en: string;
+  name_ar: string;
+  size_en: string;
+  size_ar: string;
+  price: string;
+  stock: number;
+  low_stock: number;
+  desc_en: string;
+  desc_ar: string;
+  how_en: string;
+  how_ar: string;
+  best_seller: boolean;
+}
+
+const PRODUCT_SELECT = `SELECT p.id, p.category_key, p.name_en, p.name_ar, p.size_en, p.size_ar, p.price, p.stock, p.low_stock, p.desc_en, p.desc_ar, p.how_en, p.how_ar, p.best_seller
+                          FROM shop_products p JOIN shop_categories c ON c.key = p.category_key
+                         WHERE p.deleted_at IS NULL AND p.is_active AND c.is_active`;
+
+async function presentProducts(rows: ProductRow[], locale: Locale, full = false) {
+  const pics = await picturesFor("shop_product", rows.map((r) => r.id));
+  return rows.map((r) => {
+    const state = stockState(r.stock, r.low_stock);
+    return {
+      id: r.id,
+      category: r.category_key,
+      name: pick(locale, r.name_en, r.name_ar),
+      size: pick(locale, r.size_en, r.size_ar),
+      price: Number(r.price),
+      /** in · low ("Only 3 left": `left`) · out */
+      stock: { state, left: state === "in" ? null : r.stock },
+      bestSeller: r.best_seller,
+      photo: pics.get(r.id)?.photo ?? null,
+      ...(full ? { description: pick(locale, r.desc_en, r.desc_ar), howToUse: pick(locale, r.how_en, r.how_ar) } : {}),
+    };
+  });
+}
+
+const settingsView = (s: ShopSettings) => ({ fee: s.fee, freeOver: s.freeOver, freeAll: s.freeAll, maxPerProduct: s.maxPerProduct });
+
+const catalogQuery = z.object({
+  category: z.preprocess(blank, z.string().trim().max(60).optional()),
+  /** Search: the name, size and search words in both languages */
+  q: z.preprocess(blank, z.string().trim().max(60).optional()),
+});
+
+// GET /api/v1/shop?category&q (public) -> { open, categories: [{ key, name, description, products }], products, settings }
+export const catalogRoute = publicRoute(
+  async ({ req, locale }) => {
+    const q = parseQuery(req, catalogQuery);
+    const like = q.q ? `%${q.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null;
+    const [open, settings, cats, rows] = await Promise.all([
+      shopOpen(db),
+      shopSettings(db),
+      queryRows<{ key: string; name_en: string; name_ar: string; desc_en: string; desc_ar: string; n: number }>(
+        `SELECT c.key, c.name_en, c.name_ar, c.desc_en, c.desc_ar, (SELECT count(*)::int FROM shop_products p WHERE p.category_key = c.key AND p.is_active AND p.deleted_at IS NULL) AS n
+           FROM shop_categories c WHERE c.is_active ORDER BY c.sort_order, c.name_en`,
+      ),
+      queryRows<ProductRow>(
+        `${PRODUCT_SELECT} AND ($1::text IS NULL OR p.category_key = $1)
+           AND ($2::text IS NULL OR p.name_en ILIKE $2 OR p.name_ar ILIKE $2 OR p.size_en ILIKE $2 OR p.search_words ILIKE $2 OR p.desc_en ILIKE $2)
+         ORDER BY c.sort_order, p.sort_order, p.name_en`,
+        [q.category ?? null, like],
+      ),
+    ]);
+    return ok({
+      /** The Shop's switch (Customer app -> Home & pop-up): off, the app hides the Shop tab */
+      open,
+      categories: cats.map((c) => ({ key: c.key, name: pick(locale, c.name_en, c.name_ar), description: pick(locale, c.desc_en, c.desc_ar), products: c.n })),
+      products: await presentProducts(rows, locale),
+      settings: settingsView(settings),
+    });
+  },
+  { empty: { open: false, categories: [], products: [], settings: null } },
+);
+
+async function productRow(id: string, q: Queryable = db) {
+  const r = UUID.test(id) ? await queryOne<ProductRow>(`${PRODUCT_SELECT} AND p.id = $1`, [id], q) : null;
+  if (!r) throw new AppError("PRODUCT_NOT_FOUND", "This product isn't available");
+  return r;
+}
+
+// GET /api/v1/shop/products/:id (public) -> the product with its description and how to use, and `related` (You may also like)
+export const productRoute = publicRoute<{ id: string }>(
+  async ({ params, locale }) => {
+    const r = await productRow(params.id);
+    const related = await queryRows<ProductRow>(`${PRODUCT_SELECT} AND p.category_key = $1 AND p.id <> $2 AND p.stock > 0 ORDER BY p.best_seller DESC, p.sort_order LIMIT 4`, [r.category_key, r.id]);
+    const [product] = await presentProducts([r], locale, true);
+    return ok({ ...product, related: await presentProducts(related, locale) });
+  },
+  { empty: null },
+);
+
+// ---------------------------------------------------------------- the cart
+
+type Owner = { memberId: string; deviceId?: undefined } | { memberId?: undefined; deviceId: string };
+
+/** The signed-in customer (a guest cart on this device joins theirs), or the guest's device */
+async function cartOwner(ctx: PublicContext): Promise<Owner> {
+  const member = await memberIfSignedIn(ctx.req);
+  if (member) {
+    if (ctx.client.deviceId) await joinGuestCart(member.id, ctx.client.deviceId);
+    return { memberId: member.id };
+  }
+  if (!ctx.client.deviceId) throw new AppError("CART_NEEDS_DEVICE", "Send X-Device-Id, or sign in");
+  return { deviceId: ctx.client.deviceId };
+}
+
+async function findCart(o: Owner, q: Queryable = db) {
+  return (await queryOne<{ id: string }>(o.memberId ? `SELECT id FROM shop_carts WHERE member_id = $1` : `SELECT id FROM shop_carts WHERE device_id = $1`, [o.memberId ?? o.deviceId], q))?.id ?? null;
+}
+async function cartId(o: Owner, q: Queryable = db) {
+  const r = await queryOne<{ id: string }>(
+    o.memberId
+      ? `INSERT INTO shop_carts (member_id) VALUES ($1) ON CONFLICT (member_id) DO UPDATE SET updated_at = now() RETURNING id`
+      : `INSERT INTO shop_carts (device_id) VALUES ($1) ON CONFLICT (device_id) DO UPDATE SET updated_at = now() RETURNING id`,
+    [o.memberId ?? o.deviceId],
+    q,
+  );
+  return r!.id;
+}
+
+/** A guest's cart joins the customer's at sign-in (quantities added, at most the per-product limit) */
+async function joinGuestCart(memberId: string, deviceId: string) {
+  const guest = await findCart({ deviceId });
+  if (!guest) return;
+  const max = (await shopSettings(db)).maxPerProduct;
+  await withTransaction(async (tx) => {
+    const mine = await cartId({ memberId }, tx);
+    await tx.query(
+      `INSERT INTO shop_cart_lines (cart_id, product_id, qty) SELECT $1, product_id, LEAST(qty, $3) FROM shop_cart_lines WHERE cart_id = $2
+       ON CONFLICT (cart_id, product_id) DO UPDATE SET qty = LEAST(shop_cart_lines.qty + EXCLUDED.qty, $3)`,
+      [mine, guest, max],
+    );
+    await tx.query(`DELETE FROM shop_carts WHERE id = $1`, [guest]);
+  });
+}
+
+interface LineRow extends ProductRow {
+  qty: number;
+}
+async function cartLines(id: string | null, q: Queryable = db, lock = false) {
+  if (!id) return [];
+  return queryRows<LineRow>(
+    `SELECT l.qty, p.id, p.category_key, p.name_en, p.name_ar, p.size_en, p.size_ar, p.price, p.stock, p.low_stock, p.desc_en, p.desc_ar, p.how_en, p.how_ar, p.best_seller
+       FROM shop_cart_lines l JOIN shop_products p ON p.id = l.product_id JOIN shop_categories c ON c.key = p.category_key
+      WHERE l.cart_id = $1 AND p.deleted_at IS NULL AND p.is_active AND c.is_active ORDER BY l.added_at, p.name_en ${lock ? "FOR UPDATE OF p" : ""}`,
+    [id],
+    q,
+  );
+}
+
+async function cartView(id: string | null, locale: Locale, type: DeliveryType | null = null) {
+  const [lines, settings] = await Promise.all([cartLines(id), shopSettings(db)]);
+  const products = await presentProducts(lines, locale);
+  return {
+    lines: lines.map((l, i) => ({ ...products[i], qty: l.qty, total: Math.round(Number(l.price) * l.qty * 100) / 100, short: l.qty > l.stock })),
+    ...cartTotals(lines.map((l) => ({ price: Number(l.price), qty: l.qty })), type, settings),
+  };
+}
+
+// GET /api/v1/shop/cart (signed in, or a guest with X-Device-Id) -> { lines: [{ …product, qty, total, short }], count, subtotal, fee, total, freeOver, freeAll, toFree }
+export const cartRoute = publicRoute(async (ctx) => ok(await cartView(await findCart(await cartOwner(ctx)), ctx.locale)), {
+  empty: { lines: [], count: 0, subtotal: 0, fee: 0, total: 0, freeOver: 0, freeAll: false, toFree: 0 },
+});
+
+const setQtyBody = z.object({ productId: z.string().uuid(), qty: z.number().int().min(0).max(99) });
+
+// POST /api/v1/shop/cart { productId, qty } (0 takes it out) -> the cart · OUT_OF_STOCK { left } · MAX_QTY · PRODUCT_NOT_FOUND · SHOP_CLOSED
+export const setQtyRoute = publicRoute(async (ctx) =>
+  answer(ctx.locale, async () => {
+    const b = await parseBody(ctx.req, setQtyBody);
+    const owner = await cartOwner(ctx);
+    if (b.qty === 0) {
+      const id = await findCart(owner);
+      if (id) await db.query(`DELETE FROM shop_cart_lines WHERE cart_id = $1 AND product_id = $2`, [id, b.productId]);
+      return ok(await cartView(id, ctx.locale));
+    }
+    await assertOpen();
+    const [p, settings] = await Promise.all([productRow(b.productId), shopSettings(db)]);
+    if (b.qty > settings.maxPerProduct) throw new ShopError("MAX_QTY", `At most ${settings.maxPerProduct} of one product`, { max: settings.maxPerProduct });
+    if (b.qty > p.stock) throw new ShopError("OUT_OF_STOCK", "Not enough in stock", { left: p.stock });
+    const id = await cartId(owner);
+    await db.query(`INSERT INTO shop_cart_lines (cart_id, product_id, qty) VALUES ($1, $2, $3) ON CONFLICT (cart_id, product_id) DO UPDATE SET qty = EXCLUDED.qty`, [id, p.id, b.qty]);
+    return ok(await cartView(id, ctx.locale));
+  }),
+);
+
+// ---------------------------------------------------------------- delivery
+
+/** The customer's next visit by Cleany's own team that an order can come with (confirmed or team assigned, 3 h to 7 days away) */
+async function nextVisit(memberId: string, q: Queryable = db) {
+  const r = await queryOne<{ id: string; ref: string; start_at: Date; address: Record<string, string>; area_key: string | null; contact_phone: string | null }>(
+    `SELECT b.id, b.ref, b.start_at, b.address, b.area_key, b.contact_phone FROM bookings b JOIN companies c ON c.id = b.company_id AND c.kind = 'cleany'
+      WHERE b.member_id = $1 AND b.status IN ('confirmed', 'assigned') AND b.start_at IS NOT NULL
+        AND b.start_at >= now() + interval '3 hours' AND b.start_at <= now() + interval '7 days'
+      ORDER BY b.start_at LIMIT 1`,
+    [memberId],
+    q,
+  );
+  return r && visitFits(r.start_at, new Date()) ? r : null;
+}
+
+async function windows(q: Queryable = db) {
+  const now = new Date();
+  const settings = await shopSettings(q);
+  const taken = await takenWindows(q, qatarDay(now), addDays(qatarDay(now), 14));
+  return { now, settings, taken, days: deliveryDays({ now, settings, taken }), standard: standardWindow({ now, settings, taken }) };
+}
+
+// GET /api/v1/shop/delivery (public; signed in: the visit) -> { days: [{ day, slots: [{ id, from, to, open, why }] }], standard: { day, slot, from, to } | null, visit: { bookingId, ref, startAt } | null }
+export const deliveryRoute = publicRoute(
+  async ({ req }) => {
+    const member = await memberIfSignedIn(req);
+    const [w, visit] = await Promise.all([windows(), member ? nextVisit(member.id) : null]);
+    return ok({ days: w.days, standard: w.standard, visit: visit ? { bookingId: visit.id, ref: visit.ref, startAt: visit.start_at.toISOString() } : null });
+  },
+  { empty: { days: [], standard: null, visit: null } },
+);
+
+const quoteBody = z.object({ delivery: z.object({ type: z.enum(["window", "standard", "visit"]) }) });
+
+// POST /api/v1/shop/quote { delivery: { type } } -> the cart's totals with that delivery's fee
+export const quoteRoute = publicRoute(async (ctx) => {
+  const b = await parseBody(ctx.req, quoteBody);
+  return ok(await cartView(await findCart(await cartOwner(ctx)), ctx.locale, b.delivery.type));
+});
+
+// ---------------------------------------------------------------- placing an order
+
+const placeBody = z.object({
+  delivery: z.discriminatedUnion("type", [
+    z.object({ type: z.literal("window"), day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), slot: z.enum(SLOT_IDS) }),
+    /** Free delivery in 2-3 days: the server picks the window */
+    z.object({ type: z.literal("standard") }),
+    z.object({ type: z.literal("visit"), bookingId: z.string().uuid() }),
+  ]),
+  /** A saved address (a day and time, or in 2-3 days); with a visit, the visit's address */
+  addressId: z.string().uuid().optional(),
+  payMethod: z.enum(PAY_METHODS),
+  /** The total the app showed: a different one is PRICE_CHANGED { total } */
+  expectTotal: z.number().min(0).optional(),
+  contactPhone: z.string().trim().max(20).optional(),
+  notes: z.string().trim().max(500).default(""),
+});
+
+async function customerOrder(id: string, memberId: string, locale: Locale) {
+  const r = UUID.test(id) ? await queryOne<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE o.id = $1 AND o.member_id = $2`, [id, memberId]) : null;
+  if (!r) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
+  return (await customerOrders([r], locale, true))[0];
+}
+
+/** The order as the customer sees it, in their language (the driver only while it's on its way) */
+async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = false) {
+  const items = withItems ? await shopOrderItems(db, rows.map((r) => r.id)) : null;
+  const pics = items ? await picturesFor("shop_product", [...new Set([...items.values()].flat().map((i) => i.productId))]) : null;
+  return rows.map((r) => {
+    const o = presentShopOrder(r);
+    return {
+      id: o.id,
+      ref: o.ref,
+      status: o.status,
+      delivery: { ...o.delivery, label: o.delivery.label[locale] },
+      address: { ...o.address, area: o.address.area ? { key: o.address.area.key, name: pick(locale, o.address.area.nameEn ?? "", o.address.area.nameAr ?? "") } : null },
+      itemCount: o.itemCount,
+      subtotal: o.subtotal,
+      fee: o.fee,
+      total: o.total,
+      payment: o.payment,
+      driver: o.status === "out_for_delivery" && o.driver ? { name: o.driver.name, phone: o.driver.phone, plate: o.driver.plate } : null,
+      tracking: o.tracking,
+      times: o.times,
+      can: { cancel: o.status === "confirmed", buyAgain: o.status === "delivered" || o.status === "cancelled" },
+      ...(items
+        ? { items: (items.get(o.id) ?? []).map((i) => ({ productId: i.productId, name: pick(locale, i.nameEn, i.nameAr), size: pick(locale, i.sizeEn, i.sizeAr), price: i.price, qty: i.qty, total: i.total, photo: pics?.get(i.productId)?.photo ?? null })) }
+        : {}),
+      createdAt: o.createdAt,
+    };
+  });
+}
+
+// POST /api/v1/shop/orders (Idempotency-Key header) { delivery, addressId?, payMethod, expectTotal?, contactPhone?, notes? } -> 201 the order
+//   CART_EMPTY · OUT_OF_STOCK { items: [{ id, left }] } · WINDOW_CLOSED · NO_DELIVERY_TIME · VISIT_UNAVAILABLE · ADDRESS_REQUIRED · AREA_NOT_FOUND
+//   · PRICE_CHANGED { total } · ONLINE_PAYMENT_OFF · SHOP_CLOSED
+export const placeRoute = route(async ({ req, member, locale }) =>
+  answer(locale, async () => {
+    const b = await parseBody(req, placeBody);
+    const key = req.headers.get("idempotency-key")?.trim().slice(0, 100) || null;
+    if (key) {
+      const again = await queryOne<{ id: string }>(`SELECT id FROM shop_orders WHERE member_id = $1 AND idempotency_key = $2`, [member.id, key]);
+      if (again) return created(await customerOrder(again.id, member.id, locale));
+    }
+    // Online payment comes with the card gateway (Go live): until then it's refused, nothing is placed
+    if (b.payMethod === "online") throw new AppError("ONLINE_PAYMENT_OFF", "Online payment isn't available yet");
+    const address = b.delivery.type === "visit" ? null : b.addressId ? await savedAddress(member.id, b.addressId) : null;
+    if (b.delivery.type !== "visit" && !address) throw new AppError("ADDRESS_REQUIRED", "Choose a saved address");
+
+    const placed = await withTransaction(async (tx) => {
+      // One order at a time, so two customers can't take the last item or a window's last place
+      await tx.query(`SELECT pg_advisory_xact_lock(hashtext('shop_place'))`);
+      await assertOpen(tx);
+      const cart = await findCart({ memberId: member.id }, tx);
+      const lines = await cartLines(cart, tx, true);
+      if (!lines.length) throw new AppError("CART_EMPTY", "Your cart is empty");
+      const short = lines.filter((l) => l.qty > l.stock);
+      if (short.length) throw new ShopError("OUT_OF_STOCK", "Not enough in stock", { items: short.map((l) => ({ id: l.id, left: l.stock })) });
+
+      // When and where
+      const w = await windows(tx);
+      let day: string;
+      let slot: string | null = null;
+      let bookingId: string | null = null;
+      let where: { address: Record<string, unknown>; area: string | null; phone: string | null };
+      if (b.delivery.type === "visit") {
+        const visit = await nextVisit(member.id, tx);
+        if (!visit || visit.id !== b.delivery.bookingId) throw new AppError("VISIT_UNAVAILABLE", "This visit can't bring the order");
+        day = qatarDay(visit.start_at);
+        bookingId = visit.id;
+        where = { address: visit.address, area: visit.area_key, phone: visit.contact_phone };
+      } else {
+        if (b.delivery.type === "window") {
+          const d = b.delivery;
+          if (!w.days.find((x) => x.day === d.day)?.slots.find((s) => s.id === d.slot)?.open) throw new AppError("WINDOW_CLOSED", "This delivery time isn't available any more");
+          day = d.day;
+          slot = d.slot;
+        } else {
+          if (!w.standard) throw new AppError("NO_DELIVERY_TIME", "No delivery time is free");
+          day = w.standard.day;
+          slot = w.standard.slot;
+        }
+        const area = await queryOne<{ key: string }>(`SELECT key FROM service_areas WHERE key = $1 AND is_active`, [address!.area], tx);
+        if (!area) throw new AppError("AREA_NOT_FOUND", "Choose one of the areas Cleany serves");
+        const { area: _area, ...rest } = address!;
+        where = { address: rest, area: area.key, phone: null };
+      }
+
+      const totals = cartTotals(lines.map((l) => ({ price: Number(l.price), qty: l.qty })), b.delivery.type, w.settings);
+      if (b.expectTotal !== undefined && Math.abs(b.expectTotal - totals.total) > 0.005) throw new ShopError("PRICE_CHANGED", "The total has changed", { total: totals.total, subtotal: totals.subtotal, fee: totals.fee });
+
+      const row = await queryOne<{ id: string; ref: string }>(
+        `INSERT INTO shop_orders (member_id, delivery_type, delivery_day, delivery_slot, booking_id, address, area_key, contact_phone, notes, subtotal, fee, total, pay_method, payment_status, idempotency_key)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id, ref`,
+        [member.id, b.delivery.type, day, slot, bookingId, JSON.stringify(where.address), where.area, b.contactPhone || where.phone, b.notes || null, totals.subtotal, totals.fee, totals.total, b.payMethod, paymentOnPlace(b.payMethod), key],
+        tx,
+      );
+      const id = row!.id;
+      for (const l of lines) {
+        await tx.query(`INSERT INTO shop_order_items (order_id, product_id, name_en, name_ar, size_en, size_ar, price, qty, total) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, [
+          id,
+          l.id,
+          l.name_en,
+          l.name_ar,
+          l.size_en,
+          l.size_ar,
+          l.price,
+          l.qty,
+          Math.round(Number(l.price) * l.qty * 100) / 100,
+        ]);
+        await moveStock(tx, l.id, -l.qty, "order", { orderId: id });
+      }
+      await tx.query(`INSERT INTO shop_order_events (order_id, kind, status, actor_type, actor_id) VALUES ($1, 'status', 'confirmed', 'customer', $2)`, [id, member.id]);
+      await tx.query(`DELETE FROM shop_cart_lines WHERE cart_id = $1`, [cart]);
+      const n = shopNotice("shop_placed", { ref: row!.ref, when: windowLabel(day, slot), visit: !!bookingId });
+      await tx.query(`INSERT INTO notifications (member_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [
+        member.id,
+        n.kind,
+        n.title.en,
+        n.title.ar,
+        n.body.en,
+        n.body.ar,
+        JSON.stringify({ shopOrderId: id, ref: row!.ref }),
+      ]);
+      return id;
+    });
+    return created(await customerOrder(placed, member.id, locale));
+  }),
+);
+
+// ---------------------------------------------------------------- the customer's orders
+
+const ordersQuery = z.object({
+  /** true: the ones on their way (Bookings -> Upcoming, the Shop tab's card) */
+  active: z.preprocess(blank, z.enum(["true", "false"]).optional()),
+  ...pageQuery,
+});
+
+// GET /api/v1/shop/orders?active=true&page&pageSize (signed in) -> { items, total, page, pageSize, pages }, newest first
+export const ordersRoute = route(
+  async ({ req, member, locale }) => {
+    const q = parseQuery(req, ordersQuery);
+    const where = `o.member_id = $1 ${q.active === "true" ? "AND o.status IN ('confirmed', 'packed', 'out_for_delivery')" : ""}`;
+    const [rows, count] = await Promise.all([
+      queryRows<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE ${where} ORDER BY ${q.active === "true" ? "o.delivery_day, o.delivery_slot" : "o.created_at DESC"} LIMIT $2 OFFSET $3`, [member.id, q.pageSize, (q.page - 1) * q.pageSize]),
+      queryOne<{ n: string }>(`SELECT count(*) AS n FROM shop_orders o WHERE ${where}`, [member.id]),
+    ]);
+    return ok(paged(await customerOrders(rows, locale), Number(count?.n ?? 0), q.page, q.pageSize));
+  },
+  { empty: { items: [], total: 0, page: 1, pageSize: 20, pages: 1 } },
+);
+
+// GET /api/v1/shop/orders/:id (signed in) -> the order with its items
+export const orderRoute = route<{ id: string }>(async ({ params, member, locale }) => ok(await customerOrder(params.id, member.id, locale)), { empty: null });
+
+// GET /api/v1/shop/orders/:id/track (signed in) -> { status, tracking: { phase, progress, eta, etaMin, leaves, at }, driver } (the app asks again every few seconds while it's on its way)
+export const trackRoute = route<{ id: string }>(
+  async ({ params, member, locale }) => {
+    const o = await customerOrder(params.id, member.id, locale);
+    return ok({ status: o.status, tracking: o.tracking, driver: o.driver });
+  },
+  { empty: null },
+);
+
+const cancelBody = z.object({ reason: z.string().trim().max(500).default("") });
+
+// POST /api/v1/shop/orders/:id/cancel { reason? } -> the order (an online payment refunded) · TOO_LATE (packed or later)
+export const cancelRoute = route<{ id: string }>(async ({ req, params, member, locale }) => {
+  const b = await parseBody(req, cancelBody);
+  if (!UUID.test(params.id)) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
+  await withTransaction(async (tx) => {
+    const c = await cancelShopOrder(tx, params.id, { type: "customer", id: member.id, memberId: member.id }, b.reason || null);
+    const n = shopNotice("shop_cancelled", { ref: c.ref, refund: c.refund });
+    await tx.query(`INSERT INTO notifications (member_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [
+      member.id,
+      n.kind,
+      n.title.en,
+      n.title.ar,
+      n.body.en,
+      n.body.ar,
+      JSON.stringify({ shopOrderId: c.id, ref: c.ref }),
+    ]);
+  });
+  return ok(await customerOrder(params.id, member.id, locale));
+});
+
+// POST /api/v1/shop/orders/:id/buy-again (signed in) -> { added: [productId], skipped: [productId], cart } (what's in stock goes back in the cart)
+export const buyAgainRoute = route<{ id: string }>(async ({ params, member, locale }) => {
+  await assertOpen();
+  const o = await customerOrder(params.id, member.id, locale);
+  const settings = await shopSettings(db);
+  const id = await cartId({ memberId: member.id });
+  const added: string[] = [];
+  const skipped: string[] = [];
+  for (const i of o.items ?? []) {
+    const p = await queryOne<{ stock: number }>(`${PRODUCT_SELECT.replace("SELECT p.id,", "SELECT p.stock, p.id,")} AND p.id = $1`, [i.productId]);
+    const have = (await queryOne<{ qty: number }>(`SELECT qty FROM shop_cart_lines WHERE cart_id = $1 AND product_id = $2`, [id, i.productId]))?.qty ?? 0;
+    const qty = Math.min(have + i.qty, settings.maxPerProduct, p?.stock ?? 0);
+    if (!p || qty <= have) {
+      skipped.push(i.productId);
+      continue;
+    }
+    await db.query(`INSERT INTO shop_cart_lines (cart_id, product_id, qty) VALUES ($1, $2, $3) ON CONFLICT (cart_id, product_id) DO UPDATE SET qty = EXCLUDED.qty`, [id, i.productId, qty]);
+    added.push(i.productId);
+  }
+  return ok({ added, skipped, cart: await cartView(id, locale) });
+});

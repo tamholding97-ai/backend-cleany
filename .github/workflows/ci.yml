@@ -102,6 +102,10 @@ jobs:
           API_URL: http://localhost:4100
           TEST_SMS_PORT: "4199"
           PARTNER_API_URL: http://localhost:4200
+          # Cleany Shop: Cleany's team runs a shop order on the Dashboard API started above
+          DASHBOARD_API_URL: http://localhost:4000
+          ADMIN_EMAIL: owner@example.com
+          ADMIN_PASSWORD: Ci-Admin-Pass-123!
 
       - name: Companies API tests
         run: npm run test:partner

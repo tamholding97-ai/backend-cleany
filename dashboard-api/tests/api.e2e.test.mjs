@@ -630,3 +630,44 @@ describe("the customer app's Home & pop-up and Offers & news", () => {
     expectError(await call("GET", `/api/v1/app-updates/${made.id}`, { token }), 400, "UPDATE_NOT_FOUND");
   });
 });
+
+describe("Cleany Shop: products & stock, delivery & drivers, orders", () => {
+  test("a product: added with its opening stock, counted, damaged, listed as low, edited, deleted", async () => {
+    const cats = data(await call("GET", "/api/v1/shop/categories", { token }));
+    assert.ok(cats.length >= 6);
+    const made = data(await call("POST", "/api/v1/shop/products", { token, body: { category: cats[0].key, nameEn: `E2E Spray ${unique()}`, nameAr: "بخاخ", price: 19.5, stock: 8, lowStock: 5 } }), 201);
+    assert.deepEqual([made.stock, made.stockState, made.price], [8, "in", 19.5]);
+    expectError(await call("POST", "/api/v1/shop/products", { token, body: { category: "nope", nameEn: "E2E", price: 5 } }), 400, "SHOP_CATEGORY_NOT_FOUND");
+    let p = data(await call("POST", `/api/v1/shop/products/${made.id}/stock`, { token, body: { reason: "count", qty: 6, note: "Shelf count" } }));
+    p = data(await call("POST", `/api/v1/shop/products/${made.id}/stock`, { token, body: { reason: "damaged", qty: 2 } }));
+    assert.deepEqual([p.stock, p.stockState], [4, "low"]);
+    assert.deepEqual(p.moves.map((m) => [m.reason, m.change, m.stockAfter]), [["damaged", -2, 4], ["count", -2, 6], ["received", 8, 8]]);
+    expectError(await call("POST", `/api/v1/shop/products/${made.id}/stock`, { token, body: { reason: "damaged", qty: 9 } }), 400, "OUT_OF_STOCK");
+    expectError(await call("POST", `/api/v1/shop/products/${made.id}/stock`, { token, body: { reason: "count", qty: 4 } }), 400, "NO_CHANGE");
+    const low = data(await call("GET", `/api/v1/shop/products?stock=low&q=${encodeURIComponent(made.nameEn)}`, { token }));
+    assert.deepEqual([low.total, low.counts.low], [1, 1]);
+    assert.equal(data(await call("PATCH", `/api/v1/shop/products/${made.id}`, { token, body: { price: 21, active: false } })).active, false);
+    data(await call("DELETE", `/api/v1/shop/products/${made.id}`, { token }));
+    expectError(await call("GET", `/api/v1/shop/products/${made.id}`, { token }), 400, "PRODUCT_NOT_FOUND");
+  });
+
+  test("delivery settings saved and back; the next 7 days' windows; a driver added, edited, removed", async () => {
+    const before = data(await call("GET", "/api/v1/shop/settings", { token }));
+    assert.equal(before.days.length, 7);
+    const saved = data(await call("PUT", "/api/v1/shop/settings", { token, body: { ...before.settings, freeAll: true, capacity: 12, closedDays: ["2020-01-01", "2099-12-31"] } }));
+    assert.deepEqual([saved.settings.freeAll, saved.settings.capacity, saved.settings.closedDays], [true, 12, ["2099-12-31"]]);
+    expectError(await call("PUT", "/api/v1/shop/settings", { token, body: { ...before.settings, standardDays: 9 } }), 400, "VALIDATION_ERROR");
+    data(await call("PUT", "/api/v1/shop/settings", { token, body: before.settings }));
+    const d = data(await call("POST", "/api/v1/shop/drivers", { token, body: { name: `E2E Driver ${unique()}`, phone: "+974 5555 0199", vanPlate: "999999" } }), 201);
+    assert.equal(data(await call("PATCH", `/api/v1/shop/drivers/${d.id}`, { token, body: { active: false } })).active, false);
+    data(await call("DELETE", `/api/v1/shop/drivers/${d.id}`, { token }));
+    assert.ok(!data(await call("GET", "/api/v1/shop/drivers", { token })).some((x) => x.id === d.id));
+  });
+
+  test("orders: the tabs and their counts; an unknown order", async () => {
+    const list = data(await call("GET", "/api/v1/shop/orders?tab=all", { token }));
+    for (const k of ["to_pack", "to_send", "out", "delivered", "cancelled", "all"]) assert.equal(typeof list.counts[k], "number");
+    expectError(await call("GET", "/api/v1/shop/orders/00000000-0000-4000-8000-000000000000", { token }), 400, "SHOP_ORDER_NOT_FOUND");
+    expectError(await call("POST", "/api/v1/shop/orders/00000000-0000-4000-8000-000000000000/cancel", { token, body: { reason: "x" } }), 400, "SHOP_ORDER_NOT_FOUND");
+  });
+});
