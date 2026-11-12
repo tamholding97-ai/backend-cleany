@@ -13,7 +13,7 @@ import { workHoursOf } from "./work-hours";
 // are @cleany/rules/orders. Every step writes the booking's timeline and tells the customer (their app's bell).
 
 export interface OrderActor {
-  type: "company_user" | "admin" | "system";
+  type: "company_user" | "staff" | "admin" | "system";
   id: string | null;
   name: string;
 }

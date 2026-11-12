@@ -1,0 +1,292 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { canSignIn } from "@cleany/rules/partners";
+import type { PartnerStatus } from "@cleany/rules/statuses";
+import {
+  checklistBody,
+  checklistOrder,
+  collectBody,
+  collectPayment,
+  inspectionBody,
+  loadOrder,
+  moveOrder,
+  recordInspection,
+  type OrderActor,
+} from "@cleany/server/orders";
+import { scheduleQuery, teamSchedule } from "@cleany/server/team";
+import { LOGIN_LOCK_MINUTES, LOGIN_MAX_FAILURES } from "@/config/constants";
+import { env } from "@/config/env";
+import { db, queryOne, withTransaction, type Queryable } from "@/lib/db";
+import { AppError, Errors } from "@/lib/errors";
+import { signStaffToken } from "@/lib/jwt";
+import { hashPassword, verifyPassword } from "@/lib/password";
+import { hitRateLimit } from "@/lib/rate-limit";
+import { ok } from "@/lib/response";
+import type { StaffUser } from "@/middleware/auth.middleware";
+import { parseBody, parseQuery, publicRoute, staffRoute, type PublicContext } from "@/middleware/route";
+import { hashToken, newToken } from "@/modules/auth/auth.repository";
+
+// The Team app's employee sign-in: a team member signs in with the employee ID the company's owner or manager
+// turned on for them (Team → a member → Team app sign-in) and the password set there. They see their own schedule
+// and the jobs they're assigned to, and run the job steps (on the way, arrived, start, checklist, finish, payment
+// collected; the inspection of a site visit). Their tokens work on these /staff endpoints only.
+
+// ---------------------------------------------------------------- sign-in, refresh, sign-out
+
+const loginBody = z.object({
+  employeeId: z.string().trim().min(2).max(20),
+  password: z.string().min(1).max(200),
+});
+const refreshBody = z.object({ refreshToken: z.string().min(20).max(200) });
+const passwordBody = z.object({ currentPassword: z.string().min(1).max(200), newPassword: z.string().min(8, "At least 8 characters").max(100) });
+
+interface StaffLoginRow {
+  id: string;
+  company_id: string;
+  status: string;
+  login_enabled: boolean;
+  password_hash: string | null;
+  locked_until: Date | null;
+  kind: "cleany" | "partner";
+  partner_status: PartnerStatus;
+}
+
+const invalid = () => new AppError("WRONG_EMPLOYEE_LOGIN", "Wrong employee ID or password");
+
+async function newSession(q: Queryable, staffId: string, familyId: string, ctx: PublicContext) {
+  const token = newToken(48);
+  const row = (
+    await q.query<{ id: string; expires_at: Date }>(
+      `INSERT INTO staff_sessions (staff_id, family_id, token_hash, device_id, expires_at, ip, user_agent)
+       VALUES ($1, $2, $3, $4, now() + make_interval(days => $5), $6, $7) RETURNING id, expires_at`,
+      [staffId, familyId, hashToken(token), ctx.client.deviceId, env().REFRESH_TOKEN_DAYS, ctx.ip, ctx.userAgent?.slice(0, 500) ?? null],
+    )
+  ).rows[0];
+  const access = await signStaffToken(staffId, familyId);
+  return { id: row.id, tokens: { accessToken: access.token, expiresIn: access.expiresIn, refreshToken: token, refreshExpiresAt: row.expires_at.toISOString() } };
+}
+
+/** The member as the Team app shows them: who they are and their company */
+async function me(staffId: string) {
+  const r = await queryOne<{ id: string; login_id: string; name: string; name_ar: string; job_title: string; phone: string | null; lang: string; company_id: string; company_en: string; company_ar: string; kind: string }>(
+    `SELECT s.id, s.login_id, s.name, s.name_ar, s.job_title, s.phone, s.lang, c.id AS company_id,
+            COALESCE(NULLIF(c.name_en, ''), c.legal_name) AS company_en, c.name_ar AS company_ar, c.kind
+       FROM company_staff s JOIN companies c ON c.id = s.company_id WHERE s.id = $1`,
+    [staffId],
+  );
+  if (!r) throw Errors.tokenInvalid();
+  return {
+    id: r.id,
+    employeeId: r.login_id,
+    name: r.name,
+    nameAr: r.name_ar,
+    jobTitle: r.job_title,
+    phone: r.phone,
+    lang: r.lang,
+    company: { id: r.company_id, nameEn: r.company_en, nameAr: r.company_ar || r.company_en, kind: r.kind },
+  };
+}
+
+// POST /api/v1/staff/auth/login { employeeId, password } -> { accessToken, expiresIn, refreshToken, refreshExpiresAt, staff }
+export const loginRoute = publicRoute(async (ctx) => {
+  const body = await parseBody(ctx.req, loginBody);
+  const employeeId = body.employeeId.toUpperCase();
+  if (hitRateLimit(`staff-login:ip:${ctx.ip}`, 30, 15 * 60_000) || hitRateLimit(`staff-login:id:${employeeId}`, 10, 15 * 60_000)) throw Errors.tooManyAttempts();
+  const row = await queryOne<StaffLoginRow>(
+    `SELECT s.id, s.company_id, s.status, s.login_enabled, s.password_hash, s.locked_until, c.kind, c.partner_status
+       FROM company_staff s JOIN companies c ON c.id = s.company_id AND c.deleted_at IS NULL
+      WHERE s.login_id = $1`,
+    [employeeId],
+  );
+  if (!row) {
+    await verifyPassword(body.password, null); // the same time either way
+    throw invalid();
+  }
+  if (row.locked_until && row.locked_until > new Date()) throw Errors.tooManyAttempts();
+  if (!(await verifyPassword(body.password, row.password_hash))) {
+    await db.query(
+      `UPDATE company_staff SET failed_logins = failed_logins + 1,
+              locked_until = CASE WHEN failed_logins + 1 >= $2 THEN now() + make_interval(mins => $3) ELSE locked_until END
+        WHERE id = $1`,
+      [row.id, LOGIN_MAX_FAILURES, LOGIN_LOCK_MINUTES],
+    );
+    throw invalid();
+  }
+  // The password was right: the reason can be said
+  if (!row.login_enabled || row.status !== "active") throw new AppError("STAFF_LOGIN_OFF", "Your company has turned off your sign-in");
+  if (row.kind === "partner" && !canSignIn(row.partner_status)) throw new AppError("COMPANY_DECLINED", "Your company can't use Cleany now");
+  await db.query(`UPDATE company_staff SET failed_logins = 0, locked_until = NULL, last_login_at = now() WHERE id = $1`, [row.id]);
+  const session = await newSession(db, row.id, randomUUID(), ctx);
+  return ok({ ...session.tokens, staff: await me(row.id) });
+});
+
+// POST /api/v1/staff/auth/refresh { refreshToken } -> new tokens (the refresh token is replaced; reusing an old one ends the sign-in)
+export const refreshRoute = publicRoute(async (ctx) => {
+  if (hitRateLimit(`staff-refresh:ip:${ctx.ip}`, 120, 60_000)) throw Errors.tooManyAttempts();
+  const { refreshToken } = await parseBody(ctx.req, refreshBody);
+  const outcome = await withTransaction(async (q) => {
+    const s = (
+      await q.query<{ id: string; staff_id: string; family_id: string; expires_at: Date; revoked_at: Date | null; revoked_reason: string | null }>(
+        `SELECT id, staff_id, family_id, expires_at, revoked_at, revoked_reason FROM staff_sessions WHERE token_hash = $1 FOR UPDATE`,
+        [hashToken(refreshToken)],
+      )
+    ).rows[0];
+    if (!s) return null;
+    if (s.revoked_at) {
+      if (s.revoked_reason === "rotated") await q.query(`UPDATE staff_sessions SET revoked_at = now(), revoked_reason = 'reuse_detected' WHERE family_id = $1 AND revoked_at IS NULL`, [s.family_id]);
+      return null;
+    }
+    if (s.expires_at <= new Date()) return null;
+    const m = (
+      await q.query<{ status: string; login_enabled: boolean; kind: string; partner_status: PartnerStatus }>(
+        `SELECT s.status, s.login_enabled, c.kind, c.partner_status FROM company_staff s JOIN companies c ON c.id = s.company_id AND c.deleted_at IS NULL WHERE s.id = $1`,
+        [s.staff_id],
+      )
+    ).rows[0];
+    if (!m || m.status !== "active" || !m.login_enabled || (m.kind === "partner" && !canSignIn(m.partner_status))) {
+      await q.query(`UPDATE staff_sessions SET revoked_at = now(), revoked_reason = 'account_blocked' WHERE family_id = $1 AND revoked_at IS NULL`, [s.family_id]);
+      return null;
+    }
+    const next = await newSession(q, s.staff_id, s.family_id, ctx);
+    await q.query(`UPDATE staff_sessions SET revoked_at = now(), revoked_reason = 'rotated', replaced_by = $2, last_used_at = now() WHERE id = $1`, [s.id, next.id]);
+    return next.tokens;
+  });
+  if (!outcome) throw Errors.sessionEnded();
+  return ok(outcome);
+});
+
+// POST /api/v1/staff/auth/logout -> { ok } (this sign-in)
+export const logoutRoute = staffRoute(async ({ staff }) => {
+  await db.query(`UPDATE staff_sessions SET revoked_at = now(), revoked_reason = 'logout' WHERE family_id = $1 AND revoked_at IS NULL`, [staff.sessionFamily]);
+  return ok({ ok: true });
+});
+
+// GET /api/v1/staff/me -> { id, employeeId, name, nameAr, jobTitle, phone, lang, company }
+export const meRoute = staffRoute(async ({ staff }) => ok(await me(staff.id)));
+
+// PUT /api/v1/staff/me/password { currentPassword, newPassword } -> { ok } (other sign-ins end)
+export const passwordRoute = staffRoute(async ({ req, staff }) => {
+  const body = await parseBody(req, passwordBody, { newPassword: "WEAK_PASSWORD" });
+  const row = await queryOne<{ password_hash: string | null }>(`SELECT password_hash FROM company_staff WHERE id = $1`, [staff.id]);
+  if (!(await verifyPassword(body.currentPassword, row?.password_hash))) throw Errors.wrongPassword();
+  await withTransaction(async (q) => {
+    await q.query(`UPDATE company_staff SET password_hash = $2 WHERE id = $1`, [staff.id, await hashPassword(body.newPassword)]);
+    await q.query(`UPDATE staff_sessions SET revoked_at = now(), revoked_reason = 'password_changed' WHERE staff_id = $1 AND family_id <> $2 AND revoked_at IS NULL`, [staff.id, staff.sessionFamily]);
+  });
+  return ok({ ok: true });
+});
+
+// ---------------------------------------------------------------- my schedule and my jobs
+
+// GET /api/v1/staff/schedule?from=YYYY-MM-DD&days=7 -> { from, today, days: [{ day, shift, items: [jobs and site visits] }], open }
+export const scheduleRoute = staffRoute(async ({ req, staff }) => {
+  const all = await teamSchedule(db, staff.companyId, parseQuery(req, scheduleQuery));
+  const mine = all.members.find((m) => m.id === staff.id);
+  return ok({ from: all.from, today: all.today, open: all.open, days: mine?.days ?? [] });
+});
+
+/** What the member does on this booking: its work (assigned), its site visit, or nothing (not theirs) */
+async function myPart(q: Queryable, staff: StaffUser, bookingId: string) {
+  if (!/^[0-9a-f-]{36}$/i.test(bookingId)) return { assigned: false, visit: false };
+  const r = (
+    await q.query<{ assigned: boolean; visit: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM booking_assignments a JOIN bookings b ON b.id = a.booking_id AND b.company_id = $3
+                       WHERE a.booking_id = $1 AND a.staff_id = $2 AND a.removed_at IS NULL) AS assigned,
+              EXISTS (SELECT 1 FROM booking_site_visits v JOIN bookings b ON b.id = v.booking_id AND b.company_id = $3
+                       WHERE v.booking_id = $1 AND v.staff_id = $2 AND v.status <> 'cancelled') AS visit`,
+      [bookingId, staff.id, staff.companyId],
+    )
+  ).rows[0];
+  return r ?? { assigned: false, visit: false };
+}
+
+const notMine = () => new AppError("ORDER_NOT_FOUND", "This job isn't yours");
+
+/** The job as the member sees it: no order fee, no customer email, no internal timeline; only their steps */
+async function myJob(staff: StaffUser, bookingId: string) {
+  const part = await myPart(db, staff, bookingId);
+  if (!part.assigned && !part.visit) throw notMine();
+  const o = await loadOrder(db, staff.companyId, bookingId);
+  const { fee: _fee, feePct: _feePct, ...money } = o.order.money;
+  const { email: _email, ...customer } = o.order.customer;
+  const work = part.assigned;
+  return {
+    order: { ...o.order, money, customer },
+    /** What the member does: the work, or the site visit before a quotation */
+    role: work ? "work" : "site_visit",
+    quotes: o.quotes,
+    siteVisit: o.siteVisit,
+    lines: o.lines,
+    team: o.team,
+    payments: o.payments,
+    can: {
+      onTheWay: work && o.can.onTheWay,
+      arrive: work && o.can.arrive,
+      start: work && o.can.start && Boolean(o.order.arrivedAt),
+      checklist: work && o.order.status === "in_progress",
+      finish: work && o.can.finish,
+      collect: work && o.can.collect,
+      inspect: part.visit && o.can.inspect,
+    },
+  };
+}
+
+const actorOf = (staff: StaffUser): OrderActor => ({ type: "staff", id: staff.id, name: staff.name.slice(0, 120) });
+
+/** A step in a transaction, if the job is the member's, answering the job as it is now */
+const step = (needs: "work" | "visit", fn: (q: Queryable, staff: StaffUser, id: string, body: unknown) => Promise<unknown>, schema?: z.ZodTypeAny) =>
+  staffRoute<{ id: string }>(async ({ req, params, staff }) => {
+    const body = schema ? await parseBody(req, schema) : undefined;
+    await withTransaction(async (q) => {
+      const part = await myPart(q, staff, params.id);
+      if (needs === "work" ? !part.assigned : !part.visit) throw notMine();
+      await fn(q, staff, params.id, body);
+    });
+    return ok(await myJob(staff, params.id));
+  });
+
+// GET /api/v1/staff/jobs/:id -> { order, role, quotes, siteVisit, lines, team, payments, can } (ORDER_NOT_FOUND when it isn't theirs)
+export const jobRoute = staffRoute<{ id: string }>(async ({ params, staff }) => ok(await myJob(staff, params.id)));
+
+// POST /api/v1/staff/jobs/:id/on-the-way · /arrived · /start · /finish -> the job
+const move = (m: "onTheWay" | "arrive" | "start" | "finish") => step("work", (q, s, id) => moveOrder(q, s.companyId, id, actorOf(s), m));
+export const onTheWayRoute = move("onTheWay");
+export const arriveRoute = move("arrive");
+export const startRoute = move("start");
+export const finishRoute = move("finish");
+
+// POST /api/v1/staff/jobs/:id/checklist { done: [line ids] } -> the job
+export const checklistRoute = step("work", (q, s, id, body) => checklistOrder(q, s.companyId, id, actorOf(s), body as z.infer<typeof checklistBody>), checklistBody);
+
+// POST /api/v1/staff/jobs/:id/payment { method: cash | card_on_site, amount, note? } -> the job (collected)
+export const paymentRoute = step("work", (q, s, id, body) => collectPayment(q, s.companyId, id, actorOf(s), body as z.infer<typeof collectBody>), collectBody);
+
+// POST /api/v1/staff/jobs/:id/inspection { issue, findings? } -> the job (the site visit's inspection)
+export const inspectionRoute = step("visit", (q, s, id, body) => recordInspection(q, s.companyId, id, actorOf(s), body as z.infer<typeof inspectionBody>), inspectionBody);
+
+const issueBody = z.object({ note: z.string().trim().min(3).max(1000) });
+
+// POST /api/v1/staff/jobs/:id/issue { note } -> { ok } (an issue reported to the office: the order's timeline and the company's bell)
+export const issueRoute = staffRoute<{ id: string }>(async ({ req, params, staff }) => {
+  const { note } = await parseBody(req, issueBody);
+  await withTransaction(async (q) => {
+    const part = await myPart(q, staff, params.id);
+    if (!part.assigned && !part.visit) throw notMine();
+    const ref = (await q.query<{ ref: string }>(`SELECT ref FROM bookings WHERE id = $1`, [params.id])).rows[0]?.ref ?? "";
+    await q.query(`INSERT INTO booking_events (booking_id, kind, actor_type, actor_id, note, data) VALUES ($1, 'staff.issue', 'staff', $2, $3, $4)`, [
+      params.id,
+      staff.id,
+      note,
+      JSON.stringify({ by: staff.name }),
+    ]);
+    await q.query(`INSERT INTO company_notices (company_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, 'staff_issue', $2, $3, $4, $5, $6)`, [
+      staff.companyId,
+      "Issue reported",
+      "تم الإبلاغ عن مشكلة",
+      `${ref}: ${staff.name} reported: ${note}`.slice(0, 1000),
+      `${ref}: أبلغ ${staff.nameAr || staff.name}: ${note}`.slice(0, 1000),
+      JSON.stringify({ bookingId: params.id, staffId: staff.id }),
+    ]);
+  });
+  return ok({ ok: true });
+});

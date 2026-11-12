@@ -62,9 +62,12 @@ and a customer only their own bookings.
 - **Company accounts** are shared by the dashboard's company pages and the Team app. The first account of a company
   is its **Owner** (made by the approval); the owner invites colleagues as **Owner** or **Manager** (a manager does
   everything except the wallet's money actions and the logins). The same logins sign in to the Team app.
-- **Field staff** (cleaners, technicians) have no login for now: they are the company's team members, the
-  office assigns them and runs the job steps (on the way, arrived, start, checklist, finish). A staff app can
-  come later.
+- **Field staff** (cleaners, technicians) are the company's team members; the office assigns them. **Decided 12
+  November: they sign in to the Team app** with an employee ID (E1001…, unique across companies) and a password the
+  owner or manager sets on the member's page (Team app sign-in: turn on, new password, turn off). They see only their
+  own schedule and jobs and run the job steps (on the way, arrived, start, checklist, finish, payment collected; a
+  site visit's inspection) and report issues to the office. Their tokens work on the Companies API's `/staff`
+  endpoints only (`partner-api/src/modules/staff`), with their own sessions (`staff_sessions`).
 - **Cleany is company no. 1** (`companies.kind = 'cleany'`): its own team, no wallet, no order fees. **Decided 11 November:
   Cleany's own operations run in its own company dashboard** (admin.cleany.qa/company, its own logins, like a
   partner's): its team, working hours, schedule and, with Bookings, its orders. The main dashboard runs the platform

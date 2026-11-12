@@ -3,6 +3,9 @@ import { availableMembers } from "@cleany/rules/team";
 import {
   availabilityInputs,
   createMember,
+  disableStaffLogin,
+  setStaffLogin,
+  staffLoginBody,
   listTeam,
   memberCreateBody,
   memberUpdateBody,
@@ -12,7 +15,7 @@ import {
   updateMember,
 } from "@cleany/server/team";
 import { loadWorkHours, saveWorkHours, workHoursBody } from "@cleany/server/work-hours";
-import { db } from "@/lib/db";
+import { db, withTransaction } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { created, ok } from "@/lib/response";
 import { parseBody, parseQuery, route } from "@/middleware/route";
@@ -71,3 +74,16 @@ export const saveWorkHoursRoute = route(async ({ req, user }) => {
   const body = await parseBody(req, workHoursBody);
   return ok(await saveWorkHours(db, user.companyId, body));
 });
+
+// ---------------------------------------------------------------- the Team app sign-in for a member
+
+// POST /api/v1/team/:id/login { password? } -> { employeeId, enabled, password } (turned on; the password is answered
+// only when it was made up here: give it to the member once). A new password ends the member's sign-ins.
+export const loginOnRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const text = await req.text();
+  const body = staffLoginBody.parse(text ? JSON.parse(text) : {});
+  return ok(await withTransaction((q) => setStaffLogin(q, user.companyId, params.id, body)));
+});
+
+// DELETE /api/v1/team/:id/login -> { employeeId, enabled: false } (turned off; the member's sign-ins end)
+export const loginOffRoute = route<{ id: string }>(async ({ params, user }) => ok(await disableStaffLogin(db, user.companyId, params.id)));

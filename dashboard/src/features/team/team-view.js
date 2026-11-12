@@ -4,7 +4,7 @@ import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { useRouter } from "@/i18n/navigation";
-import { AlertCircle, AlertTriangle, CalendarDays, Check, Plus, Power, PowerOff, Trash2, UserPen, UsersRound, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, CalendarDays, Check, Copy, KeyRound, Plus, Power, PowerOff, Smartphone, Trash2, UserPen, UsersRound, X } from "lucide-react";
 import { ActionMenu } from "@/components/ui/action-menu";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm";
+import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { controlClass, Input } from "@/components/ui/input";
 import { Panel } from "@/components/ui/panel";
@@ -555,10 +556,134 @@ export function MemberPage({ service, useErrors, canManage, id, basePath, listLa
         <StateMessage icon={UsersRound} title={t("notFound")} action={<Button variant="secondary" onClick={back}>{t("back")}</Button>} />
       ) : (
         <div>
+          {member && service.loginOn && <AppLogin service={service} member={member} canManage={canManage} errorMessage={errorMessage} />}
           <MemberForm key={member?.id ?? "new"} service={service} useErrors={useErrors} member={member} services={data.services} canManage={canManage && (adding || member)} onDone={back} />
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * The member's Team app sign-in (company pages): the employee ID, turned on with a password (made up and shown once,
+ * or typed in), a new password, or turned off. Their own schedule and jobs only.
+ */
+function AppLogin({ service, member, canManage, errorMessage }) {
+  const t = useTranslations("team.login");
+  const tc = useTranslations("common");
+  const format = useFormatter();
+  const [confirm, confirmDialog] = useConfirm();
+  const [dialog, setDialog] = useState(false);
+  const [own, setOwn] = useState("");
+  const [shown, setShown] = useState(null);
+  const login = member.login ?? { employeeId: null, enabled: false, lastLoginAt: null };
+  const turnOn = useTeamChange(service, service.loginOn);
+  const turnOff = useTeamChange(service, service.loginOff);
+  const submit = (e) => {
+    e.preventDefault();
+    turnOn.mutate(
+      { id: member.id, password: own.trim() || undefined },
+      {
+        onSuccess: (r) => {
+          setDialog(false);
+          setOwn("");
+          if (r.password) setShown({ employeeId: r.employeeId, password: r.password });
+          else toast.success(t("saved"));
+        },
+        onError: (err) => toast.error(errorMessage(err)),
+      },
+    );
+  };
+  const off = async () => {
+    if (!(await confirm({ title: t("offTitle"), description: t("offText"), confirmLabel: t("off") }))) return;
+    turnOff.mutate(member.id, { onSuccess: () => toast.success(t("turnedOff")), onError: (err) => toast.error(errorMessage(err)) });
+  };
+  const copy = (text) => navigator.clipboard?.writeText(text).then(() => toast.success(t("copied")), () => undefined);
+  return (
+    <section className="border-line bg-surface mb-4 rounded-2xl border p-4 sm:p-5">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="bg-brand/10 text-brand grid size-10 shrink-0 place-items-center rounded-xl">
+          <Smartphone className="size-5" aria-hidden />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-ink flex items-center gap-2 text-[15px] font-semibold">
+            {t("title")}
+            <Badge tone={login.enabled ? "success" : "neutral"}>{t(login.enabled ? "on" : "offBadge")}</Badge>
+          </h2>
+          <p className="text-muted text-[12.5px]">
+            {login.enabled
+              ? [t("employeeId", { id: login.employeeId }), login.lastLoginAt ? t("lastLogin", { when: format.dateTime(new Date(login.lastLoginAt), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) }) : t("neverSignedIn")].join(" · ")
+              : t("hint")}
+          </p>
+        </div>
+        {canManage && (
+          <div className="flex flex-wrap gap-2">
+            {login.enabled ? (
+              <>
+                <Button variant="secondary" size="sm" onClick={() => setDialog(true)}>
+                  <KeyRound className="size-4" aria-hidden />
+                  {t("newPassword")}
+                </Button>
+                <Button variant="ghost" size="sm" className="text-danger" loading={turnOff.isPending} onClick={off}>
+                  {t("off")}
+                </Button>
+              </>
+            ) : (
+              <Button size="sm" onClick={() => setDialog(true)}>
+                {t("turnOn")}
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {shown && (
+        <div className="border-success/30 bg-success/5 mt-4 rounded-xl border p-3.5">
+          <p className="text-ink text-[13px] font-semibold">{t("giveThem")}</p>
+          <dl className="mt-2 grid gap-2 sm:grid-cols-2">
+            {[
+              [t("employeeIdLabel"), shown.employeeId],
+              [t("passwordLabel"), shown.password],
+            ].map(([label, value]) => (
+              <div key={label} className="bg-surface border-line flex items-center justify-between gap-2 rounded-lg border px-3 py-2">
+                <div>
+                  <dt className="text-muted text-[11.5px]">{label}</dt>
+                  <dd className="text-ink font-mono text-[15px] font-semibold" dir="ltr">
+                    {value}
+                  </dd>
+                </div>
+                <button type="button" onClick={() => copy(value)} className="text-muted hover:text-ink rounded-md p-1.5" aria-label={t("copy")}>
+                  <Copy className="size-4" aria-hidden />
+                </button>
+              </div>
+            ))}
+          </dl>
+          <p className="text-muted mt-2 text-[12px]">{t("shownOnce")}</p>
+          <Button variant="ghost" size="sm" className="mt-1" onClick={() => setShown(null)}>
+            {t("done")}
+          </Button>
+        </div>
+      )}
+
+      {dialog && (
+        <Dialog open onClose={() => setDialog(false)} title={t(login.enabled ? "newPassword" : "turnOn")} description={t("dialogText")} closeLabel={tc("close")}>
+          <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+            <Field label={t("ownPassword")} htmlFor="tl-password" hint={t("ownPasswordHint")}>
+              <Input id="tl-password" type="text" autoComplete="off" dir="ltr" value={own} onChange={(e) => setOwn(e.target.value)} maxLength={100} />
+            </Field>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setDialog(false)}>
+                {tc("cancel")}
+              </Button>
+              <Button type="submit" loading={turnOn.isPending} disabled={own.trim().length > 0 && own.trim().length < 8}>
+                {own.trim() ? t("save") : t("makeOne")}
+              </Button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+      {confirmDialog}
+    </section>
   );
 }
 

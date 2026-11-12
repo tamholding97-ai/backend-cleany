@@ -5,6 +5,7 @@ import { addDays, dayKey, isDay, openHours, qatarTime, shiftOn, shiftValid, type
 import { workHoursOf } from "./work-hours";
 import type { Queryable } from "./db";
 import { AppError } from "./errors";
+import { generateTemporaryPassword, hashPassword } from "./password";
 
 // A company's team and its schedule (BUILD-PLAN.md: Team & schedule), the same for Cleany's own team (the
 // Dashboard API) and a partner's (the Companies API: its Team and Schedule pages, and the Team app). Team members
@@ -76,10 +77,13 @@ interface StaffRow {
   status: "active" | "inactive" | "removed";
   notes: string;
   created_at: Date;
+  login_id: string | null;
+  login_enabled: boolean;
+  last_login_at: Date | null;
 }
 
 const STAFF_COLUMNS = `id, name, name_ar, phone, job_title, skills, shift, ARRAY(SELECT to_char(d, 'YYYY-MM-DD') FROM unnest(days_off) d ORDER BY d) AS days_off,
-  status, notes, created_at`;
+  status, notes, created_at, login_id, login_enabled, last_login_at`;
 
 const shiftOf = (r: StaffRow) => ({
   days: r.shift?.days ?? [],
@@ -102,6 +106,8 @@ export const presentMember = (r: StaffRow) => ({
   daysOff: r.days_off.filter((d) => d >= addDays(new Date().toISOString().slice(0, 10), -7)),
   status: r.status,
   notes: r.notes,
+  /** The Team app sign-in: the employee ID (E1001…), on or off, and the last sign-in */
+  login: { employeeId: r.login_id, enabled: r.login_enabled, lastLoginAt: r.last_login_at ? r.last_login_at.toISOString() : null },
   createdAt: r.created_at.toISOString(),
 });
 export type TeamMember = ReturnType<typeof presentMember>;
@@ -335,4 +341,40 @@ export async function teamSchedule(q: Queryable, companyId: string, query: { fro
       };
     }),
   };
+}
+
+// ---------------------------------------------------------------- the Team app sign-in (team members)
+
+export const staffLoginBody = z.object({
+  /** Empty: a new password is made up and answered once */
+  password: z.string().min(8, "At least 8 characters").max(100).optional(),
+});
+
+/**
+ * Turns a member's Team app sign-in on, with a password (given, or made up and answered once). The employee ID is
+ * given the first time and kept. A new password ends the member's sign-ins.
+ */
+export async function setStaffLogin(q: Queryable, companyId: string, id: string, body: z.infer<typeof staffLoginBody>) {
+  const r = /^[0-9a-f-]{36}$/i.test(id)
+    ? (await q.query<{ id: string; login_id: string | null; status: string }>(`SELECT id, login_id, status FROM company_staff WHERE id = $1 AND company_id = $2 AND status <> 'removed' FOR UPDATE`, [id, companyId])).rows[0]
+    : null;
+  if (!r) throw new AppError("STAFF_NOT_FOUND", "This team member doesn't exist");
+  const password = body.password ?? generateTemporaryPassword(10);
+  const loginId = r.login_id ?? (await q.query<{ id: string }>(`SELECT 'E' || nextval('staff_login_seq') AS id`)).rows[0].id;
+  await q.query(
+    `UPDATE company_staff SET login_id = $2, login_enabled = true, password_hash = $3, failed_logins = 0, locked_until = NULL WHERE id = $1`,
+    [r.id, loginId, await hashPassword(password)],
+  );
+  await q.query(`UPDATE staff_sessions SET revoked_at = now(), revoked_reason = 'password_changed' WHERE staff_id = $1 AND revoked_at IS NULL`, [r.id]);
+  return { employeeId: loginId, enabled: true, password: body.password ? null : password };
+}
+
+/** Turns a member's Team app sign-in off (the employee ID is kept for later) and ends its sign-ins */
+export async function disableStaffLogin(q: Queryable, companyId: string, id: string) {
+  const r = /^[0-9a-f-]{36}$/i.test(id)
+    ? (await q.query<{ id: string; login_id: string | null }>(`UPDATE company_staff SET login_enabled = false WHERE id = $1 AND company_id = $2 AND status <> 'removed' RETURNING id, login_id`, [id, companyId])).rows[0]
+    : null;
+  if (!r) throw new AppError("STAFF_NOT_FOUND", "This team member doesn't exist");
+  await q.query(`UPDATE staff_sessions SET revoked_at = now(), revoked_reason = 'login_disabled' WHERE staff_id = $1 AND revoked_at IS NULL`, [r.id]);
+  return { employeeId: r.login_id, enabled: false, password: null };
 }

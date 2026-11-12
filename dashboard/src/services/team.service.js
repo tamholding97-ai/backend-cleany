@@ -22,4 +22,7 @@ export const companyTeamService = {
   // -> { saved, week: { sat: { from, to } | null, … }, dates, service } (the company's working hours, and Cleany's service hours)
   workHours: () => companyFetch("/api/v1/work-hours"),
   saveWorkHours: (body) => companyFetch("/api/v1/work-hours", { method: "PUT", body }),
+  // The Team app sign-in for a member: { password? } (empty: one is made up) -> { employeeId, enabled, password (made up: shown once) }
+  loginOn: ({ id, password }) => companyFetch(`/api/v1/team/${id}/login`, { method: "POST", body: password ? { password } : {} }),
+  loginOff: (id) => companyFetch(`/api/v1/team/${id}/login`, { method: "DELETE" }),
 };

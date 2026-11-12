@@ -532,3 +532,71 @@ describe("moving and cancelling a booking (Sidra), and Cleany's own visits", () 
     expectError(await guest("POST", `/api/v1/bookings/${b.id}/cancel-request`, b.trackingToken, { reason: "plans" }), 400, "CANNOT_CANCEL");
   });
 });
+
+describe("a team member signs in to the Team app and runs the job (Sidra)", () => {
+  let sidra, id, total, staffId, staff;
+  const day = nextDay(2, 4);
+  const O = () => `/api/v1/orders/${id}`;
+  const J = () => `/api/v1/staff/jobs/${id}`;
+
+  test("booked, accepted and assigned; the member's sign-in turned on", async () => {
+    sidra = await companyLogin("ops@sidra.qa");
+    const b = data(
+      await call("POST", "/api/v1/bookings", {
+        body: {
+          companyId: "5a1d0000-0000-4000-8000-000000000001",
+          category: "residential_cleaning",
+          types: ["res_regular"],
+          rooms: 1,
+          bathrooms: 1,
+          schedule: { type: "scheduled", date: day, window: "morning" },
+          contact: { name: "E2E Staff", phone: "+974 5555 0104" },
+          address: { area: "al_sadd", street: "Street 9" },
+          payment: "cash",
+        },
+      }),
+      201,
+    );
+    id = b.id;
+    total = b.total;
+    data(await company("POST", `${O()}/accept`, { token: sidra, body: { start: `${day}T09:00:00+03:00` } }));
+    const c = data(await company("GET", `${O()}/candidates`, { token: sidra }));
+    const free = c.members.filter((m) => m.free).map((m) => m.id);
+    data(await company("POST", `${O()}/assign`, { token: sidra, body: { staffIds: free.slice(0, c.needed) } }));
+    staffId = free[0];
+    const on = data(await company("POST", `/api/v1/team/${staffId}/login`, { token: sidra, body: {} }));
+    assert.match(on.employeeId, /^E\d{4,}$/);
+    assert.ok(on.password, "a made-up password, shown once");
+    expectError(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: on.employeeId, password: "wrong-one" } }), 400, "WRONG_EMPLOYEE_LOGIN");
+    const login = data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: on.employeeId.toLowerCase(), password: on.password } }));
+    assert.equal(login.staff.id, staffId);
+    staff = login.accessToken;
+  });
+
+  test("only their own: the schedule shows the job; company endpoints and other jobs are closed to them", async () => {
+    const s = data(await company("GET", `/api/v1/staff/schedule?from=${day}&days=1`, { token: staff }));
+    assert.ok(s.days[0].items.some((i) => i.bookingId === id));
+    expectError(await company("GET", "/api/v1/team", { token: staff }), 401, "TOKEN_INVALID");
+    expectError(await company("GET", "/api/v1/staff/me", { token: sidra }), 401, "TOKEN_INVALID");
+    expectError(await company("GET", "/api/v1/staff/jobs/00000000-0000-4000-8000-000000000000", { token: staff }), 200, "ORDER_NOT_FOUND");
+    const job = data(await company("GET", J(), { token: staff }));
+    assert.equal(job.role, "work");
+    assert.equal(job.order.money.fee, undefined, "no order fee for the team");
+    assert.equal(job.can.onTheWay, true);
+  });
+
+  test("the job steps from on the way to paid; an issue reported to the office; the sign-in turned off", async () => {
+    for (const s of ["on-the-way", "arrived", "start"]) data(await company("POST", `${J()}/${s}`, { token: staff }));
+    const lines = data(await company("GET", J(), { token: staff })).lines;
+    data(await company("POST", `${J()}/checklist`, { token: staff, body: { done: lines.map((l) => l.id) } }));
+    assert.equal(data(await company("POST", `${J()}/finish`, { token: staff })).order.status, "completed");
+    const paid = data(await company("POST", `${J()}/payment`, { token: staff, body: { method: "cash", amount: total } }));
+    assert.equal(paid.order.money.paymentStatus, "collected");
+    data(await company("POST", `${J()}/issue`, { token: staff, body: { note: "The gate code didn't work at first" } }));
+    const events = data(await company("GET", O(), { token: sidra })).events;
+    assert.ok(events.some((e) => e.kind === "staff.issue" && e.actorType === "staff"));
+    assert.ok(events.some((e) => e.status === "completed" && e.actorType === "staff"), "the steps are the member's in the timeline");
+    data(await company("DELETE", `/api/v1/team/${staffId}/login`, { token: sidra }));
+    expectError(await company("GET", "/api/v1/staff/me", { token: staff }), 401, "SESSION_ENDED");
+  });
+});

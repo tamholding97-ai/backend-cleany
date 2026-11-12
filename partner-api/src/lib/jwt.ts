@@ -65,3 +65,33 @@ export async function verifyApplicantToken(token: string) {
     throw Errors.tokenInvalid();
   }
 }
+
+// ---------------------------------------------------------------- team members (the Team app's employee sign-in)
+
+// A team member's token works on the /staff endpoints only (its own audience): never on the company logins' ones
+const STAFF_AUDIENCE = "cleany-staff";
+
+export async function signStaffToken(staffId: string, sessionFamily: string) {
+  const expiresIn = env().ACCESS_TOKEN_MINUTES * 60;
+  const token = await new SignJWT({ sid: sessionFamily })
+    .setProtectedHeader({ alg: "HS256" })
+    .setSubject(staffId)
+    .setIssuer(ISSUER)
+    .setAudience(STAFF_AUDIENCE)
+    .setIssuedAt()
+    .setExpirationTime(`${expiresIn}s`)
+    .sign(secret());
+  return { token, expiresIn };
+}
+
+/** Returns { staffId, sessionFamily }, or throws 401 TOKEN_EXPIRED / TOKEN_INVALID. */
+export async function verifyStaffToken(token: string) {
+  try {
+    const { payload } = await jwtVerify(token, secret(), { issuer: ISSUER, audience: STAFF_AUDIENCE, algorithms: ["HS256"] });
+    if (!payload.sub || typeof payload.sid !== "string") throw Errors.tokenInvalid();
+    return { staffId: payload.sub, sessionFamily: payload.sid };
+  } catch (error) {
+    if (error instanceof joseErrors.JWTExpired) throw Errors.tokenExpired();
+    throw Errors.tokenInvalid();
+  }
+}

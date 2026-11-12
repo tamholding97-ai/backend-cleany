@@ -11,7 +11,7 @@ import { hitRateLimit } from "@/lib/rate-limit";
 import { recordIfSlow } from "@/lib/request-checks";
 import { fail } from "@/lib/response";
 import type { AuthUser } from "@/modules/auth/auth.types";
-import { authenticate, authenticateApplicant, type Applicant } from "./auth.middleware";
+import { authenticate, authenticateApplicant, authenticateStaff, type Applicant, type StaffUser } from "./auth.middleware";
 
 type Params = Record<string, string | string[]>;
 type NextContext<P extends Params> = { params: Promise<P> };
@@ -150,6 +150,33 @@ export function applicantRoute<P extends Params = Params>(fn: (ctx: ApplicantCon
   };
 }
 
+
+export interface StaffContext<P extends Params = Params> extends PublicContext<P> {
+  /** The signed-in team member (the Team app's employee sign-in) */
+  staff: StaffUser;
+}
+
+/** A route for a signed-in team member (Authorization: Bearer <staff access token>): their own schedule and jobs */
+export function staffRoute<P extends Params = Params>(fn: (ctx: StaffContext<P>) => Promise<Response>, options: RouteOptions = {}) {
+  return async (req: NextRequest, context: NextContext<P>) => {
+    const started = performance.now();
+    let ctx: PublicContext<P> | null = null;
+    let res: Response;
+    try {
+      ctx = await baseContext(req, context);
+      const staff = await authenticateStaff(req);
+      if (hitRateLimit(`staff:${staff.id}`, 300, 60_000)) throw Errors.tooManyAttempts();
+      void db
+        .query(`UPDATE company_staff SET last_active_at = now() WHERE id = $1 AND (last_active_at IS NULL OR last_active_at < now() - interval '1 minute')`, [staff.id])
+        .catch((error) => console.error("[partner-api] staff last_active_at", error));
+      res = await fn({ ...ctx, staff });
+    } catch (error) {
+      res = await toErrorResponse(error, req, ctx, null, options);
+    }
+    recordIfSlow(req, started, res.status, null, ctx?.client ?? null);
+    return res;
+  };
+}
 type FieldCodes = Record<string, string>;
 
 /**

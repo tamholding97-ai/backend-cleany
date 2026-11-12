@@ -318,7 +318,9 @@
     "STAFF_HAS_JOBS": "This team member has jobs to come: give them to someone else first.",
     "SKILL_NOT_OFFERED": "One of these services isn't offered here.",
     "SHIFT_INVALID": "Choose the shift's days, and a start before its end.",
-    "MEMBER_NOT_FOUND": "This member doesn't exist."
+    "MEMBER_NOT_FOUND": "This member doesn't exist.",
+    "WRONG_EMPLOYEE_LOGIN": "Wrong employee ID or password.",
+    "STAFF_LOGIN_OFF": "This member's sign-in is turned off."
   },
   "users": {
     "title": "Admins",
@@ -3533,6 +3535,34 @@
       "wed": "Wed",
       "thu": "Thu",
       "fri": "Fri"
+    },
+    "login": {
+      "title": "Team app sign-in",
+      "on": "On",
+      "offBadge": "Off",
+      "hint": "Let this member sign in to the Team app with an employee ID, to see their own schedule and run their jobs.",
+      "employeeId": "Employee ID {id}",
+      "lastLogin": "last signed in {when}",
+      "neverSignedIn": "hasn't signed in yet",
+      "turnOn": "Turn on sign-in",
+      "newPassword": "New password",
+      "off": "Turn off",
+      "offTitle": "Turn off the Team app sign-in?",
+      "offText": "They're signed out at once and can't sign in until you turn it on again. Their employee ID is kept.",
+      "turnedOff": "Sign-in turned off",
+      "dialogText": "Type a password for them, or leave it empty and one is made up. A new password signs them out of the app.",
+      "ownPassword": "Password (optional)",
+      "ownPasswordHint": "At least 8 characters. Empty: a password is made up and shown once.",
+      "makeOne": "Make up a password",
+      "save": "Save password",
+      "saved": "Password saved: give it to them",
+      "giveThem": "Give these to the team member to sign in to the Team app:",
+      "employeeIdLabel": "Employee ID",
+      "passwordLabel": "Password",
+      "shownOnce": "The password is shown only now. If it's lost, set a new one.",
+      "copy": "Copy",
+      "copied": "Copied",
+      "done": "Done"
     }
   },
   "workHours": {
@@ -3741,7 +3771,8 @@
       "visit_declined": "Site visit declined",
       "visit_scheduled": "Site visit scheduled",
       "visit_moved": "Site visit moved",
-      "visit_inspected": "Inspection recorded"
+      "visit_inspected": "Inspection recorded",
+      "staff_issue": "Issue reported by the team"
     },
     "quotation": "Quotation",
     "initialQuote": "Initial quotation",

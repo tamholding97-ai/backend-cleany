@@ -8,7 +8,7 @@ type Method = "get" | "post" | "put" | "patch" | "delete";
  * Who may call it: "public" (no token), "applicant" (the applicant token from POST /apply/verify: no login),
  * "signedIn" (any login of the company), "owner" (the owner only)
  */
-type Access = "public" | "applicant" | "signedIn" | "owner";
+type Access = "public" | "applicant" | "signedIn" | "owner" | "staff";
 interface RouteDoc {
   method: Method;
   path: string;
@@ -956,6 +956,24 @@ const ROUTES: RouteDoc[] = [
     body: { decision: "accept", note: "No problem, see you next time." },
     errors: [["NO_CANCEL_REQUEST", "None waiting (already answered, or it closed when the visit started)"]],
   },
+  // ---------------------------------------------------------------- the Team app's employee sign-in
+  {"method":"post","path":"/api/v1/team/{id}/login","tag":"Team & schedule","access":"signedIn","summary":"Turn on a member's Team app sign-in: an employee ID (E1001…, kept) and a password (given, or made up and answered once)","description":"A new password signs the member out of the app.","body":{"password":"Team-pass-123"},"example":{"employeeId":"E1001","enabled":true,"password":null},"errors":[["STAFF_NOT_FOUND","Not this company's"]]},
+  {"method":"delete","path":"/api/v1/team/{id}/login","tag":"Team & schedule","access":"signedIn","summary":"Turn off a member's Team app sign-in (signed out at once; the employee ID is kept)","example":{"employeeId":"E1001","enabled":false,"password":null},"errors":[["STAFF_NOT_FOUND","Not this company's"]]},
+  {"method":"post","path":"/api/v1/staff/auth/login","tag":"Team app: employees","access":"public","summary":"A team member signs in with the employee ID and password their company set","body":{"employeeId":"E1001","password":"Team-pass-123"},"example":{"accessToken":"…","expiresIn":900,"refreshToken":"…","refreshExpiresAt":"2026-12-11T10:00:00.000Z","staff":{"id":"…","employeeId":"E1001","name":"Grace Wanjiru","company":{"nameEn":"Sidra Cleaning"}}},"errors":[["WRONG_EMPLOYEE_LOGIN","Wrong employee ID or password"],["STAFF_LOGIN_OFF","The company turned the sign-in off, or the member is inactive"],["TOO_MANY_ATTEMPTS","Too many tries: wait 15 minutes"]]},
+  {"method":"post","path":"/api/v1/staff/auth/refresh","tag":"Team app: employees","access":"public","summary":"New tokens for the refresh token (replaced each time; reusing an old one ends the sign-in: 401 SESSION_ENDED)","body":{"refreshToken":"…"}},
+  {"method":"post","path":"/api/v1/staff/auth/logout","tag":"Team app: employees","access":"staff","summary":"Sign out (this sign-in)"},
+  {"method":"get","path":"/api/v1/staff/me","tag":"Team app: employees","access":"staff","summary":"The signed-in member and their company","example":{"id":"…","employeeId":"E1001","name":"Grace Wanjiru","nameAr":"غريس وانجيرو","jobTitle":"Cleaner","phone":null,"lang":"en","company":{"id":"…","nameEn":"Sidra Cleaning","nameAr":"سدرة","kind":"partner"}}},
+  {"method":"put","path":"/api/v1/staff/me/password","tag":"Team app: employees","access":"staff","summary":"Change the member's own password (their other sign-ins end)","body":{"currentPassword":"Team-pass-123","newPassword":"New-pass-456"},"errors":[["WRONG_PASSWORD","The current password isn't right"],["WEAK_PASSWORD","At least 8 characters"]]},
+  {"method":"get","path":"/api/v1/staff/schedule","tag":"Team app: employees","access":"staff","summary":"The member's own days: shift (or off) and their jobs and site visits, in order","description":"Query: `from` (YYYY-MM-DD, default today in Qatar), `days` (1–31, default 7).","query":["from","days"],"example":{"from":"2026-11-12","today":"2026-11-12","open":[],"days":[{"day":"2026-11-12","shift":{"from":"08:00","to":"17:00"},"items":[{"kind":"job","bookingId":"…","ref":"CLN-40012","status":"assigned","start":"…","end":"…"}]}]}},
+  {"method":"get","path":"/api/v1/staff/jobs/{id}","tag":"Team app: employees","access":"staff","summary":"One of the member's jobs (the booking id): the visit, customer, address, services, payment, and the steps open to them","description":"`role`: `work` (assigned to the job) or `site_visit` (the inspection before a quotation). No order fee and no internal timeline. Another job answers ORDER_NOT_FOUND.","example":{"role":"work","can":{"onTheWay":true,"arrive":false,"start":false,"checklist":false,"finish":false,"collect":false,"inspect":false}},"errors":[["ORDER_NOT_FOUND","Not one of the member's jobs"]]},
+  {"method":"post","path":"/api/v1/staff/jobs/{id}/on-the-way","tag":"Team app: employees","access":"staff","summary":"On the way (the customer is told)"},
+  {"method":"post","path":"/api/v1/staff/jobs/{id}/arrived","tag":"Team app: employees","access":"staff","summary":"Arrived"},
+  {"method":"post","path":"/api/v1/staff/jobs/{id}/start","tag":"Team app: employees","access":"staff","summary":"Start the work"},
+  {"method":"post","path":"/api/v1/staff/jobs/{id}/checklist","tag":"Team app: employees","access":"staff","summary":"Tick the services done","body":{"done":["line id"]}},
+  {"method":"post","path":"/api/v1/staff/jobs/{id}/finish","tag":"Team app: employees","access":"staff","summary":"Finish the work"},
+  {"method":"post","path":"/api/v1/staff/jobs/{id}/payment","tag":"Team app: employees","access":"staff","summary":"Payment collected on site","body":{"method":"cash","amount":135.9}},
+  {"method":"post","path":"/api/v1/staff/jobs/{id}/inspection","tag":"Team app: employees","access":"staff","summary":"The site visit's inspection (the technician of the visit)","body":{"issue":"Blocked drain line","findings":"Tray cracked"}},
+  {"method":"post","path":"/api/v1/staff/jobs/{id}/issue","tag":"Team app: employees","access":"staff","summary":"Report an issue to the office (the order's timeline and the company's bell)","body":{"note":"The customer isn't home"},"example":{"ok":true}},
   // ---------------------------------------------------------------- health
   { method: "get", path: "/api/v1/health", tag: "Health", access: "public", summary: "Uptime check", example: { status: "ok", database: "ok", databaseMs: 2 } },
 ];
@@ -967,6 +985,7 @@ const ACCESS_TEXT: Record<Access, string> = {
   applicant: "The applicant token (POST /apply/verify): `Authorization: Bearer …`. No login.",
   signedIn: "Any login of the company (owner or manager).",
   owner: "**The company's owner only** (a manager gets OWNER_ONLY).",
+  staff: "A **team member** signed in to the Team app (the `accessToken` from POST /staff/auth/login). Company logins' tokens don't work here, nor this one elsewhere.",
 };
 
 function operation(r: RouteDoc) {
@@ -1062,7 +1081,7 @@ export const openApiSpec = {
   tags: [...new Set(ROUTES.map((r) => r.tag))].map((name) => ({ name })),
   components: {
     securitySchemes: {
-      bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT", description: "The `accessToken` from /auth/login or /auth/refresh; on /apply, the applicant `token` from /apply/verify" },
+      bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT", description: "The `accessToken` from /auth/login or /auth/refresh; on /apply, the applicant `token` from /apply/verify; on /staff, a team member's from /staff/auth/login" },
     },
     parameters: {
       AcceptLanguage: { name: "Accept-Language", in: "header", required: false, schema: { type: "string", enum: ["en", "ar"], default: "en" } },
