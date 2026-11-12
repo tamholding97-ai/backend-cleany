@@ -3923,7 +3923,10 @@
     "noPending": "لا توجد طلبات إلغاء بانتظار الرد.",
     "asked": "طُلب {when}",
     "free": "مجاني",
-    "byCleany": "من فريق كليني"
+    "byCleany": "من فريق كليني",
+    "customerBookings": "الحجوزات",
+    "customerSummary": "{count} حجز · {done} مكتملة أو مغلقة",
+    "customerNone": "لا توجد حجوزات بعد"
   },
   "customerReviews": {
     "title": "التقييمات",

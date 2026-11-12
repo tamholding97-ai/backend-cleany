@@ -17,6 +17,7 @@ import { useErrorMessage } from "@/hooks/use-error-message";
 import { useScreenLabel } from "@/hooks/use-screen-label";
 import { useRouter } from "@/i18n/navigation";
 import { useAuth } from "@/features/auth/auth-provider";
+import { MemberBookings } from "@/features/bookings/member-bookings";
 import { FeedbackTypeBadge } from "@/features/feedback/components/app-feedback-tab";
 import { FEATURES } from "@/lib/features";
 import { useMemberProfile, useMemberSection } from "../hooks/use-members";
@@ -166,6 +167,8 @@ export function MemberDetailView({ id }) {
           </dl>
         </Panel>
       </div>
+
+      {can("bookings.view") && <MemberBookings memberId={id} />}
 
       <Panel>
         <div className="border-line border-b px-5 py-3">

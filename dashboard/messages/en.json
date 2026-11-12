@@ -3923,7 +3923,10 @@
     "noPending": "No cancellation requests waiting.",
     "asked": "asked {when}",
     "free": "Free",
-    "byCleany": "by Cleany's team"
+    "byCleany": "by Cleany's team",
+    "customerBookings": "Bookings",
+    "customerSummary": "{count, plural, one {# booking} other {# bookings}} · {done} done or closed",
+    "customerNone": "No bookings yet"
   },
   "customerReviews": {
     "title": "Reviews",

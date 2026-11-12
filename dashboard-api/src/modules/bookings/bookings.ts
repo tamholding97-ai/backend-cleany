@@ -36,6 +36,8 @@ const listQuery = z.object({
   tab: z.preprocess(blank, z.enum(TABS).default("all")),
   status: z.preprocess(blank, z.enum(BOOKING_STATUSES).optional()),
   companyId: z.preprocess(blank, z.string().uuid().optional()),
+  /** One customer's (their page in Customers) */
+  memberId: z.preprocess(blank, z.string().uuid().optional()),
   category: z.preprocess(blank, z.string().trim().max(60).optional()),
   /** The visit's day (or the chosen day, before the arrival time is set) */
   from: day,
@@ -47,7 +49,7 @@ const listQuery = z.object({
   pageSize: z.preprocess(blank, z.coerce.number().int().min(1).max(100).default(25)),
 });
 
-// GET /api/v1/bookings?tab=all|new|upcoming|active|past&status&companyId&category&from&to&q&sort=newest|oldest|visit&page&pageSize
+// GET /api/v1/bookings?tab=all|new|upcoming|active|past&status&companyId&memberId&category&from&to&q&sort=newest|oldest|visit&page&pageSize
 //   -> { items, total, page, pageSize, counts: { all, new, upcoming, active, past } }
 export const listRoute = route(
   async ({ req }) => {
@@ -59,8 +61,9 @@ export const listRoute = route(
        AND ($3::text IS NULL OR b.category_key = $3)
        AND ($4::date IS NULL OR COALESCE((b.start_at AT TIME ZONE 'Asia/Qatar')::date, b.preferred_date) >= $4::date)
        AND ($5::date IS NULL OR COALESCE((b.start_at AT TIME ZONE 'Asia/Qatar')::date, b.preferred_date) <= $5::date)
-       AND ($6::text IS NULL OR b.ref ILIKE $6 OR b.contact_name ILIKE $6 OR b.contact_phone ILIKE $6)`;
-    const values = [q.status ?? null, q.companyId ?? null, q.category ?? null, q.from ?? null, q.to ?? null, like];
+       AND ($6::text IS NULL OR b.ref ILIKE $6 OR b.contact_name ILIKE $6 OR b.contact_phone ILIKE $6)
+       AND ($7::uuid IS NULL OR b.member_id = $7)`;
+    const values = [q.status ?? null, q.companyId ?? null, q.category ?? null, q.from ?? null, q.to ?? null, like, q.memberId ?? null];
     const [rows, counts] = await Promise.all([
       queryRows<{
         id: string;
@@ -99,7 +102,7 @@ export const listRoute = route(
            LEFT JOIN service_areas ar ON ar.key = b.area_key
           WHERE ${where} AND ${tabSql(q.tab)}
           ORDER BY ${SORT_SQL[q.sort]}
-          LIMIT $7 OFFSET $8`,
+          LIMIT $8 OFFSET $9`,
         [...values, q.pageSize, (q.page - 1) * q.pageSize],
       ),
       queryOne<Record<(typeof TABS)[number], string>>(

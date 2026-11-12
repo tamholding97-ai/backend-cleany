@@ -536,6 +536,7 @@ describe("bookings and cancellation requests (an overview of every company's)", 
     const filtered = data(await call("GET", "/api/v1/bookings?q=nobody-matches-this&from=2026-01-01&to=2026-01-02&sort=visit", { token }));
     assert.deepEqual([filtered.total, filtered.items.length], [0, 0]);
     expectError(await call("GET", "/api/v1/bookings?status=nope", { token }), 400, "VALIDATION_ERROR");
+    assert.equal(data(await call("GET", "/api/v1/bookings?memberId=00000000-0000-4000-8000-000000000000", { token })).total, 0, "one customer's bookings");
     const choices = data(await call("GET", "/api/v1/bookings/filters", { token }));
     assert.ok(choices.companies[0].cleany, "Cleany first");
     assert.ok(choices.categories.length >= 1);
