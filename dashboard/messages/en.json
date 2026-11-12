@@ -320,7 +320,9 @@
     "SHIFT_INVALID": "Choose the shift's days, and a start before its end.",
     "MEMBER_NOT_FOUND": "This member doesn't exist.",
     "WRONG_EMPLOYEE_LOGIN": "Wrong employee ID or password.",
-    "STAFF_LOGIN_OFF": "This member's sign-in is turned off."
+    "STAFF_LOGIN_OFF": "This member's sign-in is turned off.",
+    "BOOKING_NOT_FOUND": "This booking doesn't exist.",
+    "NO_CANCEL_REQUEST": "There's no cancellation request waiting: refresh the page."
   },
   "users": {
     "title": "Admins",
@@ -3854,5 +3856,71 @@
         "lapsed": "The cancellation request wasn't answered before the visit: it closed."
       }
     }
+  },
+  "bookings": {
+    "title": "Bookings",
+    "description": "Every company's bookings, Cleany's own included. Each company runs its orders in its own pages; here you oversee them.",
+    "tabsLabel": "Where they stand",
+    "tabs": {
+      "all": "All",
+      "new": "Waiting for the company",
+      "upcoming": "Upcoming",
+      "active": "Today and under way",
+      "past": "Done and closed"
+    },
+    "filters": {
+      "search": "Search",
+      "searchHint": "Reference, customer name or phone",
+      "status": "Status",
+      "company": "Company",
+      "service": "Service",
+      "from": "Visit from",
+      "to": "Visit to",
+      "sort": "Sort by",
+      "any": "Any"
+    },
+    "sort": {
+      "newest": "Newest first",
+      "oldest": "Oldest first",
+      "visit": "Visit day"
+    },
+    "columns": {
+      "booking": "Booking",
+      "company": "Company",
+      "customer": "Customer",
+      "visit": "Visit",
+      "total": "Total",
+      "status": "Status",
+      "reason": "Reason",
+      "fee": "Fee"
+    },
+    "cleany": "Cleany",
+    "empty": "No bookings yet.",
+    "emptyFiltered": "Nothing matches these filters.",
+    "clearFilters": "Clear filters",
+    "loadFailed": "The bookings couldn't be loaded",
+    "company": "Company",
+    "cleanyRuns": "Cleany's own company runs it in its company pages.",
+    "partnerRuns": "The company runs it in its own pages.",
+    "cancellation": "Cancellation request",
+    "cancelStatus": {
+      "pending": "Waiting",
+      "accepted": "Accepted",
+      "declined": "Declined",
+      "lapsed": "Closed at the visit",
+      "all": "All"
+    },
+    "decideHint": "The company hasn't answered: you can answer for it. The company and the customer are told.",
+    "acceptText": "The booking is cancelled, the team freed and the company's order fee returned. The company and the customer are told.",
+    "declineText": "The visit goes ahead as booked. The company and the customer are told.",
+    "noteForBoth": "Note (optional)",
+    "cancelAccepted": "Cancellation accepted",
+    "cancelDeclined": "Cancellation declined",
+    "cancellationsTitle": "Cancellation requests",
+    "cancellationsDescription": "Customers' requests to cancel a partner's booking: free until 24 hours before the visit, then 50%. The company answers in its Orders; one left waiting closes when the visit starts.",
+    "noPending": "No cancellation requests waiting.",
+    "asked": "asked {when}",
+    "free": "Free",
+    "byCleany": "by Cleany's team"
   }
 }

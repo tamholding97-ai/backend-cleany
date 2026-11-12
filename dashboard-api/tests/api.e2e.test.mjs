@@ -524,3 +524,36 @@ describe("the schedule (an overview of every company's team)", () => {
     assert.equal((await call("GET", "/api/v1/team", { token })).body.code, "ROUTE_NOT_FOUND");
   });
 });
+
+describe("bookings and cancellation requests (an overview of every company's)", () => {
+  test("the tabs' counts add up; filters, sort and pages; a booking opens with its company", async () => {
+    const all = data(await call("GET", "/api/v1/bookings?pageSize=5", { token }));
+    const c = all.counts;
+    assert.equal(c.new + c.upcoming + c.active + c.past, c.all, "every booking is in one tab");
+    assert.equal(all.total, c.all);
+    assert.ok(all.items.length <= 5);
+    for (const tab of ["new", "upcoming", "active", "past"]) assert.equal(data(await call("GET", `/api/v1/bookings?tab=${tab}&pageSize=1`, { token })).total, c[tab]);
+    const filtered = data(await call("GET", "/api/v1/bookings?q=nobody-matches-this&from=2026-01-01&to=2026-01-02&sort=visit", { token }));
+    assert.deepEqual([filtered.total, filtered.items.length], [0, 0]);
+    expectError(await call("GET", "/api/v1/bookings?status=nope", { token }), 400, "VALIDATION_ERROR");
+    const choices = data(await call("GET", "/api/v1/bookings/filters", { token }));
+    assert.ok(choices.companies[0].cleany, "Cleany first");
+    assert.ok(choices.categories.length >= 1);
+    expectError(await call("GET", "/api/v1/bookings/00000000-0000-4000-8000-000000000000", { token }), 400, "BOOKING_NOT_FOUND");
+    if (all.items[0]) {
+      const one = data(await call("GET", `/api/v1/bookings/${all.items[0].id}`, { token }));
+      assert.equal(one.order.ref, all.items[0].ref);
+      assert.equal(one.company.id, all.items[0].company.id);
+    }
+  });
+
+  test("cancellation requests by status, with each status' count; nothing to decide on an unknown one", async () => {
+    const list = data(await call("GET", "/api/v1/cancellations?status=all", { token }));
+    const n = list.counts;
+    assert.equal(n.pending + n.accepted + n.declined + n.lapsed, n.all);
+    assert.equal(data(await call("GET", "/api/v1/cancellations", { token })).total, n.pending, "waiting ones by default");
+    expectError(await call("POST", "/api/v1/cancellations/00000000-0000-4000-8000-000000000000/decision", { token, body: { decision: "accept" } }), 400, "NO_CANCEL_REQUEST");
+    expectError(await call("POST", "/api/v1/cancellations/00000000-0000-4000-8000-000000000000/decision", { token, body: { decision: "maybe" } }), 400, "VALIDATION_ERROR");
+    expectError(await call("GET", "/api/v1/bookings"), 401, "AUTH_REQUIRED");
+  });
+});

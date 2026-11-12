@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
-import { AlertCircle, Check, MapPin, Phone } from "lucide-react";
+import { AlertCircle, Building2, Check, MapPin, Phone } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Breadcrumbs } from "@/components/ui/breadcrumbs";
@@ -14,6 +14,10 @@ import { controlClass, Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { StateMessage } from "@/components/ui/state-message";
 import { useCompanyErrorMessage } from "@/hooks/use-company-error-message";
+import { useErrorMessage } from "@/hooks/use-error-message";
+import { useAuth } from "@/features/auth/auth-provider";
+import { Link } from "@/i18n/navigation";
+import { bookingsService } from "@/services/bookings.service";
 import { cn } from "@/lib/cn";
 import { formatMoney } from "@/lib/money";
 import { ordersService } from "@/services/orders.service";
@@ -37,11 +41,19 @@ const Row = ({ label, children }) => (
   </div>
 );
 
-export function OrderPage({ id }) {
+export function OrderPage({ id, admin = false }) {
   const t = useTranslations("orders");
+  const tb = useTranslations("bookings");
   const tc = useTranslations("common");
-  const errorMessage = useCompanyErrorMessage();
-  const { data, isPending, isError, error, refetch } = useQuery({ queryKey: ["order", id], queryFn: () => ordersService.get(id), refetchInterval: 60_000 });
+  const companyError = useCompanyErrorMessage();
+  const adminError = useErrorMessage();
+  const errorMessage = admin ? adminError : companyError;
+  const { data, isPending, isError, error, refetch } = useQuery({
+    queryKey: admin ? ["booking", id] : ["order", id],
+    queryFn: () => (admin ? bookingsService.get(id) : ordersService.get(id)),
+    refetchInterval: 60_000,
+  });
+  const list = admin ? { label: tb("title"), href: "/bookings" } : { label: t("title"), href: "/company/orders" };
   if (isPending)
     return (
       <div className="grid h-64 place-items-center">
@@ -51,14 +63,14 @@ export function OrderPage({ id }) {
   if (isError)
     return (
       <>
-        <Breadcrumbs items={[{ label: t("title"), href: "/company/orders" }, { label: t("order") }]} label={tc("breadcrumb")} />
-        <StateMessage icon={AlertCircle} title={error?.code === "ORDER_NOT_FOUND" ? t("notFound") : t("loadFailed")} description={errorMessage(error)} action={<Button variant="secondary" onClick={() => refetch()}>{tc("retry")}</Button>} />
+        <Breadcrumbs items={[list, { label: t("order") }]} label={tc("breadcrumb")} />
+        <StateMessage icon={AlertCircle} title={["ORDER_NOT_FOUND", "BOOKING_NOT_FOUND"].includes(error?.code) ? t("notFound") : t("loadFailed")} description={errorMessage(error)} action={<Button variant="secondary" onClick={() => refetch()}>{tc("retry")}</Button>} />
       </>
     );
-  return <Loaded data={data} />;
+  return <Loaded data={data} list={list} admin={admin} />;
 }
 
-function Loaded({ data }) {
+function Loaded({ data, list, admin }) {
   const t = useTranslations("orders");
   const tc = useTranslations("common");
   const locale = useLocale();
@@ -71,7 +83,7 @@ function Loaded({ data }) {
 
   return (
     <>
-      <Breadcrumbs items={[{ label: t("title"), href: "/company/orders" }, { label: o.ref }]} label={tc("breadcrumb")} />
+      <Breadcrumbs items={[list, { label: o.ref }]} label={tc("breadcrumb")} />
       <div className="mb-5 flex flex-wrap items-center gap-3">
         <h1 className="text-ink text-xl font-semibold">
           <bdi>{o.ref}</bdi>
@@ -161,7 +173,7 @@ function Loaded({ data }) {
         </div>
 
         <aside className="flex flex-col gap-4">
-          <NextStep data={data} />
+          {admin ? <CleanySide data={data} /> : <NextStep data={data} />}
           <section className={section}>
             {heading(t("money"))}
             <dl className="divide-line divide-y">
@@ -512,6 +524,100 @@ function CancelDecisionDialog({ accept, onClose, run }) {
         <textarea id="cd-note" rows={3} maxLength={500} className={cn(controlClass, "h-auto min-h-20 py-2")} value={note} onChange={(e) => setNote(e.target.value)} dir="auto" />
       </Field>
     </FormDialog>
+  );
+}
+
+/**
+ * Cleany's side of a booking (Operations -> Bookings): the company that runs it (it acts in its own pages), the team,
+ * and the customer's cancellation request, which Cleany's team can answer for the company (bookings.refund)
+ */
+function CleanySide({ data }) {
+  const t = useTranslations("orders");
+  const tb = useTranslations("bookings");
+  const locale = useLocale();
+  const { can } = useAuth();
+  const errorMessage = useErrorMessage();
+  const queryClient = useQueryClient();
+  const [deciding, setDeciding] = useState(null);
+  const [note, setNote] = useState("");
+  const c = data.company;
+  const r = data.cancellation;
+  const decide = useMutation({
+    mutationFn: bookingsService.decide,
+    onSuccess: (fresh) => {
+      queryClient.setQueryData(["booking", data.order.id], fresh);
+      queryClient.invalidateQueries({ queryKey: ["bookings"] });
+      queryClient.invalidateQueries({ queryKey: ["cancellations"] });
+      toast.success(tb(deciding === "accept" ? "cancelAccepted" : "cancelDeclined"));
+      setDeciding(null);
+      setNote("");
+    },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  return (
+    <>
+      <section className="border-brand/30 bg-surface rounded-2xl border p-4 sm:p-5">
+        <p className="text-muted text-[12px] font-semibold tracking-[0.14em] uppercase">{tb("company")}</p>
+        <div className="mt-2 flex items-center gap-3">
+          <span className="bg-brand/10 text-brand grid size-10 shrink-0 place-items-center rounded-xl">
+            <Building2 className="size-5" aria-hidden />
+          </span>
+          <div className="min-w-0">
+            {c.cleany ? (
+              <p className="text-ink font-semibold">{pick(locale, c.nameEn, c.nameAr)}</p>
+            ) : (
+              <Link href={`/companies/${c.id}`} className="text-brand font-semibold hover:underline">
+                {pick(locale, c.nameEn, c.nameAr)}
+              </Link>
+            )}
+            <p className="text-muted text-[12.5px]">{c.cleany ? tb("cleanyRuns") : tb("partnerRuns")}</p>
+          </div>
+        </div>
+        {data.team.length > 0 && (
+          <div className="mt-3">
+            <p className="text-muted text-[12px] font-medium">{t("team")}</p>
+            <p className="text-ink text-[13.5px] font-medium">{data.team.map((m) => pick(locale, m.name, m.nameAr)).join(", ")}</p>
+          </div>
+        )}
+      </section>
+
+      {r && (
+        <section className={cn(section, r.status === "pending" && "border-warning/40 bg-warning/5")}>
+          {heading(tb("cancellation"), <Badge tone={r.status === "pending" ? "warning" : r.status === "accepted" ? "danger" : "neutral"}>{tb(`cancelStatus.${r.status}`)}</Badge>)}
+          <p className="text-ink text-[13.5px]">{t(`cancel.reason.${r.reason}`)}</p>
+          {r.note && <p className="text-muted mt-0.5 text-[12.5px]" dir="auto">{r.note}</p>}
+          <p className="text-muted mt-1 text-[12.5px]">{r.fee > 0 ? t("cancel.fee", { pct: r.feePct, amount: formatMoney(r.fee, locale) }) : t("cancel.free")}</p>
+          {r.decisionNote && <p className="text-ink/80 mt-1 text-[12.5px]" dir="auto">{r.decisionNote}</p>}
+          {r.status === "pending" && can("bookings.refund") && (
+            <>
+              <p className="text-muted mt-3 text-[12px]">{tb("decideHint")}</p>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <Button size="sm" onClick={() => setDeciding("accept")}>{t("cancel.accept")}</Button>
+                <Button size="sm" variant="secondary" onClick={() => setDeciding("decline")}>{t("cancel.decline")}</Button>
+              </div>
+            </>
+          )}
+        </section>
+      )}
+
+      {deciding && (
+        <FormDialog
+          title={t(deciding === "accept" ? "cancel.acceptTitle" : "cancel.declineTitle")}
+          description={tb(deciding === "accept" ? "acceptText" : "declineText")}
+          onClose={() => setDeciding(null)}
+          saving={decide.isPending}
+          submitLabel={t(deciding === "accept" ? "cancel.accept" : "cancel.decline")}
+          onSubmit={(e) => {
+            e.preventDefault();
+            decide.mutate({ id: r.id, decision: deciding, note: note.trim() });
+          }}
+        >
+          <Field label={tb("noteForBoth")} htmlFor="bk-note">
+            <textarea id="bk-note" rows={3} maxLength={500} className={cn(controlClass, "h-auto min-h-20 py-2")} value={note} onChange={(e) => setNote(e.target.value)} dir="auto" />
+          </Field>
+        </FormDialog>
+      )}
+    </>
   );
 }
 
