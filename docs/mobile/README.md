@@ -364,6 +364,23 @@ the whole address. `isDefault: true` makes it the default (the earlier one stops
 - **Recently viewed:** opening `GET /catalog/{key}` or `GET /companies/{id}` records it; add `record=false` when loading in
   the background.
 
+### 4.11 Booking: the form, free times, the policy and decisions
+
+- **The form:** `GET /booking/form` (no sign-in) gives the steps, each family's questions per step (`{ key, required,
+  when }`; `conditions` says which answer turns a `when` on: scheduled, business, home, size), the labels, options and
+  limits, in the app's language. Build the form from it: a new category needs no app update.
+- **Free times:** `GET /availability` takes the form's answers (`rooms`, `bathrooms`, `size`, `workers`,
+  `typeHours=res_regular:3`) and works out the visit as the estimate does (`need { hours, teamSize }`), and `area` or
+  `addressId` (a company that doesn't work there: `AREA_NOT_SERVED` at once; `POST /estimate` too). Each time of day has
+  `promo` (the quiet-morning discount, or null).
+- **The policy:** `GET /bookings/{id}/policy` adds `reschedule.minHours`, `cancel.freeCancelHours`, `cancel.lateFeePct`,
+  `cancel.paid`, `cancel.refund` and `reasons` (the cancellation's reasons with their names).
+- **Declining a quotation:** `POST /bookings/{id}/quote/decline { reason?, reasonKey? }` (`reasonKey`: price, time,
+  other_co, not_needed, other); `quotes.final` has `declineReasonKey`, `basis` (site_visit · review) and each material's
+  `nameAr`.
+- **The visit:** each line's `state` (done · skipped · todo) and `skipReason`; `team[].id`; `cancellation.free` and
+  `refund`; `review.id` and `review.status`.
+
 ## 5. The Partner app
 
 ### 5.1 The admin: a normal service
@@ -787,6 +804,14 @@ App API (section 4.10): `GET /catalog` adds `include=types,providers`, `families
 done, response time, badges, languages, listing, promotion line and cover position, and Cleany's own company has a page;
 `record=false`; reviews' `id`; search uses the categories' keywords. Dashboard: a service's app fields and photo, a
 category's tips and search words, a company's "In the app" panel (partners and Cleany), the note after booking.
+
+### The customer app's other requests, group 5: booking (14 November)
+
+App API (section 4.11): new **`GET /booking/form`**; `GET /availability` takes the form's answers, `workers`, `area` /
+`addressId`, and answers `need` and each time of day's `promo`; `POST /estimate` takes `area` / `addressId`; the policy
+adds its numbers, `paid`, `refund` and `reasons`; `reasonKey` on declining a quotation (and an older request's visit);
+the booking adds `quotes.final.basis`, `declineReasonKey`, materials' `nameAr`, `lines[].state` / `skipReason`,
+`team[].id`, `cancellation.free` / `refund`, `review.id`. Companies API: the checklist takes `skipped: [{ id, reason }]`.
 
 ## 9. What comes next
 

@@ -2149,3 +2149,92 @@ describe("[g4] Home, the catalogue, companies and search", { skip: !DASHBOARD_AP
     assert.deepEqual(data(await call("GET", "/api/v1/search/recently-viewed", { headers: guest })).items.map((i) => i.kind), ["company"]);
   });
 });
+
+describe("[g5] booking: the form, availability by the form's answers and area, the policy, decline reasons, the checklist, reviews", () => {
+  const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
+
+  test("[g5] GET /booking/form: the steps, each family's questions with their conditions, labels, options and limits", async () => {
+    const f = data(await call("GET", "/api/v1/booking/form", { lang: "ar" }));
+    assert.deepEqual(f.steps.map((s) => s.key), ["customer", "service", "property", "schedule", "extras", "review"]);
+    assert.equal(f.steps[0].name, "بيانات العميل");
+    assert.deepEqual(f.families.map((x) => x.key), ["cleaning", "maintenance", "repair", "facility", "other"]);
+    assert.deepEqual(f.form.cleaning.property.find((q) => q.key === "rooms"), { key: "rooms", required: true, when: "home" });
+    assert.deepEqual(f.conditions.home, { field: "property_type", in: ["apartment", "villa"] });
+    assert.deepEqual([f.fields.size.unit, f.options.booking_type[1].key, f.limits.files], ["م²", "scheduled", 6]);
+  });
+
+  test("[g5] availability: hours and team from the form's answers, the customer's area, the morning promo; the estimate checks the area", async () => {
+    const q = (extra) => call("GET", `/api/v1/availability?company=${SIDRA}&types=res_regular&days=7&${extra}`);
+    const plain = data(await q(""));
+    assert.deepEqual(plain.need, { hours: 2, teamSize: 1 });
+    const big = data(await q("rooms=6&bathrooms=4&workers=auto"));
+    assert.ok(big.need.hours * big.need.teamSize > 2, "a bigger home takes longer");
+    assert.deepEqual(data(await q("hours=3&workers=2")).need, { hours: 3, teamSize: 2 });
+    const day = plain.days.find((d) => ["sun", "mon", "tue", "wed"].includes(["sun", "mon", "tue", "wed", "thu", "fri", "sat"][new Date(`${d.day}T12:00:00Z`).getUTCDay()]));
+    assert.deepEqual([day.windows.find((w) => w.k === "morning").promo?.kind, day.windows.find((w) => w.k === "afternoon").promo], ["morning", null]);
+    expectError(await q("area=nowhere"), 200, "AREA_NOT_FOUND");
+    const served = data(await call("GET", `/api/v1/companies/${SIDRA}?record=false`)).company.areas.map((a) => a.key);
+    const other = data(await call("GET", "/api/v1/areas")).items.map((a) => a.key).find((k) => !served.includes(k));
+    if (other) {
+      expectError(await q(`area=${other}`), 200, "AREA_NOT_SERVED");
+      expectError(await call("POST", "/api/v1/estimate", { body: { companyId: SIDRA, category: "residential_cleaning", types: ["res_regular"], rooms: 2, area: other } }), 400, "AREA_NOT_SERVED");
+    }
+    assert.ok(data(await q(`area=${served[0]}`)).days.length);
+  });
+
+  test("[g5] a visit: the policy's numbers and reasons, a service skipped with why, the team's ids, the review's id", async () => {
+    const day = nextDay(2, 16);
+    const b = data(
+      await call("POST", "/api/v1/bookings", {
+        body: { companyId: SIDRA, category: "residential_cleaning", types: ["res_regular", "res_move"], rooms: 2, bathrooms: 1, schedule: { type: "scheduled", date: day, window: "afternoon" }, contact: { name: "G5 Customer", phone: "+974 5555 0505" }, address: { area: "al_sadd", street: "Street 9" }, payment: "cash" },
+      }),
+      201,
+    );
+    const C = `/api/v1/bookings/${b.id}`;
+    const policy = data(await call("GET", `${C}/policy`, { lang: "ar", headers: { "X-Booking-Token": b.trackingToken } }));
+    assert.deepEqual([policy.reschedule.minHours, policy.cancel.freeCancelHours, policy.cancel.lateFeePct, policy.cancel.refund, policy.reasons.map((r) => r.key)], [24, 24, 50, 0, ["plans", "mistake", "time", "price", "other"]]);
+    assert.equal(policy.reasons[0].name, "تغيّرت خططي");
+
+    const sidra = await companyLogin("ops@sidra.qa");
+    const O = `/api/v1/orders/${b.id}`;
+    data(await company("POST", `${O}/accept`, { token: sidra, body: { start: `${day}T12:00:00+03:00` } }));
+    const c = data(await company("GET", `${O}/candidates`, { token: sidra }));
+    data(await company("POST", `${O}/assign`, { token: sidra, body: { staffIds: c.members.filter((m) => m.free).map((m) => m.id).slice(0, c.needed) } }));
+    for (const step of ["on-the-way", "arrived", "start"]) data(await company("POST", `${O}/${step}`, { token: sidra }));
+    const lines = data(await company("GET", O, { token: sidra })).lines;
+    expectError(await company("POST", `${O}/checklist`, { token: sidra, body: { done: [lines[0].id], skipped: [{ id: lines[1].id, reason: "" }] } }), 400, "VALIDATION_ERROR");
+    data(await company("POST", `${O}/checklist`, { token: sidra, body: { done: [lines[0].id], skipped: [{ id: lines[1].id, reason: "The customer asked us to skip it." }] } }));
+    let seen = data(await guest("GET", C, b.trackingToken));
+    assert.deepEqual(seen.lines.map((l) => [l.state, l.skipReason]), [["done", null], ["skipped", "The customer asked us to skip it."]]);
+    assert.ok(seen.team.length && seen.team.every((m) => m.id && !("phone" in m)));
+    data(await company("POST", `${O}/finish`, { token: sidra }));
+    data(await company("POST", `${O}/payment`, { token: sidra, body: { method: "cash", amount: seen.booking.money.total } }));
+    expectError(await guest("POST", `${C}/review`, b.trackingToken, { rating: 5, comment: "x".repeat(1001) }), 400, "VALIDATION_ERROR");
+    seen = data(await guest("POST", `${C}/review`, b.trackingToken, { rating: 4, tags: ["punctual", "missed"], comment: "Good, one room left." }));
+    assert.deepEqual([typeof seen.review.id, seen.review.status, seen.review.tags, Boolean(seen.review.createdAt)], ["string", "published", ["punctual", "missed"], true]);
+  });
+
+  test("[g5] a quotation declined with one of the reasons: kept with the words, priced after the site visit", async () => {
+    const day = nextDay(1, 15);
+    const b = data(
+      await call("POST", "/api/v1/bookings", {
+        body: { category: "ac_maintenance", types: ["ac_repair"], wantsQuote: true, schedule: { type: "scheduled", date: day, window: "afternoon" }, contact: { name: "G5 Quote", phone: "+974 5555 0506" }, address: { area: "west_bay" }, description: "The AC is noisy." },
+      }),
+      201,
+    );
+    const cleany = await companyLogin("ops@cleany.qa");
+    const O = `/api/v1/orders/${b.id}`;
+    const start = `${day}T13:00:00+03:00`;
+    const tech = data(await company("GET", `${O}/visit-candidates?start=${encodeURIComponent(start)}`, { token: cleany })).members.find((m) => m.free);
+    data(await company("POST", `${O}/site-visit`, { token: cleany, body: { start, staffId: tech.id } }));
+    data(await company("POST", `${O}/inspection`, { token: cleany, body: { issue: "A loose fan" } }));
+    data(await company("POST", `${O}/final-quote`, { token: cleany, body: { issue: "A loose fan", work: ["Fix the fan"], materials: [{ name: "Fan clip", qty: 1, price: 20 }], labour: 100, duration: { value: 1, unit: "hours" } } }));
+    const C = `/api/v1/bookings/${b.id}`;
+    expectError(await guest("POST", `${C}/quote/decline`, b.trackingToken, { reasonKey: "too_much" }), 400, "VALIDATION_ERROR");
+    const seen = data(await guest("POST", `${C}/quote/decline`, b.trackingToken, { reason: "Another company was cheaper.", reasonKey: "other_co" }));
+    assert.deepEqual(
+      [seen.booking.status, seen.quotes.final.status, seen.quotes.final.declineReasonKey, seen.quotes.final.declineReason, seen.quotes.final.basis, seen.quotes.final.materials[0].nameAr],
+      ["quote_declined", "declined", "other_co", "Another company was cheaper.", "site_visit", "Fan clip"],
+    );
+  });
+});

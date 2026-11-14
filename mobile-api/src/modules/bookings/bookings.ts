@@ -23,6 +23,7 @@ import { optionalText, paged, pageQuery } from "@/utils/paging";
 import { estimateFor, estimateInput } from "@/modules/catalog/catalog";
 import { PROPERTY_TYPES, savedAddress } from "@/modules/addresses/addresses";
 import { BOOKING_KIT } from "@cleany/rules/kits";
+import { CANCEL_REASON_NAMES, DECLINE_REASONS } from "@cleany/rules/values";
 
 // A booking request from the booking form (the app, and the website without an account): priced on the server like
 // the estimate, checked against the company's free times of day (a team trained for every service, on shift and
@@ -85,7 +86,7 @@ const answerFields = {
 };
 
 /** The booking request (POST /bookings): also the Swagger docs' schema */
-export const bookingBody = estimateInput.omit({ date: true, window: true }).extend({
+export const bookingBody = estimateInput.omit({ date: true, window: true, area: true, addressId: true }).extend({
   schedule: z.discriminatedUnion("type", [
     z.object({ type: z.literal("immediate") }),
     z.object({
@@ -476,7 +477,12 @@ export const fileRoute = publicRoute<{ id: string; fileId: string }>(async ({ re
   return fileResponse(file, body);
 });
 
-const decisionBody = z.object({ reason: text(500).optional() });
+const decisionBody = z.object({
+  /** The customer's own words */
+  reason: text(500).optional(),
+  /** Declining: which of the reasons (GET /app/config → values.declineReasons) */
+  reasonKey: z.enum(DECLINE_REASONS).optional(),
+});
 
 /** A decision in a transaction, answering the booking as it is now */
 const decide = (move: "approveVisit" | "declineVisit" | "acceptFinal" | "declineFinal") =>
@@ -484,19 +490,25 @@ const decide = (move: "approveVisit" | "declineVisit" | "acceptFinal" | "decline
     const who = await bookingOwner(req);
     const text = await req.text();
     const body = decisionBody.parse(text ? JSON.parse(text) : {});
-    await withTransaction((tx) => customerDecision(tx, params.id, who, move, body.reason));
+    await withTransaction((tx) => customerDecision(tx, params.id, who, move, body.reason, move === "declineVisit" || move === "declineFinal" ? body.reasonKey : undefined));
     return ok(await customerView(params.id, who));
   });
 
-// POST /api/v1/bookings/:id/visit/approve · /visit/decline { reason? } -> the booking (the free site visit, after the initial quotation)
+// POST /api/v1/bookings/:id/visit/approve · /visit/decline { reason?, reasonKey? } -> the booking (an older request's site visit,
+//   after its initial quotation; declined, the request closes: status quote_declined)
 export const approveVisitRoute = decide("approveVisit");
 export const declineVisitRoute = decide("declineVisit");
-// POST /api/v1/bookings/:id/quote/accept · /quote/decline { reason? } -> the booking (the final quotation, within its 3 days)
+// POST /api/v1/bookings/:id/quote/accept · /quote/decline { reason?, reasonKey? } -> the booking (the final quotation, within its 3 days)
 export const acceptQuoteRoute = decide("acceptFinal");
 export const declineQuoteRoute = decide("declineFinal");
 
-// GET /api/v1/bookings/:id/policy -> { reschedule: { allowed, reason, until }, cancel: { allowed, reason, feePct, fee, freeUntil } }
-export const policyRoute = publicRoute<{ id: string }>(async ({ req, params }) => ok(await customerPolicy(db, params.id, await bookingOwner(req))));
+// GET /api/v1/bookings/:id/policy -> { reschedule: { allowed, reason, until, minHours },
+//   cancel: { allowed, reason, feePct, fee, freeUntil, freeCancelHours, lateFeePct, paid, refund }, reasons: [{ key, name }] }
+export const policyRoute = publicRoute<{ id: string }>(async ({ req, params, locale }) => {
+  const policy = await customerPolicy(db, params.id, await bookingOwner(req));
+  /** The cancellation's reasons (send `reason`: one of these keys) */
+  return ok({ ...policy, reasons: CANCEL_REASON_NAMES.map((r) => ({ key: r.key, name: locale === "ar" ? r.ar : r.en })) });
+});
 
 // POST /api/v1/bookings/:id/reschedule { date, window, altDate? } -> the booking (back to received: the company accepts it again)
 export const rescheduleRoute = publicRoute<{ id: string }>(async ({ req, params }) => {

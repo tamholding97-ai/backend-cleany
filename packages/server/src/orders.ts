@@ -2,6 +2,8 @@ import { z } from "zod";
 import {
   arrivalProblem,
   bookingPolicy,
+  CANCEL_FEE_PCT,
+  CANCEL_FREE_HOURS,
   canOrder,
   customerNotice,
   finalQuoteTotal,
@@ -10,6 +12,7 @@ import {
   orderTab,
   ORDER_MOVES,
   ORDER_TABS,
+  RESCHEDULE_HOURS,
   SITE_VISIT_MINUTES,
   START_OPENS_MINUTES,
   staffNotice,
@@ -20,6 +23,7 @@ import {
   type StaffNoticeKind,
 } from "@cleany/rules/orders";
 import { readBooking, type WindowKey } from "@cleany/rules/settings";
+import { DECLINE_REASONS } from "@cleany/rules/values";
 import type { BookingStatus } from "@cleany/rules/statuses";
 import { addDays, availableMembers, dayKey, dayWindows, openHours, qatarDay, qatarTime } from "@cleany/rules/team";
 import type { Queryable } from "./db";
@@ -382,8 +386,10 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
     )
   ).rows[0];
   const cancelPending = cancel?.status === "pending";
-  // The checklist: the visit's services, each ticked when done
-  const ticked = new Set((events.rows.find((e) => e.kind === "checklist")?.data?.done as string[] | undefined) ?? []);
+  // The checklist: the visit's services, each ticked when done, or skipped with the reason
+  const checklist = events.rows.find((e) => e.kind === "checklist")?.data as { done?: string[]; skipped?: Array<{ id: string; reason: string }> } | undefined;
+  const ticked = new Set(checklist?.done ?? []);
+  const skipped = new Map((checklist?.skipped ?? []).map((x) => [x.id, x.reason]));
   // What the team collected so far, against the total (less: the rest is still owed)
   const collected = Math.round(payments.rows.filter((p) => p.kind === "charge" && p.status === "succeeded").reduce((n, p) => n + Number(p.amount), 0) * 100) / 100;
   const can = Object.fromEntries((Object.keys(ORDER_MOVES) as OrderMove[]).map((m) => [m, canOrder(m, o.status)])) as Record<OrderMove, boolean>;
@@ -500,7 +506,19 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
       payment: { method: r.pay_method, status: r.payment_status },
       pickedUp: Boolean(r.picked_up_at),
     })),
-    lines: lines.rows.map((l) => ({ id: l.id, typeKey: l.type_key, nameEn: l.name_en, nameAr: l.name_ar, hours: num(l.hours), rate: num(l.rate), amount: num(l.amount), done: ticked.has(l.id) })),
+    lines: lines.rows.map((l) => ({
+      id: l.id,
+      typeKey: l.type_key,
+      nameEn: l.name_en,
+      nameAr: l.name_ar,
+      hours: num(l.hours),
+      rate: num(l.rate),
+      amount: num(l.amount),
+      done: ticked.has(l.id),
+      /** The checklist: done · skipped (with skipReason) · todo */
+      state: ticked.has(l.id) ? "done" : skipped.has(l.id) ? "skipped" : "todo",
+      skipReason: skipped.get(l.id) ?? null,
+    })),
     team: team.rows.map((s) => ({ id: s.id, name: s.name, nameAr: s.name_ar, phone: s.phone, jobTitle: s.job_title })),
     payments: payments.rows.map((p) => ({ id: p.id, kind: p.kind, method: p.method, amount: Number(p.amount), status: p.status, createdAt: iso(p.created_at) })),
     events: events.rows.map((e) => ({ id: e.id, kind: e.kind, status: e.status, actorType: e.actor_type, by: (e.data?.by as string) ?? null, note: e.note, data: e.data, createdAt: iso(e.created_at) })),
@@ -778,14 +796,20 @@ export async function moveOrder(q: Queryable, companyId: string, id: string, act
   });
 }
 
-export const checklistBody = z.object({ done: z.array(z.string().uuid()).max(20) });
+export const checklistBody = z.object({
+  /** The services done (their line ids) */
+  done: z.array(z.string().uuid()).max(20),
+  /** The services left undone, each with why (the customer sees it) */
+  skipped: z.array(z.object({ id: z.string().uuid(), reason: z.string().trim().min(1).max(200) })).max(20).default([]),
+});
 
-/** The checklist: the visit's services, ticked as each is done */
+/** The checklist: the visit's services, ticked as each is done, or skipped with the reason */
 export async function checklistOrder(q: Queryable, companyId: string, id: string, actor: OrderActor, body: z.infer<typeof checklistBody>) {
   return step(q, companyId, id, "checklist", async (o) => {
     const lines = (await q.query<{ id: string }>(`SELECT id FROM booking_lines WHERE booking_id = $1`, [o.id])).rows.map((r) => r.id);
     const done = [...new Set(body.done)].filter((d) => lines.includes(d));
-    await addEvent(q, o.id, actor, "checklist", { data: { done, of: lines.length } });
+    const skipped = body.skipped.filter((x, i, all) => lines.includes(x.id) && !done.includes(x.id) && all.findIndex((y) => y.id === x.id) === i);
+    await addEvent(q, o.id, actor, "checklist", { data: { done, skipped, of: lines.length } });
   });
 }
 
@@ -862,10 +886,11 @@ interface QuoteRow {
   sent_at: Date;
   decided_at: Date | null;
   decline_reason: string | null;
+  decline_reason_key: string | null;
 }
 
 const QUOTE_COLUMNS = `id, kind, amount, min_amount, max_amount, issue_en, work, materials, parts, labour, duration_value, duration_unit, note,
-  visit_minutes, valid_until, status, sent_at, decided_at, decline_reason`;
+  visit_minutes, valid_until, status, sent_at, decided_at, decline_reason, decline_reason_key`;
 
 function presentQuote(r: QuoteRow | null) {
   if (!r) return null;
@@ -877,7 +902,7 @@ function presentQuote(r: QuoteRow | null) {
     max: num(r.max_amount),
     issue: r.issue_en,
     work: r.work.map((w) => w.en),
-    materials: r.materials.map((m) => ({ name: m.name.en, qty: m.qty, price: m.price, amount: m.amount })),
+    materials: r.materials.map((m) => ({ name: m.name.en, nameAr: m.name.ar || m.name.en, qty: m.qty, price: m.price, amount: m.amount })),
     parts: Number(r.parts),
     labour: Number(r.labour),
     duration: r.duration_value && r.duration_unit ? { value: Number(r.duration_value), unit: r.duration_unit } : null,
@@ -888,7 +913,9 @@ function presentQuote(r: QuoteRow | null) {
     status: r.status,
     sentAt: iso(r.sent_at),
     decidedAt: iso(r.decided_at),
+    /** Declined: the customer's words, and which of the reasons (price · time · other_co · not_needed · other) */
     declineReason: r.decline_reason,
+    declineReasonKey: r.decline_reason_key,
   };
 }
 
@@ -1041,6 +1068,7 @@ export async function customerDecision(
   who: { memberId: string | null; tokenHash: string | null },
   move: "approveVisit" | "declineVisit" | "acceptFinal" | "declineFinal",
   reason?: string,
+  reasonKey?: (typeof DECLINE_REASONS)[number],
 ) {
   const o = /^[0-9a-f-]{36}$/i.test(bookingId)
     ? (
@@ -1065,9 +1093,14 @@ export async function customerDecision(
 
   if (move === "approveVisit" || move === "declineVisit") {
     const approve = move === "approveVisit";
-    await q.query(`UPDATE booking_quotes SET status = $2, decided_at = now(), decline_reason = $3 WHERE booking_id = $1 AND kind = 'initial' AND status = 'sent'`, [o.id, approve ? "approved" : "declined", approve ? null : reason || null]);
+    await q.query(`UPDATE booking_quotes SET status = $2, decided_at = now(), decline_reason = $3, decline_reason_key = $4 WHERE booking_id = $1 AND kind = 'initial' AND status = 'sent'`, [
+      o.id,
+      approve ? "approved" : "declined",
+      approve ? null : reason || null,
+      approve ? null : (reasonKey ?? null),
+    ]);
     await setStatus(q, o.id, approve ? "visit_approved" : "quote_declined");
-    await customer(approve ? "visit.approved" : "visit.declined", approve ? "visit_approved" : "quote_declined", reason);
+    await customer(approve ? "visit.approved" : "visit.declined", approve ? "visit_approved" : "quote_declined", reason, approve ? {} : { reasonKey: reasonKey ?? null });
     await noticeCompany(
       q,
       o,
@@ -1083,7 +1116,12 @@ export async function customerDecision(
       await q.query(`UPDATE booking_quotes SET status = 'expired' WHERE id = $1`, [quote.id]);
       throw new AppError("QUOTE_EXPIRED", "This quotation has expired: ask the company for a new one");
     }
-    await q.query(`UPDATE booking_quotes SET status = $2, decided_at = now(), decline_reason = $3 WHERE id = $1`, [quote.id, accept ? "accepted" : "declined", accept ? null : reason || null]);
+    await q.query(`UPDATE booking_quotes SET status = $2, decided_at = now(), decline_reason = $3, decline_reason_key = $4 WHERE id = $1`, [
+      quote.id,
+      accept ? "accepted" : "declined",
+      accept ? null : reason || null,
+      accept ? null : (reasonKey ?? null),
+    ]);
     if (accept) {
       const settings = readBooking((await q.query<{ value: unknown }>(`SELECT value FROM platform_settings WHERE key = 'booking'`)).rows[0]?.value ?? null);
       const t = finalQuoteTotal({ materials: quote.materials, labour: Number(quote.labour), vatRate: settings.vatRate });
@@ -1093,7 +1131,7 @@ export async function customerDecision(
     } else {
       await setStatus(q, o.id, "quote_declined", "payment_status = 'void'");
     }
-    await customer(accept ? "quote.accepted" : "quote.declined", accept ? "quote_accepted" : "quote_declined", reason, { total: Number(quote.amount) });
+    await customer(accept ? "quote.accepted" : "quote.declined", accept ? "quote_accepted" : "quote_declined", reason, { total: Number(quote.amount), ...(accept ? {} : { reasonKey: reasonKey ?? null }) });
     await noticeStaff(q, o, await visitTechOf(q, o.id, ["done"]), accept ? "quote_accepted" : "quote_declined");
     await noticeCompany(
       q,
@@ -1120,8 +1158,8 @@ export async function customerBooking(q: Queryable, bookingId: string, who: { me
   if (!row) throw new AppError("BOOKING_NOT_FOUND", "This booking doesn't exist");
   const d = await loadOrder(q, row.company_id, bookingId);
   const review = (
-    await q.query<{ rating: number; tags: string[]; comment: string | null; status: string; reply: string | null; created_at: Date }>(
-      `SELECT rating, tags, comment, status, reply, created_at FROM reviews WHERE booking_id = $1`,
+    await q.query<{ id: string; rating: number; tags: string[]; comment: string | null; status: string; reply: string | null; created_at: Date }>(
+      `SELECT id, rating, tags, comment, status, reply, created_at FROM reviews WHERE booking_id = $1`,
       [bookingId],
     )
   ).rows[0];
@@ -1138,18 +1176,35 @@ export async function customerBooking(q: Queryable, bookingId: string, who: { me
         : null;
   // What the customer reads: no internal notes, no order fee, the team by name and role only (no personal phones)
   return {
-    review: review ? { rating: review.rating, tags: review.tags, comment: review.comment, status: review.status, reply: review.reply, createdAt: iso(review.created_at) } : null,
+    /** status: published · pending_moderation (a comment with a link waits for Cleany) · hidden */
+    review: review ? { id: review.id, rating: review.rating, tags: review.tags, comment: review.comment, status: review.status, reply: review.reply, createdAt: iso(review.created_at) } : null,
     booking: { ...d.order, money: { ...d.order.money, feePct: undefined, fee: undefined }, customer: undefined, tab: undefined },
     company: { id: company.id, kind: company.kind, nameEn: company.name_en, nameAr: company.name_ar },
     lines: d.lines,
     payments: d.payments,
-    team: d.team.map((m) => ({ name: m.name, nameAr: m.nameAr, jobTitle: m.jobTitle })),
-    quotes: d.quotes,
+    team: d.team.map((m) => ({ id: m.id, name: m.name, nameAr: m.nameAr, jobTitle: m.jobTitle })),
+    /** final.basis: site_visit (priced after the site visit) · review (priced from the request) */
+    quotes: { ...d.quotes, final: d.quotes.final ? { ...d.quotes.final, basis: d.siteVisit?.status === "done" ? "site_visit" : "review" } : null },
     siteVisit: d.siteVisit
       ? { start: d.siteVisit.start, end: d.siteVisit.end, status: d.siteVisit.status, technician: d.siteVisit.staff, issue: d.siteVisit.issue, findings: d.siteVisit.findings, photos: d.siteVisit.photos }
       : null,
     /** The customer's cancellation request: waiting for the company, or decided (fee: what a late cancellation costs) */
-    cancellation: d.cancellation ? { id: d.cancellation.id, reason: d.cancellation.reason, note: d.cancellation.note, fee: d.cancellation.fee, feePct: d.cancellation.feePct, status: d.cancellation.status, createdAt: d.cancellation.createdAt, decidedAt: d.cancellation.decidedAt } : null,
+    cancellation: d.cancellation
+      ? {
+          id: d.cancellation.id,
+          reason: d.cancellation.reason,
+          note: d.cancellation.note,
+          fee: d.cancellation.fee,
+          feePct: d.cancellation.feePct,
+          /** No fee (asked more than 24 h before) */
+          free: d.cancellation.fee === 0,
+          /** What goes back to the customer if it's accepted: paid so far less the fee */
+          refund: Math.max(0, Math.round((paid - d.cancellation.fee) * 100) / 100),
+          status: d.cancellation.status,
+          createdAt: d.cancellation.createdAt,
+          decidedAt: d.cancellation.decidedAt,
+        }
+      : null,
     /** The photos and videos sent with the request (`url` added by the API) */
     files: d.files,
     /** The team's photos of the finished work (`url` added by the API) */
@@ -1269,9 +1324,18 @@ async function policyOf(q: Queryable, o: OrderRow & { company_kind: "cleany" | "
   });
 }
 
-/** What the customer can do now: move it (until when) and ask to cancel it (with the fee) */
+/**
+ * What the customer can do now: move it (until when, at least RESCHEDULE_HOURS before) and ask to cancel it (free until
+ * CANCEL_FREE_HOURS before, then CANCEL_FEE_PCT of the total; refund: what would go back of what's been paid)
+ */
 export async function customerPolicy(q: Queryable, bookingId: string, who: Who) {
-  return policyOf(q, await lockCustomerBooking(q, bookingId, who));
+  const o = await lockCustomerBooking(q, bookingId, who);
+  const p = await policyOf(q, o);
+  const paid = await collectedOf(q, o.id);
+  return {
+    reschedule: { ...p.reschedule, minHours: RESCHEDULE_HOURS },
+    cancel: { ...p.cancel, freeCancelHours: CANCEL_FREE_HOURS, lateFeePct: CANCEL_FEE_PCT, paid, refund: Math.max(0, Math.round((paid - p.cancel.fee) * 100) / 100) },
+  };
 }
 
 export const rescheduleBody = z.object({

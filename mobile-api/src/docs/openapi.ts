@@ -1948,6 +1948,34 @@ export const openApiSpec = {
         },
       },
     },
+    "/api/v1/booking/form": {
+      get: {
+        tags: ["Bookings"],
+        summary: "The booking form: its steps, each family's questions, the labels, options and limits (no sign-in)",
+        description:
+          "The same kit as the website's form and the server's checks, in the app's language. `form[family][step]` lists the questions: " +
+          "`{ key, required, when }`; a `when` is asked (and required) only when that condition holds (`conditions`: scheduled, " +
+          "business, home, size: which answer turns it on). `common`: the customer, location and review steps every booking has. " +
+          "`fields`: each question's `name`, `placeholder`, `hint`, `unit`. `options`: every list (`{ key, name, subtitle? }`). " +
+          "`limits`: files, sizes in MB, characters. `text`: the estimate's and the confirmation's sentences ({h}, {n}, {rate} filled in " +
+          "by the app). A category asks its family's questions, so a new category needs no app update. The categories and their " +
+          "services: GET /catalog.",
+        responses: {
+          200: ok("The form", { type: "object" }, {
+            version: 2,
+            steps: [{ key: "customer", name: "Customer details", subtitle: "Who the booking is for" }],
+            families: [{ key: "cleaning", name: "Cleaning", pricing: "estimate" }],
+            form: { cleaning: { property: [{ key: "property_type", required: true, when: null }, { key: "rooms", required: true, when: "home" }] } },
+            common: { customer: [{ key: "company", required: true, when: "business" }] },
+            conditions: { home: { field: "property_type", in: ["apartment", "villa"] }, scheduled: { field: "booking_type", in: ["scheduled"] } },
+            fields: { size: { name: "Property size", unit: "m²", placeholder: "e.g. 150", hint: "Required for offices and commercial places" } },
+            options: { booking_type: [{ key: "immediate", name: "Immediate", subtitle: "The first available team" }] },
+            limits: { files: 6, image_mb: 10, video_mb: 40, total_mb: 100, description: 2000, instructions: 1000 },
+            text: { confirm_note: { name: "Cleany confirms the exact arrival time within your preferred time of day." } },
+          }),
+        },
+      },
+    },
     "/api/v1/availability": {
       get: {
         tags: ["Bookings"],
@@ -1959,22 +1987,44 @@ export const openApiSpec = {
           "`past` (over, or less than the lead time away: today's answers change as the day goes on), `closed` (Cleany or the company is closed then), " +
           "`no_team` (not enough people trained for these services work then, even with no other visits) or `full` (they're busy with other " +
           "visits, or the visit doesn't fit). " +
-          "Requests waiting to be accepted and confirmed visits without a team count too. `next`: the next four free ones.",
+          "Requests waiting to be accepted and confirmed visits without a team count too. `next`: the next four free ones. " +
+          "**The visit:** send the form's answers (`rooms`, `bathrooms`, `size`, `workers`, `typeHours`) and the server works out its " +
+          "hours and team as POST /estimate does (`need` says what it used); or `hours` and `teamSize` (`workers` is the same as " +
+          "teamSize). Without them: 2 hours, 1 person. Without `types`: any member counts (no skill check). **The area:** `area` or " +
+          "`addressId` (signed in) answers AREA_NOT_SERVED at once for a company that doesn't work there. A time of day with the " +
+          "quiet-morning discount has `promo { kind: \"morning\", pct }`.",
         parameters: [
           { name: "company", in: "query", schema: { type: "string", format: "uuid" }, description: "The company (Cleany when left out)" },
           { name: "types", in: "query", schema: { type: "string" }, example: "res_regular,deep_home", description: "service_types keys, comma-separated" },
-          { name: "hours", in: "query", schema: { type: "number", default: 2 } },
-          { name: "teamSize", in: "query", schema: { type: "integer", default: 1 } },
+          { name: "rooms", in: "query", schema: { type: "integer" } },
+          { name: "bathrooms", in: "query", schema: { type: "integer" } },
+          { name: "size", in: "query", schema: { type: "number" }, description: "m²" },
+          { name: "workers", in: "query", schema: { type: "string" }, example: "auto", description: "\"auto\" or 1–5" },
+          { name: "typeHours", in: "query", schema: { type: "string" }, example: "res_regular:3,deep_home:2", description: "The hours the customer chose per service (1–8)" },
+          { name: "hours", in: "query", schema: { type: "number", default: 2 }, description: "Without the form's answers" },
+          { name: "teamSize", in: "query", schema: { type: "integer", default: 1 }, description: "Without the form's answers" },
+          { name: "area", in: "query", schema: { type: "string" }, example: "al_sadd" },
+          { name: "addressId", in: "query", schema: { type: "string", format: "uuid" }, description: "One of the customer's saved addresses (signed in)" },
           { name: "from", in: "query", schema: { type: "string", format: "date" } },
           { name: "days", in: "query", schema: { type: "integer", default: 7, maximum: 31 } },
         ],
         responses: {
           200: ok("Day by day, and the next free ones", { type: "object" }, {
             companyId: "5a1d0000-0000-4000-8000-000000000001",
-            days: [{ day: "2026-11-15", windows: [{ k: "morning", from: "08:00", to: "12:00", ok: true, reason: null, start: "2026-11-15T05:00:00.000Z" }] }],
+            need: { hours: 3, teamSize: 2 },
+            days: [{ day: "2026-11-15", windows: [{ k: "morning", from: "08:00", to: "12:00", ok: true, reason: null, start: "2026-11-15T05:00:00.000Z", promo: { kind: "morning", pct: 10 } }] }],
             next: [{ day: "2026-11-15", k: "morning", start: "2026-11-15T05:00:00.000Z" }],
           }),
-          400: errors(400, [VALIDATION, TOO_MANY, ["COMPANY_NOT_FOUND", "No such company taking bookings"], ["SERVICE_NOT_FOUND", "One of `types` isn't in the catalogue"]]),
+          400: errors(400, [
+            VALIDATION,
+            TOO_MANY,
+            ["COMPANY_NOT_FOUND", "No such company taking bookings"],
+            ["SERVICE_NOT_FOUND", "One of `types` isn't in the catalogue"],
+            ["AREA_NOT_SERVED", "The company doesn't work in the customer's area"],
+            ["AREA_NOT_FOUND", "Not one of the areas Cleany serves"],
+            ["ADDRESS_NOT_FOUND", "Not one of the customer's addresses"],
+            ["SERVICE_NOT_OFFERED", "With the form's answers: the company doesn't offer one of these services"],
+          ]),
         },
       },
     },
@@ -2092,7 +2142,11 @@ export const openApiSpec = {
           "`timeConfirmedAt`, `onTheWayAt`, `arrivedAt`, `startedAt`, `completedAt`, `cancelledAt`), `rescheduled` (how many times it was moved) " +
           "and `money` (`subtotal`, `discountKind`, `discount`, `vat`, `total`, `paymentMethod`, `paymentStatus`, and what the team " +
           "`collected`, with the `balance` still owed); `lines` the services (hours, rate, " +
-          "amount, `done` on the checklist); `events` the timeline; `cancellation` the customer's cancellation request; `files` the photos and " +
+          "amount, `done`, and the checklist's `state`: done · skipped · todo, with `skipReason`); `events` the timeline; `cancellation` the " +
+          "customer's cancellation request (`free`: no fee; `refund`: what goes back of what's been paid); `team[] { id, name, nameAr, " +
+          "jobTitle }` (no personal phones or photos); `quotes.final.basis`: site_visit (priced after the site visit) or review (priced " +
+          "from the request), `declineReasonKey` and each material's `nameAr`; `review { id, rating, tags, comment, status, reply, " +
+          "createdAt }`; `files` the photos and " +
           "videos sent with it; `finishPhotos` the team's photos of the finished work; `due` what's still owed (`outstanding` after the visit, " +
           "also when the team collected less than the total, or a late cancellation's `late_fee`), else null; `booking.cancelReason`: the " +
           "company's reason when it couldn't do it (`unable`), when it gave one; " +
@@ -2104,10 +2158,11 @@ export const openApiSpec = {
         responses: {
           200: ok("The booking", { type: "object" }, {
             booking: { id: "…", ref: "CLN-40004", status: "quote_sent", pricing: "quote" },
-            quotes: { initial: null, final: { amount: 290, issue: "Blocked drain line", work: ["Clear the drain line"], materials: [{ name: "Drain tray", qty: 1, price: 85, amount: 85 }], labour: 180, duration: { value: 3, unit: "hours" }, validUntil: "…", expired: false, status: "sent", sentAt: "…" } },
+            quotes: { initial: null, final: { amount: 290, issue: "Blocked drain line", work: ["Clear the drain line"], materials: [{ name: "Drain tray", nameAr: "صينية التصريف", qty: 1, price: 85, amount: 85 }], labour: 180, duration: { value: 3, unit: "hours" }, validUntil: "…", expired: false, status: "sent", sentAt: "…", declineReason: null, declineReasonKey: null, basis: "site_visit" } },
             siteVisit: { start: "…", end: "…", status: "done", technician: "Rahul Nair", issue: "Blocked drain line", findings: "The drain tray is cracked.", photos: [{ id: "…", kind: "image", name: "tray.webp", mimeType: "image/webp", sizeBytes: 120400, width: 1600, height: 1200, createdAt: "…", url: "/api/v1/bookings/…/files/…" }] },
             company: { id: "…", kind: "cleany", nameEn: "Cleany", nameAr: "كليني" },
-            team: [{ name: "Rahul Nair", nameAr: "راهول ناير", jobTitle: "Technician" }],
+            team: [{ id: "…", name: "Rahul Nair", nameAr: "راهول ناير", jobTitle: "Technician" }],
+            lines: [{ id: "…", typeKey: "pl_block", nameEn: "Blocked drains", nameAr: "انسداد المجاري", hours: 3, rate: null, amount: null, done: false, state: "skipped", skipReason: "No access to the roof." }],
             cancellation: null,
             files: [{ id: "…", kind: "image", name: "leak.webp", mimeType: "image/webp", sizeBytes: 184220, width: 1600, height: 1200, createdAt: "…", url: "/api/v1/bookings/…/files/…" }],
             finishPhotos: [],
@@ -2169,8 +2224,12 @@ export const openApiSpec = {
       post: {
         tags: ["Bookings"],
         summary: "Decline the site visit: the request closes (only a request made before 14 November, in `visit_approval`)",
-        requestBody: jsonBody({ type: "object" }, { reason: "Too expensive." }),
-        responses: { 200: ok("The booking", { type: "object" }, { booking: { status: "quote_declined" } }), 400: errors(400, [["WRONG_STEP", "Not waiting for this"]]) },
+        description: "The booking's status becomes `quote_declined` (the closed state of a quoted request, whichever step was declined); its event is `visit.declined`. `reasonKey`: one of GET /app/config → values.declineReasons.",
+        requestBody: jsonBody(
+          { type: "object", properties: { reason: { type: "string", maxLength: 500 }, reasonKey: { type: "string", enum: ["price", "time", "other_co", "not_needed", "other"] } } },
+          { reason: "Too expensive.", reasonKey: "price" },
+        ),
+        responses: { 200: ok("The booking", { type: "object" }, { booking: { status: "quote_declined" } }), 400: errors(400, [["WRONG_STEP", "Not waiting for this"], ["BOOKING_NOT_FOUND", "Not yours"], VALIDATION]) },
       },
     },
     "/api/v1/bookings/{id}/quote/accept": {
@@ -2185,8 +2244,12 @@ export const openApiSpec = {
       post: {
         tags: ["Bookings"],
         summary: "Decline the final quotation: the request closes",
-        requestBody: jsonBody({ type: "object" }, { reason: "I'll wait." }),
-        responses: { 200: ok("The booking", { type: "object" }, { booking: { status: "quote_declined" } }), 400: errors(400, [["WRONG_STEP", "Not waiting for this"]]) },
+        description: "`reasonKey`: price · time · other_co · not_needed · other (names: GET /app/config → values.declineReasons); it comes back on `quotes.final.declineReasonKey`, with `declineReason` (the words).",
+        requestBody: jsonBody(
+          { type: "object", properties: { reason: { type: "string", maxLength: 500 }, reasonKey: { type: "string", enum: ["price", "time", "other_co", "not_needed", "other"] } } },
+          { reason: "I'll wait.", reasonKey: "time" },
+        ),
+        responses: { 200: ok("The booking", { type: "object" }, { booking: { status: "quote_declined" } }), 400: errors(400, [["WRONG_STEP", "Not waiting for this"], ["BOOKING_NOT_FOUND", "Not yours"], VALIDATION]) },
       },
     },
     "/api/v1/bookings/{id}/policy": {
@@ -2195,11 +2258,14 @@ export const openApiSpec = {
         summary: "What the customer can do now: move the visit (until when) and ask to cancel it (with the fee)",
         description:
           "Moving: until 24 hours before the visit, while it isn't on the way and no cancellation request waits. Cancelling (a partner's booking " +
-          "only; Cleany's own visits are moved instead): free until 24 hours before, then 50 % of the total. Same owner rules as GET /bookings/{id}.",
+          "only; Cleany's own visits are moved instead): free until 24 hours before, then 50 % of the total. Same owner rules as GET /bookings/{id}. " +
+          "`reschedule.minHours` (24), `cancel.freeCancelHours` (24), `cancel.lateFeePct` (50), `cancel.paid` (paid so far), `cancel.refund` " +
+          "(what would go back: paid less the fee) and `reasons` (the cancellation's reasons, to send as `reason`).",
         responses: {
           200: ok("The policy", { type: "object" }, {
-            reschedule: { allowed: true, reason: null, until: "2026-11-14T05:00:00.000Z" },
-            cancel: { allowed: true, reason: null, feePct: 0, fee: 0, freeUntil: "2026-11-14T05:00:00.000Z" },
+            reschedule: { allowed: true, reason: null, until: "2026-11-14T05:00:00.000Z", minHours: 24 },
+            cancel: { allowed: true, reason: null, feePct: 0, fee: 0, freeUntil: "2026-11-14T05:00:00.000Z", freeCancelHours: 24, lateFeePct: 50, paid: 0, refund: 0 },
+            reasons: [{ key: "plans", name: "My plans changed" }, { key: "mistake", name: "Booked by mistake" }, { key: "time", name: "The time doesn't suit me" }, { key: "price", name: "The price" }, { key: "other", name: "Something else" }],
           }),
           400: errors(400, [["BOOKING_NOT_FOUND", "Not this customer's booking"]]),
         },
@@ -2521,10 +2587,15 @@ export const openApiSpec = {
       post: {
         tags: ["Bookings"],
         summary: "Rate a completed visit (1–5, tags, a comment): once, within 30 days",
-        description: "Signed in, or the private link's `X-Booking-Token`. A comment with a link waits for Cleany's moderation; the others are published at once. The booking answers with `review`, and `can.review` says when rating is open.",
-        requestBody: jsonBody({ type: "object", required: ["rating"] }, { rating: 5, tags: ["On time", "Thorough"], comment: "Great team, very careful." }),
+        description:
+          "Signed in, or the private link's `X-Booking-Token`. `tags`: the tags' keys (punctual, thorough, friendly, respectful, value, " +
+          "missed, late: GET /app/config → values.reviewTags), up to 6; `comment` up to 1000 characters. A comment with a link waits " +
+          "for Cleany's moderation; the others are published at once. The booking answers with `review { id, rating, tags, comment, " +
+          "status (published · pending_moderation · hidden), reply, createdAt }`; `can.review` and `reviewUntil` (30 days after the " +
+          "visit) say when rating is open.",
+        requestBody: jsonBody({ type: "object", required: ["rating"] }, { rating: 5, tags: ["punctual", "thorough"], comment: "Great team, very careful." }),
         responses: {
-          200: ok("The booking", { type: "object" }, { review: { rating: 5, tags: ["On time"], comment: "Great team", status: "published" }, can: { review: false } }),
+          200: ok("The booking", { type: "object" }, { review: { id: "…", rating: 5, tags: ["punctual", "thorough"], comment: "Great team", status: "published", reply: null, createdAt: "…" }, can: { review: false } }),
           400: errors(400, [["ALREADY_REVIEWED", "Rated already"], ["CANNOT_REVIEW", "Not completed, or more than 30 days ago"]]),
         },
       },
@@ -2713,6 +2784,7 @@ export const openApiSpec = {
         summary: "The price of a visit with one company",
         description:
           "Always calculated here (the dashboard's preview uses the same calculator). Cleany's prices when `companyId` is left out. " +
+          "With `area` or `addressId` (signed in), a company that doesn't work there answers AREA_NOT_SERVED. " +
           "`pricing: quote` when the visit is priced by quotation instead, with `quote` saying why: family (not cleaning), type (a service " +
           "priced by quotation), mixed (some of each), big (longer than the longest visit), or the customer asked (`wantsQuote`). One " +
           "discount, the largest: the first booking (signed-in customers with no booking yet), the morning time of day on its days. " +

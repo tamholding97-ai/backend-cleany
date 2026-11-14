@@ -114,8 +114,8 @@ first: it explains the APIs, the flows and what changed.
 
 | # | Status | Answer |
 | --- | --- | --- |
-| C76 | Later | Availability and estimate by the customer's area. |
-| C77 | Done (part) | `no_team` added. The form's answers, `workers` as the name and the per-window `promo`: later. |
+| C76 | Done | `area` or `addressId` (signed in) on `GET /availability` and `POST /estimate`: a company that doesn't work there answers `AREA_NOT_SERVED` at once (`AREA_NOT_FOUND` for an unknown area, `ADDRESS_NOT_FOUND` for an address not theirs). |
+| C77 | Done | `GET /availability` takes the form's answers (`rooms`, `bathrooms`, `size`, `workers`, `typeHours=res_regular:3,deep_home:2`) and works out the hours and team as `POST /estimate` does (`need { hours, teamSize }` says what it used); `workers` is accepted (`teamSize` still works). Without answers: 2 hours, 1 person; without `types`: any member counts. Each time of day has `promo` (`{ kind: "morning", pct }` on the quiet mornings, else null). `no_team` is there. |
 | C78, C25 | Done (part) | `POST /estimate`'s body schema is now in Swagger (from the server's rules: `hours` `{ typeKey: 1–8 }`, `workers` `"auto"` or 1–5, `materials` `company` · `customer`, `size` in m²). `quote` reasons: `family` (priced by quotation), `type` (a service without estimate rules), `mixed`, `big` (longer than the longest visit), `empty`. `discount.kind`: `first` (first booking), `morning` (quiet mornings), `company` (the company's offer). Rate limit: 120 a minute per address. |
 
 ### 2.8 Booking form
@@ -123,7 +123,7 @@ first: it explains the APIs, the flows and what changed.
 | # | Status | Answer |
 | --- | --- | --- |
 | C80–C82 | Done | Section 1. |
-| C79 | Later | The booking form from the API. |
+| C79 | Done | `GET /booking/form`: the steps, each family's questions per step (`{ key, required, when }`, with `conditions` saying which answer turns a `when` on), every question's label, placeholder and hint, every list of options and the limits, in the app's language, from the same kit as the website and the server's checks. A new category is asked its family's questions. |
 | C5, C83 | Done | Swagger has every field and value: `contact.type` `individual` · `business`, `contact.business` (the company's name; there's no `contact.company`), `contact.vat`, `payment` `cash` · `card_on_site` (`pay_link` and online with the card gateway), `schedule.type` `immediate` · `scheduled`, `workers` `"auto"` or 1–5, `wantsQuote`, `materials` `company` · `customer`. |
 | C10 | Done | `POST /bookings/{id}/files` (README §4.3). Send iPhone photos as JPEG. |
 
@@ -133,11 +133,11 @@ first: it explains the APIs, the flows and what changed.
 | --- | --- | --- |
 | C85–C87 | Done | Section 1. |
 | C16, C84 | Done | Rows: `company { id, kind, nameEn, nameAr }` (**`company` is now an object**; the name as text is `companyName`), `services`, `hours`, `workers`, `address`, `reviewed`, `completedAt`, `endAt`, `arrivedAt`, `cancelRequest`, and `counts` per tab. |
-| C88 | Done (part) | `team[] { name, nameAr, jobTitle }` (no personal phones: decided for the team's privacy; photos later); the checklist is `lines[].done` (a skipped reason: later); `address.buildingName`, `floor`, `notes`; `cancellation { id, reason, note, fee, feePct, status, createdAt, decidedAt }` (`fee: 0` means free); `booking.cancelReason` and `cancelledAt`; `can.review` and `reviewUntil`: **30 days** after the visit. |
-| C17 | Answer | `quotes.final` has `work`, `materials` (names, qty, price), `parts`, `labour`, `duration`, `amount`, `validUntil`, `expired`, `status`, `sentAt`, `decidedAt` (declined on) and `declineReason`. Per-service prices and `basis`: later. |
-| C89 | Later | The policy's extra fields. |
-| C90 | Answer, Later | The cancellation reasons are exactly yours: `plans`, `mistake`, `time`, `price`, `other` (and `note`). The visit's approval and decline are gone for new requests (only older ones in `visit_approval` use them). `reasonKey` on the quotation's decline: later. |
-| C91 | Answer | See C9 above. |
+| C88 | Done | `team[] { id, name, nameAr, jobTitle }` (no personal phones: decided for the team's privacy; team members have no photos yet); the checklist: `lines[].state` (`done` · `skipped` · `todo`) with `skipReason` (the Team app sends `skipped: [{ id, reason }]`); `address.buildingName`, `floor`; parking goes in the access notes (the form's hint: "Security, parking, entry, gate code…"), no field of its own; `cancellation { id, reason, note, fee, feePct, free, refund, status, createdAt, decidedAt }`; `booking.cancelReason` and `cancelledAt`; `can.review` and `reviewUntil`: **30 days** after the visit (confirmed). |
+| C17 | Done | `quotes.final`: `work`, `materials` (`name`, `nameAr`, qty, price, amount), `parts`, `labour`, `duration`, `amount`, `validUntil`, `expired`, `status`, `sentAt`, `decidedAt`, `declineReason`, **`declineReasonKey`** and **`basis`** (`site_visit`: priced after the site visit · `review`: from the request). A quotation is one price for the job (labour and materials), not per service. |
+| C89 | Done | `GET /bookings/{id}/policy`: `reschedule.minHours` (24), `cancel.freeCancelHours` (24), `cancel.lateFeePct` (50), `cancel.paid`, `cancel.refund` (what would go back: paid less the fee) and `reasons[] { key, name }`. |
+| C90 | Done | The cancellation reasons are exactly yours: `plans`, `mistake`, `time`, `price`, `other` (and `note`). **`reasonKey`** on `/quote/decline` and `/visit/decline` (`price`, `time`, `other_co`, `not_needed`, `other`; names: `/app/config` → `values.declineReasons`), with `reason` for the words. `/visit/decline` leaves the request `quote_declined` (the closed state of a quoted request; its event is `visit.declined`); `BOOKING_NOT_FOUND` is in Swagger. Only requests made before 14 November use the visit's approval. |
+| C91 | Done | Tags are the ids; `comment` up to 1000 characters (600 in the app is fine); `review { id, rating, tags, comment, status, reply, createdAt }` on the booking; `status`: `published` · `pending_moderation` (a comment with a link) · `hidden`. |
 
 ### 2.10 Payments and receipts
 

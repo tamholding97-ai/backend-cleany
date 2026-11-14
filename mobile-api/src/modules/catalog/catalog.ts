@@ -16,6 +16,7 @@ import { ok } from "@/lib/response";
 import { noteViewed } from "@/lib/viewed";
 import { authenticate } from "@/middleware/auth.middleware";
 import { parseBody, parseQuery, publicRoute } from "@/middleware/route";
+import { checkArea } from "@/modules/availability/area";
 
 // Services for customers (the app's Home, a category's page and the booking form's price; the website's booking
 // form uses the same): the categories Cleany's team switched on, and in each one who customers can book: Cleany
@@ -395,6 +396,9 @@ const estimateBody = z.object({
   window: z.enum(WINDOW_KEYS).nullable().default(null),
   /** The customer asked for a quotation instead */
   wantsQuote: z.boolean().default(false),
+  /** The customer's area, or one of their saved addresses (signed in): a company that doesn't work there answers AREA_NOT_SERVED */
+  area: z.string().trim().max(60).optional(),
+  addressId: z.string().uuid().optional(),
 });
 
 /** The signed-in member, when the request carries a token (a bad or old token answers 401: refresh and try again) */
@@ -482,6 +486,14 @@ export const estimateRoute = publicRoute(async ({ req, ip, locale }) => {
   if (hitRateLimit(`estimate:${ip}`, 120, 60_000)) throw Errors.tooManyAttempts();
   const input = await parseBody(req, estimateBody);
   const member = await memberIfSignedIn(req);
+  if (input.area || input.addressId) {
+    const c = await queryOne<{ areas: string[] }>(
+      input.companyId ? `SELECT areas FROM companies WHERE id = $1 AND deleted_at IS NULL` : `SELECT areas FROM companies WHERE kind = 'cleany' AND deleted_at IS NULL LIMIT 1`,
+      input.companyId ? [input.companyId] : [],
+    );
+    if (!c) throw new AppError("COMPANY_NOT_FOUND", "This company isn't available");
+    await checkArea(req, c.areas, input.area, input.addressId);
+  }
   const { company, rows, result, firstBooking } = await estimateFor(input, member?.id ?? null);
   const names = new Map(rows.map((r) => [r.key, pick(r.name_en, r.name_ar, locale)]));
   return ok({
