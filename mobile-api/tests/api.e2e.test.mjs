@@ -482,6 +482,9 @@ describe("a request priced by quotation: the site visit straight away, the techn
     assert.equal(booked.order.status, "confirmed");
     const events = data(await guest("GET", C(), guestToken)).events.map((e) => e.kind);
     for (const k of ["visit.scheduled", "visit.inspected", "quote.final_sent", "quote.accepted"]) assert.ok(events.includes(k), k);
+    // Rahul's bell: the site visit given to him, then the customer's answer to his quotation
+    const kinds = data(await company("GET", "/api/v1/staff/notices", { token: rahul })).notices.filter((n) => n.data.bookingId === id).map((n) => n.kind);
+    assert.ok(kinds.includes("visit_assigned") && kinds.includes("quote_accepted"), kinds.join(","));
   });
 });
 
@@ -1343,5 +1346,74 @@ describe("[step2b] the end of a job: photos when finishing, cash against the tot
     const seen = data(await call("GET", `/api/v1/bookings/${b.id}`, { token }));
     assert.equal(seen.booking.cancelReason, "No team that evening, sorry.");
     assert.ok(seen.events.some((e) => e.status === "unable" && e.note === "No team that evening, sorry."));
+  });
+});
+
+describe("[step2c] the employee's My jobs and notices", () => {
+  const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
+  // A Wednesday further ahead than the other tests' days
+  const day = nextDay(3, 9);
+  let sidra, id, first, second, firstToken, secondToken;
+  const O = () => `/api/v1/orders/${id}`;
+  const signIn = async (staffId) => {
+    const on = data(await company("POST", `/api/v1/team/${staffId}/login`, { token: sidra, body: {} }));
+    return data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: on.employeeId, password: on.password } })).accessToken;
+  };
+
+  test("[step2c] assigned: a notice with the job, and the job in Active with when Start opens", async () => {
+    const b = data(
+      await call("POST", "/api/v1/bookings", {
+        body: {
+          companyId: SIDRA,
+          category: "residential_cleaning",
+          types: ["res_regular"],
+          rooms: 1,
+          workers: 1,
+          schedule: { type: "scheduled", date: day, window: "morning" },
+          contact: { name: "My Jobs", phone: "+974 5555 0130" },
+          address: { area: "al_sadd", street: "Street 30", buildingName: "Tower 30", floor: "3" },
+        },
+      }),
+      201,
+    );
+    id = b.id;
+    sidra = await companyLogin("ops@sidra.qa");
+    const accepted = data(await company("POST", `${O()}/accept`, { token: sidra, body: { start: `${day}T09:00:00+03:00` } }));
+    assert.equal(accepted.order.startOpensAt, new Date(Date.parse(`${day}T08:00:00+03:00`)).toISOString(), "an hour before the arrival");
+    const c = data(await company("GET", `${O()}/candidates`, { token: sidra }));
+    [first, second] = c.members.filter((m) => m.free).map((m) => m.id);
+    assert.ok(first && second, "two free members");
+    data(await company("POST", `${O()}/assign`, { token: sidra, body: { staffIds: [first] } }));
+    firstToken = await signIn(first);
+    const bell = data(await company("GET", "/api/v1/staff/notices", { token: firstToken }));
+    const n = bell.notices.find((x) => x.data.bookingId === id);
+    assert.deepEqual([n?.kind, n?.data.ref, n?.read, n?.data.start], ["job_assigned", b.ref, false, `${day}T06:00:00.000Z`]);
+    assert.ok(bell.unread >= 1);
+    const active = data(await company("GET", "/api/v1/staff/jobs?tab=active", { token: firstToken }));
+    const row = active.items.find((r) => r.bookingId === id);
+    assert.deepEqual([row?.kind, row?.status, row?.startOpensAt, row?.address.floor, row?.services[0].typeKey], ["job", "assigned", `${day}T05:00:00.000Z`, "3", "res_regular"]);
+    assert.ok(active.counts.active >= 1);
+    expectError(await company("GET", "/api/v1/staff/jobs?tab=soon", { token: firstToken }), 200, "VALIDATION_ERROR");
+  });
+
+  test("[step2c] given to someone else: the first is told and the job leaves their list; done, it's in the other's Past", async () => {
+    data(await company("POST", `${O()}/assign`, { token: sidra, body: { staffIds: [second] } }));
+    const bell = data(await company("GET", "/api/v1/staff/notices", { token: firstToken }));
+    assert.ok(bell.notices.some((x) => x.kind === "job_removed" && x.data.bookingId === id));
+    assert.ok(!data(await company("GET", "/api/v1/staff/jobs?tab=active", { token: firstToken })).items.some((r) => r.bookingId === id));
+    secondToken = await signIn(second);
+    for (const step of ["start", "finish"]) data(await company("POST", `/api/v1/staff/jobs/${id}/${step}`, { token: secondToken }));
+    const past = data(await company("GET", "/api/v1/staff/jobs?tab=past", { token: secondToken }));
+    const row = past.items.find((r) => r.bookingId === id);
+    assert.ok(row?.doneAt && row.status === "completed");
+    assert.deepEqual(data(await company("POST", "/api/v1/staff/notices/read-all", { token: secondToken })), { unread: 0 });
+    assert.equal(data(await company("GET", "/api/v1/staff/notices", { token: secondToken })).unread, 0);
+  });
+
+  test("[step2c] the member's install for push", async () => {
+    const register = (headers) => fetch(`${PARTNER_API_URL}/api/v1/staff/devices/register`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${secondToken}`, ...headers }, body: JSON.stringify({ fcmToken: "fcm-test-token-0123456789-abcdefghij" }) }).then(async (r) => ({ status: r.status, body: await r.json() }));
+    expectError(await register({}), 400, "INVALID_DEVICE_HEADERS");
+    assert.deepEqual(data(await register({ "X-Device-Id": randomUUID(), "X-Platform": "android", "X-App-Version": "1.0.0" })), { ok: true });
+    for (const s of [first, second]) data(await company("DELETE", `/api/v1/team/${s}/login`, { token: sidra }));
   });
 });

@@ -155,6 +155,34 @@ export function customerNotice(kind: string, v: { ref: string; company: { en: st
   }
 }
 
+/** A team member's notice in the Team app (their bell; push with Firebase), with the booking's reference */
+export type StaffNoticeKind = "job_assigned" | "job_removed" | "job_moved" | "job_cancelled" | "visit_assigned" | "visit_moved" | "quote_accepted" | "quote_declined";
+
+export function staffNotice(kind: StaffNoticeKind, v: { ref: string; when?: { en: string; ar: string } }): CustomerNotice {
+  const at = { en: v.when ? `, ${v.when.en}` : "", ar: v.when ? `، ${v.when.ar}` : "" };
+  switch (kind) {
+    case "job_assigned":
+      return { kind, title: { en: "New job", ar: "مهمة جديدة" }, body: { en: `${v.ref}${at.en}: you're on the team.`, ar: `${v.ref}${at.ar}: أنت ضمن الفريق.` } };
+    case "job_removed":
+      return { kind, title: { en: "A job taken off your list", ar: "أُزيلت مهمة من قائمتك" }, body: { en: `${v.ref}: the office gave it to someone else.`, ar: `${v.ref}: أسندها المكتب إلى شخص آخر.` } };
+    case "job_moved":
+      return { kind, title: { en: "A job was moved", ar: "تغيّر موعد مهمة" }, body: { en: `${v.ref}: the customer moved it; the office sets the new time and the team.`, ar: `${v.ref}: غيّر العميل الموعد؛ يحدد المكتب الوقت الجديد والفريق.` } };
+    case "job_cancelled":
+      return { kind, title: { en: "A job was cancelled", ar: "أُلغيت مهمة" }, body: { en: `${v.ref}: it won't go ahead.`, ar: `${v.ref}: لن تُنفَّذ.` } };
+    case "visit_assigned":
+      return { kind, title: { en: "New site visit", ar: "زيارة موقع جديدة" }, body: { en: `${v.ref}${at.en}: inspect it and send the quotation.`, ar: `${v.ref}${at.ar}: عاين الموقع وأرسل عرض السعر.` } };
+    case "visit_moved":
+      return { kind, title: { en: "Site visit moved", ar: "تغيّر موعد زيارة الموقع" }, body: { en: `${v.ref}: now${at.en.replace(/^, /, " ")}.`, ar: `${v.ref}: الموعد الجديد${at.ar.replace(/^، /, " ")}.` } };
+    case "quote_accepted":
+      return { kind, title: { en: "Quotation accepted", ar: "قُبل عرض السعر" }, body: { en: `${v.ref}: the customer accepted your quotation; the office books the work.`, ar: `${v.ref}: قبل العميل عرض سعرك؛ يحجز المكتب موعد العمل.` } };
+    case "quote_declined":
+      return { kind, title: { en: "Quotation declined", ar: "رُفض عرض السعر" }, body: { en: `${v.ref}: the customer declined the quotation; the request is closed.`, ar: `${v.ref}: رفض العميل عرض السعر، وأُغلق الطلب.` } };
+  }
+}
+
+/** The Team app shows Start from this long before the arrival time (the API doesn't refuse an earlier start) */
+export const START_OPENS_MINUTES = 60;
+
 /** "Sun 23 Nov, 09:30" in the reader's language (Qatar time) */
 export function formatArrival(at: Date, lang: Lang) {
   return new Intl.DateTimeFormat(lang === "ar" ? "ar-u-nu-latn" : "en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Qatar" }).format(at);

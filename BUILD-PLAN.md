@@ -335,7 +335,12 @@ the company pages.
    Part 2 done (14 November): the end of a job: up to 4 photos when finishing (`finishPhotos`); any cash amount kept
    as taken, less than the total leaving the payment `outstanding` with the rest collected later ("collected X of
    Y": `money.collected` and `money.balance`; the customer's `due`); the reason when unable optional and shown to the
-   customer. Next: "my jobs" and the notices, then the admin's helpers (time of day, free times, totals).
+   customer.
+   Part 3 done (14 November): My jobs (`GET /staff/jobs`, Active and Past, with `startOpensAt`: an hour before the
+   arrival time, shown by the app, not enforced); the employees' own notices (migration `016_staff_notices`: a job
+   given or taken off, moved or cancelled, a site visit, the customer's answer to their quotation) with
+   `GET /staff/notices` and push registration (`POST /staff/devices/register`; push itself with Firebase); every
+   notice kind and its `data` documented for both roles. Next: the admin's helpers (time of day, free times, totals).
 3. **Cleany Shop in the Team app:** shop orders for Cleany's company: accept or reject, assign a driver,
    picked up, on the way, delivered with photos and the payment.
 4. **The customer app's other requests (P2, then P3):** sessions, areas with their outlines, the booking form

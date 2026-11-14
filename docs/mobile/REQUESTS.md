@@ -11,7 +11,7 @@ first: it explains the APIs, the flows and what changed.
 
 | Part | Status | Answer |
 | --- | --- | --- |
-| 0.1 Normal service | Done / Step 2 | Works today. Start straight from `assigned`, photos when finishing and the cash against the total: done (README §5.4). "My jobs" (Active / Past): step 2. |
+| 0.1 Normal service | Done | Works today: Start straight from `assigned`, photos when finishing and the cash against the total (README §5.4), My jobs with Active / Past (§5.2). |
 | 0.2 Inspection service | Done | Exactly your flow, for every company (Cleany included): no initial estimate, no visit approval; the visiting employee records the inspection with photos and sends the quotation. README §5.3. |
 | 0.3 Shop order in the Partner app | Decided, Step 3 | Shop orders are delivered by Cleany's own company: its drivers are Cleany team members who sign in with an employee ID. "With my next visit" will show on that visit's job. |
 | 0.4 Other paths | Answer | Cancel request, reschedule and unable work as listed. An expired quotation stays `quote_sent` with `quotes.final.expired: true`; accepting it answers `QUOTE_EXPIRED` and the company can send a new one. |
@@ -33,7 +33,7 @@ first: it explains the APIs, the flows and what changed.
 | C4 | Done | The status list: README §6. The policy's `reason` values are listed with `GET /bookings/{id}/policy` in Swagger. |
 | C6, C92 | Later | Card payments wait for the card gateway Cleany chooses. Already there: `due { amount, reason: outstanding · late_fee, expiresAt }` on the booking. `payment: "pay_link"` and `POST /bookings/{id}/pay` come with the gateway. |
 | C1 | Done | Najma had no team in the sample data (it has two members now, so its times are real). Cleany's AC technician works from 12:00, so AC mornings answer `no_team` (new reason) instead of `full`. Sidra's Fridays: the morning is `closed` (Cleany serves Fridays from 13:00) and the rest `no_team` (Sidra's team doesn't work Fridays). Answers change during the day because of the lead time (a time less than `leadMinutes` away becomes `past`) and as other bookings take the team. |
-| Employee sign-in | Done, Decided | Built: employees sign in with their **employee ID** and password, not an email (README §3.3). Forgot password: the company sets a new one. Start from `assigned`: done. The employee's inspection and final quotation: done. "My jobs" as a list: step 2. |
+| Employee sign-in | Done, Decided | Built: employees sign in with their **employee ID** and password, not an email (README §3.3). Forgot password: the company sets a new one. Start from `assigned`: done. The employee's inspection and final quotation: done. My jobs (`GET /staff/jobs`): done. |
 | Job photos | Done | Up to 4 photos on finish (README §5.4). |
 | P6 | Done | As decided (0.2): `POST /orders/{id}/site-visit` from `received`, `POST /staff/jobs/{id}/inspection`, `POST /staff/jobs/{id}/final-quote`. |
 | P18 | Step 3 | As decided (0.3). |
@@ -167,10 +167,11 @@ first: it explains the APIs, the flows and what changed.
 | Order totals | Step 2 | `counts` per tab is there now; `total`, `completed` and `waiting` for Home: step 2. |
 | P10 | Done | Section 1. |
 | P14 | Done | `quoteRules { vatRate (percent), validDays, visitMinutes }` on the job and the order. |
-| P11, P12, P13, P16, P17 | Step 2 | Time of day on orders, free times when accepting and for site visits, team load, `startOpensAt`. |
+| P17 | Done | `startOpensAt` on the order, the job and My jobs' rows: an hour before the arrival time (the API doesn't refuse an earlier start). |
+| P11, P12, P13, P16 | Step 2 | Time of day on orders, free times when accepting and for site visits, team load. |
 | P15 | Answer | README §6: `quote_accepted` and `inspected` are in **New** (the company has the next step), `visit_scheduled` and `quote_sent` in Current. |
 | P4 | Done | Section 1. |
-| P5 | Step 2 | The notices' kinds and `data` keys, for admins and employees. |
+| P5 | Done | Every kind for admins and employees with its `data` (README §5.5); employees have their own bell (`GET /staff/notices`) and push registration (`POST /staff/devices/register`). Push itself waits for Firebase (B1). |
 
 ## 4. Both apps
 

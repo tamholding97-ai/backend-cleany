@@ -4,8 +4,8 @@ For the developers of the **Cleany customer app** and the **Cleany Partner app**
 that helps them. Read this file first, then `REQUESTS.md` (the answer to your list "What the Cleany apps need from the
 backend", item by item). For every field, type and error code, the live Swagger is the source of truth.
 
-Last updated **14 November 2026** (step 1 of your requests, and step 2's first two parts: the quotation flow and the
-end of a job). Each later step adds a "What changed" section here (section 8).
+Last updated **14 November 2026** (step 1 of your requests, and step 2's first three parts: the quotation flow, the
+end of a job, My jobs and notifications). Each later step adds a "What changed" section here (section 8).
 
 > **For Claude:** treat this guide and the Swagger JSON as the contract. Fetch `…/api/openapi.json` of each API when
 > you need a field's exact name or type, branch on `code` (never on `message`), and keep every status name in one
@@ -278,14 +278,19 @@ the whole address. `isDefault: true` makes it the default (the earlier one stops
 7. `GET /orders/{id}/files/{fileId}`: any of the order's files (the customer's, the inspection's, the finished
    work's) with the admin's token.
 
-Notices: `GET /notices`, `POST /notices/read-all`; push: `POST /devices/register { fcmToken }` (with `X-Device-Id`
-and `X-Platform`).
+Notices: `GET /notices`, `POST /notices/read-all` (section 5.5); push: `POST /devices/register { fcmToken }` (with
+`X-Device-Id` and `X-Platform`).
 
 ### 5.2 The employee
 
-- `GET /staff/schedule?from&days` → the member's days: their shift (or off) and their jobs and site visits in order
-  (`items[] { kind: job · site_visit, bookingId, ref, status, start, end }`). This is "My jobs" until step 2 adds a
-  list with Active / Past.
+- **My jobs:** `GET /staff/jobs?tab=active|past&page&pageSize` → `items[]` and `counts { active, past }`. Active: the
+  jobs they're on that are assigned or under way, and the site visits booked with them (soonest first). Past: the
+  jobs done and the visits inspected (latest first). Each row: `bookingId`, `ref`, `kind` (`job` · `site_visit`),
+  `status`, `start`, `end`, **`startOpensAt`** (when to show Start: an hour before the arrival time; the API doesn't
+  refuse an earlier start), `doneAt`, `category`, `services[]`, `customer.name`, `area`, `address` (zone, street,
+  building, building name, unit, floor). A job taken off them, moved or cancelled leaves the list; their notice says
+  so.
+- `GET /staff/schedule?from&days` → their days: the shift (or off) and their jobs and site visits in order.
 - `GET /staff/jobs/{bookingId}` → the job: `order` (no order fee, no customer email), `role` (`work` or
   `site_visit`), `lines`, `team`, `payments`, `files` (load each `url` with the employee's token) and `can`.
 - Steps on their own jobs: `POST /staff/jobs/{id}/start` (**from `assigned`**; `can.start` says when), `/checklist`,
@@ -294,6 +299,9 @@ and `X-Platform`).
 - A site visit (`role: site_visit`, the technician the admin chose): `POST /staff/jobs/{id}/inspection` (the issue
   found, notes and up to 4 photos), then `POST /staff/jobs/{id}/final-quote` (section 5.3). `can.inspect` and
   `can.sendFinal` say when; `quoteRules` gives what the quotation's preview needs.
+
+- `GET /staff/notices` and `POST /staff/notices/read-all` (their bell, section 5.5); push:
+  `POST /staff/devices/register { fcmToken }` with `X-Device-Id` and `X-Platform`.
 
 ### 5.3 A service priced by quotation (maintenance, repairs, AC…)
 
@@ -341,6 +349,32 @@ received → (admin) POST /orders/{id}/site-visit { start, staffId } → visit_s
     stays true to collect the rest later the same way, and the customer's booking shows it in `due { amount,
     reason: outstanding }`.
   - Once all is collected, another payment answers `ALREADY_PAID`.
+
+### 5.5 Notifications: what each one is and what it opens
+
+Both bells answer `{ notices[{ id, kind, title, body, data, read, createdAt }], unread, more }` (`?limit&before` for
+the next page), texts in `Accept-Language`. Branch on `kind`; open the screen from `data`. Push sends the same once
+Firebase is connected (B1).
+
+| Who | `kind` | When | `data` |
+| --- | --- | --- | --- |
+| Admin (`GET /notices`) | `order_new` | A new request: accept it (or book the site visit) | `bookingId`, `ref` |
+| | `cancel_requested` | The customer asks to cancel: answer it | `bookingId` |
+| | `order_rescheduled` | The customer moved it: accept it again at a time | `bookingId` |
+| | `quote_accepted` / `quote_declined` | The customer answered the final quotation | `bookingId` |
+| | `review_added` | A new review | `bookingId` |
+| | `staff_issue` | A team member reported an issue | `bookingId`, `staffId` |
+| | `cancel_decided_by_cleany` | Cleany's team answered a cancellation request | `bookingId` |
+| | wallet and account kinds | Transfers, funds, low balance… (the company dashboard's) | varies |
+| Employee (`GET /staff/notices`) | `job_assigned` | A job given to them | `bookingId`, `ref`, `start` |
+| | `job_removed` | The office gave it (or their site visit) to someone else | `bookingId`, `ref` |
+| | `job_moved` | The customer moved it: the office sets the new time and the team | `bookingId`, `ref` |
+| | `job_cancelled` | Cancelled, or the company can't do it | `bookingId`, `ref` |
+| | `visit_assigned` / `visit_moved` | A site visit with them, or its new time | `bookingId`, `ref`, `start` |
+| | `quote_accepted` / `quote_declined` | The customer answered their quotation | `bookingId`, `ref` |
+
+`data.bookingId` opens the order (`GET /orders/{id}`) for the admin and the job (`GET /staff/jobs/{id}`) for the
+employee. A notice can outlive what it's about (a job taken off them): show the job's own answer then.
 
 ## 6. Statuses and tabs
 
@@ -447,11 +481,19 @@ App API:
 - `GET /bookings/{id}`: `finishPhotos`, `booking.money.collected` and `balance`; `due` also after a partial
   collection; `booking.cancelReason` when the company gave a reason for `unable`.
 
+### Step 2, part 3: My jobs and notifications (14 November)
+
+Companies API:
+
+- New: **`GET /staff/jobs?tab=active|past`** (My jobs, with `counts`), **`GET /staff/notices`**,
+  **`POST /staff/notices/read-all`**, **`POST /staff/devices/register`**.
+- `order.startOpensAt` on the order and the job (and on My jobs' rows).
+- The employee's notices (section 5.5) are created as things happen; the admin's notice kinds are listed there.
+
 ## 9. What comes next
 
-**Step 2, the rest of the Partner app:** "my jobs" with Active / Past; the customer's time of day (`timeWindow { key, from, to }`)
-and the free times when accepting and booking a site visit; totals for Home; the notices' kinds and their `data` for
-both roles; `startOpensAt`.
+**Step 2, the last part (the admin's helpers):** the customer's time of day on orders (`timeWindow { key, from, to }`),
+the free times when accepting and booking a site visit, totals for Home, each member's jobs today.
 
 **Step 3, Cleany Shop in the Partner app:** shop orders for Cleany's own company (its drivers are Cleany team members
 with employee IDs): accept or reject, assign, picked up, on the way, delivered with photos and the payment.

@@ -1,5 +1,24 @@
 import { z } from "zod";
-import { arrivalProblem, bookingPolicy, canOrder, customerNotice, finalQuoteTotal, FINAL_QUOTE_DAYS, formatArrival, orderTab, ORDER_MOVES, ORDER_TABS, SITE_VISIT_MINUTES, visitStart, workHours, type OrderMove, type OrderTab } from "@cleany/rules/orders";
+import {
+  arrivalProblem,
+  bookingPolicy,
+  canOrder,
+  customerNotice,
+  finalQuoteTotal,
+  FINAL_QUOTE_DAYS,
+  formatArrival,
+  orderTab,
+  ORDER_MOVES,
+  ORDER_TABS,
+  SITE_VISIT_MINUTES,
+  START_OPENS_MINUTES,
+  staffNotice,
+  visitStart,
+  workHours,
+  type OrderMove,
+  type OrderTab,
+  type StaffNoticeKind,
+} from "@cleany/rules/orders";
 import { readBooking, type WindowKey } from "@cleany/rules/settings";
 import type { BookingStatus } from "@cleany/rules/statuses";
 import { addDays, availableMembers, dayWindows, qatarDay, qatarTime } from "@cleany/rules/team";
@@ -125,6 +144,30 @@ async function notifyCustomer(q: Queryable, o: OrderRow, kind: string, when?: Da
 }
 
 /** The status, and other columns (extra: "col = $3, …" with its values after the id and the status) */
+/** The team members on the job now (not taken off it) */
+async function teamIdsOf(q: Queryable, bookingId: string) {
+  return (await q.query<{ staff_id: string }>(`SELECT staff_id FROM booking_assignments WHERE booking_id = $1 AND removed_at IS NULL`, [bookingId])).rows.map((r) => r.staff_id);
+}
+
+/** The technician of the booking's site visit still to do or done (none when there's no visit) */
+async function visitTechOf(q: Queryable, bookingId: string, statuses = ["scheduled", "done"]) {
+  return (
+    await q.query<{ staff_id: string }>(`SELECT staff_id FROM booking_site_visits WHERE booking_id = $1 AND status = ANY($2::text[]) AND staff_id IS NOT NULL ORDER BY start_at DESC LIMIT 1`, [bookingId, statuses])
+  ).rows.map((r) => r.staff_id);
+}
+
+/** Team members' notices in the Team app (their bell): `data` has the booking's id and reference (and the time) */
+async function noticeStaff(q: Queryable, o: OrderRow, staffIds: string[], kind: StaffNoticeKind, when?: Date | null) {
+  const ids = [...new Set(staffIds)];
+  if (!ids.length) return;
+  const n = staffNotice(kind, { ref: o.ref, when: when ? { en: formatArrival(when, "en"), ar: formatArrival(when, "ar") } : undefined });
+  await q.query(
+    `INSERT INTO staff_notices (staff_id, company_id, kind, title_en, title_ar, body_en, body_ar, data)
+     SELECT unnest($1::uuid[]), $2, $3, $4, $5, $6, $7, $8`,
+    [ids, o.company_id, kind, n.title.en, n.title.ar, n.body.en, n.body.ar, JSON.stringify({ bookingId: o.id, ref: o.ref, ...(when ? { start: when.toISOString() } : {}) })],
+  );
+}
+
 async function setStatus(q: Queryable, id: string, status: BookingStatus, extra = "", values: unknown[] = []) {
   await q.query(`UPDATE bookings SET status = $2, status_at = now()${extra ? `, ${extra}` : ""} WHERE id = $1`, [id, status, ...values]);
 }
@@ -343,6 +386,8 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
       altDate: o.alt_date,
       startAt: iso(o.start_at),
       endAt: iso(o.end_at),
+      /** When the Team app shows Start: an hour before the arrival time (the API doesn't refuse an earlier start) */
+      startOpensAt: o.start_at ? new Date(o.start_at.getTime() - START_OPENS_MINUTES * 60_000).toISOString() : null,
       timeConfirmedAt: iso(o.time_confirmed_at),
       workers: o.workers,
       hours: num(o.hours),
@@ -510,6 +555,7 @@ export async function assignOrder(q: Queryable, companyId: string, id: string, a
     if (ids.length !== (o.workers ?? 1)) throw new AppError("TEAM_SIZE", `Choose ${o.workers ?? 1} team members`);
     const c = await orderCandidates(q, companyId, id);
     if (!ids.every((s) => c.members.find((m) => m.id === s)?.free)) throw new AppError("MEMBER_NOT_FREE", "One of them isn't free or trained for this visit");
+    const before = await teamIdsOf(q, o.id);
     await q.query(`UPDATE booking_assignments SET removed_at = now() WHERE booking_id = $1 AND removed_at IS NULL AND NOT (staff_id = ANY($2::uuid[]))`, [o.id, ids]);
     for (const s of ids) {
       await q.query(
@@ -522,13 +568,15 @@ export async function assignOrder(q: Queryable, companyId: string, id: string, a
     await setStatus(q, o.id, "assigned");
     await addEvent(q, o.id, actor, first ? "team.assigned" : "team.changed", { status: "assigned", data: { staff: c.members.filter((m) => ids.includes(m.id)).map((m) => m.name) } });
     if (first) await notifyCustomer(q, o, "team_assigned");
+    await noticeStaff(q, o, ids.filter((s) => !before.includes(s)), "job_assigned", o.start_at);
+    await noticeStaff(q, o, before.filter((s) => !ids.includes(s)), "job_removed");
   });
 }
 
-/** On the way, arrived, start, finish */
 /** Photos taken at a step, and where the calling API keeps private files */
 export type StepPhotos = { files: { name: string; body: Buffer }[]; putPrivate: (key: string, body: Buffer) => Promise<unknown> } | null;
 
+/** On the way, arrived, start, finish (with up to 4 photos of the work) */
 export async function moveOrder(q: Queryable, companyId: string, id: string, actor: OrderActor, move: "onTheWay" | "arrive" | "start" | "finish", photos: StepPhotos = null) {
   return step(q, companyId, id, move, async (o) => {
     const team = (await q.query(`SELECT 1 FROM booking_assignments WHERE booking_id = $1 AND removed_at IS NULL LIMIT 1`, [o.id])).rows.length;
@@ -605,6 +653,7 @@ export const unableBody = z.object({ reason: z.preprocess((v) => (v === "" ? und
 /** Unable to do it: the customer is told (with the reason, when given), the order fee goes back to the wallet */
 export async function unableOrder(q: Queryable, companyId: string, id: string, actor: OrderActor, body: z.infer<typeof unableBody>) {
   return step(q, companyId, id, "unable", async (o) => {
+    await noticeStaff(q, o, [...(await teamIdsOf(q, o.id)), ...(await visitTechOf(q, o.id, ["scheduled"]))], "job_cancelled");
     await q.query(`UPDATE booking_assignments SET removed_at = now() WHERE booking_id = $1 AND removed_at IS NULL`, [o.id]);
     await setStatus(q, o.id, "unable", "cancel_reason = $3, payment_status = CASE WHEN payment_status = 'due' THEN 'void' ELSE payment_status END", [body.reason || null]);
     await refundOrderFee(q, o.id);
@@ -715,6 +764,7 @@ export async function scheduleSiteVisit(q: Queryable, companyId: string, id: str
     const c = await visitCandidates(q, companyId, id, body.start);
     if (!c.members.find((m) => m.id === body.staffId)?.free) throw new AppError("MEMBER_NOT_FREE", "This technician isn't free or trained for it then");
     const moved = o.status === "visit_scheduled";
+    const [was] = await visitTechOf(q, o.id, ["scheduled"]);
     await q.query(`UPDATE booking_site_visits SET status = 'moved' WHERE booking_id = $1 AND status = 'scheduled'`, [o.id]);
     await q.query(
       `INSERT INTO booking_site_visits (booking_id, start_at, end_at, staff_id, status, created_by_type, created_by) VALUES ($1, $2, $3, $4, 'scheduled', $5, $6)`,
@@ -723,6 +773,11 @@ export async function scheduleSiteVisit(q: Queryable, companyId: string, id: str
     await setStatus(q, o.id, "visit_scheduled");
     await addEvent(q, o.id, actor, moved ? "visit.moved" : "visit.scheduled", { status: "visit_scheduled", data: { start: start.toISOString(), staff: c.members.find((m) => m.id === body.staffId)?.name } });
     await notifyCustomer(q, o, "visit_scheduled", start);
+    if (was === body.staffId) await noticeStaff(q, o, [body.staffId], "visit_moved", start);
+    else {
+      await noticeStaff(q, o, [body.staffId], "visit_assigned", start);
+      if (was) await noticeStaff(q, o, [was], "job_removed");
+    }
   });
 }
 
@@ -865,6 +920,7 @@ export async function customerDecision(
       await setStatus(q, o.id, "quote_declined", "payment_status = 'void'");
     }
     await customer(accept ? "quote.accepted" : "quote.declined", accept ? "quote_accepted" : "quote_declined", reason, { total: Number(quote.amount) });
+    await noticeStaff(q, o, await visitTechOf(q, o.id, ["done"]), accept ? "quote_accepted" : "quote_declined");
     await noticeCompany(
       q,
       o,
@@ -1066,6 +1122,7 @@ export async function rescheduleBooking(q: Queryable, bookingId: string, who: Wh
   const inputs = await availabilityInputs(q, o.company_id, qatarTime(body.date, "00:00"), qatarTime(addDays(body.date, 1), "00:00"), o.id);
   const w = dayWindows({ day: body.date, settings, closedDays: closed, ...inputs, need: { types, hours: Number(o.hours ?? 2), teamSize: o.workers ?? 1 }, now }).find((x) => x.k === body.window);
   if (!w?.ok) throw new AppError("SLOT_TAKEN", "No team is free for that time of day: choose another");
+  await noticeStaff(q, o, await teamIdsOf(q, o.id), "job_moved");
   await q.query(`UPDATE booking_assignments SET removed_at = now() WHERE booking_id = $1 AND removed_at IS NULL`, [o.id]);
   await setStatus(
     q,
@@ -1116,6 +1173,7 @@ export async function decideCancellation(q: Queryable, companyId: string, id: st
   await q.query(`UPDATE cancellation_requests SET status = $2, decided_at = now(), decided_by_type = $3, decided_by = $4, decision_note = $5 WHERE id = $1`, [r.id, accept ? "accepted" : "declined", actor.type, actor.id, body.note || null]);
   if (accept) {
     const fee = Number(r.fee_amount);
+    await noticeStaff(q, o, await teamIdsOf(q, o.id), "job_cancelled");
     await q.query(`UPDATE booking_assignments SET removed_at = now() WHERE booking_id = $1 AND removed_at IS NULL`, [o.id]);
     await setStatus(q, o.id, "cancelled", "cancelled_at = now(), cancel_reason = $3, payment_status = CASE WHEN $4::numeric > 0 THEN 'due' ELSE 'void' END", [body.note || "Cancelled at the customer's request", fee]);
     await refundOrderFee(q, o.id);
