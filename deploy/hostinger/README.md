@@ -57,7 +57,7 @@ Fill them in (`nano dashboard-api/.env.production`, etc.):
 | --- | --- | --- |
 | `dashboard-api`, `mobile-api` and `partner-api` | `DATABASE_URL` | from step 2 (the same database) |
 | `website/.env.production` | `SITE_URL` | `https://cleany.qa` (the sitemap and sharing previews use it) |
-| | `CONTACT_TO`, `SMTP_*`, `MAIL_FROM` | where the contact form's messages go, and your mail server |
+| | `NEXT_PUBLIC_TIKTOK_PIXEL` | optional: `off` never loads the TikTok Pixel (it loads only after a visitor accepts cookies) |
 | | `NEXT_PUBLIC_GA_ID` | optional: Google Analytics (baked in at build time) |
 | `dashboard/.env.production` | `NEXT_PUBLIC_API_URL` | `https://api.cleany.qa` (baked in at build time) |
 | | `NEXT_PUBLIC_COMPANY_API_URL` | `https://partner-api.cleany.qa` (the partner companies sign in through it; baked in at build time) |

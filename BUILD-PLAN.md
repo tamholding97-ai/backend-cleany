@@ -312,8 +312,12 @@ the company pages.
    Part 2 done (14 November): Website -> Website content in the dashboard: every text in English and Arabic (by
    section, with search), the services' titles and descriptions, the contact details, the social links and the
    partner logos (uploaded), as a draft; Publish puts it on cleany.qa within a minute (App API
-   GET /website/content); earlier versions can be brought back. Next: inquiries and leads, visitors, and the TikTok
-   Pixel after cookie consent.
+   GET /website/content); earlier versions can be brought back. Part 3 done (14 November): /contact (a message to the team,
+   and the company profile PDF to download after leaving a name and contact) -> Website -> Inquiries & leads (status,
+   notes, CSV, the campaign each came from; email alerts; the profile PDFs; the office's connections); Website ->
+   Visitors (page views counted without cookies: by day, pages, sources, campaigns, devices, languages); a cookie
+   banner, and the TikTok Pixel only after Accept (events: a booking sent, a partner application, a message, a
+   profile download). Left: the Privacy policy text (Legal pages) should mention the pixel and the visit counting.
 10. **Reports:** bookings, revenue, payments, order fees, payouts, companies.
 11. **Go live:** the VPS, domains and HTTPS, email, an SMS gateway, a card gateway, Firebase, Google Maps, the
     import of real records, and the apps connected to the App API and the Companies API.

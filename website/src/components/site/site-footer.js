@@ -1,5 +1,6 @@
 import { Link } from "@/i18n/navigation";
 import { socialKey } from "@/content/get-content";
+import { CookieSettingsLink } from "./consent";
 import { BrandIcon, External } from "./icons";
 
 const LINKS = [
@@ -12,7 +13,7 @@ const LINKS = [
 ];
 
 /** The design's dark footer: the brand, quick links, contact details, the official accounts, the language switch */
-export function SiteFooter({ t, contact, social, locale, extraLinks }) {
+export function SiteFooter({ t, contact, social, locale, extraLinks, cookieLabel }) {
   const other = locale === "ar" ? "en" : "ar";
   return (
     <footer className="foot" id="contact">
@@ -44,6 +45,9 @@ export function SiteFooter({ t, contact, social, locale, extraLinks }) {
                   <Link href={l.href}>{l.label}</Link>
                 </li>
               ))}
+              <li>
+                <CookieSettingsLink label={cookieLabel} />
+              </li>
             </ul>
           </div>
           <div>

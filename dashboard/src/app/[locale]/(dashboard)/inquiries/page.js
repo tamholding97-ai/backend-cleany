@@ -1,6 +1,7 @@
+import { Suspense } from "react";
 import { getTranslations, setRequestLocale } from "next-intl/server";
-import { ComingSoon } from "@/components/layout/coming-soon";
 import { RequirePermission } from "@/features/auth/components/require-permission";
+import { InquiriesView } from "@/features/website/inquiries-view";
 
 export async function generateMetadata({ params }) {
   const { locale } = await params;
@@ -8,13 +9,14 @@ export async function generateMetadata({ params }) {
   return { title: t("inquiries") };
 }
 
-// Built in its section (BUILD-PLAN.md); until then it says what it will do
 export default async function Page({ params }) {
   const { locale } = await params;
   setRequestLocale(locale);
   return (
     <RequirePermission permission="inquiries.manage">
-      <ComingSoon navKey="inquiries" />
+      <Suspense>
+        <InquiriesView />
+      </Suspense>
     </RequirePermission>
   );
 }

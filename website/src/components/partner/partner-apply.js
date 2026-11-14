@@ -6,6 +6,7 @@ import { CheckCircle2, Clock, LogIn, Mail, MessageSquare, Paperclip, Send, X, XC
 import { api, applicantSession, dashboardSignIn } from "@/lib/partner-api";
 import { ApplicationForm, Summary, useUpload } from "./application-form";
 import { Button, Field, inputClass, Notice, Spinner } from "./ui";
+import { pixel } from "@/lib/track";
 
 // Become a partner: the applicant confirms their email with a code, then fills in the application, answers
 // Cleany's questions, or applies again after a decline. Once approved, the link to set the password is emailed
@@ -103,7 +104,7 @@ export function PartnerApply() {
           {t("session.leave")}
         </button>
       </div>
-      <Applicant app={app} setApp={setApp} options={options} call={call} email={session.email} justSent={justSent} onSent={(a) => (setApp(a), setJustSent(true))} />
+      <Applicant app={app} setApp={setApp} options={options} call={call} email={session.email} justSent={justSent} onSent={(a) => (setApp(a), setJustSent(true), pixel("SubmitForm", { content_name: "Partner application" }))} />
     </div>
   );
 }

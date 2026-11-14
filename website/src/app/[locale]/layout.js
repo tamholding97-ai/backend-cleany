@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import Script from "next/script";
 import { hasLocale, NextIntlClientProvider } from "next-intl";
 import { getMessages, getTranslations, setRequestLocale } from "next-intl/server";
+import { Consent } from "@/components/site/consent";
 import { Effects } from "@/components/site/effects";
 import { WhatsApp } from "@/components/site/icons";
 import { SiteFooter } from "@/components/site/site-footer";
@@ -41,6 +42,8 @@ export default async function LocaleLayout({ children, params }) {
   const [content, messages, s] = await Promise.all([getContent(), getMessages(), getTranslations({ locale, namespace: "site" })]);
   const t = textsFor(content, locale);
   const extraLinks = [
+    { href: "/contact", label: s("contact_link") },
+    ...(content.profiles.en || content.profiles.ar ? [{ href: "/contact#profile", label: s("profile_link") }] : []),
     { href: "/book/track", label: s("track_link") },
     { href: "/partner", label: s("partner_link") },
     { href: "/privacy", label: s("privacy") },
@@ -55,15 +58,16 @@ export default async function LocaleLayout({ children, params }) {
         <link rel="stylesheet" href={FONTS} />
       </head>
       <body>
-        <NextIntlClientProvider locale={locale} messages={{ nav: messages.nav, book: messages.book, track: messages.track, partner: messages.partner }}>
+        <NextIntlClientProvider locale={locale} messages={{ nav: messages.nav, book: messages.book, track: messages.track, partner: messages.partner, leads: messages.leads, consent: messages.consent }}>
           <Water />
           <SiteHeader t={t} phone={content.contact.phone} social={content.social} />
           <main id="main">{children}</main>
-          <SiteFooter t={t} contact={content.contact} social={content.social} locale={locale} extraLinks={extraLinks} />
+          <SiteFooter t={t} contact={content.contact} social={content.social} locale={locale} extraLinks={extraLinks} cookieLabel={s("cookies")} />
           <a className="fab" href={waLink(content.contact.whatsapp, t.wa_hello)} target="_blank" rel="noopener" aria-label={t.fab}>
             <WhatsApp />
           </a>
           <Effects />
+          <Consent />
         </NextIntlClientProvider>
         {GA_ID && (
           <>

@@ -6,14 +6,17 @@ import { DEFAULT_CONTENT } from "./site-content";
 // (site-content.js). Read from the App API and kept a minute, so a publish shows within a minute; when the App API
 // can't be reached, the last content read, or the design's.
 
+/** Which company profile PDFs can be downloaded (uploaded in the dashboard: Inquiries & leads -> Settings) */
+const NO_PROFILES = { en: false, ar: false };
+
 export async function getContent() {
   try {
     const res = await fetch(APP_API_URL + "/api/v1/website/content", { next: { revalidate: 60, tags: ["website-content"] } });
     const body = await res.json();
-    if (!body?.success) return DEFAULT_CONTENT;
-    return applyWebsiteChanges(readWebsiteChanges(body.data?.changes), DEFAULT_CONTENT);
+    if (!body?.success) return { ...DEFAULT_CONTENT, profiles: NO_PROFILES };
+    return { ...applyWebsiteChanges(readWebsiteChanges(body.data?.changes), DEFAULT_CONTENT), profiles: { ...NO_PROFILES, ...body.data?.profiles } };
   } catch {
-    return DEFAULT_CONTENT;
+    return { ...DEFAULT_CONTENT, profiles: NO_PROFILES };
   }
 }
 

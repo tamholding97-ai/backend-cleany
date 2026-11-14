@@ -1,6 +1,7 @@
 import { lowBalanceNotices } from "@cleany/server/wallet-history";
 import { followVisits } from "@cleany/server/shop";
 import { trimSearchHistory } from "@/modules/app-content/search-settings";
+import { trimVisits } from "@/modules/website/website-leads";
 import { expireQuotes, lapseCancellations, remindVisits } from "@cleany/server/orders";
 import { env } from "@/config/env";
 import { SUPER_ADMIN_ROLE } from "@/config/constants";
@@ -28,6 +29,12 @@ export interface Job {
 }
 
 export const JOBS: Job[] = [
+  {
+    name: "website-visits-cleanup",
+    description: "Deletes the website's page views older than 400 days (Visitors)",
+    everyMinutes: 1440,
+    run: trimVisits,
+  },
   {
     name: "search-cleanup",
     description: "Deletes searches older than a year and guests' recently viewed older than 90 days",

@@ -6,6 +6,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { Arrow } from "@/components/site/icons";
 import { Link } from "@/i18n/navigation";
 import { appApi } from "@/lib/app-api";
+import { pixel } from "@/lib/track";
 
 // /book: the booking form, the same rules and prices as the app (the App API: catalogue, estimate, free times of
 // day, booking request). Six steps: service · details · address · time · your details · review. Cleaning (priced by
@@ -200,6 +201,7 @@ export function BookingForm() {
       });
       const link = `${location.origin}/${locale}/book/track?id=${out.id}&token=${encodeURIComponent(out.trackingToken ?? "")}`;
       rememberBooking({ id: out.id, ref: out.ref, token: out.trackingToken, category: cat?.name ?? category, at: new Date().toISOString() });
+      pixel("PlaceAnOrder", { content_name: cat?.name ?? category, content_type: "service" });
       setDone({ ...out, link });
       requestAnimationFrame(() => topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
     } catch (e) {

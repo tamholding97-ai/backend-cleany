@@ -3635,13 +3635,45 @@ export const openApiSpec = {
         description:
           "What the team published in the dashboard (Website -> Website content), only what differs from the approved design: " +
           "`texts` (en, ar: key -> text), `services` (service key -> en/ar title, text), and `contact`, `social`, `partners` (null: the design's). " +
-          "The website lays it over its own content. No sign-in needed; works in maintenance mode too. Nothing published yet: empty changes, `publishedAt` null.",
+          "The website lays it over its own content. No sign-in needed; works in maintenance mode too. Nothing published yet: empty changes, `publishedAt` null. `profiles`: true for a language whose company profile PDF can be downloaded (POST /website/leads, kind profile).",
         responses: {
           200: ok("The published changes", { type: "object" }, {
             changes: { texts: { en: { hero_l1: "Cleaner homes" }, ar: {} }, services: { c1: { en: { title: "Deep cleaning" } } }, contact: { phone: "+974 3133 3973", whatsapp: "97431333973", email: "info@cleany.qa" }, social: null, partners: null },
             publishedAt: "2026-11-14T10:00:00.000Z",
+            profiles: { en: true, ar: false },
           }),
         },
+      },
+    },
+    "/api/v1/website/leads": {
+      post: {
+        tags: ["Website"],
+        summary: "A message from the website's contact form, or a company profile download",
+        description:
+          "Saved for the team (dashboard: Website -> Inquiries & leads), who get an email. `kind` inquiry needs a `message` (10 characters or more); `kind` profile answers the PDF's address in `downloadUrl` (the `lang` one, else the other). An email or a phone number is needed. `utm`, `referrer` and `page`: where the visitor came from. `website` is a hidden field: a bot fills it in. 5 in 10 minutes from one address.",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: { type: "object", required: ["kind", "name"], properties: { kind: { type: "string", enum: ["inquiry", "profile"] }, name: { type: "string", maxLength: 100 }, email: { type: "string" }, phone: { type: "string" }, company: { type: "string" }, message: { type: "string", maxLength: 3000 }, lang: { type: "string", enum: ["en", "ar"] }, utm: { type: "object", properties: { source: { type: "string" }, medium: { type: "string" }, campaign: { type: "string" } } }, referrer: { type: "string" }, page: { type: "string" }, website: { type: "string" } } },
+              example: { kind: "inquiry", name: "Aisha", email: "aisha@example.com", message: "A quote for our office, please.", lang: "en", utm: { source: "instagram", campaign: "summer" }, page: "/en/contact" },
+            },
+          },
+        },
+        responses: {
+          200: ok("Saved", { type: "object" }, { id: "…", downloadUrl: null }),
+          400: errors(400, [["VALIDATION_ERROR", "A field is missing or wrong"], ["PROFILE_NOT_AVAILABLE", "No company profile to download"], ["TOO_MANY_ATTEMPTS", "Too many from this address"]]),
+        },
+      },
+    },
+    "/api/v1/website/visits": {
+      post: {
+        tags: ["Website"],
+        summary: "A page view on the website (counted without cookies)",
+        description:
+          "Sent by the website once per page (navigator.sendBeacon: the JSON body may come as text/plain). The visitor is a hash of the address, the browser and the day, so nothing kept identifies a person. Not counted: crawlers, the office's own connections, more than 120 a minute from one address (`counted` false).",
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["path"], properties: { path: { type: "string" }, lang: { type: "string", enum: ["en", "ar"] }, referrer: { type: "string" }, utm: { type: "object", properties: { source: { type: "string" }, campaign: { type: "string" } } } } }, example: { path: "/en/book", lang: "en", referrer: "https://www.instagram.com/", utm: { source: "instagram", campaign: "summer" } } } } },
+        responses: { 200: ok("Counted or not", { type: "object" }, { counted: true }) },
       },
     },
     "/api/v1/legal/{kind}": {

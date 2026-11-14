@@ -6,7 +6,7 @@ export const PAGES = {
   about: false,
   services: false,
   faq: false,
-  contact: false,
+  contact: true,
   // Become a partner: companies apply to the partner program here (the Companies API, without a login)
   partner: true,
   privacy: true,

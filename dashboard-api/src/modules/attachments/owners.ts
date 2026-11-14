@@ -33,5 +33,7 @@ export const OWNERS: Record<string, OwnerRule> = {
   shop_product: { table: "shop_products", folder: "shop", permission: "shop.manage", purposes: { photo: { single: true } } },
   // Website -> Website content: a partner logo shown on cleany.qa
   website_logo: { table: "website_logos", folder: "website", permission: "website.manage", purposes: { logo: { single: true } } },
+  // Website -> Inquiries & leads: the company profile PDF downloaded from the website (one per language)
+  website_profile: { table: "website_profiles", folder: "website", permission: "inquiries.manage", purposes: { pdf: { single: true, pdf: true } } },
   shop_category: { table: "shop_categories", folder: "shop", permission: "shop.manage", purposes: { photo: { single: true } } },
 };

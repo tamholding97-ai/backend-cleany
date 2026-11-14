@@ -756,4 +756,41 @@ describe("lists: pages, sorting and filters; search in the app", () => {
     assert.ok(hero.en);
     expectError(await call("POST", "/api/v1/website-content/history/0/restore", { token }), 400, "PUBLISH_NOT_FOUND");
   });
+
+  test("inquiries & leads: settings, a lead from the website, its status and notes; visitors", async () => {
+    const before = data(await call("GET", "/api/v1/website-lead-settings", { token }));
+    assert.equal(before.profiles.length, 2);
+    const saved = data(await call("PUT", "/api/v1/website-lead-settings", { token, body: { alertEmails: ["E2E@example.com"], officeIps: [{ ip: "10.9.8.7", label: "E2E" }] } }));
+    assert.deepEqual(saved.alertEmails, ["e2e@example.com"]);
+    expectError(await call("PUT", "/api/v1/website-lead-settings", { token, body: { alertEmails: [], officeIps: [{ ip: "nope", label: "" }] } }), 400, "VALIDATION_ERROR");
+    data(await call("PUT", "/api/v1/website-lead-settings", { token, body: { alertEmails: before.alertEmails, officeIps: before.officeIps } }));
+
+    const APP_API_URL = process.env.APP_API_URL;
+    if (APP_API_URL) {
+      const sent = await (
+        await fetch(`${APP_API_URL.replace(/\/$/, "")}/api/v1/website/leads`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Forwarded-For": `10.77.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}` },
+          body: JSON.stringify({ kind: "inquiry", name: "E2E lead", email: "e2e-lead@example.com", message: "A quote for our office, please.", utm: { source: "e2e", campaign: "check" } }),
+        })
+      ).json();
+      assert.equal(sent.success, true, JSON.stringify(sent));
+      const list = data(await call("GET", "/api/v1/website-leads?q=E2E%20lead&status=new", { token }));
+      const lead = list.items.find((l) => l.id === sent.data.id);
+      assert.ok(lead && lead.source.utmCampaign === "check");
+      const moved = data(await call("PATCH", `/api/v1/website-leads/${lead.id}`, { token, body: { status: "contacted" } }));
+      assert.equal(moved.status, "contacted");
+      const noted = data(await call("POST", `/api/v1/website-leads/${lead.id}/notes`, { token, body: { body: "Called" } }), 201);
+      assert.deepEqual(noted.history.map((h) => h.kind), ["status", "note"]);
+      data(await call("DELETE", `/api/v1/website-leads/${lead.id}`, { token }));
+      expectError(await call("GET", `/api/v1/website-leads/${lead.id}`, { token }), 400, "LEAD_NOT_FOUND");
+    }
+    const all = data(await call("GET", "/api/v1/website-leads?pageSize=5", { token }));
+    assert.ok(typeof all.counts.new === "number" && Array.isArray(all.campaigns));
+
+    const v = data(await call("GET", "/api/v1/visitors?days=7", { token }));
+    assert.equal(v.byDay.length, 7);
+    assert.ok(typeof v.totals.visitors === "number" && Array.isArray(v.pages));
+    expectError(await call("GET", "/api/v1/visitors?days=5", { token }), 400, "VALIDATION_ERROR");
+  });
 });
