@@ -74,9 +74,11 @@ first: it explains the APIs, the flows and what changed.
 
 | # | Status | Answer |
 | --- | --- | --- |
-| C59, C20, C60, C48 | Later | Groups, counts per group, `kind` values, `data` keys, `pages`. |
-| C21, C61 | Later | Channel switches, `locked`. |
-| C62, C14 | Later, Content | The fields come later; the photos are added in the dashboard → App news. |
+| C59, C20 | Done | `group` on each item (bookings · offers · support · shop), the `offers` filter (`messages` still works), `unreadByGroup`; every `kind` by group: README §4.8 and Swagger. |
+| C60, C20 | Done | `data.screen` (booking · shop_order · support_request · update · none) with `bookingId`, `shopOrderId` (a shop order's key: `orderId` isn't used, bookings are orders too), `supportRequestId`, `updateId`, `ref`: the same in the push, with `notificationId`, `kind`, `group`. |
+| C48 | Done | `pages`. |
+| C21, C61 | Done | Every type with `group`, `icon`, `locked` (Bookings, Cleany Shop orders, Support, Account) and `channels { push, email }` (`email` null: not emailed); `PATCH { key, enabled?, channels? }`. SMS isn't used for notices (no SMS for them, only for sign-in codes). |
+| C62, C14 | Done, Content | `button`, `companyId`, `pinned`, link kind `book`. `photo` works: the live items have none yet; add one in the dashboard → App → Offers & news. |
 
 ### 2.5 Support, FAQ, legal
 

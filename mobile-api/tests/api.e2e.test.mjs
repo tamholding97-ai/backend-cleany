@@ -255,7 +255,7 @@ describe("a member, from sign-up to deleting the account", () => {
     const inbox = data(await call("GET", "/api/v1/notifications", { token: tokens.accessToken }));
     assert.ok(Array.isArray(inbox.items));
     const switches = data(await call("GET", "/api/v1/notifications/settings", { token: tokens.accessToken }));
-    assert.ok(switches.items.every((s) => s.key !== "account"), "account can't be turned off");
+    assert.equal(switches.items.find((s) => s.key === "account")?.locked, true, "account can't be turned off");
   });
 
   test("a first booking's price has its discount", async () => {
@@ -1863,6 +1863,95 @@ describe("[g1] the customer's account and the app's start: signed-in devices, th
       assert.deepEqual([a.zones, a.bounds, a.center.lat.toFixed(3)], [[38, 39], { south: 25.27, west: 51.48, north: 25.3, east: 51.51 }, "25.285"]);
     } finally {
       data(await admin("PATCH", "/api/v1/catalogue/areas/al_sadd", { token: adminToken, body: { zones: [], boundary: null } }));
+    }
+  });
+});
+
+describe("[g2] the bell, the notification settings and Offers & news", { skip: !DASHBOARD_API_URL || !process.env.ADMIN_EMAIL }, () => {
+  let token, memberId, adminToken, requestId;
+  const message = (title) => ({ titleEn: title, titleAr: title, bodyEn: "From Cleany.", bodyAr: "من كليني.", type: "announcements", audience: "member", memberId });
+  const history = async () => data(await admin("GET", `/api/v1/members/${memberId}/history/notifications?pageSize=50`, { token: adminToken })).items;
+
+  test("[g2] the bell: each item's group and screen, unread per group, the offers filter (messages too) and pages", async () => {
+    adminToken = data(await admin("POST", "/api/v1/auth/login", { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).accessToken;
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Bell Customer", phone, password: PASSWORD, acceptedLegal: legal } }));
+    token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    memberId = data(await call("GET", "/api/v1/profile", { token })).id;
+
+    const r = data(await call("POST", "/api/v1/support-requests", { token, body: { type: "app", description: "The app logs me out every morning." } }), 201);
+    requestId = r.id;
+    data(await admin("POST", `/api/v1/support-requests/${r.id}/messages`, { token: adminToken, body: { body: "Thanks, we're looking into it." } }));
+    data(await admin("POST", "/api/v1/notifications", { token: adminToken, body: message("G2 news") }), 201);
+    expectError(await admin("POST", "/api/v1/notifications", { token: adminToken, body: { ...message("No"), type: "bookings" } }), 400, "NOTIFICATION_TYPE_NOT_SENDABLE");
+
+    const all = data(await call("GET", "/api/v1/notifications", { token }));
+    assert.deepEqual([all.total, all.pages, all.unreadCount], [2, 1, 2]);
+    assert.deepEqual(all.unreadByGroup, { bookings: 0, offers: 1, support: 1, shop: 0 });
+    const reply = all.items.find((n) => n.kind === "support_request");
+    assert.deepEqual([reply.group, reply.data.screen, reply.data.supportRequestId, reply.data.ref], ["support", "support_request", r.id, r.ref]);
+    const news = all.items.find((n) => n.kind === "admin_message");
+    assert.deepEqual([news.group, news.data.screen], ["offers", "none"]);
+    for (const g of ["offers", "messages"]) assert.deepEqual(data(await call("GET", `/api/v1/notifications?group=${g}`, { token })).items.map((n) => n.kind), ["admin_message"]);
+    assert.deepEqual(data(await call("GET", "/api/v1/notifications?group=support", { token })).items.map((n) => n.id), [reply.id]);
+    const page = data(await call("GET", "/api/v1/notifications?pageSize=1&page=2", { token }));
+    assert.deepEqual([page.items.length, page.pages, page.unreadByGroup.support], [1, 2, 1]);
+  });
+
+  test("[g2] settings: every type with its group, icon, lock and channels; always-on types stay on; push off keeps a message in the bell only", async () => {
+    const s = data(await call("GET", "/api/v1/notifications/settings", { token, lang: "ar" }));
+    assert.deepEqual(s.channels, ["push", "email"]);
+    const by = Object.fromEntries(s.items.map((i) => [i.key, i]));
+    assert.deepEqual([by.bookings.locked, by.bookings.group, by.bookings.icon, by.bookings.title, by.bookings.channels], [true, "bookings", "calendar", "الحجوزات", { push: true, email: null }]);
+    assert.deepEqual([by.shop.locked, by.shop.channels], [true, { push: true, email: true }]);
+    assert.deepEqual([by.support.locked, by.account.locked, by.announcements.locked, by.announcements.group], [true, true, false, "offers"]);
+    expectError(await call("PATCH", "/api/v1/notifications/settings", { token, body: { key: "bookings", enabled: false } }), 400, "NOTIFICATION_TYPE_LOCKED");
+    expectError(await call("PATCH", "/api/v1/notifications/settings", { token, body: { key: "announcements" } }), 400, "VALIDATION_ERROR");
+    const shop = data(await call("PATCH", "/api/v1/notifications/settings", { token, body: { key: "shop", channels: { email: false } } })).items.find((i) => i.key === "shop");
+    assert.deepEqual([shop.enabled, shop.channels], [true, { push: true, email: false }]);
+    const ann = data(await call("PATCH", "/api/v1/notifications/settings", { token, body: { key: "announcements", channels: { push: false } } })).items.find((i) => i.key === "announcements");
+    assert.deepEqual([ann.enabled, ann.channels.push], [true, false]);
+
+    // Push off: the message is in the bell, not pushed ('off'); with push on and no phone it's "no_device"
+    data(await admin("POST", "/api/v1/notifications", { token: adminToken, body: message("G2 quiet") }), 201);
+    let row;
+    for (let i = 0; i < 20 && row?.push !== "off"; i++) {
+      await new Promise((ok) => setTimeout(ok, 150));
+      row = (await history()).find((n) => n.title === "G2 quiet");
+    }
+    assert.equal(row?.push, "off");
+    assert.ok((await history()).find((n) => n.title === "G2 news").push === "no_device");
+    assert.ok(data(await call("GET", "/api/v1/notifications?group=offers", { token })).items.find((n) => n.title === "G2 quiet"));
+
+    expectError(await admin("PATCH", "/api/v1/notifications/types/bookings", { token: adminToken, body: { isActive: false } }), 400, "NOTIFICATION_TYPE_ALWAYS_ON");
+    const types = data(await admin("GET", "/api/v1/notifications/types", { token: adminToken })).items;
+    assert.deepEqual(types.filter((t) => t.alwaysOn).map((t) => t.key).sort(), ["bookings", "shop", "support"]);
+  });
+
+  test("[g2] Offers & news: a pinned Book now offer from one company, with its button's words and its photo", async () => {
+    const companyId = data(await call("GET", "/api/v1/companies?category=residential_cleaning")).items[0].id;
+    const body = { kind: "offer", titleEn: "G2 offer", titleAr: "عرض", link: { kind: "book", value: "residential_cleaning" }, buttonEn: "Book now", buttonAr: "احجز الآن", companyId, status: "published", pinned: true };
+    expectError(await admin("POST", "/api/v1/app-updates", { token: adminToken, body: { ...body, link: { kind: "url", value: "https://cleany.qa" } } }), 400, "VALIDATION_ERROR");
+    expectError(await admin("POST", "/api/v1/app-updates", { token: adminToken, body: { ...body, link: { kind: "book", value: "nothing" } } }), 400, "LINK_NOT_FOUND");
+    const made = data(await admin("POST", "/api/v1/app-updates", { token: adminToken, body }), 201);
+    assert.deepEqual([made.link.kind, made.buttonAr, made.company.id], ["book", "احجز الآن", companyId]);
+    try {
+      const form = new FormData();
+      form.set("ownerType", "app_update");
+      form.set("ownerId", made.id);
+      form.set("purpose", "photo");
+      form.append("file", new Blob([png(800, 450)], { type: "image/png" }), "offer.png");
+      const up = await fetch(`${DASHBOARD_API_URL}/api/v1/attachments`, { method: "POST", headers: { Authorization: `Bearer ${adminToken}` }, body: form });
+      assert.equal(up.status, 201, await up.text());
+      const item = data(await call("GET", "/api/v1/updates?kind=offer", { lang: "ar" })).items.find((u) => u.id === made.id);
+      assert.deepEqual([item.link, item.button, item.companyId, item.pinned], [{ kind: "book", value: "residential_cleaning" }, "احجز الآن", companyId, true]);
+      assert.ok(item.photo?.small, "the photo is in the feed");
+      // A link that isn't a category's drops the company
+      const moved = data(await admin("PATCH", `/api/v1/app-updates/${made.id}`, { token: adminToken, body: { link: { kind: "url", value: "https://cleany.qa/offers" } } }));
+      assert.equal(moved.company, null);
+    } finally {
+      data(await admin("DELETE", `/api/v1/app-updates/${made.id}`, { token: adminToken }));
     }
   });
 });

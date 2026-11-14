@@ -255,6 +255,8 @@
     "JOB_RUNNING": "هذه المهمة قيد التشغيل الآن. حاول مجددًا بعد قليل.",
     "LEGAL_NOT_FOUND": "هذا الإصدار غير موجود.",
     "NOTIFICATION_TYPE_INACTIVE": "نوع الإشعار هذا متوقف.",
+    "NOTIFICATION_TYPE_ALWAYS_ON": "إشعارات الحجوزات والمتجر والدعم تُرسل دائمًا.",
+    "NOTIFICATION_TYPE_NOT_SENDABLE": "لا يمكن إرسال رسائل بهذا النوع.",
     "NOTIFICATION_TYPE_NOT_FOUND": "نوع الإشعار هذا غير موجود.",
     "NOT_FOUND": "غير موجود.",
     "SECTION_NOT_FOUND": "هذا القسم غير موجود.",
@@ -789,14 +791,16 @@
         "partial": "أُرسل جزئيًا",
         "failed": "فشل",
         "no_device": "لا يوجد جهاز",
-        "not_configured": "الإشعارات غير مُعدّة"
+        "not_configured": "الإشعارات غير مُعدّة",
+        "off": "أوقفه العضو"
       },
       "emailStatus": {
         "sent": "أُرسل",
         "failed": "فشل",
         "no_email": "لا يوجد بريد",
         "not_configured": "البريد غير مُعدّ",
-        "skipped": "لم يُرسل"
+        "skipped": "لم يُرسل",
+        "off": "أوقفه العضو"
       },
       "unreadShort": "غير مقروء",
       "success": "تم الدخول",
@@ -4179,6 +4183,7 @@
     "linkKinds": {
       "none": "بدون رابط",
       "category": "فئة",
+      "book": "احجز الآن (فئة)",
       "company": "شركة",
       "url": "صفحة ويب"
     },
@@ -4214,7 +4219,13 @@
     "savePublished": "حفظ",
     "published": "تم النشر",
     "savedDraft": "تم الحفظ كمسودة",
-    "edit": "تعديل"
+    "edit": "تعديل",
+    "company": "من شركة",
+    "anyCompany": "أي شركة",
+    "companyHint": "«احجز الآن» يحجز مع هذه الشركة.",
+    "buttonEn": "الزر (بالإنجليزية)",
+    "buttonAr": "الزر (بالعربية)",
+    "buttonHint": "فارغ: كلمات التطبيق نفسه."
   },
   "shop": {
     "products": {

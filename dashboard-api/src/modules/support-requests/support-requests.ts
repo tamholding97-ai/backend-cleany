@@ -165,7 +165,7 @@ export const actRoute = route<{ id: string }>(
         titleAr: replied ? `رد على طلبك ${r.ref}` : `طلبك ${r.ref} ${s!.ar}`,
         bodyEn: replied ? b.body!.slice(0, 300) : "Open it in the app to see the details.",
         bodyAr: replied ? b.body!.slice(0, 300) : "افتحه في التطبيق لترى التفاصيل.",
-        data: { requestId: r.id, ref: r.ref },
+        data: { requestId: r.id, supportRequestId: r.id, ref: r.ref },
       });
     }
     await audit(req, user.id, {

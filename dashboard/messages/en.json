@@ -255,6 +255,8 @@
     "JOB_RUNNING": "This job is running right now. Try again in a moment.",
     "LEGAL_NOT_FOUND": "This version doesn't exist.",
     "NOTIFICATION_TYPE_INACTIVE": "This notification type is turned off.",
+    "NOTIFICATION_TYPE_ALWAYS_ON": "Booking, shop and support notifications are always sent.",
+    "NOTIFICATION_TYPE_NOT_SENDABLE": "Messages can't be sent as this type.",
     "NOTIFICATION_TYPE_NOT_FOUND": "This notification type doesn't exist.",
     "NOT_FOUND": "Not found.",
     "SECTION_NOT_FOUND": "This section doesn't exist.",
@@ -789,14 +791,16 @@
         "partial": "Partly sent",
         "failed": "Failed",
         "no_device": "No device",
-        "not_configured": "Push not set up"
+        "not_configured": "Push not set up",
+        "off": "Turned off by the member"
       },
       "emailStatus": {
         "sent": "Sent",
         "failed": "Failed",
         "no_email": "No email",
         "not_configured": "Email not set up",
-        "skipped": "Not sent"
+        "skipped": "Not sent",
+        "off": "Turned off by the member"
       },
       "unreadShort": "Not read",
       "success": "Signed in",
@@ -4179,6 +4183,7 @@
     "linkKinds": {
       "none": "No link",
       "category": "A category",
+      "book": "Book now (a category)",
       "company": "A company",
       "url": "A web page"
     },
@@ -4214,7 +4219,13 @@
     "savePublished": "Save",
     "published": "Published",
     "savedDraft": "Saved as a draft",
-    "edit": "Edit"
+    "edit": "Edit",
+    "company": "From company",
+    "anyCompany": "Any company",
+    "companyHint": "\"Book now\" books with this company.",
+    "buttonEn": "Button (English)",
+    "buttonAr": "Button (Arabic)",
+    "buttonHint": "Empty: the app's own words."
   },
   "shop": {
     "products": {

@@ -300,6 +300,31 @@ the whole address. `isDefault: true` makes it the default (the earlier one stops
   outside them all). `GET /companies?area=` with an area Cleany doesn't serve now answers `AREA_NOT_FOUND`, like
   `/companies/nearby`.
 
+### 4.8 The bell, notification settings and Offers & news
+
+- **The bell:** `GET /notifications?group&page&pageSize&unreadOnly` → `items[] { id, kind, group, title, body, data, read,
+  createdAt }`, `total`, `unreadCount`, **`unreadByGroup { bookings, offers, support, shop }`** (the filters' dots),
+  `page`, `pageSize`, **`pages`**. `group` is the filter: `bookings` (the bookings' and the account's notices),
+  `offers` (Cleany's messages; `messages` still works), `support`, `shop`. **`data.screen`** says what to open:
+  `booking` (`data.bookingId`), `shop_order` (`data.shopOrderId`), `support_request` (`data.supportRequestId`), `update`
+  (`data.updateId`) or `none`; `data.ref` is the booking's or order's reference. The push carries the same keys with
+  `notificationId`, `kind` and `group`. The kinds: bookings `booking_received`, `booking_confirmed`, `team_assigned`,
+  `team_on_the_way`, `visit_started`, `visit_completed`, `visit_reminder`, `visit_scheduled`, `inspection_done`,
+  `final_quote`, `quote_expired`, `booking_rescheduled`, `booking_unable`, `cancel_accepted`, `cancel_declined`; offers
+  `admin_message`; support `support_request`; shop `shop_placed`, `shop_accepted`, `shop_packed`, `shop_out`,
+  `shop_delivered`, `shop_cancelled`, `shop_moved` (Swagger lists them too).
+- **Notification settings:** `GET /notifications/settings` → `items[] { key, group, icon, title, description, enabled,
+  locked, channels { push, email } }` and `channels: ["push", "email"]`. Every type the super admin has on is listed:
+  Bookings, Cleany Shop orders, Support and Account are **`locked`** (always on: show them without a switch); the others
+  (Announcements…) have one. `channels.email` is null for a type that isn't emailed (no switch). `PATCH
+  /notifications/settings { key, enabled?, channels?: { push?, email? } }` (any of them) answers the whole list; turning
+  a locked type off answers `NOTIFICATION_TYPE_LOCKED`. The bell always has everything; push or email off only stops
+  that channel. SMS isn't used for notices.
+- **Offers & news:** `GET /updates` items add **`button`** (the button's words; null: your own, e.g. "Book now"),
+  **`companyId`** (the company the offer is from: a category or book link goes to that company) and **`pinned`**. New
+  link kind **`book`**: "Book now" for the category in `link.value`. `photo` is the one added in the dashboard → App →
+  Offers & news (16:9); the items on the server have none yet.
+
 ## 5. The Partner app
 
 ### 5.1 The admin: a normal service
@@ -695,6 +720,15 @@ App API (section 4.7): `maintenance` on `GET /app/version`; `defaults`, `options
 `SESSION_ENDED`, 401, for a device signed out); **`POST` / `DELETE` / `GET /profile/photo`** and `photo` on the profile;
 **`GET /areas`**, **`GET /areas/lookup`**; `GET /companies?area=` unknown → `AREA_NOT_FOUND`. New header
 `X-Device-Model` (optional).
+
+### The customer app's other requests, group 2: notifications and Offers & news (14 November)
+
+App API (section 4.8): `GET /notifications` adds `group` and `data.screen` on each item, `unreadByGroup`, `pages` and
+the `offers` filter (`messages` still works); `GET /notifications/settings` lists every type with `group`, `icon`,
+`locked` and `channels`, and `PATCH` takes `channels` (an always-on type answers `NOTIFICATION_TYPE_LOCKED`);
+`GET /updates` adds `button`, `companyId`, `pinned` and the `book` link. A support reply's `data` has
+`supportRequestId` (the older `requestId` stays). Dashboard: Offers & news has Book now, the offer's company and the
+button's words; Bookings, Cleany Shop orders and Support are always on; sending a message works again.
 
 ## 9. What comes next
 

@@ -29,6 +29,7 @@ import {
   type DeliveryTarget,
 } from "./notifications.repository";
 import { notificationEmail } from "./notifications.emails";
+import { ALWAYS_ON_TYPES, noticeGroup, noticeScreen } from "@cleany/rules/notices";
 import { typeOfKind, type Broadcast, type BroadcastRow, type DeliverySummary, type NotificationContent, type NotificationKind, type NotificationTypeRow } from "./notifications.types";
 import type { AudienceQuery, ListBroadcastsQuery, SendBroadcastBody, UpdateTypeBody } from "./notifications.validation";
 
@@ -47,14 +48,22 @@ export async function deliver(notificationIds: string[]): Promise<DeliverySummar
   if (notificationIds.length === 0) return summary;
 
   const byNotification = new Map<string, DeliveryTarget[]>();
+  const pushOff = new Set<string>();
   for (const target of await findDeliveryTargets(notificationIds)) {
     const list = byNotification.get(target.notification_id) ?? [];
     if (target.fcm_token) list.push(target);
+    if (!target.push_on) pushOff.add(target.notification_id);
     byNotification.set(target.notification_id, list);
   }
   const configured = isPushConfigured();
 
   await inBatches([...byNotification.entries()], CONCURRENCY, async ([id, devices]) => {
+    if (pushOff.has(id)) {
+      // The member turned push off for this type: it's in the bell only
+      summary.noDevice++;
+      await setPushResult(id, { status: "off", sent: 0, failed: 0 });
+      return;
+    }
     if (devices.length === 0) {
       summary.noDevice++;
       await setPushResult(id, { status: "no_device", sent: 0, failed: 0 });
@@ -74,7 +83,8 @@ export async function deliver(notificationIds: string[]): Promise<DeliverySummar
         const result = await sendPush(d.fcm_token!, {
           title: ar ? d.title_ar : d.title_en,
           body: ar ? d.body_ar : d.body_en,
-          data: { ...d.data, notificationId: id, kind: d.kind },
+          // The bell's group and the screen to open, as in the App API's GET /notifications
+          data: pushData(id, d.kind, d.data),
           badge: d.unread,
         });
         if (result.outcome === "sent") return void sent++;
@@ -90,6 +100,16 @@ export async function deliver(notificationIds: string[]): Promise<DeliverySummar
   return summary;
 }
 
+const isAlwaysOn = (key: string) => (ALWAYS_ON_TYPES as readonly string[]).includes(key);
+
+/** A push's data (strings only): the notification's own keys, its id, kind, group and the screen it opens */
+function pushData(id: string, kind: string, data: Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(data ?? {})) if (v !== null && v !== undefined) out[k] = String(v);
+  if (out.requestId && !out.supportRequestId) out.supportRequestId = out.requestId;
+  return { ...out, notificationId: id, kind, group: noticeGroup(kind), screen: noticeScreen(kind, out) };
+}
+
 /** Runs after the request has answered, so admins and approvals aren't slowed down by Firebase. */
 function inBackground(label: string, work: () => Promise<unknown>) {
   void work().catch((error) => console.error(`[push] ${label} failed:`, error));
@@ -102,6 +122,7 @@ function inBackground(label: string, work: () => Promise<unknown>) {
 async function emailCopy(id: string, kind: NotificationKind, content: NotificationContent) {
   const target = await findEmailTarget(id, typeOfKind(kind));
   if (!target?.email || target.status !== "active") return setEmailResult(id, "no_email");
+  if (!target.email_on) return setEmailResult(id, "off");
   if (!isMailConfigured()) return setEmailResult(id, "not_configured");
   const result = await sendMail(
     notificationEmail({
@@ -166,6 +187,7 @@ const presentBroadcast = (row: BroadcastRow, locale: Locale): Broadcast => ({
 async function checkType(key: string) {
   const type = await findType(key);
   if (!type) throw new AppError("NOTIFICATION_TYPE_NOT_FOUND", "Notification type not found");
+  if (key === "account" || isAlwaysOn(key)) throw new AppError("NOTIFICATION_TYPE_NOT_SENDABLE", "Messages can't be sent as this type");
   if (!type.is_active) throw new AppError("NOTIFICATION_TYPE_INACTIVE", "This notification type is switched off. Turn it on first.");
 }
 
@@ -242,6 +264,8 @@ const presentType = (row: NotificationTypeRow, locale: Locale) => ({
   defaultOn: row.default_on,
   /** Members who turned it off themselves */
   turnedOff: row.turned_off,
+  /** Cleany's own (bookings, shop orders, support): always sent, can't be switched off */
+  alwaysOn: isAlwaysOn(row.key),
   updatedAt: row.updated_at.toISOString(),
   updatedBy: row.updated_by_name,
 });
@@ -252,6 +276,7 @@ export async function getNotificationTypes(locale: Locale) {
 
 export async function editNotificationType(key: string, changes: UpdateTypeBody, userId: string, locale: Locale) {
   if (!(await findType(key))) throw new AppError("NOTIFICATION_TYPE_NOT_FOUND", "Notification type not found");
+  if (isAlwaysOn(key) && changes.isActive === false) throw new AppError("NOTIFICATION_TYPE_ALWAYS_ON", "Booking, shop and support notifications are always sent");
   await updateType(key, changes, userId);
   return presentType((await findType(key))!, locale);
 }

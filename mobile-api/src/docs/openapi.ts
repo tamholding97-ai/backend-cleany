@@ -1,6 +1,7 @@
 // OpenAPI 3 description of the Mobile API, served at /api/openapi.json and shown by Swagger UI at
 // /api/docs. Keep it in step with the routes in src/app/api/v1 and the modules they call.
 
+import { CUSTOMER_NOTICE_KINDS } from "@cleany/rules/notices";
 import { APP_NAME } from "@/config/brand";
 import { fromExample, fromZod, isBareObject } from "@cleany/server/openapi-schema";
 import { bookingBody } from "@/modules/bookings/bookings";
@@ -253,23 +254,27 @@ const deviceExample = {
 
 const inboxExample = {
   id: "0f3c2a1b-7e6d-4c5b-8a9f-1e2d3c4b5a60",
-  kind: "admin_message",
-  title: "Welcome!",
-  body: "Thanks for joining. Here's what's new this week.",
-  data: { screen: "notifications" },
+  kind: "team_on_the_way",
+  group: "bookings",
+  title: "Your team is on the way",
+  body: "Sparkle Co.'s team is on the way for CL-1042.",
+  data: { bookingId: "6a1f…", ref: "CL-1042", screen: "booking" },
   read: false,
   createdAt: "2026-09-24T12:00:00.000Z",
 };
 
+/** Every kind of the customer's notifications, by the bell's group, with the data keys each carries */
+const NOTICE_KINDS_TEXT = Object.entries(CUSTOMER_NOTICE_KINDS)
+  .map(([group, list]) => `**${group}**: ${list.map((k) => `${k.kind}`).join(", ")} (data: ${[...new Set(list.flatMap((k) => k.data))].join(", ")})`)
+  .join(". ");
+
 const switchesExample = {
   items: [
-    {
-      key: "announcements",
-      title: "Announcements",
-      description: "News and updates from the team.",
-      enabled: true,
-    },
+    { key: "bookings", group: "bookings", icon: "calendar", title: "Bookings", description: "Your bookings: confirmed, the team on its way, done, quotations.", enabled: true, locked: true, channels: { push: true, email: null } },
+    { key: "shop", group: "shop", icon: "bag", title: "Cleany Shop orders", description: "Your shop orders: accepted, on the way, delivered.", enabled: true, locked: true, channels: { push: true, email: true } },
+    { key: "announcements", group: "offers", icon: "megaphone", title: "Announcements", description: "News and updates from the team.", enabled: true, locked: false, channels: { push: false, email: null } },
   ],
+  channels: ["push", "email"],
 };
 const SWITCHES = {
   type: "object",
@@ -280,12 +285,23 @@ const SWITCHES = {
         type: "object",
         properties: {
           key: { type: "string", example: "announcements" },
+          group: { type: "string", enum: ["bookings", "shop", "support", "offers", "account"] },
+          icon: { type: "string", example: "megaphone", description: "calendar · bag · chat · shield · megaphone · bell" },
           title: { type: "string" },
           description: { type: "string" },
           enabled: { type: "boolean" },
+          locked: { type: "boolean", description: "Always on: no switch to turn it off (its channels can be chosen)" },
+          channels: {
+            type: "object",
+            properties: {
+              push: { type: "boolean" },
+              email: { type: "boolean", nullable: true, description: "null: this type isn't emailed (no switch)" },
+            },
+          },
         },
       },
     },
+    channels: { type: "array", items: { type: "string" }, description: "The channels there are: push, email (SMS isn't used for notices)" },
   },
 };
 
@@ -490,10 +506,10 @@ export const openApiSpec = {
           id: { type: "string", format: "uuid" },
           kind: {
             type: "string",
-            example: "admin_message",
-            description:
-              "What it's about: admin_message (sent from the dashboard), or a kind the project adds",
+            example: "team_on_the_way",
+            description: `What it's about. ${NOTICE_KINDS_TEXT}. The account's own notices are in bookings.`,
           },
+          group: { type: "string", enum: ["bookings", "offers", "support", "shop"], description: "The bell's filter" },
           title: {
             type: "string",
             description: "In the request's language (Accept-Language)",
@@ -503,7 +519,9 @@ export const openApiSpec = {
             type: "object",
             additionalProperties: { type: "string" },
             description:
-              'For the app, e.g. `{ "screen": "notifications" }`; the same keys arrive in the push payload with `notificationId` and `kind`',
+              "What to open: `screen` (booking · shop_order · support_request · update · none) with its id: `bookingId`, `shopOrderId`, " +
+              "`supportRequestId` or `updateId`, and `ref` (the booking's or order's reference). The push carries the same keys, with " +
+              "`notificationId`, `kind` and `group`.",
           },
           read: { type: "boolean" },
           createdAt: { type: "string", format: "date-time" },
@@ -2519,9 +2537,12 @@ export const openApiSpec = {
       get: {
         tags: ["App"],
         summary: "Offers & news (behind the bell): what shows now, pinned first, in the app's language; signed in: `unseen` and each item's `isNew`",
-        description: "No sign-in needed (a guest gets `unseen: null`). `link`: category (open its page: the key) · company (its page: the id) · url (a web page).",
+        description:
+          "No sign-in needed (a guest gets `unseen: null`). `link`: category (open its page: the key) · book (\"Book now\": book that " +
+          "category, the key) · company (its page: the id) · url (a web page). `button`: the button's words (null: the app's own). " +
+          "`companyId`: the company the offer is from (a category or book link: with that company). `pinned`: shown first.",
         parameters: [{ name: "kind", in: "query", schema: { type: "string", enum: ["offer", "news", "tip"] } }, { name: "page", in: "query", schema: { type: "integer", default: 1 } }, { name: "pageSize", in: "query", schema: { type: "integer", default: 20, maximum: 50 } }],
-        responses: { 200: ok("A page of items", { type: "object" }, { unseen: 2, items: [{ id: "…", kind: "offer", title: "10% off deep cleaning", body: "This week only.", photo: { small: "…", medium: "…", large: "…" }, link: { kind: "category", value: "residential_cleaning" }, startsAt: "…", endsAt: "…", isNew: true }], total: 1, page: 1, pageSize: 20, pages: 1 }) },
+        responses: { 200: ok("A page of items", { type: "object" }, { unseen: 2, items: [{ id: "…", kind: "offer", title: "10% off deep cleaning", body: "This week only.", photo: { small: "…", medium: "…", large: "…" }, link: { kind: "book", value: "residential_cleaning" }, button: "Book now", companyId: "…", pinned: true, startsAt: "…", endsAt: "…", isNew: true }], total: 1, page: 1, pageSize: 20, pages: 1 }) },
       },
     },
     "/api/v1/updates/seen": {
@@ -2647,9 +2668,10 @@ export const openApiSpec = {
         tags: ["Notifications"],
         summary: "Notification settings (the switches)",
         description:
-          "The switches of the app's Notifications settings: the types the super admin has on that members may turn off (e.g. " +
-          "Announcements), in the member's language. Types members can't turn off (Account) " +
-          "and types the super admin switched off aren't listed. `enabled` is the member's choice, else the type's default.",
+          "Every type the super admin has on, in the member's language, with its group and icon. Bookings, Cleany Shop orders, " +
+          "Support and Account are always on (`locked`: no switch); the others (Announcements…) have one: `enabled` is the member's " +
+          "choice, else the type's default. `channels`: push, and email for the types that send an email copy (`email` null: not " +
+          "emailed). The bell always has them all. SMS isn't used for notices.",
         security: [{ bearerAuth: [] }],
         responses: {
           200: ok("The switches", SWITCHES, switchesExample),
@@ -2658,28 +2680,28 @@ export const openApiSpec = {
       },
       patch: {
         tags: ["Notifications"],
-        summary: "Turn one notification type on or off",
+        summary: "Turn a notification type on or off, or choose its channels",
         description:
-          "Saves the member's switch for one type; answers the whole list.",
+          "Saves the member's switches for one type (`enabled`, `channels.push`, `channels.email`; send any of them); answers the " +
+          "whole list. An always-on type can't be turned off (NOTIFICATION_TYPE_LOCKED); its channels can be chosen.",
         security: [{ bearerAuth: [] }],
         requestBody: jsonBody(
           {
             type: "object",
-            required: ["key", "enabled"],
+            required: ["key"],
             properties: {
               key: { type: "string" },
               enabled: { type: "boolean" },
+              channels: { type: "object", properties: { push: { type: "boolean" }, email: { type: "boolean" } } },
             },
           },
-          { key: "announcements", enabled: false },
+          { key: "announcements", channels: { push: false } },
         ),
         responses: {
           200: ok("The switches", SWITCHES, switchesExample),
           400: errors(400, [
-            [
-              "NOTIFICATION_TYPE_NOT_FOUND",
-              "Not a switch members have (unknown, always sent, or switched off)",
-            ],
+            ["NOTIFICATION_TYPE_NOT_FOUND", "Not a type members have (unknown, or switched off by the super admin)"],
+            ["NOTIFICATION_TYPE_LOCKED", "Always on: can't be turned off"],
             VALIDATION,
           ]),
           401: errors(401, TOKEN_ERRORS),
@@ -2965,7 +2987,8 @@ export const openApiSpec = {
         summary: "The member's inbox",
         description:
           "Newest first, in the request's language. Every push notification is also saved here, so the app can show it later even if " +
-          "the push was missed. `unreadCount` is for the badge.",
+          "the push was missed. `unreadCount` is for the badge, `unreadByGroup` for the filters' dots. `group`: bookings · offers " +
+          "(Cleany's messages; `messages` works too) · support · shop.",
         security: [{ bearerAuth: [] }],
         parameters: [
           {
@@ -2983,7 +3006,7 @@ export const openApiSpec = {
             in: "query",
             schema: { type: "boolean", default: false },
           },
-          { name: "group", in: "query", description: "The bell's filter", schema: { type: "string", enum: ["bookings", "shop", "support", "messages"] } },
+          { name: "group", in: "query", description: "The bell's filter (`messages` is the same as offers)", schema: { type: "string", enum: ["bookings", "offers", "support", "shop", "messages"] } },
         ],
         responses: {
           200: ok(
@@ -2997,16 +3020,20 @@ export const openApiSpec = {
                 },
                 total: { type: "integer" },
                 unreadCount: { type: "integer" },
+                unreadByGroup: { type: "object", properties: { bookings: { type: "integer" }, offers: { type: "integer" }, support: { type: "integer" }, shop: { type: "integer" } } },
                 page: { type: "integer" },
                 pageSize: { type: "integer" },
+                pages: { type: "integer" },
               },
             },
             {
               items: [inboxExample],
               total: 1,
               unreadCount: 1,
+              unreadByGroup: { bookings: 1, offers: 0, support: 0, shop: 0 },
               page: 1,
               pageSize: 20,
+              pages: 1,
             },
           ),
           400: errors(400, [VALIDATION]),

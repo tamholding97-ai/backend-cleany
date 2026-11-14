@@ -26,6 +26,7 @@ const ERRORS: Record<string, Text> = {
   ACCOUNT_DELETED: { en: "This account was deleted.", ar: "تم حذف هذا الحساب." },
   ACCOUNT_NOT_ACTIVE: { en: "This account isn't active yet. Please contact us.", ar: "هذا الحساب غير نشط بعد. يرجى التواصل معنا." },
   NOTIFICATION_TYPE_NOT_FOUND: { en: "This notification setting isn't available.", ar: "إعداد الإشعارات هذا غير متاح." },
+  NOTIFICATION_TYPE_LOCKED: { en: "These notifications are always on.", ar: "هذه الإشعارات مفعّلة دائمًا." },
   EMAIL_ALREADY_EXISTS: { en: "An account with this email already exists.", ar: "يوجد حساب بهذا البريد الإلكتروني." },
   PHONE_ALREADY_EXISTS: { en: "An account with this mobile number already exists.", ar: "يوجد حساب برقم الجوال هذا." },
   CONTACT_UNCHANGED: { en: "This is already on your account.", ar: "هذا موجود في حسابك بالفعل." },

@@ -58,15 +58,32 @@ const LIVE = `u.status = 'published' AND u.deleted_at IS NULL AND u.starts_at <=
 const pick = (en: string, ar: string, locale: Locale) => (locale === "ar" ? ar || en : en);
 const memberIfSignedIn = async (req: NextRequest) => (req.headers.get("authorization") ? authenticate(req) : null);
 
-// GET /api/v1/updates?kind=offer|news|tip&page&pageSize (public; signed in: which are new) -> { unseen, items: [{ id, kind, title, body, photo, link, startsAt, endsAt, isNew }], total, page, pageSize, pages }
+// GET /api/v1/updates?kind=offer|news|tip&page&pageSize (public; signed in: which are new)
+//   -> { unseen, items: [{ id, kind, title, body, photo, link, button, companyId, pinned, startsAt, endsAt, isNew }], total, page, pageSize, pages }
 export const feedRoute = publicRoute(
   async ({ req, locale }) => {
     const q = parseQuery(req, feedQuery);
     const member = await memberIfSignedIn(req);
     const seen = member ? (await queryOne<{ updates_seen_at: Date | null }>(`SELECT updates_seen_at FROM members WHERE id = $1`, [member.id]))?.updates_seen_at ?? null : null;
     const [rows, count, unseen] = await Promise.all([
-      queryRows<{ id: string; kind: string; title_en: string; title_ar: string; body_en: string; body_ar: string; link_kind: string; link_value: string | null; starts_at: Date; ends_at: Date | null }>(
-        `SELECT u.id, u.kind, u.title_en, u.title_ar, u.body_en, u.body_ar, u.link_kind, u.link_value, u.starts_at, u.ends_at
+      queryRows<{
+        id: string;
+        kind: string;
+        title_en: string;
+        title_ar: string;
+        body_en: string;
+        body_ar: string;
+        link_kind: string;
+        link_value: string | null;
+        button_en: string;
+        button_ar: string;
+        company_id: string | null;
+        pinned: boolean;
+        starts_at: Date;
+        ends_at: Date | null;
+      }>(
+        `SELECT u.id, u.kind, u.title_en, u.title_ar, u.body_en, u.body_ar, u.link_kind, u.link_value, u.button_en, u.button_ar,
+                (SELECT c.id FROM companies c WHERE c.id = u.company_id AND c.deleted_at IS NULL) AS company_id, u.pinned, u.starts_at, u.ends_at
            FROM app_updates u WHERE ${LIVE} AND ($1::text IS NULL OR u.kind = $1)
           ORDER BY u.pinned DESC, u.starts_at DESC LIMIT $2 OFFSET $3`,
         [q.kind ?? null, q.pageSize, (q.page - 1) * q.pageSize],
@@ -85,8 +102,14 @@ export const feedRoute = publicRoute(
           title: pick(r.title_en, r.title_ar, locale),
           body: pick(r.body_en, r.body_ar, locale),
           photo: pics.get(r.id)?.photo ?? null,
-          /** category: open the category's page (its key) · company: the company's page (its id) · url: a web page */
+          /** category: open the category's page (its key) · book: book that category ("Book now") · company: the company's page (its id) · url: a web page */
           link: r.link_kind === "none" ? null : { kind: r.link_kind, value: r.link_value },
+          /** The button's words; null: the app's own ("Book now", "View") */
+          button: pick(r.button_en, r.button_ar, locale) || null,
+          /** The company the offer is from (a category or book link: with that company) */
+          companyId: r.company_id,
+          /** Shown first */
+          pinned: r.pinned,
           startsAt: r.starts_at.toISOString(),
           endsAt: r.ends_at?.toISOString() ?? null,
           isNew: member ? !seen || r.starts_at > seen : false,

@@ -21,7 +21,7 @@ import { MemberPicker } from "./member-picker";
 
 const EMPTY = { titleEn: "", titleAr: "", bodyEn: "", bodyAr: "", type: "announcements", audience: "all", segment: "" };
 // "account" is for messages about the member's own account (sent by the system), not for announcements
-const NOT_SENDABLE = ["account"];
+const NOT_SENDABLE = ["account", "bookings", "shop", "support"];
 const TITLE_MAX = 100;
 const BODY_MAX = 1000;
 

@@ -283,7 +283,11 @@ const ROUTES: RouteDoc[] = [
       audience: "all",
     },
     description:
-      "`audience`: all | member (with `memberId`) | segment (with `segment`).",
+      "`audience`: all | member (with `memberId`) | segment (with `segment`). Members who turned push off for the type get it in the bell only. The account's and Cleany's own types (bookings, shop, support) can't be sent as.",
+    errors: [
+      ["NOTIFICATION_TYPE_NOT_SENDABLE", "Account, bookings, shop and support aren't for messages"],
+      ["NOTIFICATION_TYPE_INACTIVE", "The type is switched off"],
+    ],
   },
   {
     method: "get",
@@ -313,7 +317,7 @@ const ROUTES: RouteDoc[] = [
     path: "/api/v1/notifications/types",
     tag: "Notifications",
     access: "notifications.settings",
-    summary: "The notification types (switches in the app)",
+    summary: "The notification types (switches in the app); `alwaysOn`: Cleany's own (bookings, shop orders, support), can't be switched off",
   },
   {
     method: "patch",
@@ -322,6 +326,10 @@ const ROUTES: RouteDoc[] = [
     access: "notifications.settings",
     summary: "Change a type",
     body: { isActive: true, defaultOn: true },
+    errors: [
+      ["NOTIFICATION_TYPE_NOT_FOUND", "No such type"],
+      ["NOTIFICATION_TYPE_ALWAYS_ON", "Bookings, shop orders and support can't be switched off"],
+    ],
   },
 
   // ---------------------------------------------------------------- content
@@ -941,8 +949,8 @@ const ROUTES: RouteDoc[] = [
   {"method":"post","path":"/api/v1/companies/{id}/wallet/adjustments","tag":"Wallets","access":"wallets.manage","summary":"Credit (+) or debit (−) a company's main wallet or a category's, with the reason: in its history and bell, and the audit log","body":{"amount":-25,"category":"residential_cleaning","reason":"Order fee charged twice on CLN-40012"},"example":{"id":"…","ref":"TX-2026-00058"},"errors":[["NO_WALLET","Cleany's own company"],["CATEGORY_NOT_FOUND","No such category"],["COMPANY_NOT_FOUND","No such company"]]},
   {"method":"get","path":"/api/v1/app-home","tag":"Customer app","access":"appContent.manage","summary":"The app's Home: the categories in order (shown or hidden), the next free times pop-up's rules and the Shop switches; with the categories' names","example":{"home":{"categories":[{"key":"residential_cleaning","visible":true},{"key":"pest_control","visible":false}],"nextAvailable":{"enabled":true,"when":"open","who":"no_upcoming","everyDays":1,"aheadDays":3,"max":4},"shop":{"enabled":true,"homeBanner":true}},"categories":[{"key":"residential_cleaning","nameEn":"Residential Cleaning","nameAr":"تنظيف المنازل","active":true}],"updatedAt":null}},
   {"method":"put","path":"/api/v1/app-home","tag":"Customer app","access":"appContent.manage","summary":"Save the app's Home (the app reads it at GET /api/v1/app/config): `when` open · browse, `who` all · no_upcoming, `everyDays` 1 · 3 · 7, `aheadDays` 3 · 7 · 14, `max` (how many free times the pop-up shows) 2 · 3 · 4 · 6","body":{"categories":[{"key":"residential_cleaning","visible":true},{"key":"pest_control","visible":false}],"nextAvailable":{"enabled":true,"when":"open","who":"no_upcoming","everyDays":1,"aheadDays":3,"max":4},"shop":{"enabled":true,"homeBanner":true}},"errors":[["NO_CATEGORY","No category shown"]]},
-  {"method":"get","path":"/api/v1/app-updates","tag":"Customer app","access":"appContent.manage","summary":"Offers, news and tips: by stage (draft · scheduled · live · ended · all) and kind, pinned first, with each stage's count","description":"Query: `stage`, `kind` (offer · news · tip), `q`, `page`, `pageSize`. The picture: POST /api/v1/attachments with ownerType app_update, purpose photo.","example":{"items":[{"id":"…","kind":"offer","titleEn":"10% off deep cleaning","titleAr":"خصم 10% على التنظيف العميق","bodyEn":"This week only.","bodyAr":"هذا الأسبوع فقط.","link":{"kind":"category","value":"residential_cleaning"},"startsAt":"2026-11-15T05:00:00.000Z","endsAt":"2026-11-22T05:00:00.000Z","status":"published","pinned":true,"stage":"live","photo":null}],"total":1,"page":1,"pageSize":20,"counts":{"all":1,"draft":0,"scheduled":0,"live":1,"ended":0}}},
-  {"method":"post","path":"/api/v1/app-updates","tag":"Customer app","access":"appContent.manage","summary":"Add an offer, news item or tip (a draft unless `status: published`); the link: a category's key, a company's id, or an https:// address","body":{"kind":"offer","titleEn":"10% off deep cleaning","titleAr":"خصم 10% على التنظيف العميق","bodyEn":"This week only.","bodyAr":"هذا الأسبوع فقط.","link":{"kind":"category","value":"residential_cleaning"},"startsAt":"2026-11-15T05:00:00.000Z","endsAt":"2026-11-22T05:00:00.000Z","status":"published","pinned":true},"errors":[["LINK_NOT_FOUND","The link leads nowhere"],["BAD_DATES","Ends before it starts"]]},
+  {"method":"get","path":"/api/v1/app-updates","tag":"Customer app","access":"appContent.manage","summary":"Offers, news and tips: by stage (draft · scheduled · live · ended · all) and kind, pinned first, with each stage's count","description":"Query: `stage`, `kind` (offer · news · tip), `q`, `page`, `pageSize`. The picture: POST /api/v1/attachments with ownerType app_update, purpose photo.","example":{"items":[{"id":"…","kind":"offer","titleEn":"10% off deep cleaning","titleAr":"خصم 10% على التنظيف العميق","bodyEn":"This week only.","bodyAr":"هذا الأسبوع فقط.","link":{"kind":"book","value":"residential_cleaning"},"buttonEn":"Book now","buttonAr":"احجز الآن","company":{"id":"…","nameEn":"Sparkle Co.","nameAr":"سباركل"},"startsAt":"2026-11-15T05:00:00.000Z","endsAt":"2026-11-22T05:00:00.000Z","status":"published","pinned":true,"stage":"live","photo":null}],"total":1,"page":1,"pageSize":20,"counts":{"all":1,"draft":0,"scheduled":0,"live":1,"ended":0}}},
+  {"method":"post","path":"/api/v1/app-updates","tag":"Customer app","access":"appContent.manage","summary":"Add an offer, news item or tip (a draft unless `status: published`); the link: a category's page or Book now (`book`; both: its key), a company's id, or an https:// address","description":"`buttonEn` / `buttonAr` (up to 30 characters; empty: the app's own words). `companyId`: the company the offer is from, with a category or Book now link only.","body":{"kind":"offer","titleEn":"10% off deep cleaning","titleAr":"خصم 10% على التنظيف العميق","bodyEn":"This week only.","bodyAr":"هذا الأسبوع فقط.","link":{"kind":"book","value":"residential_cleaning"},"buttonEn":"Book now","buttonAr":"احجز الآن","companyId":null,"startsAt":"2026-11-15T05:00:00.000Z","endsAt":"2026-11-22T05:00:00.000Z","status":"published","pinned":true},"errors":[["LINK_NOT_FOUND","The link leads nowhere"],["BAD_DATES","Ends before it starts"]]},
   {"method":"get","path":"/api/v1/app-updates/{id}","tag":"Customer app","access":"appContent.manage","summary":"One item","errors":[["UPDATE_NOT_FOUND","No such item"]]},
   {"method":"patch","path":"/api/v1/app-updates/{id}","tag":"Customer app","access":"appContent.manage","summary":"Change an item (any of the fields; `status` publishes it or takes it back to a draft)","body":{"status":"draft"},"errors":[["UPDATE_NOT_FOUND","No such item"],["LINK_NOT_FOUND","The link leads nowhere"],["BAD_DATES","Ends before it starts"]]},
   {"method":"delete","path":"/api/v1/app-updates/{id}","tag":"Customer app","access":"appContent.manage","summary":"Delete an item (gone from the app at once)","errors":[["UPDATE_NOT_FOUND","No such item"]]},

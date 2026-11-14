@@ -168,6 +168,9 @@ function UpdateDialog({ item, onClose }) {
     bodyAr: item?.bodyAr ?? "",
     linkKind: item?.link?.kind ?? "none",
     linkValue: item?.link?.value ?? "",
+    buttonEn: item?.buttonEn ?? "",
+    buttonAr: item?.buttonAr ?? "",
+    companyId: item?.company?.id ?? "",
     startsAt: toLocal(item?.startsAt ?? new Date().toISOString()),
     endsAt: toLocal(item?.endsAt),
     status: item?.status ?? "draft",
@@ -175,6 +178,8 @@ function UpdateDialog({ item, onClose }) {
   }));
   const [photo, setPhoto] = useState({});
   const set = (k) => (e) => setV((x) => ({ ...x, [k]: e.target.value }));
+  // A category's page or "Book now": the offer may be from one company
+  const byCategory = v.linkKind === "category" || v.linkKind === "book";
   const save = useMutation({
     mutationFn: async (status) => {
       const body = {
@@ -184,6 +189,9 @@ function UpdateDialog({ item, onClose }) {
         bodyEn: v.bodyEn.trim(),
         bodyAr: v.bodyAr.trim(),
         link: v.linkKind === "none" || !v.linkValue.trim() ? null : { kind: v.linkKind, value: v.linkValue.trim() },
+        buttonEn: v.linkKind === "none" ? "" : v.buttonEn.trim(),
+        buttonAr: v.linkKind === "none" ? "" : v.buttonAr.trim(),
+        companyId: byCategory && v.companyId ? v.companyId : null,
         startsAt: fromLocal(v.startsAt) ?? undefined,
         endsAt: fromLocal(v.endsAt),
         status,
@@ -241,18 +249,18 @@ function UpdateDialog({ item, onClose }) {
         <div className="grid gap-3 md:grid-cols-[200px_minmax(0,1fr)]">
           <Field label={t("link")} htmlFor="an-lk">
             <Select id="an-lk" value={v.linkKind} onChange={(e) => setV((x) => ({ ...x, linkKind: e.target.value, linkValue: "" }))}>
-              {["none", "category", "company", "url"].map((k) => (
+              {["none", "category", "book", "company", "url"].map((k) => (
                 <option key={k} value={k}>
                   {t(`linkKinds.${k}`)}
                 </option>
               ))}
             </Select>
           </Field>
-          {v.linkKind === "category" || v.linkKind === "company" ? (
+          {byCategory || v.linkKind === "company" ? (
             <Field label={t(`linkKinds.${v.linkKind}`)} htmlFor="an-lv">
               <Select id="an-lv" value={v.linkValue} onChange={set("linkValue")}>
                 <option value="">{t("choose")}</option>
-                {(v.linkKind === "category" ? (choices.data?.categories ?? []).map((c) => [c.key, c]) : (choices.data?.companies ?? []).map((c) => [c.id, c])).map(([value, c]) => (
+                {(byCategory ? (choices.data?.categories ?? []).map((c) => [c.key, c]) : (choices.data?.companies ?? []).map((c) => [c.id, c])).map(([value, c]) => (
                   <option key={value} value={value}>
                     {pick(locale, c.nameEn, c.nameAr)}
                   </option>
@@ -267,6 +275,28 @@ function UpdateDialog({ item, onClose }) {
             <div />
           )}
         </div>
+        {v.linkKind !== "none" && (
+          <div className={cn("grid gap-3", byCategory ? "md:grid-cols-3" : "md:grid-cols-2")}>
+            {byCategory && (
+              <Field label={t("company")} htmlFor="an-co" hint={t("companyHint")}>
+                <Select id="an-co" value={v.companyId} onChange={set("companyId")}>
+                  <option value="">{t("anyCompany")}</option>
+                  {(choices.data?.companies ?? []).map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {pick(locale, c.nameEn, c.nameAr)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+            <Field label={t("buttonEn")} htmlFor="an-ben2" hint={t("buttonHint")}>
+              <Input id="an-ben2" maxLength={30} value={v.buttonEn} onChange={set("buttonEn")} dir="ltr" />
+            </Field>
+            <Field label={t("buttonAr")} htmlFor="an-bar2">
+              <Input id="an-bar2" maxLength={30} value={v.buttonAr} onChange={set("buttonAr")} dir="rtl" />
+            </Field>
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-3">
           <Field label={t("startsAt")} htmlFor="an-from">
             <Input id="an-from" type="datetime-local" value={v.startsAt} onChange={set("startsAt")} />
