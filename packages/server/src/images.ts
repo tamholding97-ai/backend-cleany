@@ -61,3 +61,23 @@ export async function processImage(input: Buffer): Promise<ProcessedImage> {
   );
   return { width, height, variants };
 }
+
+/**
+ * A square picture (a profile photo): turned the right way up, cropped to its middle and resized to `size` pixels,
+ * as WebP. FILE_NOT_IMAGE when it isn't a picture we can read (send iPhone photos as JPEG).
+ */
+export async function squarePicture(input: Buffer, size = 512) {
+  const meta = await sharp(input, { limitInputPixels: MAX_PIXELS })
+    .metadata()
+    .catch(() => null);
+  if (!meta?.format || !ACCEPTED.has(meta.format) || !meta.width || !meta.height) throw new AppError("FILE_NOT_IMAGE", "This file isn't a picture we can use. Upload a JPG, PNG or WebP.");
+  const body = await sharp(input, { limitInputPixels: MAX_PIXELS, animated: false })
+    .rotate()
+    .resize({ width: size, height: size, fit: "cover", position: "attention" })
+    .webp({ quality: 82 })
+    .toBuffer()
+    .catch(() => {
+      throw new AppError("FILE_NOT_IMAGE", "This file isn't a picture we can use. Upload a JPG, PNG or WebP.");
+    });
+  return { body, width: size, height: size };
+}

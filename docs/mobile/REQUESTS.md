@@ -46,15 +46,15 @@ first: it explains the APIs, the flows and what changed.
 | # | Status | Answer |
 | --- | --- | --- |
 | C49 | Answer | Every code is valid **1 minute**. Forgot password: after the code is checked, the new password can be set for 10 minutes (that's the "10 minutes"). The sign-up email's confirmation: 24 hours. |
-| C51 | Later | With the sessions list (C56). |
+| C51 | Done | The sign-in's `deviceName` shows in `GET /sessions` (README §4.7). |
 
 ### 2.2 App start
 
 | # | Status | Answer |
 | --- | --- | --- |
-| C52 | Later | Meanwhile every call answers `MAINTENANCE` with the team's message while it's on (`/app/version`, `/app/errors`, `/legal/{kind}` keep working). |
+| C52 | Done | `GET /app/version` → `maintenance { on, message, until }` (it answers during maintenance; every other call answers `MAINTENANCE`). |
 | C53 | Content | Cleany's team sets the minimum and latest versions and the store links in the dashboard → App versions. |
-| C54, C13 | Later | Swagger now types `/app/config`'s answer from its example. `nextAvailable.max`, the default category and the allowed values come later. |
+| C54, C13 | Done | `/app/config`: `nextAvailable.max` (4, set in the dashboard), `defaults { category, type }`, `options` (the allowed `when`, `who`, `everyDays`, `aheadDays`, `max`) and `values` (every list with its names). Swagger has the full example. |
 | C36 | Answer | Both read the same switch (dashboard → App home → Shop). Use `/app/config` at start; `/search/home`'s is for the search screen. |
 | C55 | Answer | `Accept-Language` only; `X-Locale` isn't read. |
 
@@ -62,10 +62,10 @@ first: it explains the APIs, the flows and what changed.
 
 | # | Status | Answer |
 | --- | --- | --- |
-| C56, C24 | Later | Signed-in sessions (list, sign out one, sign out the others). |
-| C23 | Later | Profile photo. |
+| C56, C24 | Done | `GET /sessions` (id, deviceName, platform, model, appVersion, signedInAt, lastSeenAt, current), `DELETE /sessions/{id}`, `POST /sessions/sign-out-others`; a signed-out device gets `SESSION_ENDED` at once. Send `X-Device-Model` for the model. |
+| C23 | Done | `POST` / `DELETE` / `GET /profile/photo` (square WebP, private) and `photo { url, updatedAt }` on the profile. |
 | C47 | Answer | The API lets a member change a verified email or number with a code sent to the new one (`POST /profile/email`, `/profile/phone`). If the app shouldn't offer it, hide it; tell us if the API must refuse it too. |
-| C43 | Later | The areas with their outlines and a pin → area lookup. `GET /catalog` already lists the areas (key and names). |
+| C43 | Done | `GET /areas` (key, names, zones, GeoJSON `boundary`, `bounds`, `center`) and `GET /areas/lookup?lat&lng`. The outlines are pasted in the dashboard → Areas & hours: send us your 12 and we'll load them. `/companies?area=` unknown now answers `AREA_NOT_FOUND` like `/companies/nearby`. |
 | C8, C44, C45 | Done | `propertyType`: `apartment`, `villa`, `office`, `commercial`, `other` (the same 5 as the form); `townhouse` isn't accepted (`VALIDATION_ERROR`). `floor` up to 10 characters. Limits: `zone` 10, `street` 60, `building` 20, `buildingName` 100, `unit` 40, `label` 40, `accessNotes` 500 characters. The pin is `lat` / `lng`; `mapUrl` stays optional. |
 | C46 | Answer | Yes: `isDefault: true` (new or edited) makes the earlier default stop being it. |
 | C58 | Done | `kind` (`home`, `work`, `other`); POST and PATCH answer the whole address. Errors: `VALIDATION_ERROR`, `AREA_NOT_SERVED`, `TOO_MANY_ADDRESSES` (20), `ADDRESS_NOT_FOUND`; the pin isn't checked against the area. `accessNotes` stays (the address's standing notes; a booking's own notes are `instructions`). |

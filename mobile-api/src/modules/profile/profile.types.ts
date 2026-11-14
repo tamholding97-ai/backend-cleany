@@ -16,6 +16,9 @@ export interface ProfileRow {
   phone_verified: boolean;
   last_login_at: Date | null;
   created_at: Date;
+  /** The profile photo (attachments, owner_type 'member', purpose 'avatar', private) */
+  photo_id: string | null;
+  photo_at: Date | null;
 }
 
 /** What the app shows for the signed-in member. */
@@ -42,4 +45,6 @@ export interface Profile {
   twoFactorEnabled: boolean;
   lastLoginAt: string | null;
   createdAt: string | null;
+  /** The profile photo: load `url` with the member's token (it changes with each new photo); null without one */
+  photo: { url: string; updatedAt: string } | null;
 }

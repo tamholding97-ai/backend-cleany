@@ -77,7 +77,7 @@ export function AppHomeView() {
   const setCat = (key, visible) => setV((x) => ({ ...x, categories: x.categories.map((c) => (c.key === key ? { ...c, visible } : c)) }));
   const setPopup = (k) => (e) => {
     const value = e?.target ? e.target.value : e;
-    setV((x) => ({ ...x, nextAvailable: { ...x.nextAvailable, [k]: ["everyDays", "aheadDays"].includes(k) ? Number(value) : value } }));
+    setV((x) => ({ ...x, nextAvailable: { ...x.nextAvailable, [k]: ["everyDays", "aheadDays", "max"].includes(k) ? Number(value) : value } }));
   };
   const changed = JSON.stringify(v) !== JSON.stringify(data.home);
   const none = !v.categories.some((c) => c.visible);
@@ -162,6 +162,15 @@ export function AppHomeView() {
                     {[3, 7, 14].map((d) => (
                       <option key={d} value={d}>
                         {t("days", { count: d })}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label={t("max")} htmlFor="ah-max">
+                  <Select id="ah-max" value={String(n.max ?? 4)} onChange={setPopup("max")}>
+                    {[2, 3, 4, 6].map((d) => (
+                      <option key={d} value={d}>
+                        {d}
                       </option>
                     ))}
                   </Select>

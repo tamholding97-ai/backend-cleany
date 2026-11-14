@@ -52,6 +52,7 @@ their examples.
 | `X-Platform` | `android` or `ios` | Every call from the apps |
 | `X-App-Version` | the app's version, e.g. `1.4.0` | Compared with the minimum version (`APP_UPDATE_REQUIRED`) |
 | `X-Device-Id` | a stable id per install | Needed for the cart, push, devices and "recently viewed" (`CART_NEEDS_DEVICE`, `INVALID_DEVICE_HEADERS` without it) |
+| `X-Device-Model` | the phone's model, e.g. `iPhone 15` | Optional: shown in the signed-in devices list (`GET /sessions`) |
 | `Authorization` | `Bearer <accessToken>` | Signed-in calls |
 | `X-Booking-Token` | a booking's `trackingToken` | Only the website (a booking without an account); the apps don't need it |
 
@@ -275,6 +276,29 @@ the whole address. `isDefault: true` makes it the default (the earlier one stops
   `seller`, `customer`, `address`, `delivery`, `items` (both languages), `money { subtotal, fee, total }`, `payment`,
   `paid`, `due`; `?format=html` is the printable page in English and Arabic (open it in a browser view with the
   token). Before that: `SHOP_RECEIPT_NOT_READY`.
+
+### 4.7 Account and app start
+
+- **At start:** `GET /app/version` (no sign-in) answers even during maintenance: **`maintenance { on, message, until }`**:
+  show the maintenance screen when `on` (every other call answers `MAINTENANCE` meanwhile). `GET /app/config` adds
+  `nextAvailable.max` (how many free times the pop-up shows), **`defaults { category, type }`** (a new visitor's first
+  choice), **`options`** (the pop-up settings' allowed values) and **`values`**: every list the app shows, each item
+  `{ key, name }` in the request's language: `families` (+ `pricing`), `windows` (+ `from`, `to`), `propertyTypes`,
+  `customerTypes`, `frequencies`, `addressKinds`, `paymentMethods` (+ `available`), `cancelReasons`,
+  `declineReasons`, `reviewTags` (+ `positive`). Use these names instead of copies in the app.
+- **Signed-in devices** (Profile → Security): `GET /sessions` → `items[] { id, deviceName, platform, model, appVersion,
+  signedInAt, lastSeenAt, current }` (this device first; `model` from `X-Device-Model`, `deviceName` from the sign-in's
+  `deviceName`). `DELETE /sessions/{id}` signs one out: its calls answer **`SESSION_ENDED`** (401) at once and its push
+  stops; `POST /sessions/sign-out-others` signs out all but this one. On `SESSION_ENDED`, sign in again (refreshing won't
+  help).
+- **Profile photo:** `POST /profile/photo` (multipart, `photo`: JPG, PNG or WebP up to 10 MB; send iPhone photos as
+  JPEG) → the profile with `photo { url, updatedAt }`; it's cropped square (512 × 512 WebP) and private: load `url`
+  with the token (it changes with each photo, so a cached copy refreshes). `DELETE /profile/photo` removes it.
+- **Areas on the map:** `GET /areas` → `items[] { key, name, nameEn, nameAr, zones, boundary, bounds, center }`
+  (`boundary`: GeoJSON Polygon or MultiPolygon in [longitude, latitude], null until Cleany's team pastes it in the
+  dashboard → Areas & hours; your 12 outlines can be loaded there). `GET /areas/lookup?lat&lng` → `{ area }` (null
+  outside them all). `GET /companies?area=` with an area Cleany doesn't serve now answers `AREA_NOT_FOUND`, like
+  `/companies/nearby`.
 
 ## 5. The Partner app
 
@@ -663,6 +687,14 @@ App API (section 4.6):
   `can.receipt`; `driver` is the Cleany team member's name while it's on its way.
 - New: **`GET /shop/orders/{id}/receipt`** (and `?format=html`), **`GET /shop/orders/{id}/files/{fileId}`**;
   `deliveryPhotos[]` on the order; `steps` on `/track`.
+
+### The customer app's other requests, group 1: account and app start (14 November)
+
+App API (section 4.7): `maintenance` on `GET /app/version`; `defaults`, `options`, `values` and `nextAvailable.max` on
+`GET /app/config`; new **`GET /sessions`**, **`DELETE /sessions/{id}`**, **`POST /sessions/sign-out-others`** (and
+`SESSION_ENDED`, 401, for a device signed out); **`POST` / `DELETE` / `GET /profile/photo`** and `photo` on the profile;
+**`GET /areas`**, **`GET /areas/lookup`**; `GET /companies?area=` unknown → `AREA_NOT_FOUND`. New header
+`X-Device-Model` (optional).
 
 ## 9. What comes next
 

@@ -1777,3 +1777,92 @@ describe("[step3b] Cleany Shop's deliveries: the driver's steps, the visit's tea
     assert.deepEqual([photo.status, photo.type], [200, "image/webp"]);
   });
 });
+
+// ---------------------------------------------------------------- the customer app's other requests, group 1
+
+describe("[g1] the customer's account and the app's start: signed-in devices, the profile photo, the config, the areas", () => {
+  let token, phone;
+  const phoneA = { "X-Device-Id": "g1-phone-a", "X-Platform": "ios", "X-App-Version": "1.4.0", "X-Device-Model": "iPhone 15" };
+  const phoneB = { "X-Device-Id": "g1-phone-b", "X-Platform": "android", "X-App-Version": "1.3.9", "X-Device-Model": "Pixel 8" };
+  const signIn = async (headers, deviceName) => data(await call("POST", "/api/v1/auth/login", { body: { phone, password: PASSWORD, deviceName }, headers })).accessToken;
+
+  test("[g1] signed-in devices: listed with their details; one signed out from another stops at once; then all the others", async () => {
+    phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Many Devices", phone, password: PASSWORD, acceptedLegal: legal } }));
+    token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    const a = await signIn(phoneA, "Mariam's iPhone");
+    const b = await signIn(phoneB, "Work phone");
+    data(await call("GET", "/api/v1/profile", { token: b, headers: phoneB }));
+    const list = data(await call("GET", "/api/v1/sessions", { token: a, headers: phoneA })).items;
+    assert.equal(list.length, 3);
+    assert.deepEqual([list[0].current, list[0].deviceName, list[0].platform, list[0].model, list[0].appVersion], [true, "Mariam's iPhone", "ios", "iPhone 15", "1.4.0"]);
+    const other = list.find((s) => s.deviceName === "Work phone");
+    assert.deepEqual([other.platform, other.model, other.current], ["android", "Pixel 8", false]);
+    assert.ok(other.signedInAt && other.lastSeenAt);
+
+    const left = data(await call("DELETE", `/api/v1/sessions/${other.id}`, { token: a, headers: phoneA })).items;
+    assert.equal(left.length, 2);
+    expectError(await call("GET", "/api/v1/profile", { token: b, headers: phoneB }), 401, "SESSION_ENDED");
+    expectError(await call("DELETE", `/api/v1/sessions/${other.id}`, { token: a, headers: phoneA }), 400, "SESSION_NOT_FOUND");
+
+    const out = data(await call("POST", "/api/v1/sessions/sign-out-others", { token: a, headers: phoneA }));
+    assert.deepEqual([out.signedOut, out.items.length, out.items[0].current], [1, 1, true]);
+    expectError(await call("GET", "/api/v1/profile", { token }), 401, "SESSION_ENDED");
+    token = a;
+  });
+
+  test("[g1] the profile photo: added (square WebP, private), replaced, removed; refused when it isn't a picture", async () => {
+    const send = async (blob, name) => {
+      const form = new FormData();
+      if (blob) form.append("photo", blob, name);
+      const res = await fetch(`${API_URL}/api/v1/profile/photo`, { method: "POST", headers: { ...phoneA, Authorization: `Bearer ${token}` }, body: form });
+      return { status: res.status, body: await res.json() };
+    };
+    const p = data(await send(new Blob([png(900, 600)], { type: "image/png" }), "me.png"));
+    assert.match(p.photo.url, /^\/api\/v1\/profile\/photo\?v=/);
+    const file = await fileAt(API_URL, p.photo.url, token);
+    assert.deepEqual([file.status, file.type], [200, "image/webp"]);
+    const again = data(await send(new Blob([png(300, 300)], { type: "image/png" }), "me2.png"));
+    assert.notEqual(again.photo.url, p.photo.url);
+    expectError(await send(new Blob(["not a picture"], { type: "image/png" }), "x.png"), 400, "FILE_NOT_ALLOWED");
+    expectError(await send(null), 400, "FILE_REQUIRED");
+    assert.equal(data(await call("DELETE", "/api/v1/profile/photo", { token, headers: phoneA })).photo, null);
+    assert.equal((await fileAt(API_URL, "/api/v1/profile/photo", token)).status, 200, "a GET answers 200 with success: false");
+  });
+
+  test("[g1] the app's start: maintenance on /app/version; defaults, the pop-up's options and every list of values on /app/config", async () => {
+    const v = data(await call("GET", "/api/v1/app/version"));
+    assert.deepEqual(v.maintenance, { on: false, message: null, until: null });
+    const c = data(await call("GET", "/api/v1/app/config", { lang: "ar" }));
+    assert.equal(c.nextAvailable.max, 4);
+    assert.deepEqual(c.options.max, [2, 3, 4, 6]);
+    assert.ok(c.defaults.category && c.categories.find((x) => x.key === c.defaults.category).visible);
+    assert.deepEqual(c.values.families.map((f) => f.key), ["cleaning", "maintenance", "repair", "facility", "other"]);
+    assert.equal(c.values.families[0].name, "التنظيف");
+    assert.ok(c.values.windows.every((w) => w.name && w.from && w.to));
+    assert.deepEqual(c.values.reviewTags.map((t) => t.key), ["punctual", "thorough", "friendly", "respectful", "value", "missed", "late"]);
+    assert.ok(c.values.paymentMethods.find((p) => p.key === "online").available === false);
+  });
+
+  test("[g1] the areas: listed with zones and outlines; a pin finds its area; an unknown area is refused by the companies list", async () => {
+    const list = data(await call("GET", "/api/v1/areas")).items;
+    const sadd = list.find((a) => a.key === "al_sadd");
+    assert.ok(sadd && Array.isArray(sadd.zones) && "boundary" in sadd);
+    expectError(await call("GET", "/api/v1/companies?area=nowhere"), 200, "AREA_NOT_FOUND");
+    assert.deepEqual(data(await call("GET", "/api/v1/areas/lookup?lat=25.2&lng=51.0")), { area: null });
+    if (!DASHBOARD_API_URL || !process.env.ADMIN_EMAIL) return;
+    const adminToken = data(await admin("POST", "/api/v1/auth/login", { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).accessToken;
+    const square = { type: "Polygon", coordinates: [[[51.48, 25.27], [51.51, 25.27], [51.51, 25.3], [51.48, 25.3], [51.48, 25.27]]] };
+    expectError(await admin("PATCH", "/api/v1/catalogue/areas/al_sadd", { token: adminToken, body: { boundary: { type: "Polygon", coordinates: [[[25.27, 51.48], [25.3, 51.48], [25.3, 51.5], [25.27, 51.48]]] } } }), 400, "VALIDATION_ERROR");
+    data(await admin("PATCH", "/api/v1/catalogue/areas/al_sadd", { token: adminToken, body: { zones: [38, 39], boundary: JSON.stringify(square) } }));
+    try {
+      const hit = data(await call("GET", "/api/v1/areas/lookup?lat=25.285&lng=51.495", { lang: "ar" })).area;
+      assert.deepEqual([hit.key, hit.name], ["al_sadd", "السد"]);
+      const a = data(await call("GET", "/api/v1/areas")).items.find((x) => x.key === "al_sadd");
+      assert.deepEqual([a.zones, a.bounds, a.center.lat.toFixed(3)], [[38, 39], { south: 25.27, west: 51.48, north: 25.3, east: 51.51 }, "25.285"]);
+    } finally {
+      data(await admin("PATCH", "/api/v1/catalogue/areas/al_sadd", { token: adminToken, body: { zones: [], boundary: null } }));
+    }
+  });
+});

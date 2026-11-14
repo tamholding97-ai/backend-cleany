@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { appHomeProblem, POPUP_AHEAD, POPUP_EVERY, POPUP_WHEN, POPUP_WHO, readAppHome } from "@cleany/rules/app-home";
+import { appHomeProblem, POPUP_AHEAD, POPUP_EVERY, POPUP_MAX, POPUP_WHEN, POPUP_WHO, readAppHome } from "@cleany/rules/app-home";
 import { audit } from "@/lib/audit";
 import { queryOne, queryRows } from "@/lib/db";
 import { AppError } from "@/lib/errors";
@@ -38,6 +38,8 @@ const homeBody = z.object({
     who: z.enum(POPUP_WHO),
     everyDays: z.union([z.literal(POPUP_EVERY[0]), z.literal(POPUP_EVERY[1]), z.literal(POPUP_EVERY[2])]),
     aheadDays: z.union([z.literal(POPUP_AHEAD[0]), z.literal(POPUP_AHEAD[1]), z.literal(POPUP_AHEAD[2])]),
+    /** How many free times the pop-up shows (2, 3, 4 or 6; 4 when left out) */
+    max: z.coerce.number().refine((n) => (POPUP_MAX as readonly number[]).includes(n), "2, 3, 4 or 6").optional(),
   }),
   shop: z.object({ enabled: z.boolean(), homeBanner: z.boolean() }),
 });

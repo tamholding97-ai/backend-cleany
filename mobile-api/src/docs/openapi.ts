@@ -220,6 +220,7 @@ const profileExample = {
   twoFactorEnabled: false,
   lastLoginAt: "2026-09-24T10:15:00.000Z",
   createdAt: "2026-09-24T10:14:00.000Z",
+  photo: { url: "/api/v1/profile/photo?v=…", updatedAt: "2026-11-14T10:00:00.000Z" },
 };
 
 const tokensExample = {
@@ -678,6 +679,12 @@ export const openApiSpec = {
           },
           lastLoginAt: { type: "string", format: "date-time", nullable: true },
           createdAt: { type: "string", format: "date-time" },
+          photo: {
+            type: "object",
+            nullable: true,
+            description: "The profile photo (POST /profile/photo): load `url` with the member's token; it changes with each new photo",
+            properties: { url: { type: "string" }, updatedAt: { type: "string", format: "date-time" } },
+          },
           legalPending: {
             type: "array",
             description:
@@ -1573,7 +1580,8 @@ export const openApiSpec = {
         summary: "Is this app version supported?",
         description:
           "Call at app start (no sign-in). Uses `X-Platform` and `X-App-Version`. `updateRequired`: block the app and open `storeUrl`. " +
-          "`updateAvailable`: suggest the update. This endpoint answers even for versions below the minimum.",
+          "`updateAvailable`: suggest the update. This endpoint answers even for versions below the minimum, and during maintenance: " +
+          "`maintenance.on` → show the maintenance screen with `message` (the team's, in the app's language) and `until` (when it should end, or null); every other call answers MAINTENANCE meanwhile.",
         responses: {
           200: ok(
             "Version status",
@@ -1599,6 +1607,10 @@ export const openApiSpec = {
                   description:
                     "A note from the team with the update (what's new / why), in the app's language; show it in the update dialog when there is one",
                 },
+                maintenance: {
+                  type: "object",
+                  properties: { on: { type: "boolean" }, message: { type: "string", nullable: true }, until: { type: "string", format: "date-time", nullable: true } },
+                },
               },
             },
             {
@@ -1611,6 +1623,7 @@ export const openApiSpec = {
               updateAvailable: true,
               storeUrl: "https://play.google.com/store/apps/details?id=…",
               message: "A faster app and a new look.",
+              maintenance: { on: false, message: null, until: null },
             },
           ),
         },
@@ -2473,9 +2486,33 @@ export const openApiSpec = {
     "/api/v1/app/config": {
       get: {
         tags: ["App"],
-        summary: "What the dashboard sets for the app's Home: the categories in order (visible or not), the next free times pop-up's rules, the Shop switches",
-        description: "No sign-in. `nextAvailable.when`: open (when the app opens) · browse (back on Home after looking at a service); `who`: all · no_upcoming; at most once every `everyDays`; free times looked for `aheadDays` ahead (GET /api/v1/availability).",
-        responses: { 200: ok("The config", { type: "object" }, { categories: [{ key: "residential_cleaning", visible: true }], nextAvailable: { enabled: true, when: "open", who: "no_upcoming", everyDays: 1, aheadDays: 3 }, shop: { enabled: true, homeBanner: true } }) },
+        summary: "What the app reads at start: the Home's categories in order (visible or not), the next free times pop-up's rules, the Shop switches, a new visitor's defaults and every list of values with its names",
+        description:
+          "No sign-in. `nextAvailable.when`: open (when the app opens) · browse (back on Home after looking at a service); `who`: all · no_upcoming; at most once every `everyDays`; free times looked for `aheadDays` ahead (GET /api/v1/availability); `max`: how many times to show. " +
+          "`options`: the allowed values of those settings. `defaults`: a new visitor's category (the first shown on Home) and its first service type. `values`: every list the app shows, each item `{ key, name }` in the request's language (`Accept-Language`) with its extras: " +
+          "`families` (+ `pricing`: estimate · quote), `windows` (the times of day, + `from`, `to` as set in the dashboard), `propertyTypes`, `customerTypes`, `frequencies`, `addressKinds`, `paymentMethods` (+ `available`: false until the card gateway), " +
+          "`cancelReasons` (a cancellation request's `reason`), `declineReasons` (a quotation decline's `reasonKey`), `reviewTags` (+ `positive`; a review's `tags` are these keys).",
+        responses: {
+          200: ok("The config", { type: "object" }, {
+            categories: [{ key: "residential_cleaning", visible: true }],
+            nextAvailable: { enabled: true, when: "open", who: "no_upcoming", everyDays: 1, aheadDays: 3, max: 4 },
+            shop: { enabled: true, homeBanner: true },
+            defaults: { category: "residential_cleaning", type: "res_regular" },
+            options: { when: ["open", "browse"], who: ["all", "no_upcoming"], everyDays: [1, 3, 7], aheadDays: [3, 7, 14], max: [2, 3, 4, 6] },
+            values: {
+              families: [{ key: "cleaning", pricing: "estimate", name: "Cleaning" }],
+              windows: [{ key: "morning", from: "08:00", to: "12:00", name: "Morning" }],
+              propertyTypes: [{ key: "apartment", name: "Apartment" }],
+              customerTypes: [{ key: "individual", name: "Individual" }],
+              frequencies: [{ key: "once", name: "One-time" }],
+              addressKinds: [{ key: "home", name: "Home" }],
+              paymentMethods: [{ key: "cash", available: true, name: "Cash" }],
+              cancelReasons: [{ key: "plans", name: "My plans changed" }],
+              declineReasons: [{ key: "price", name: "Too expensive" }],
+              reviewTags: [{ key: "punctual", positive: true, name: "On time" }],
+            },
+          }),
+        },
       },
     },
     "/api/v1/updates": {
@@ -2806,6 +2843,103 @@ export const openApiSpec = {
           400: errors(400, [VALIDATION, BAD_JSON]),
           401: errors(401, TOKEN_ERRORS),
         },
+      },
+    },
+    "/api/v1/sessions": {
+      get: {
+        tags: ["Profile"],
+        summary: "The member's signed-in devices: each sign-in still on, this one first",
+        description:
+          "`id`: the sign-in (stays the same across token refreshes). `deviceName`: the name sent at sign-in; `platform`, `appVersion` and `model` (send `X-Device-Model`, e.g. \"iPhone 15\", " +
+          "with the other headers) from its requests; `signedInAt`, `lastSeenAt` (at most a minute behind); `current`: this device.",
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: ok("The devices", { type: "object" }, { items: [{ id: "…", deviceName: "Mariam's iPhone", platform: "ios", model: "iPhone 15", appVersion: "1.4.0", signedInAt: "…", lastSeenAt: "…", current: true }] }),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/sessions/{id}": {
+      delete: {
+        tags: ["Profile"],
+        summary: "Sign one device out: its tokens stop at once (SESSION_ENDED there) and so do its push notifications; this device's own id signs this one out",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+        responses: {
+          200: ok("The devices still signed in", { type: "object" }, { items: [{ id: "…", deviceName: "Mariam's iPhone", platform: "ios", model: "iPhone 15", appVersion: "1.4.0", signedInAt: "…", lastSeenAt: "…", current: true }] }),
+          400: errors(400, [["SESSION_NOT_FOUND", "Not one of the member's signed-in devices"]]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/sessions/sign-out-others": {
+      post: {
+        tags: ["Profile"],
+        summary: "Sign out every other device (this one stays signed in)",
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: ok("This device, and how many were signed out", { type: "object" }, { items: [{ id: "…", deviceName: "Mariam's iPhone", platform: "ios", model: "iPhone 15", appVersion: "1.4.0", signedInAt: "…", lastSeenAt: "…", current: true }], signedOut: 2 }),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/profile/photo": {
+      get: {
+        tags: ["Profile"],
+        summary: "The member's profile photo (image/webp, 512 × 512; private: load it with the token). The profile's `photo.url` adds `?v=` so a new photo isn't cached",
+        security: [{ bearerAuth: [] }],
+        responses: { 200: { description: "The photo", content: { "image/webp": { schema: { type: "string", format: "binary" } } } }, 401: errors(401, TOKEN_ERRORS) },
+      },
+      post: {
+        tags: ["Profile"],
+        summary: "Add or replace the profile photo: turned the right way up, cropped square to its middle, kept as WebP",
+        description: "multipart/form-data, field `photo`: a JPG, PNG or WebP up to 10 MB (send iPhone HEIC photos as JPEG). Answers the profile, with `photo { url, updatedAt }`.",
+        security: [{ bearerAuth: [] }],
+        requestBody: { required: true, content: { "multipart/form-data": { schema: { type: "object", required: ["photo"], properties: { photo: { type: "string", format: "binary" } } } } } },
+        responses: {
+          200: ok("The profile", { type: "object" }, { id: "…", name: "Mariam Al Thani", photo: { url: "/api/v1/profile/photo?v=…", updatedAt: "…" } }),
+          400: errors(400, [["FILE_REQUIRED", "No `photo`"], ["FILE_TOO_LARGE", "Over 10 MB"], ["FILE_NOT_ALLOWED", "Not a picture we can read"]]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+      delete: {
+        tags: ["Profile"],
+        summary: "Remove the profile photo (answers the profile, `photo: null`)",
+        security: [{ bearerAuth: [] }],
+        responses: { 200: ok("The profile", { type: "object" }, { id: "…", name: "Mariam Al Thani", photo: null }), 401: errors(401, TOKEN_ERRORS) },
+      },
+    },
+    "/api/v1/areas": {
+      get: {
+        tags: ["Catalog"],
+        summary: "The areas Cleany serves, for the map: names, the Qatar zones each covers, its outline (GeoJSON) with its box and middle",
+        description:
+          "No sign-in. `boundary`: a GeoJSON Polygon or MultiPolygon in [longitude, latitude], or null while Cleany's team hasn't set it (dashboard → Areas & hours); `bounds` " +
+          "`{ south, west, north, east }` and `center { lat, lng }` from it. `zones`: Qatar's zone numbers in the area (an address's `zone`).",
+        responses: {
+          200: ok("The areas", { type: "object" }, {
+            items: [
+              {
+                key: "al_sadd",
+                name: "Al Sadd",
+                nameEn: "Al Sadd",
+                nameAr: "السد",
+                zones: [38, 39],
+                boundary: { type: "Polygon", coordinates: [[[51.48, 25.27], [51.51, 25.27], [51.51, 25.3], [51.48, 25.3], [51.48, 25.27]]] },
+                bounds: { south: 25.27, west: 51.48, north: 25.3, east: 51.51 },
+                center: { lat: 25.285, lng: 51.495 },
+              },
+            ],
+          }),
+        },
+      },
+    },
+    "/api/v1/areas/lookup": {
+      get: {
+        tags: ["Catalog"],
+        summary: "Which area a pin is in: the area whose outline holds it, or null (outside them all, or no outlines set yet)",
+        parameters: [{ name: "lat", in: "query", required: true, schema: { type: "number" } }, { name: "lng", in: "query", required: true, schema: { type: "number" } }],
+        responses: { 200: ok("The area", { type: "object" }, { area: { key: "al_sadd", name: "Al Sadd", nameEn: "Al Sadd", nameAr: "السد" } }) },
       },
     },
     "/api/v1/devices": {

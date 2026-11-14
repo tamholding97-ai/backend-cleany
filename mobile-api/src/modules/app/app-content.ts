@@ -1,6 +1,8 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
-import { readAppHome } from "@cleany/rules/app-home";
+import { POPUP_AHEAD, POPUP_EVERY, POPUP_MAX, POPUP_WHEN, POPUP_WHO, readAppHome } from "@cleany/rules/app-home";
+import { readBooking } from "@cleany/rules/settings";
+import { appValues } from "@cleany/rules/values";
 import type { Locale } from "@/config/constants";
 import { db, queryOne, queryRows } from "@/lib/db";
 import { picturesFor } from "@/lib/media";
@@ -12,13 +14,41 @@ import { paged, pageQuery } from "@/utils/paging";
 // What the dashboard sets for the app (Customer app -> Home & pop-up, Offers & news): the Home's categories and their
 // order, the next free times pop-up's rules and the Shop switches; and the offers, news and tips behind the bell.
 
-// GET /api/v1/app/config (public) -> { categories: [{ key, visible }] in Home's order, nextAvailable, shop }
-export const configRoute = publicRoute(async () => {
-  const [cats, saved] = await Promise.all([
+// GET /api/v1/app/config (public) -> { categories: [{ key, visible }] in Home's order, nextAvailable (with `max`: how many
+// free times the pop-up shows), shop, defaults: { category, type } (a new visitor's first choice), options (the
+// pop-up's allowed values), values: every list the app shows with its names in the request's language }
+export const configRoute = publicRoute(async ({ locale }) => {
+  const [cats, saved, types, booking] = await Promise.all([
     queryRows<{ key: string }>(`SELECT key FROM service_categories WHERE is_active ORDER BY sort_order, name_en`),
     queryOne<{ value: unknown }>(`SELECT value FROM platform_settings WHERE key = 'app_home'`),
+    queryRows<{ key: string; category_key: string }>(
+      `SELECT t.key, c.key AS category_key FROM service_types t JOIN service_categories c ON c.id = t.category_id WHERE t.is_active ORDER BY t.sort_order, t.name_en`,
+    ),
+    queryOne<{ value: unknown }>(`SELECT value FROM platform_settings WHERE key = 'booking'`),
   ]);
-  return ok(readAppHome(saved?.value ?? null, cats.map((c) => c.key)));
+  const home = readAppHome(saved?.value ?? null, cats.map((c) => c.key));
+  const first = home.categories.find((c) => c.visible)?.key ?? null;
+  const v = appValues();
+  const name = <T extends { key: string; en: string; ar: string }>({ en, ar, ...rest }: T) => ({ ...rest, name: pick(en, ar, locale) });
+  const windows = readBooking(booking?.value ?? null).windows;
+  return ok({
+    ...home,
+    defaults: { category: first, type: types.find((t) => t.category_key === first)?.key ?? null },
+    options: { when: POPUP_WHEN, who: POPUP_WHO, everyDays: POPUP_EVERY, aheadDays: POPUP_AHEAD, max: POPUP_MAX },
+    values: {
+      families: v.families.map(name),
+      // The times of day with their hours as set in the dashboard (Booking form & rates)
+      windows: v.windows.map((w) => ({ ...name(w), ...(windows.find((x) => x.k === w.key) ? { from: windows.find((x) => x.k === w.key)!.from, to: windows.find((x) => x.k === w.key)!.to } : {}) })),
+      propertyTypes: v.propertyTypes.map(name),
+      customerTypes: v.customerTypes.map(name),
+      frequencies: v.frequencies.map(name),
+      addressKinds: v.addressKinds.map(name),
+      paymentMethods: v.paymentMethods.map(name),
+      cancelReasons: v.cancelReasons.map(name),
+      declineReasons: v.declineReasons.map(name),
+      reviewTags: v.reviewTags.map(name),
+    },
+  });
 });
 
 const blank = (v: unknown) => (v === "" || v === null ? undefined : v);

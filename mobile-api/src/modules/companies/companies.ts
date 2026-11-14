@@ -4,7 +4,7 @@ import { PARTNER_KIT } from "@cleany/rules/kits";
 import type { PriceType } from "@cleany/rules/pricing";
 import type { Locale } from "@/config/constants";
 import { cached, ttl } from "@/lib/cache";
-import { queryRows } from "@/lib/db";
+import { queryOne, queryRows } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { picturesFor } from "@/lib/media";
 import { ok } from "@/lib/response";
@@ -125,6 +125,8 @@ async function loadList(locale: Locale, category: string | null) {
 export const listRoute = publicRoute(
   async ({ req, locale }) => {
     const query = parseQuery(req, listQuery);
+    // An area Cleany doesn't serve answers AREA_NOT_FOUND, like GET /companies/nearby
+    if (query.area && !(await queryOne(`SELECT 1 FROM service_areas WHERE key = $1 AND is_active`, [query.area]))) throw new AppError("AREA_NOT_FOUND", "Choose one of the areas Cleany serves");
     const { companies } = await cached(`companies:${locale}:${query.category ?? ""}`, ttl(), () => loadList(locale, query.category ?? null));
     const q = query.q?.toLowerCase();
     let list = companies.filter((c) => (!query.area || c.areas.some((a) => a.key === query.area)) && (!q || c.name.toLowerCase().includes(q)));

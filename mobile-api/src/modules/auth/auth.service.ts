@@ -224,7 +224,7 @@ async function useCode(purpose: OtpPurpose, contact: Contact, code: string, { co
 /** Starts a new sign-in (session family) or continues one (refresh), returning fresh tokens. */
 async function issueTokens(
   memberId: string,
-  options: { familyId?: string; deviceName?: string | null; deviceId?: string | null },
+  options: { familyId?: string; deviceName?: string | null; deviceId?: string | null; platform?: string | null; appVersion?: string | null; model?: string | null; lastSeenAt?: Date | null },
   q: Queryable,
 ): Promise<AuthTokens & { sessionId: string; familyId: string }> {
   const familyId = options.familyId ?? randomUUID();
@@ -236,6 +236,10 @@ async function issueTokens(
       tokenHash: hashToken(refreshToken),
       deviceName: options.deviceName,
       deviceId: options.deviceId,
+      platform: options.platform,
+      appVersion: options.appVersion,
+      model: options.model,
+      lastSeenAt: options.lastSeenAt,
       days: env().REFRESH_TOKEN_DAYS,
     },
     q,
@@ -318,7 +322,11 @@ async function signIn(member: MemberCredentials, method: SignInMethod, req: Sign
 /** Issues tokens and records the sign-in (also the last step of a two-factor sign-in). */
 export async function finishSignIn(member: MemberCredentials, method: SignInMethod, req: SignInRequest, locale: Locale): Promise<AuthResult> {
   const tokens = await withTransaction(async (tx) => {
-    const issued = await issueTokens(member.id, { deviceName: req.deviceName, deviceId: req.client.deviceId }, tx);
+    const issued = await issueTokens(
+      member.id,
+      { deviceName: req.deviceName, deviceId: req.client.deviceId, platform: req.client.platform, appVersion: req.client.appVersion, model: req.client.model },
+      tx,
+    );
     await markSignedIn(member.id, tx);
     await recordSignIn(req, { method, memberId: member.id, email: member.email, phone: member.phone, success: true, familyId: issued.familyId }, tx);
     return issued;
@@ -699,7 +707,15 @@ export async function refresh(refreshToken: string): Promise<AuthTokens> {
 
     const next = await issueTokens(
       member.id,
-      { familyId: session.family_id, deviceName: session.device_name, deviceId: session.device_id },
+      {
+        familyId: session.family_id,
+        deviceName: session.device_name,
+        deviceId: session.device_id,
+        platform: session.platform,
+        appVersion: session.app_version,
+        model: session.device_model,
+        lastSeenAt: session.last_seen_at,
+      },
       tx,
     );
     await revokeSession(session.id, "rotated", tx, next.sessionId);

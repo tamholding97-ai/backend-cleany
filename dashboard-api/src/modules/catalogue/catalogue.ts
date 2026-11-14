@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readBoundary, readZones } from "@cleany/rules/areas";
 import { audit, diff } from "@/lib/audit";
 import { queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
 import { AppError } from "@/lib/errors";
@@ -161,6 +162,8 @@ const COLUMNS: Record<string, string> = {
   tint: "tint",
   photoPosition: "photo_position",
   isActive: "is_active",
+  zones: "zones",
+  boundary: "boundary",
   pricing: "pricing",
   minHours: "min_hours",
   baseHours: "base_hours",
@@ -337,24 +340,39 @@ interface AreaRow {
   name_ar: string;
   is_active: boolean;
   sort_order: number;
+  zones: number[];
+  boundary: unknown;
 }
-const presentArea = (a: AreaRow) => ({ id: a.id, key: a.key, nameEn: a.name_en, nameAr: a.name_ar, isActive: a.is_active, sortOrder: a.sort_order });
-const listAreas = async () => (await queryRows<AreaRow>(`SELECT id, key, name_en, name_ar, is_active, sort_order FROM service_areas ORDER BY sort_order, key`)).map(presentArea);
+// `zones`: the Qatar zone numbers it covers; `boundary`: its outline for the app's map (GeoJSON, [longitude, latitude])
+const presentArea = (a: AreaRow) => ({ id: a.id, key: a.key, nameEn: a.name_en, nameAr: a.name_ar, isActive: a.is_active, sortOrder: a.sort_order, zones: a.zones ?? [], boundary: a.boundary ?? null });
+const listAreas = async () =>
+  (await queryRows<AreaRow>(`SELECT id, key, name_en, name_ar, is_active, sort_order, zones, boundary FROM service_areas ORDER BY sort_order, key`)).map(presentArea);
 
 // GET /api/v1/catalogue/areas -> { areas: [...] }
 export const listAreasRoute = route(async () => ok({ areas: await listAreas() }), { permission: "catalogue.view" });
 
-const areaBody = z.object({ nameEn: name(80), nameAr: name(80), isActive: z.boolean() }).partial();
+/** An outline as pasted (a GeoJSON geometry, Feature or one-feature FeatureCollection, or its text); null removes it */
+const boundaryField = z.unknown().transform((v, ctx) => {
+  try {
+    return readBoundary(v);
+  } catch (error) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: (error as Error).message });
+    return z.NEVER;
+  }
+});
+const areaBody = z
+  .object({ nameEn: name(80), nameAr: name(80), isActive: z.boolean(), zones: z.array(z.coerce.number().int().min(1).max(98)).max(60).transform(readZones), boundary: boundaryField })
+  .partial();
 
-// POST /api/v1/catalogue/areas { nameEn, nameAr } -> 201 { areas }
+// POST /api/v1/catalogue/areas { nameEn, nameAr, zones?, boundary? } -> 201 { areas }
 export const createAreaRoute = route(
   async ({ req, user }) => {
     const input = await parseBody(req, areaBody.required({ nameEn: true, nameAr: true }));
     const key = await newKey("service_areas", input.nameEn);
     await queryOne(
-      `INSERT INTO service_areas (key, name_en, name_ar, is_active, sort_order, updated_by)
-       VALUES ($1, $2, $3, $4, (SELECT COALESCE(max(sort_order), 0) + 10 FROM service_areas), $5)`,
-      [key, input.nameEn, input.nameAr, input.isActive ?? true, user.id],
+      `INSERT INTO service_areas (key, name_en, name_ar, is_active, sort_order, updated_by, zones, boundary)
+       VALUES ($1, $2, $3, $4, (SELECT COALESCE(max(sort_order), 0) + 10 FROM service_areas), $5, $6, $7)`,
+      [key, input.nameEn, input.nameAr, input.isActive ?? true, user.id, input.zones ?? [], input.boundary ?? null],
     );
     await audit(req, user.id, { action: "catalogue.area_create", entityType: "service_area", entityId: key, summary: input.nameEn });
     return created({ areas: await listAreas() });
@@ -362,7 +380,8 @@ export const createAreaRoute = route(
   { permission: "catalogue.manage" },
 );
 
-// PATCH /api/v1/catalogue/areas/:key { nameEn?, nameAr?, isActive? } -> { areas }
+// PATCH /api/v1/catalogue/areas/:key { nameEn?, nameAr?, isActive?, zones?, boundary? } -> { areas } (`boundary`: a GeoJSON
+// Polygon or MultiPolygon in Qatar, [longitude, latitude]; null removes it · VALIDATION_ERROR with why)
 export const updateAreaRoute = route<{ key: string }>(
   async ({ req, params, user }) => {
     const input = await parseBody(req, areaBody);

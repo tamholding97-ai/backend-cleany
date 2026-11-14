@@ -35,6 +35,7 @@ export function presentProfile(row: ProfileRow, locale: Locale): Profile {
     twoFactorEnabled: row.two_factor_enabled,
     lastLoginAt: toIso(row.last_login_at),
     createdAt: toIso(row.created_at),
+    photo: row.photo_id && row.photo_at ? { url: `/api/v1/profile/photo?v=${row.photo_id}`, updatedAt: row.photo_at.toISOString() } : null,
   };
 }
 
