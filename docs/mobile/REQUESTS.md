@@ -144,18 +144,21 @@ first: it explains the APIs, the flows and what changed.
 | # | Status | Answer |
 | --- | --- | --- |
 | C6, C92 | Later | With the card gateway (section 1). |
-| C35, C93, C94 | Later | Payments' and receipts' fields. |
+| C35, C93 | Done | `GET /payments` rows: `source` (booking · shop: **Cleany Shop orders are in the list**), `kind` (charge · refund · cancellation_fee), `status` (pending · succeeded · failed · cancelled), `paidAt`, `collectedAt`, `collectedBy` (the team member, else "company"; "driver" for a shop order), `hasReceipt`, `receiptNo`, `booking { status, paymentStatus, startAt, company, services }` (`paymentStatus`: due · collected · outstanding · paid · refund_pending · refunded · partially_refunded · void), `shopOrder { status, paymentStatus }`. `card` and `txn` with the card gateway; refunds aren't linked to a charge until then (`refundOf`: later). |
+| C94 | Done | The receipt adds `company.address`, `phone`, `vatNumber` (null: no VAT in Qatar today), `visit.end`, each payment's `collectedBy`, `card`, `txn`, and `refunds[]`; **`htmlUrl`**: the printable page as a signed link (7 days, no token: open it in a browser or share it). The shop receipt has `htmlUrl` too. |
 
 ### 2.11 Shop
 
 | # | Status | Answer |
 | --- | --- | --- |
 | C95 | Done | `GET /shop/orders/{id}/receipt` once `can.receipt` (delivered, or paid online), and `?format=html` for the printable page (README §4.6). |
-| C96 | Done | The order history: `GET /shop/orders?tab=past` with `counts { active, past }`; each order's timeline in `steps[]` (README §4.6). |
+| C96 | Done | The order history: `GET /shop/orders?tab=past` with `counts { active, past }`; each order's timeline in `steps[]`; `payment { method, status, amount, paidAt, refundedAt, cardBrand, cardLast4, txn, receiptNo }` (status: due · collected · paid · refunded · void; the card's details with the gateway); `history[] { kind, status, at, by }` on the order, a moved delivery included (`kind: "moved"`). |
 | C102 | Done | `delivery.window { from, to }` on every order (the customer's, the admin's and the driver's). |
-| C31 | Done | "With my next visit": the order shows on that visit's job (`shopOrders`) and its team hands it over (README §5.7). The option at checkout is unchanged (`GET /shop/delivery` → `visit`: Cleany's own visits). |
-| C98 | Done, Later | The driver on `/track` (and on the order): the Cleany team member's name while it's on its way, with `steps`; the delivery photos on the order. A new order is `placed` (waiting to be accepted) before `confirmed`, with `shop_accepted`. The other points: later. |
-| C32, C33, C97 | Later, Content | The fields come later; the products' photos are added in the dashboard → Shop → Products. |
+| C31 | Done | "With my next visit": the order shows on that visit's job (`shopOrders`) and its team hands it over (README §5.7). `GET /shop/delivery` → `visit` adds `endAt` and `address`; `why` (a shut slot): `friday` · `closed` · `past` · `full`, in Swagger. |
+| C98 | Done | The driver on `/track` (and on the order): the Cleany team member's name while it's on its way, with `steps`; the delivery photos on the order. A new order is `placed` before `confirmed`, with `shop_accepted`. `GET /shop/cart` without a sign-in or `X-Device-Id`: `CART_NEEDS_DEVICE` (in Swagger now). `POST /shop/orders/{id}/cancel`: `reason` optional (no body is fine). Buy again: `added` and `skipped` are product ids (skipped: out of stock or no longer sold). There's no live position of the driver: `/track` and the order have `mapUrl` (the delivery address on a map, from its pin). The error codes of `/shop/quote`, buy again, `PRODUCT_NOT_FOUND` and `SHOP_ORDER_NOT_FOUND`: in Swagger. |
+| C32 | Done | Order rows: `summary { items: [{ productId, name, qty }] (the first three), more }`. |
+| C33 | Done, Content | Products: `stock.count` (how many there are; `left` stays for "Only 3 left"), `usedByTeam` ("Used by our team", set per product in the dashboard → Shop → Products), `category` on an order's items. Products have no ratings (no product reviews). The photos: added in the dashboard → Shop → Products. |
+| C97 | Done, Content | `GET /shop` categories: `nameEn`, `nameAr`, `icon`, `tint`, `photo`, `order` (set in the dashboard → Shop → Products → Categories; a first icon and colour are in). |
 
 ### 2.12 The spec in general
 

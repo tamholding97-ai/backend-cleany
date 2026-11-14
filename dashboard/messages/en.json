@@ -4411,7 +4411,12 @@
       "saveStock": "Save stock",
       "stockSaved": "Stock saved: {count} now",
       "history": "Stock changes",
-      "noHistory": "No changes yet."
+      "noHistory": "No changes yet.",
+      "usedByTeam": "Used by our team",
+      "categoryPhoto": "Photo",
+      "categoryIcon": "Icon",
+      "categoryTint": "Colour",
+      "tintInvalid": "Use a colour like #80612f."
     },
     "orders": {
       "title": "Shop orders",

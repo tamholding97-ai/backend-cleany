@@ -1262,29 +1262,72 @@ export async function reviewBooking(q: Queryable, bookingId: string, who: { memb
 export async function customerReceipt(q: Queryable, bookingId: string, who: { memberId: string | null; tokenHash: string | null }) {
   const view = await customerBooking(q, bookingId, who);
   if (!view.can.receipt) throw new AppError("NO_RECEIPT_YET", "The receipt is ready once the visit is completed or paid");
-  const extra = (
-    await q.query<{ name_en: string; name_ar: string; cr_number: string | null; contact_name: string; contact_phone: string; business_name: string; vat_number_customer: string | null }>(
-      `SELECT COALESCE(NULLIF(c.name_en, ''), c.legal_name) AS name_en, c.name_ar, c.cr_number,
-              b.contact_name, b.contact_phone, b.business_name, b.vat_number AS vat_number_customer
-         FROM bookings b JOIN companies c ON c.id = b.company_id WHERE b.id = $1`,
-      [bookingId],
-    )
-  ).rows[0];
+  const [extra, moves] = await Promise.all([
+    q
+      .query<{
+        name_en: string;
+        name_ar: string;
+        cr_number: string | null;
+        company_address: string | null;
+        company_city: string | null;
+        company_phone: string | null;
+        contact_name: string;
+        contact_phone: string;
+        business_name: string;
+        vat_number_customer: string | null;
+      }>(
+        `SELECT COALESCE(NULLIF(c.name_en, ''), c.legal_name) AS name_en, c.name_ar, c.cr_number, c.address AS company_address, c.city AS company_city,
+                c.contact_phone AS company_phone, b.contact_name, b.contact_phone, b.business_name, b.vat_number AS vat_number_customer
+           FROM bookings b JOIN companies c ON c.id = b.company_id WHERE b.id = $1`,
+        [bookingId],
+      )
+      .then((r) => r.rows[0]),
+    // The money that moved, with who took it (the team member, or the company's office)
+    q
+      .query<{ id: string; kind: string; method: string; amount: string; status: string; provider_ref: string | null; staff_name: string | null; created_at: Date }>(
+        `SELECT p.id, p.kind, p.method, p.amount, p.status, p.provider_ref, st.name AS staff_name, p.created_at
+           FROM booking_payments p LEFT JOIN company_staff st ON st.id = p.collected_by_staff
+          WHERE p.booking_id = $1 AND p.status = 'succeeded' ORDER BY p.created_at`,
+        [bookingId],
+      )
+      .then((r) => r.rows),
+  ]);
   const b = view.booking;
   const paid = view.payments.filter((p) => p.kind === "charge" && p.status === "succeeded").reduce((sum, p) => sum + p.amount, 0);
   const total = b.money.total ?? 0;
+  const move = (p: (typeof moves)[number]) => ({
+    id: p.id,
+    kind: p.kind,
+    method: p.method,
+    amount: Number(p.amount),
+    at: iso(p.created_at),
+    /** Who took it: the team member's name, else the company */
+    collectedBy: p.staff_name ?? (p.method === "cash" || p.method === "card_on_site" ? "company" : null),
+    /** With the card gateway: the card and the transaction */
+    card: null,
+    txn: p.provider_ref,
+  });
   return {
     number: b.ref,
     issuedAt: b.completedAt ?? new Date().toISOString(),
-    company: { nameEn: extra.name_en, nameAr: extra.name_ar || extra.name_en, crNumber: extra.cr_number },
+    company: {
+      nameEn: extra.name_en,
+      nameAr: extra.name_ar || extra.name_en,
+      crNumber: extra.cr_number,
+      address: [extra.company_address, extra.company_city].filter(Boolean).join(", ") || null,
+      phone: extra.company_phone || null,
+      /** Qatar has no VAT today (vatRate 0): no VAT number yet */
+      vatNumber: null,
+    },
     customer: { name: extra.contact_name, phone: extra.contact_phone, business: extra.business_name || null, vatNumber: extra.vat_number_customer || null },
     address: b.address,
     area: b.area,
-    visit: { start: b.startAt, completedAt: b.completedAt },
+    visit: { start: b.startAt, end: b.endAt ?? null, completedAt: b.completedAt },
     category: b.category,
     lines: view.lines.map((l) => ({ nameEn: l.nameEn, nameAr: l.nameAr, hours: l.hours, amount: l.amount })),
     money: { subtotal: b.money.subtotal, discount: b.money.discount, vat: b.money.vat, total, currency: "QAR" },
-    payments: view.payments.filter((p) => p.status === "succeeded").map((p) => ({ kind: p.kind, method: p.method, amount: p.amount, at: p.createdAt })),
+    payments: moves.filter((p) => p.kind !== "refund").map(move),
+    refunds: moves.filter((p) => p.kind === "refund").map(move),
     paid: Math.round(paid * 100) / 100,
     due: Math.max(0, Math.round((total - paid) * 100) / 100),
   };

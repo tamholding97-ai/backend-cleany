@@ -159,14 +159,15 @@ export function presentShopOrder(r: ShopOrderRow, now = new Date()) {
 }
 
 export async function shopOrderItems(q: Queryable, orderIds: string[]) {
-  const { rows } = await q.query<{ order_id: string; product_id: string; name_en: string; name_ar: string; size_en: string; size_ar: string; price: string; qty: number; total: string }>(
-    `SELECT order_id, product_id, name_en, name_ar, size_en, size_ar, price, qty, total FROM shop_order_items WHERE order_id = ANY($1::uuid[]) ORDER BY name_en`,
+  const { rows } = await q.query<{ order_id: string; product_id: string; category_key: string | null; name_en: string; name_ar: string; size_en: string; size_ar: string; price: string; qty: number; total: string }>(
+    `SELECT i.order_id, i.product_id, p.category_key, i.name_en, i.name_ar, i.size_en, i.size_ar, i.price, i.qty, i.total
+       FROM shop_order_items i LEFT JOIN shop_products p ON p.id = i.product_id WHERE i.order_id = ANY($1::uuid[]) ORDER BY i.name_en`,
     [orderIds],
   );
-  const out = new Map<string, Array<{ productId: string; nameEn: string; nameAr: string; sizeEn: string; sizeAr: string; price: number; qty: number; total: number }>>();
+  const out = new Map<string, Array<{ productId: string; category: string | null; nameEn: string; nameAr: string; sizeEn: string; sizeAr: string; price: number; qty: number; total: number }>>();
   for (const r of rows) {
     const list = out.get(r.order_id) ?? [];
-    list.push({ productId: r.product_id, nameEn: r.name_en, nameAr: r.name_ar, sizeEn: r.size_en, sizeAr: r.size_ar, price: Number(r.price), qty: r.qty, total: Number(r.total) });
+    list.push({ productId: r.product_id, category: r.category_key, nameEn: r.name_en, nameAr: r.name_ar, sizeEn: r.size_en, sizeAr: r.size_ar, price: Number(r.price), qty: r.qty, total: Number(r.total) });
     out.set(r.order_id, list);
   }
   return out;

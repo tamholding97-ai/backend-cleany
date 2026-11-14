@@ -23,6 +23,7 @@ import { optionalText, paged, pageQuery } from "@/utils/paging";
 import { estimateFor, estimateInput } from "@/modules/catalog/catalog";
 import { PROPERTY_TYPES, savedAddress } from "@/modules/addresses/addresses";
 import { BOOKING_KIT } from "@cleany/rules/kits";
+import { hasValidSignature, signedPath } from "@/lib/signed-url";
 import { CANCEL_REASON_NAMES, DECLINE_REASONS } from "@cleany/rules/values";
 
 // A booking request from the booking form (the app, and the website without an account): priced on the server like
@@ -558,32 +559,123 @@ export const reviewRoute = publicRoute<{ id: string }>(async ({ req, params }) =
   return ok(await customerView(params.id, who));
 });
 
-// GET /api/v1/bookings/:id/receipt -> { number, issuedAt, company, customer, address, visit, lines, money, payments, paid, due }
-//   ?format=html: the printable receipt (English and Arabic)
+/** Its owner as the booking itself says (a signed link opens it without the token) */
+async function ownerOfBooking(id: string) {
+  const b = /^[0-9a-f-]{36}$/i.test(id) ? await queryOne<{ member_id: string | null; tracking_token_hash: string | null }>(`SELECT member_id, tracking_token_hash FROM bookings WHERE id = $1`, [id]) : null;
+  return { memberId: b?.member_id ?? null, tokenHash: b?.tracking_token_hash ?? null };
+}
+
+// GET /api/v1/bookings/:id/receipt -> { number, issuedAt, company, customer, address, visit, lines, money, payments, refunds, paid, due, htmlUrl }
+//   ?format=html: the printable receipt (English and Arabic). `htmlUrl`: that page as a signed link (7 days, no token: to open
+//   in a browser or share)
 export const receiptRoute = publicRoute<{ id: string }>(async ({ req, params }) => {
-  const receipt = await customerReceipt(db, params.id, await bookingOwner(req));
+  const who = hasValidSignature(req) ? await ownerOfBooking(params.id) : await bookingOwner(req);
+  const receipt = await customerReceipt(db, params.id, who);
   if (req.nextUrl.searchParams.get("format") === "html") return new Response(receiptHtml(receipt), { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "private, no-store" } });
-  return ok(receipt);
+  return ok({ ...receipt, htmlUrl: signedPath(`/api/v1/bookings/${params.id}/receipt?format=html`, 7 * 24 * 60) });
 });
 
 const paymentsQuery = z.object({ ...pageQuery });
 
-// GET /api/v1/payments?page&pageSize (signed in) -> { items: [{ id, bookingId, ref, kind, method, amount, status, createdAt }], total, page, pageSize, pages }
+interface PaymentRow {
+  id: string;
+  source: "booking" | "shop";
+  order_id: string;
+  ref: string;
+  kind: string;
+  method: string;
+  amount: string;
+  status: string;
+  txn: string | null;
+  collected_by: string | null;
+  created_at: Date;
+  order_status: string;
+  payment_status: string;
+  start_at: Date | null;
+  company_id: string | null;
+}
+
+/**
+ * The customer's payments, newest first: the bookings' (each charge, refund or cancellation fee) and the Cleany Shop
+ * orders' (paid on delivery or online), with what each was for
+ */
+const PAYMENTS = `
+  SELECT p.id, 'booking' AS source, b.id AS order_id, b.ref, p.kind, p.method, p.amount, p.status, p.provider_ref AS txn, st.name AS collected_by,
+         p.created_at, b.status AS order_status, b.payment_status, b.start_at, b.company_id
+    FROM booking_payments p JOIN bookings b ON b.id = p.booking_id LEFT JOIN company_staff st ON st.id = p.collected_by_staff
+   WHERE b.member_id = $1
+  UNION ALL
+  SELECT o.id, 'shop', o.id, o.ref, 'charge', o.pay_method, o.total, 'succeeded', NULL, NULL,
+         CASE WHEN o.payment_status = 'collected' THEN COALESCE(o.delivered_at, o.created_at) ELSE o.created_at END, o.status, o.payment_status, NULL, NULL
+    FROM shop_orders o WHERE o.member_id = $1 AND o.payment_status IN ('paid', 'collected', 'refunded')`;
+
+// GET /api/v1/payments?page&pageSize (signed in) -> { items: [{ id, source, bookingId, shopOrderId, ref, kind, method, amount, status, createdAt,
+//   paidAt, collectedAt, collectedBy, card, txn, hasReceipt, receiptNo, booking }], total, page, pageSize, pages }
 export const paymentsRoute = route(
-  async ({ req, member }) => {
+  async ({ req, member, locale }) => {
     const q = parseQuery(req, paymentsQuery);
     const [rows, count] = await Promise.all([
-      queryRows<{ id: string; booking_id: string; ref: string; kind: string; method: string; amount: string; status: string; created_at: Date }>(
-        `SELECT p.id, p.booking_id, b.ref, p.kind, p.method, p.amount, p.status, p.created_at
-           FROM booking_payments p JOIN bookings b ON b.id = p.booking_id
-          WHERE b.member_id = $1 ORDER BY p.created_at DESC LIMIT $2 OFFSET $3`,
-        [member.id, q.pageSize, (q.page - 1) * q.pageSize],
-      ),
-      queryOne<{ n: string }>(`SELECT count(*) AS n FROM booking_payments p JOIN bookings b ON b.id = p.booking_id WHERE b.member_id = $1`, [member.id]),
+      queryRows<PaymentRow>(`SELECT * FROM (${PAYMENTS}) x ORDER BY created_at DESC, id LIMIT $2 OFFSET $3`, [member.id, q.pageSize, (q.page - 1) * q.pageSize]),
+      queryOne<{ n: string }>(`SELECT count(*) AS n FROM (${PAYMENTS}) x`, [member.id]),
     ]);
+    const bookingIds = [...new Set(rows.filter((r) => r.source === "booking").map((r) => r.order_id))];
+    const [companies, services] = await Promise.all([
+      bookingIds.length
+        ? queryRows<{ booking_id: string; id: string; kind: string; name_en: string; name_ar: string }>(
+            `SELECT b.id AS booking_id, c.id, c.kind, COALESCE(NULLIF(c.name_en, ''), c.legal_name) AS name_en, c.name_ar FROM bookings b JOIN companies c ON c.id = b.company_id WHERE b.id = ANY($1::uuid[])`,
+            [bookingIds],
+          )
+        : [],
+      bookingIds.length
+        ? queryRows<{ booking_id: string; name_en: string; name_ar: string }>(`SELECT booking_id, name_en, name_ar FROM booking_lines WHERE booking_id = ANY($1::uuid[]) ORDER BY sort_order`, [bookingIds])
+        : [],
+    ]);
+    const pick = (en: string, ar: string) => (locale === "ar" ? ar || en : en);
     return ok(
       paged(
-        rows.map((r) => ({ id: r.id, bookingId: r.booking_id, ref: r.ref, kind: r.kind, method: r.method, amount: Number(r.amount), status: r.status, createdAt: r.created_at.toISOString() })),
+        rows.map((r) => {
+          const done = r.status === "succeeded";
+          const company = companies.find((c) => c.booking_id === r.order_id);
+          const hasReceipt = r.source === "booking" ? r.order_status === "completed" || (done && r.kind === "charge") : r.payment_status === "paid" || r.order_status === "delivered";
+          return {
+            id: r.id,
+            /** booking · shop (a Cleany Shop order) */
+            source: r.source,
+            bookingId: r.source === "booking" ? r.order_id : null,
+            shopOrderId: r.source === "shop" ? r.order_id : null,
+            ref: r.ref,
+            /** charge · refund · cancellation_fee */
+            kind: r.kind,
+            /** cash · card_on_site · pay_link · online (a shop order: cash · card_on_delivery · online) */
+            method: r.method,
+            amount: Number(r.amount),
+            /** pending · succeeded · failed · cancelled */
+            status: r.status,
+            createdAt: r.created_at.toISOString(),
+            paidAt: done ? r.created_at.toISOString() : null,
+            /** Taken by the team (cash or card on site / on delivery): when, and by whom (the team member's name, else "company") */
+            collectedAt: done && ["cash", "card_on_site", "card_on_delivery"].includes(r.method) ? r.created_at.toISOString() : null,
+            collectedBy: done && ["cash", "card_on_site", "card_on_delivery"].includes(r.method) ? (r.collected_by ?? (r.source === "shop" ? "driver" : "company")) : null,
+            /** With the card gateway: { brand, last4 }, and its transaction */
+            card: null,
+            txn: r.txn,
+            hasReceipt,
+            receiptNo: hasReceipt ? r.ref : null,
+            /** What it was for: the booking (its status, payment status, visit time, company and services) or the shop order */
+            booking:
+              r.source === "booking"
+                ? {
+                    status: r.order_status,
+                    /** due · collected · outstanding · paid · refund_pending · refunded · partially_refunded · void */
+                    paymentStatus: r.payment_status,
+                    startAt: r.start_at?.toISOString() ?? null,
+                    company: company ? { id: company.id, kind: company.kind, name: pick(company.name_en, company.name_ar) } : null,
+                    services: services.filter((x) => x.booking_id === r.order_id).map((x) => pick(x.name_en, x.name_ar)),
+                  }
+                : null,
+            shopOrder: r.source === "shop" ? { status: r.order_status, paymentStatus: r.payment_status } : null,
+          };
+        }),
         Number(count?.n ?? 0),
         q.page,
         q.pageSize,

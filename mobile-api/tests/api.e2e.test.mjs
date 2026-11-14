@@ -794,7 +794,7 @@ describe("Cleany Shop: the catalogue, a guest's cart joining the customer's, che
     const one = data(await shop("GET", `/products/${degreaser.id}`));
     assert.ok(one.howToUse && Array.isArray(one.related));
     const candle = data(await shop("GET", "?q=Scented Candle")).products[0];
-    assert.deepEqual(candle.stock, { state: "out", left: 0 });
+    assert.deepEqual(candle.stock, { state: "out", left: 0, count: 0 });
     expectError(await shop("POST", "/cart", { body: { productId: candle.id, qty: 1 } }), 400, "OUT_OF_STOCK");
     expectError(await shop("POST", "/cart", { body: { productId: degreaser.id, qty: 11 } }), 400, "MAX_QTY");
   });
@@ -2236,5 +2236,53 @@ describe("[g5] booking: the form, availability by the form's answers and area, t
       [seen.booking.status, seen.quotes.final.status, seen.quotes.final.declineReasonKey, seen.quotes.final.declineReason, seen.quotes.final.basis, seen.quotes.final.materials[0].nameAr],
       ["quote_declined", "declined", "other_co", "Another company was cheaper.", "site_visit", "Fan clip"],
     );
+  });
+});
+
+describe("[g6] payments, receipts and the shop's extras", () => {
+  const shop = (method, path, opts) => call(method, `/api/v1/shop${path}`, opts);
+  let demo;
+
+  test("[g6] payments: each with what it was for, who took it and its receipt; the receipt's signed page and its new fields", async () => {
+    demo = data(await call("POST", "/api/v1/auth/login", { body: { phone: "+974 5512 3456", password: "cleany123" } })).accessToken;
+    const list = data(await call("GET", "/api/v1/payments", { token: demo }));
+    const p = list.items.find((x) => x.source === "booking" && x.hasReceipt);
+    assert.ok(p, "a paid booking");
+    assert.deepEqual([p.kind, p.status, p.receiptNo, p.card, typeof p.booking.company.name, Array.isArray(p.booking.services), Boolean(p.collectedBy), Boolean(p.paidAt)], ["charge", "succeeded", p.ref, null, "string", true, true, true]);
+    const r = data(await call("GET", `/api/v1/bookings/${p.bookingId}/receipt`, { token: demo }));
+    assert.ok("address" in r.company && "phone" in r.company && r.company.vatNumber === null && "end" in r.visit && Array.isArray(r.refunds) && r.payments[0].collectedBy);
+    const page = await fetch(`${API_URL}${r.htmlUrl}`);
+    assert.deepEqual([page.status, page.headers.get("content-type")?.startsWith("text/html")], [200, true]);
+    const forged = await fetch(`${API_URL}${r.htmlUrl.replace(/sig=[^&]{4}/, "sig=AAAA")}`);
+    assert.notEqual(forged.status, 200);
+  });
+
+  test("[g6] the shop: category tiles, stock counts and the team's products; an order's items, payment, history and map link; cancel without a reason", async () => {
+    const all = data(await shop("GET", "", { lang: "ar" }));
+    const kitchen = all.categories.find((c) => c.key === "kitchen_care");
+    assert.deepEqual([kitchen.icon, kitchen.tint, kitchen.nameEn, kitchen.nameAr.length > 0, typeof kitchen.order, "photo" in kitchen], ["utensils", "#b38446", "Kitchen Care", true, "number", true]);
+    const product = all.products.find((x) => x.stock.state !== "out");
+    assert.ok(typeof product.stock.count === "number" && product.stock.count > 0 && typeof product.usedByTeam === "boolean");
+
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "G6 Shopper", phone, password: PASSWORD, acceptedLegal: legal } }));
+    const token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    expectError(await call("GET", "/api/v1/shop/cart", { headers: { "X-Device-Id": "", "X-Platform": "android", "X-App-Version": "1.0.0" } }), 200, "CART_NEEDS_DEVICE");
+    data(await shop("POST", "/cart", { token, body: { productId: product.id, qty: 1 } }));
+    const address = data(await call("POST", "/api/v1/addresses", { token, body: { label: "Home", area: "al_sadd", street: "G6 St", lat: 25.2854, lng: 51.531 } }), 201);
+    const order = data(await shop("POST", "/orders", { token, body: { delivery: { type: "standard" }, addressId: address.id, payMethod: "cash" } }), 201);
+    const row = data(await shop("GET", "/orders", { token })).items.find((o) => o.id === order.id);
+    assert.deepEqual([row.summary.items[0].productId, row.summary.items[0].qty, row.summary.more], [product.id, 1, 0]);
+    const one = data(await shop("GET", `/orders/${order.id}`, { token }));
+    assert.deepEqual([one.payment.status, one.payment.amount, one.payment.paidAt, one.payment.receiptNo, one.payment.cardLast4], ["due", one.total, null, null, null]);
+    assert.deepEqual([one.items[0].category, one.history[0].kind, one.history[0].status, one.history[0].by], [product.category, "status", "placed", "you"]);
+    assert.equal(one.mapUrl, "https://www.google.com/maps?q=25.2854,51.531");
+    assert.equal(data(await shop("GET", `/orders/${order.id}/track`, { token })).mapUrl, one.mapUrl);
+    expectError(await shop("GET", `/orders/${order.id}/receipt`, { token }), 200, "SHOP_RECEIPT_NOT_READY");
+    const cancelled = data(await shop("POST", `/orders/${order.id}/cancel`, { token }));
+    assert.deepEqual([cancelled.status, cancelled.payment.status], ["cancelled", "void"]);
+    const times = data(await shop("GET", "/delivery", { token }));
+    assert.ok(times.visit === null || ("endAt" in times.visit && "address" in times.visit));
   });
 });

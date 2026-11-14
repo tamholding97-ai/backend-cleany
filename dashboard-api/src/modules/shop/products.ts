@@ -18,7 +18,10 @@ const UUID = /^[0-9a-f-]{36}$/i;
 // ---------------------------------------------------------------- categories
 
 interface CategoryRow {
+  id: string;
   key: string;
+  icon: string;
+  tint: string;
   name_en: string;
   name_ar: string;
   desc_en: string;
@@ -27,16 +30,36 @@ interface CategoryRow {
   is_active: boolean;
   products: number;
 }
-const presentCategory = (c: CategoryRow) => ({ key: c.key, nameEn: c.name_en, nameAr: c.name_ar, descEn: c.desc_en, descAr: c.desc_ar, sortOrder: c.sort_order, active: c.is_active, products: c.products });
+const presentCategory = (c: CategoryRow, photo: unknown = null) => ({
+  id: c.id,
+  key: c.key,
+  nameEn: c.name_en,
+  nameAr: c.name_ar,
+  descEn: c.desc_en,
+  descAr: c.desc_ar,
+  /** The app's tile: its icon, colour and photo (POST /api/v1/attachments, ownerType shop_category, the category's id) */
+  icon: c.icon,
+  tint: c.tint,
+  photo,
+  sortOrder: c.sort_order,
+  active: c.is_active,
+  products: c.products,
+});
 const categories = () =>
   queryRows<CategoryRow>(
-    `SELECT c.key, c.name_en, c.name_ar, c.desc_en, c.desc_ar, c.sort_order, c.is_active,
+    `SELECT c.id, c.key, c.icon, c.tint, c.name_en, c.name_ar, c.desc_en, c.desc_ar, c.sort_order, c.is_active,
             (SELECT count(*)::int FROM shop_products p WHERE p.category_key = c.key AND p.deleted_at IS NULL) AS products
        FROM shop_categories c ORDER BY c.sort_order, c.name_en`,
   );
 
-// GET /api/v1/shop/categories -> [{ key, nameEn, nameAr, descEn, descAr, sortOrder, active, products }]
-export const categoriesRoute = route(async () => ok((await categories()).map(presentCategory)), { permission: "shop.view" });
+/** The categories with their photos */
+async function presentCategories(rows: CategoryRow[]) {
+  const pics = await picturesFor("shop_category", rows.map((c) => c.id));
+  return rows.map((c) => presentCategory(c, pics.get(c.id)?.photo ?? null));
+}
+
+// GET /api/v1/shop/categories -> [{ id, key, nameEn, nameAr, descEn, descAr, icon, tint, photo, sortOrder, active, products }]
+export const categoriesRoute = route(async () => ok(await presentCategories(await categories())), { permission: "shop.view" });
 
 const categoryBody = z
   .object({
@@ -46,10 +69,12 @@ const categoryBody = z
     descAr: z.string().trim().max(300),
     sortOrder: z.number().int().min(0).max(1000),
     active: z.boolean(),
+    icon: z.string().trim().regex(/^[a-z][a-z0-9-]{0,39}$/, "An icon name (letters and dashes)"),
+    tint: z.string().trim().toLowerCase().regex(/^#[0-9a-f]{6}$/, "A colour like #80612f"),
   })
   .partial();
 
-// PATCH /api/v1/shop/categories/:key { nameEn?, nameAr?, descEn?, descAr?, sortOrder?, active? } -> the category
+// PATCH /api/v1/shop/categories/:key { nameEn?, nameAr?, descEn?, descAr?, sortOrder?, active?, icon?, tint? } -> the category
 export const updateCategoryRoute = route<{ key: string }>(
   async ({ req, params, user }) => {
     const b = await parseBody(req, categoryBody);
@@ -60,6 +85,8 @@ export const updateCategoryRoute = route<{ key: string }>(
       ["desc_ar", b.descAr],
       ["sort_order", b.sortOrder],
       ["is_active", b.active],
+      ["icon", b.icon],
+      ["tint", b.tint],
     ];
     const set = cols.filter(([, v]) => v !== undefined);
     const r = await queryOne<{ key: string }>(
@@ -68,7 +95,7 @@ export const updateCategoryRoute = route<{ key: string }>(
     );
     if (!r) throw new AppError("SHOP_CATEGORY_NOT_FOUND", "This category doesn't exist");
     await audit(req, user.id, { action: "shop_category.update", entityType: "shop_category", entityId: null, summary: `${r.key}${b.active === undefined ? "" : b.active ? " on" : " off"}` });
-    return ok(presentCategory((await categories()).find((c) => c.key === r.key)!));
+    return ok((await presentCategories((await categories()).filter((c) => c.key === r.key)))[0]);
   },
   { permission: "shop.manage" },
 );
@@ -93,6 +120,7 @@ interface ProductRow {
   how_ar: string;
   search_words: string;
   best_seller: boolean;
+  used_by_team: boolean;
   sort_order: number;
   is_active: boolean;
   sold: number;
@@ -101,7 +129,7 @@ interface ProductRow {
 }
 
 const SELECT = `SELECT p.id, p.category_key, c.name_en AS category_en, c.name_ar AS category_ar, p.name_en, p.name_ar, p.size_en, p.size_ar, p.price, p.stock,
-                       p.low_stock, p.desc_en, p.desc_ar, p.how_en, p.how_ar, p.search_words, p.best_seller, p.sort_order, p.is_active,
+                       p.low_stock, p.desc_en, p.desc_ar, p.how_en, p.how_ar, p.search_words, p.best_seller, p.used_by_team, p.sort_order, p.is_active,
                        (SELECT COALESCE(sum(i.qty), 0)::int FROM shop_order_items i JOIN shop_orders o ON o.id = i.order_id WHERE i.product_id = p.id AND o.status <> 'cancelled') AS sold,
                        p.created_at, p.updated_at
                   FROM shop_products p JOIN shop_categories c ON c.key = p.category_key`;
@@ -125,6 +153,8 @@ async function present(rows: ProductRow[]) {
     howAr: r.how_ar,
     searchWords: r.search_words,
     bestSeller: r.best_seller,
+    /** "Used by our team": the teams use it on their visits */
+    usedByTeam: r.used_by_team,
     sortOrder: r.sort_order,
     active: r.is_active,
     sold: r.sold,
@@ -210,6 +240,7 @@ const fields = {
   howAr: text(2000).default(""),
   searchWords: text(300).default(""),
   bestSeller: z.boolean().default(false),
+  usedByTeam: z.boolean().default(false),
   sortOrder: z.number().int().min(0).max(10_000).default(0),
   active: z.boolean().default(true),
 };
@@ -227,9 +258,9 @@ export const createRoute = route(
     await checkCategory(b.category);
     const id = await withTransaction(async (tx) => {
       const row = await queryOne<{ id: string }>(
-        `INSERT INTO shop_products (category_key, name_en, name_ar, size_en, size_ar, price, low_stock, desc_en, desc_ar, how_en, how_ar, search_words, best_seller, sort_order, is_active, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id`,
-        [b.category, b.nameEn, b.nameAr, b.sizeEn, b.sizeAr, b.price, b.lowStock, b.descEn, b.descAr, b.howEn, b.howAr, b.searchWords, b.bestSeller, b.sortOrder, b.active, user.id],
+        `INSERT INTO shop_products (category_key, name_en, name_ar, size_en, size_ar, price, low_stock, desc_en, desc_ar, how_en, how_ar, search_words, best_seller, sort_order, is_active, created_by, used_by_team)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id`,
+        [b.category, b.nameEn, b.nameAr, b.sizeEn, b.sizeAr, b.price, b.lowStock, b.descEn, b.descAr, b.howEn, b.howAr, b.searchWords, b.bestSeller, b.sortOrder, b.active, user.id, b.usedByTeam],
         tx,
       );
       if (b.stock > 0) await moveStock(tx, row!.id, b.stock, "received", { note: "Opening stock", userId: user.id });
@@ -261,6 +292,7 @@ export const updateRoute = route<{ id: string }>(
       ["how_ar", b.howAr],
       ["search_words", b.searchWords],
       ["best_seller", b.bestSeller],
+      ["used_by_team", b.usedByTeam],
       ["sort_order", b.sortOrder],
       ["is_active", b.active],
     ];

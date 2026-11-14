@@ -4411,7 +4411,12 @@
       "saveStock": "حفظ المخزون",
       "stockSaved": "تم حفظ المخزون: {count} الآن",
       "history": "تغييرات المخزون",
-      "noHistory": "لا تغييرات بعد."
+      "noHistory": "لا تغييرات بعد.",
+      "usedByTeam": "يستخدمه فريقنا",
+      "categoryPhoto": "الصورة",
+      "categoryIcon": "الأيقونة",
+      "categoryTint": "اللون",
+      "tintInvalid": "استخدم لونًا مثل ‎#80612f."
     },
     "orders": {
       "title": "طلبات المتجر",

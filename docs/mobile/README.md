@@ -381,6 +381,19 @@ the whole address. `isDefault: true` makes it the default (the earlier one stops
 - **The visit:** each line's `state` (done · skipped · todo) and `skipReason`; `team[].id`; `cancellation.free` and
   `refund`; `review.id` and `review.status`.
 
+### 4.12 Payments, receipts and the shop's extras
+
+- **Payments:** `GET /payments` lists the bookings' and the Cleany Shop orders' payments (`source`), each with what it
+  was for (`booking { status, paymentStatus, startAt, company, services }` or `shopOrder`), `paidAt`, `collectedAt`,
+  `collectedBy`, `hasReceipt` / `receiptNo`. `card` and `txn` come with the card gateway.
+- **Receipts:** both receipts (`/bookings/{id}/receipt`, `/shop/orders/{id}/receipt`) have **`htmlUrl`**: the printable
+  page as a signed link that opens without the token for 7 days (open it in a browser, or share it). The booking's adds
+  the company's address and phone, `visit.end`, each payment's `collectedBy` and `refunds[]`.
+- **The shop:** categories have `nameEn`, `nameAr`, `icon`, `tint`, `photo`, `order`; products `stock.count` and
+  `usedByTeam`; order rows `summary`; an order `payment { method, status, amount, paidAt, refundedAt, …, receiptNo }`,
+  `history[]`, `mapUrl` (also on `/track`) and each item's `category`; `GET /shop/delivery` → `visit.endAt` and
+  `address`; cancelling needs no body.
+
 ## 5. The Partner app
 
 ### 5.1 The admin: a normal service
@@ -813,6 +826,22 @@ adds its numbers, `paid`, `refund` and `reasons`; `reasonKey` on declining a quo
 the booking adds `quotes.final.basis`, `declineReasonKey`, materials' `nameAr`, `lines[].state` / `skipReason`,
 `team[].id`, `cancellation.free` / `refund`, `review.id`. Companies API: the checklist takes `skipped: [{ id, reason }]`.
 
+### The customer app's other requests, groups 6 and 7: payments, receipts and the shop (14 November)
+
+App API (section 4.12): `GET /payments` adds the shop's payments and each row's details; both receipts add `htmlUrl`
+(a signed link) and the booking's receipt the company's address and phone, `visit.end`, `collectedBy`, `refunds`; the
+shop adds the categories' tiles, `stock.count`, `usedByTeam`, the rows' `summary`, the order's `payment` details,
+`history`, `mapUrl`, the items' `category`, the visit option's `endAt` and `address`; cancelling needs no body.
+Dashboard: a shop category's icon, colour and photo; a product's "Used by our team".
+
 ## 9. What comes next
 
-The customer app's other requests (P2, then P3), in the order of `REQUESTS.md`.
+Every request in `REQUESTS.md` is done or answered, except what waits for outside services:
+
+- **Card payments** (C6, C92): with the card gateway Cleany chooses (then `payment: "pay_link"`, `POST /bookings/{id}/pay`,
+  online shop payments, `card` / `txn` on payments and receipts, refunds linked to their charge).
+- **Push** (B1): with the Firebase apps and the service account on the server; the bell, the push data and the settings
+  are ready.
+- **Content** for Cleany's team in the dashboard: the photos (services, shop products and categories), the FAQs, the
+  legal texts, Contact Support's phone, WhatsApp and hours, each service's summary and what's included, the categories'
+  "Good to know" tips, the companies' badges and languages, and the area outlines.

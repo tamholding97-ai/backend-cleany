@@ -2399,7 +2399,9 @@ export const openApiSpec = {
       get: {
         tags: ["Cleany Shop"],
         summary: "The catalogue: the categories, the products (or a category's, or a search in English or Arabic), the delivery money; `open` false hides the Shop",
-        description: "No sign-in. Stock: `in` · `low` (`left`: Only 3 left) · `out`.",
+        description:
+          "No sign-in. Stock: `in` · `low` (`left`: Only 3 left) · `out`, with `count` (how many there are). `usedByTeam`: \"Used by our team\". " +
+          "Products have no ratings. Each category: `nameEn` / `nameAr`, `icon`, `tint`, `photo` (set in the dashboard → Shop → Products → Categories) and `order`.",
         parameters: [
           { name: "category", in: "query", schema: { type: "string" } },
           { name: "q", in: "query", schema: { type: "string" } },
@@ -2411,7 +2413,7 @@ export const openApiSpec = {
           { name: "page", in: "query", schema: {type: "integer",default: 1} },
           { name: "pageSize", in: "query", schema: {type: "integer",default: 50,maximum: 100} },
         ],
-        responses: { 200: ok("The catalogue", { type: "object" }, { open: true, categories: [{ key: "kitchen_care", name: "Kitchen Care", description: "Degreasers and dish care.", products: 3 }], products: [{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3 }, bestSeller: true, photo: { small: "…", medium: "…", large: "…" } }], total: 1, page: 1, pageSize: 50, pages: 1, settings: { fee: 10, freeOver: 150, freeAll: false, maxPerProduct: 10 } }) },
+        responses: { 200: ok("The catalogue", { type: "object" }, { open: true, categories: [{ key: "kitchen_care", name: "Kitchen Care", nameEn: "Kitchen Care", nameAr: "العناية بالمطبخ", description: "Degreasers and dish care.", icon: "utensils", tint: "#b38446", photo: null, order: 30, products: 3 }], products: [{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }], total: 1, page: 1, pageSize: 50, pages: 1, settings: { fee: 10, freeOver: 150, freeAll: false, maxPerProduct: 10 } }) },
       },
     },
     "/api/v1/shop/products/{id}": {
@@ -2419,29 +2421,32 @@ export const openApiSpec = {
         tags: ["Cleany Shop"],
         summary: "A product with its description and how to use, and `related` (You may also like)",
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
-        responses: { 200: ok("The product", { type: "object" }, { ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3 }, bestSeller: true, photo: { small: "…", medium: "…", large: "…" } }, description: "For hobs, hoods and greasy pans.", howToUse: "Spray, leave 2 minutes, wipe off.", related: [] }) },
+        description: "PRODUCT_NOT_FOUND: no such product, or it's switched off (GET: HTTP 200 with success false).",
+        responses: { 200: ok("The product", { type: "object" }, { ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }, description: "For hobs, hoods and greasy pans.", howToUse: "Spray, leave 2 minutes, wipe off.", related: [] }) },
       },
     },
     "/api/v1/shop/cart": {
       get: {
         tags: ["Cleany Shop"],
         summary: "The cart with its totals (the fee for a chosen day and time; `toFree`: how much more for free delivery)",
-        description: "Signed in, or a guest with X-Device-Id. Signing in with the same X-Device-Id joins the guest's cart to the customer's.",
-        responses: { 200: ok("The cart", { type: "object" }, { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3 }, bestSeller: true, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114 }) },
+        description: "Signed in, or a guest with X-Device-Id (without either: CART_NEEDS_DEVICE). Signing in with the same X-Device-Id joins the guest's cart to the customer's.",
+        responses: { 200: ok("The cart", { type: "object" }, { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114 }) },
       },
       post: {
         tags: ["Cleany Shop"],
         summary: "Set a product's quantity in the cart (0 takes it out)",
         description: "Signed in, or a guest with X-Device-Id.",
         requestBody: jsonBody({ type: "object", required: ["productId", "qty"] }, { productId: "…", qty: 2 }),
-        responses: { 200: ok("The cart", { type: "object" }, { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3 }, bestSeller: true, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114 }), 400: errors(400, [["OUT_OF_STOCK", "data: { left }"], ["MAX_QTY", "data: { max }"], ["PRODUCT_NOT_FOUND", "Not available"], ["SHOP_CLOSED", "The Shop is off"], ["CART_NEEDS_DEVICE", "No X-Device-Id and not signed in"]]) },
+        responses: { 200: ok("The cart", { type: "object" }, { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114 }), 400: errors(400, [["OUT_OF_STOCK", "data: { left }"], ["MAX_QTY", "data: { max }"], ["PRODUCT_NOT_FOUND", "Not available"], ["SHOP_CLOSED", "The Shop is off"], ["CART_NEEDS_DEVICE", "No X-Device-Id and not signed in"]]) },
       },
     },
     "/api/v1/shop/delivery": {
       get: {
         tags: ["Cleany Shop"],
         summary: "Delivery times: today and the next 6 days (10 AM–2 PM · 2–6 PM · 6–9 PM; Fridays from 2 PM; each closes 2 hours before), the free in 2-3 days window, and (signed in) the next visit by Cleany's team that can bring it",
-        description: "`why` when shut: friday · closed · past · full.",
+        description:
+          "`why` when a slot is shut: friday (Fridays open from 2 PM) · closed (the shop's day off or the window is switched off) · past (over, or less than 2 hours away) · full (no place left). " +
+          "`visit` (signed in): Cleany's own next visit that can bring it: `bookingId`, `ref`, `startAt`, `endAt` and its `address`.",
         responses: { 200: ok("The times", { type: "object" }, { days: [{ day: "2026-11-13", slots: [{ id: "w10", from: "10:00", to: "14:00", open: false, why: "friday" }, { id: "w14", from: "14:00", to: "18:00", open: true, why: null }] }], standard: { day: "2026-11-14", slot: "w10", from: "10:00", to: "14:00" }, visit: { bookingId: "…", ref: "CLN-40012", startAt: "…" } }) },
       },
     },
@@ -2449,9 +2454,9 @@ export const openApiSpec = {
       post: {
         tags: ["Cleany Shop"],
         summary: "The cart's totals with a delivery: `window` (QAR 10 under QAR 150) · `standard` (free in 2-3 days) · `visit` (free)",
-        description: "Signed in, or a guest with X-Device-Id.",
+        description: "Signed in, or a guest with X-Device-Id. Errors: CART_NEEDS_DEVICE (neither), VALIDATION_ERROR (an unknown delivery type), SHOP_CLOSED.",
         requestBody: jsonBody({ type: "object" }, { delivery: { type: "standard" } }),
-        responses: { 200: ok("The cart", { type: "object" }, { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3 }, bestSeller: true, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114 }) },
+        responses: { 200: ok("The cart", { type: "object" }, { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114 }) },
       },
     },
     "/api/v1/shop/orders": {
@@ -2463,7 +2468,10 @@ export const openApiSpec = {
           "or by Cleany: the reason is in the notification). `can.cancel` while it's placed or confirmed; `can.receipt` once it's delivered or paid online. `counts { active, past }` for the tabs' badges " +
           "(`active=true` still works: the same as `tab=active`). `steps`: the timeline (placed → accepted → packed → on the way, \"With your team\" for an order coming with a visit → delivered; " +
           "a cancelled order ends with `cancelled`), each with its time, `done` and the `current` one. `delivery.window`: the delivery time's hours. `driver` while it's on its way: a Cleany team " +
-          "member by name only (`phone` and `plate` null). `times.pickedUp`: when the driver picked it up.",
+          "member by name only (`phone` and `plate` null). `times.pickedUp`: when the driver picked it up. `summary { items: [{ productId, name, qty }] (the first three), more }`: " +
+          "what's in it, for the row. `payment { method, status, amount, paidAt, refundedAt, cardBrand, cardLast4, txn, receiptNo }`: method cash · card_on_delivery · online; " +
+          "status due · collected (paid on delivery) · paid (online) · refunded · void (cancelled before paying); the card and transaction come with the card gateway. `mapUrl`: the " +
+          "delivery address on a map (null without a pin).",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "tab", in: "query", schema: { type: "string", enum: ["active", "past"] } }, { name: "active", in: "query", schema: { type: "boolean" } }, { name: "status", in: "query", schema: {type: "string",enum: ["placed","confirmed","packed","out_for_delivery","delivered","cancelled"]} }, { name: "page", in: "query", schema: { type: "integer" } }, { name: "pageSize", in: "query", schema: { type: "integer" } }],
         responses: { 200: ok("A page of orders", { type: "object" }, { items: [{ id: "…", ref: "CS-2026-0141", status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false } }], total: 1, page: 1, pageSize: 20, pages: 1, counts: { active: 1, past: 4 } }) },
@@ -2483,7 +2491,10 @@ export const openApiSpec = {
     "/api/v1/shop/orders/{id}": {
       get: {
         tags: ["Cleany Shop"],
-        summary: "One order with its items (name, size and price at the time) and the photos taken when it was delivered (`deliveryPhotos`: load each `url` with the customer's token)",
+        summary: "One order with its items (name, size, price at the time and the product's shop `category`) and the photos taken when it was delivered (`deliveryPhotos`: load each `url` with the customer's token)",
+        description:
+          "The list's fields, with `items` and `history[] { kind, status, at, by }`: kind status (the new `status`) · payment (collected) · picked_up · moved (its visit was cancelled, so it " +
+          "goes out in a delivery window) · driver (given to a driver); by you · cleany · driver · system. SHOP_ORDER_NOT_FOUND: not this customer's.",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
         responses: { 200: ok("The order", { type: "object" }, { ...{ id: "…", ref: "CS-2026-0141", status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false } }, items: [{ productId: "…", name: "All-Purpose Degreaser", size: "750 ml", price: 18, qty: 2, total: 36, photo: null }], deliveryPhotos: [] }) },
@@ -2493,18 +2504,20 @@ export const openApiSpec = {
       get: {
         tags: ["Cleany Shop"],
         summary: "Where the order is: waiting (`leaves`) · driving (`eta`, `etaMin`, `progress`, the driver) · visit · delivered (`at`) · cancelled; ask again every few seconds while driving",
-        description: "The arrival is estimated until the drivers' live location is connected (Google Maps).",
+        description: "The arrival is estimated (there's no live position of the driver); `mapUrl`: the delivery address on a map (null without a pin).",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
-        responses: { 200: ok("The tracking", { type: "object" }, { status: "out_for_delivery", tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, driver: { name: "Ana Reyes", phone: null, plate: null }, steps: SHOP_STEPS_EXAMPLE }) },
+        responses: { 200: ok("The tracking", { type: "object" }, { status: "out_for_delivery", tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, driver: { name: "Ana Reyes", phone: null, plate: null }, steps: SHOP_STEPS_EXAMPLE, mapUrl: "https://www.google.com/maps?q=25.2854,51.531" }) },
       },
     },
     "/api/v1/shop/orders/{id}/receipt": {
       get: {
         tags: ["Cleany Shop"],
         summary: "The order's receipt once it's delivered or paid online (`can.receipt`); ?format=html: the printable page in English and Arabic",
-        description: "Both languages in the JSON (`nameEn` / `nameAr`). `paid` and `due`: what was paid (online, or collected on delivery) and what is still owed.",
-        security: [{ bearerAuth: [] }],
+        description:
+          "Both languages in the JSON (`nameEn` / `nameAr`). `paid` and `due`: what was paid (online, or collected on delivery) and what is still owed. `htmlUrl`: the printable page " +
+          "as a signed link (7 days, no token needed: open it in a browser or share it).",
+        security: [{ bearerAuth: [] }, {}],
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }, { name: "format", in: "query", schema: { type: "string", enum: ["html"] } }],
         responses: {
           200: ok("The receipt", { type: "object" }, {
@@ -2519,6 +2532,7 @@ export const openApiSpec = {
             payment: { method: "cash", status: "collected" },
             paid: 46,
             due: 0,
+            htmlUrl: "/api/v1/shop/orders/…/receipt?format=html&exp=1795000000&sig=…",
           }),
           400: errors(400, [["SHOP_RECEIPT_NOT_READY", "Not delivered or paid yet"], ["SHOP_ORDER_NOT_FOUND", "Not this customer's"]]),
         },
@@ -2537,6 +2551,7 @@ export const openApiSpec = {
       post: {
         tags: ["Cleany Shop"],
         summary: "Cancel the order until it's packed (the stock back; an online payment refunded)",
+        description: "`reason` is optional (up to 500 characters).",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
         requestBody: jsonBody({ type: "object" }, { reason: "Changed my mind" }),
@@ -2547,9 +2562,10 @@ export const openApiSpec = {
       post: {
         tags: ["Cleany Shop"],
         summary: "Buy again: the order's products back in the cart (what's in stock, up to the per-product limit)",
+        description: "`added` and `skipped` are product ids; skipped: out of stock or no longer sold. SHOP_ORDER_NOT_FOUND: not this customer's.",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
-        responses: { 200: ok("Added and skipped, and the cart", { type: "object" }, { added: ["…"], skipped: [], cart: { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3 }, bestSeller: true, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114 } }) },
+        responses: { 200: ok("Added and skipped, and the cart", { type: "object" }, { added: ["…"], skipped: [], cart: { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114 } }) },
       },
     },
     "/api/v1/addresses": {
@@ -2604,19 +2620,26 @@ export const openApiSpec = {
       get: {
         tags: ["Bookings"],
         summary: "The booking's receipt (a completed visit, or anything paid); ?format=html: the printable page in English and Arabic",
-        description: "Signed in, or the private link's `X-Booking-Token` (or `?token=`, for opening the page in a browser).",
+        description:
+          "Signed in, or the private link's `X-Booking-Token` (or `?token=`). `htmlUrl`: the printable page as a signed link (7 days, no token: open it in a browser or share it). " +
+          "`company.address`, `phone` (and `vatNumber`: none while Qatar has no VAT); `visit.end`; each payment's `collectedBy` (the team member, else \"company\"), `card` and `txn` " +
+          "(with the card gateway); `refunds[]`.",
         parameters: [{ name: "format", in: "query", schema: { type: "string", enum: ["html"] } }],
+        security: [{ bearerAuth: [] }, {}],
         responses: {
           200: ok("The receipt", { type: "object" }, {
             number: "CLN-40012",
             issuedAt: "2026-11-15T11:02:00.000Z",
-            company: { nameEn: "Sidra Cleaning", nameAr: "سدرة", crNumber: "123456" },
+            company: { nameEn: "Sidra Cleaning", nameAr: "سدرة", crNumber: "123456", address: "Al Sadd St, Doha", phone: "+974 4400 1234", vatNumber: null },
             customer: { name: "Aisha", phone: "+97455550101", business: null, vatNumber: null },
             lines: [{ nameEn: "Regular cleaning", nameAr: "تنظيف دوري", hours: 3, amount: 135 }],
             money: { subtotal: 135, discount: 0, vat: 0, total: 135, currency: "QAR" },
-            payments: [{ kind: "charge", method: "cash", amount: 135, at: "…" }],
+            visit: { start: "…", end: "…", completedAt: "…" },
+            payments: [{ id: "…", kind: "charge", method: "cash", amount: 135, at: "…", collectedBy: "Ana Reyes", card: null, txn: null }],
+            refunds: [],
             paid: 135,
             due: 0,
+            htmlUrl: "/api/v1/bookings/…/receipt?format=html&exp=1795000000&sig=…",
           }),
           400: errors(400, [["NO_RECEIPT_YET", "Not completed or paid yet"], ["BOOKING_NOT_FOUND", "Not this customer's"]]),
         },
@@ -2625,10 +2648,14 @@ export const openApiSpec = {
     "/api/v1/payments": {
       get: {
         tags: ["Bookings"],
-        summary: "The customer's payments, newest first (each with its booking, for its receipt)",
+        summary: "The customer's payments, newest first: the bookings' and the Cleany Shop orders' (each with what it was for, and its receipt)",
+        description:
+          "`source`: booking · shop. `kind`: charge · refund · cancellation_fee. `status`: pending · succeeded · failed · cancelled. `booking.paymentStatus`: due · collected · outstanding · " +
+          "paid · refund_pending · refunded · partially_refunded · void. `collectedBy`: the team member who took it (else \"company\", or \"driver\" for a shop order). `hasReceipt` / " +
+          "`receiptNo`: open it with GET /bookings/{id}/receipt or /shop/orders/{id}/receipt. `card` and `txn` come with the card gateway.",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "page", in: "query", schema: { type: "integer", minimum: 1, default: 1 } }, { name: "pageSize", in: "query", schema: { type: "integer", minimum: 1, maximum: 50, default: 20 } }],
-        responses: { 200: ok("A page of payments", { type: "object" }, { items: [{ id: "…", bookingId: "…", ref: "CLN-40012", kind: "charge", method: "cash", amount: 135, status: "succeeded", createdAt: "…" }], total: 1, page: 1, pageSize: 20, pages: 1 }) },
+        responses: { 200: ok("A page of payments", { type: "object" }, { items: [{ id: "…", source: "booking", bookingId: "…", shopOrderId: null, ref: "CLN-40012", kind: "charge", method: "cash", amount: 135, status: "succeeded", createdAt: "…", paidAt: "…", collectedAt: "…", collectedBy: "Ana Reyes", card: null, txn: null, hasReceipt: true, receiptNo: "CLN-40012", booking: { status: "completed", paymentStatus: "collected", startAt: "…", company: { id: "…", kind: "partner", name: "Sidra Cleaning Services" }, services: ["Regular home cleaning"] }, shopOrder: null }], total: 1, page: 1, pageSize: 20, pages: 1 }) },
       },
     },
     "/api/v1/companies/{id}/reviews": {
