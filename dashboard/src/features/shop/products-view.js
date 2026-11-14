@@ -462,17 +462,19 @@ function CategoriesDialog({ categories, onClose }) {
             <Input aria-label={t("nameAr")} value={r.nameAr} maxLength={60} onChange={(e) => set(r.key, "nameAr", e.target.value)} dir="rtl" />
             <Input aria-label={t("descEn")} value={r.descEn} maxLength={300} onChange={(e) => set(r.key, "descEn", e.target.value)} dir="ltr" />
             <Input aria-label={t("descAr")} value={r.descAr} maxLength={300} onChange={(e) => set(r.key, "descAr", e.target.value)} dir="rtl" />
-            <div className="flex flex-wrap items-end gap-3 sm:col-span-2">
-              <ImagePicker label={t("categoryPhoto")} current={r.photo ?? null} value={photos[r.key] ?? {}} onChange={(choice) => setPhotos((x) => ({ ...x, [r.key]: choice }))} aspect="aspect-[4/3]" width="w-32" />
-              <Field label={t("categoryIcon")} htmlFor={`sc-icon-${r.key}`}>
-                <Input id={`sc-icon-${r.key}`} className="w-36" maxLength={40} value={r.icon ?? ""} onChange={(e) => set(r.key, "icon", e.target.value.toLowerCase())} dir="ltr" />
-              </Field>
-              <Field label={t("categoryTint")} htmlFor={`sc-tint-${r.key}`}>
-                <div className="flex items-center gap-2">
-                  <input type="color" aria-label={t("categoryTint")} value={/^#[0-9a-f]{6}$/i.test(r.tint ?? "") ? r.tint : "#80612f"} onChange={(e) => set(r.key, "tint", e.target.value)} className="border-line h-10 w-12 cursor-pointer rounded-lg border bg-transparent p-1" />
-                  <Input id={`sc-tint-${r.key}`} className="w-28 font-mono" maxLength={7} value={r.tint ?? ""} onChange={(e) => set(r.key, "tint", e.target.value)} dir="ltr" />
-                </div>
-              </Field>
+            <div className="grid items-start gap-3 sm:col-span-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
+              <ImagePicker label={t("categoryPhoto")} current={r.photo ?? null} value={photos[r.key] ?? {}} onChange={(choice) => setPhotos((x) => ({ ...x, [r.key]: choice }))} aspect="aspect-[4/3]" width="w-40" />
+              <div className="grid content-start gap-3 sm:grid-cols-2">
+                <Field label={t("categoryIcon")} htmlFor={`sc-icon-${r.key}`}>
+                  <Input id={`sc-icon-${r.key}`} maxLength={40} value={r.icon ?? ""} onChange={(e) => set(r.key, "icon", e.target.value.toLowerCase())} dir="ltr" />
+                </Field>
+                <Field label={t("categoryTint")} htmlFor={`sc-tint-${r.key}`}>
+                  <div className="flex items-center gap-2">
+                    <input type="color" aria-label={t("categoryTint")} value={/^#[0-9a-f]{6}$/i.test(r.tint ?? "") ? r.tint : "#80612f"} onChange={(e) => set(r.key, "tint", e.target.value)} className="border-line h-10 w-12 shrink-0 cursor-pointer rounded-lg border bg-transparent p-1" />
+                    <Input id={`sc-tint-${r.key}`} className="font-mono" maxLength={7} value={r.tint ?? ""} onChange={(e) => set(r.key, "tint", e.target.value)} dir="ltr" />
+                  </div>
+                </Field>
+              </div>
             </div>
             <div className="text-muted flex items-center gap-2 text-[13px] sm:col-span-2">
               <Switch checked={r.active} onChange={(on) => set(r.key, "active", on)} label={t("showInApp")} />
