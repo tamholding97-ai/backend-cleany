@@ -14,9 +14,10 @@ VALUES (1, 'support@cleany.qa', 'We''re here to help', 'نحن هنا للمسا
 ON CONFLICT (id) DO NOTHING;
 
 -- The kinds of notifications (members choose which ones they get in the app)
-INSERT INTO notification_types (key, name_en, name_ar, description_en, description_ar, member_can_turn_off, default_on, sort_order) VALUES
-  ('account',       'Account',       'الحساب',     'Sign-in, security and changes to your account.', 'تسجيل الدخول والأمان والتغييرات على حسابك.', false, true, 10),
-  ('announcements', 'Announcements', 'الإعلانات',  'News and updates from the team.',                 'الأخبار والتحديثات من الفريق.',              true,  true, 20)
+-- (with the app's group and icon: on a new database the seeds run after migration 020, which set them on existing rows)
+INSERT INTO notification_types (key, name_en, name_ar, description_en, description_ar, member_can_turn_off, default_on, sort_order, grp, icon) VALUES
+  ('account',       'Account',       'الحساب',     'Sign-in, security and changes to your account.', 'تسجيل الدخول والأمان والتغييرات على حسابك.', false, true, 10, 'account', 'shield'),
+  ('announcements', 'Announcements', 'الإعلانات',  'News and updates from the team.',                 'الأخبار والتحديثات من الفريق.',              true,  true, 20, 'offers',  'megaphone')
 ON CONFLICT (key) DO NOTHING;
 
 -- Version 1 of the Terms and the Privacy policy: placeholder text to replace from the dashboard

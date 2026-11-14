@@ -2034,9 +2034,9 @@ describe("[g3] Help & Support, support requests and the legal pages", { skip: !D
       201,
     );
     assert.equal(pub.changesAr, "سطر عن G3.");
-    // The latest versions are cached for a few seconds
+    // The latest versions are cached (CACHE_SECONDS, 30 by default): ask again for up to 40 seconds
     let pending, terms;
-    for (let i = 0; i < 40 && (pending?.version !== pub.version || terms?.version !== pub.version); i++) {
+    for (let i = 0; i < 160 && (pending?.version !== pub.version || terms?.version !== pub.version); i++) {
       if (i) await new Promise((ok) => setTimeout(ok, 250));
       pending = data(await call("GET", "/api/v1/legal/status", { token: demo, lang: "ar" })).pending.find((x) => x.kind === "terms");
       terms = data(await call("GET", "/api/v1/legal/terms"));

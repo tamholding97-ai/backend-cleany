@@ -93,7 +93,8 @@ jobs:
       - name: App API (mobile-api)
         run: |
           npm run build:mobile
-          (cd mobile-api && SMS_PROVIDER=webhook SMS_WEBHOOK_URL=http://127.0.0.1:4199/sms npx next start -p 4100 > ../mobile-api.log 2>&1 &)
+          # Its codes go to the tests' catchers: SMS to a webhook, emails (sign-up with both contacts) to a small SMTP server
+          (cd mobile-api && SMS_PROVIDER=webhook SMS_WEBHOOK_URL=http://127.0.0.1:4199/sms SMTP_HOST=127.0.0.1 SMTP_PORT=4198 SMTP_SECURE=false npx next start -p 4100 > ../mobile-api.log 2>&1 &)
           for i in $(seq 1 60); do curl -s -o /dev/null http://localhost:4100/api/v1/app/version && break; sleep 1; done
 
       - name: App API tests
@@ -101,6 +102,7 @@ jobs:
         env:
           API_URL: http://localhost:4100
           TEST_SMS_PORT: "4199"
+          TEST_SMTP_PORT: "4198"
           PARTNER_API_URL: http://localhost:4200
           # Cleany Shop: Cleany's team runs a shop order on the Dashboard API started above
           DASHBOARD_API_URL: http://localhost:4000
