@@ -9,7 +9,7 @@ const manage = { permission: "support.manage" };
 // GET /api/v1/support/articles -> { items }   the Help & Support questions, in the app's order
 export const listArticles = route(async ({ locale }) => ok(await getArticles(locale)), manage);
 
-// POST /api/v1/support/articles  { questionEn, questionAr, answerEn, answerAr, isActive? }
+// POST /api/v1/support/articles  { questionEn, questionAr, answerEn, answerAr, category?, isActive? }
 export const createArticle = route(async ({ req, user, locale }) => {
   const body = await parseBody(req, articleBody);
   const article = await addArticle(body, user.id, locale);
@@ -17,7 +17,7 @@ export const createArticle = route(async ({ req, user, locale }) => {
   return created(article);
 }, manage);
 
-// PATCH /api/v1/support/articles/:id  { questionEn?, questionAr?, answerEn?, answerAr?, isActive? }
+// PATCH /api/v1/support/articles/:id  { questionEn?, questionAr?, answerEn?, answerAr?, category?, isActive? }
 export const updateArticle = route<{ id: string }>(
   async ({ req, params, user, locale }) => {
     const body = await parseBody(req, updateArticleBody);
@@ -41,7 +41,7 @@ export const orderArticles = route(async ({ req, locale }) => ok(await reorderAr
 // GET /api/v1/support/contact -> the Contact Support screen
 export const contact = route(async () => ok(await getContact()), manage);
 
-// PUT /api/v1/support/contact  { email, titleEn, titleAr, textEn, textAr, tipsEn: [], tipsAr: [] }
+// PUT /api/v1/support/contact  { email, titleEn, titleAr, textEn, textAr, tipsEn: [], tipsAr: [], phone?, whatsapp?, addressEn?, addressAr?, hoursEn?, hoursAr? }
 export const updateContact = route(async ({ req, user }) => {
   const result = await saveContact(await parseBody(req, contactBody), user.id);
   await audit(req, user.id, { action: "support.contactUpdate", entityType: "support_contact" });

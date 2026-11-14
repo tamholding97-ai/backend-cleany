@@ -28,7 +28,8 @@ import { supportRequestsService } from "@/services/support-requests.service";
 // conversation, a reply (the customer is told) or an internal note, and its status.
 
 const STATUSES = ["open", "in_review", "resolved", "all"];
-const TYPES = ["booking", "team", "damage", "payment", "app", "account", "other"];
+const TYPES = ["booking", "team", "late", "quality", "damage", "payment", "app", "account", "other"];
+const RESOLUTIONS = ["reclean", "refund", "partial_refund", "credit", "explained", "no_action", "other"];
 const TONE = { open: "warning", in_review: "brand", resolved: "success" };
 
 function useWhen() {
@@ -202,7 +203,7 @@ export function SupportRequestPage({ id }) {
     onSuccess: (fresh, vars) => {
       queryClient.setQueryData(["support-request", id], fresh);
       queryClient.invalidateQueries({ queryKey: ["support-requests"] });
-      toast.success(vars.body ? t(vars.internal ? "noteSaved" : "replySent") : t("statusSaved"));
+      toast.success(vars.body ? t(vars.internal ? "noteSaved" : "replySent") : vars.status ? t("statusSaved") : t("resolutionSaved"));
       setText("");
     },
     onError: (err) => toast.error(errorMessage(err)),
@@ -276,9 +277,18 @@ export function SupportRequestPage({ id }) {
                         {e.from === "customer" ? r.customer.name : e.by || t("team")}
                         {e.kind === "note" && ` · ${t("internal")}`} · {when(e.createdAt)}
                       </p>
-                      <p className="text-ink text-[13.5px] whitespace-pre-line" dir="auto">
-                        {e.body}
-                      </p>
+                      {e.body && (
+                        <p className="text-ink text-[13.5px] whitespace-pre-line" dir="auto">
+                          {e.body}
+                        </p>
+                      )}
+                      {e.photos?.length > 0 && (
+                        <div className="mt-2 grid w-64 max-w-full grid-cols-2 gap-2">
+                          {e.photos.map((p, i) => (
+                            <Photo key={p.id} url={p.url} label={t("photo", { n: i + 1 })} />
+                          ))}
+                        </div>
+                      )}
                     </li>
                   ),
                 )}
@@ -347,6 +357,23 @@ export function SupportRequestPage({ id }) {
               ))}
             </div>
             <p className="text-muted mt-2 text-[12px]">{t("statusHint")}</p>
+            <label htmlFor="sr-resolution" className="text-muted mt-4 mb-1 block text-[12px] font-semibold tracking-[0.14em] uppercase">
+              {t("resolution")}
+            </label>
+            <Select
+              id="sr-resolution"
+              value={r.resolution ?? ""}
+              disabled={act.isPending}
+              onChange={(e) => act.mutate({ id, resolution: e.target.value || null })}
+            >
+              <option value="">{t("noResolution")}</option>
+              {RESOLUTIONS.map((k) => (
+                <option key={k} value={k}>
+                  {t(`resolutions.${k}`)}
+                </option>
+              ))}
+            </Select>
+            <p className="text-muted mt-1 text-[12px]">{t("resolutionHint")}</p>
           </Panel>
         </aside>
       </div>

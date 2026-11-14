@@ -1071,7 +1071,17 @@
       "deleteTitle": "Delete this question?",
       "deleteText": "It disappears from the app (it's kept in the database).",
       "delete": "Delete",
-      "deleted": "Question deleted"
+      "deleted": "Question deleted",
+      "category": "Category",
+      "categoryHint": "The app's tab for this question.",
+      "categories": {
+        "bookings": "Bookings",
+        "payments": "Payments",
+        "account": "Account",
+        "shop": "Cleany Shop",
+        "partners": "Companies",
+        "general": "General"
+      }
     },
     "contact": {
       "title": "Contact Support screen",
@@ -1089,7 +1099,15 @@
       "removeTip": "Remove tip {n}",
       "emailInvalid": "Enter a valid email",
       "titleRequired": "Write the title in both languages",
-      "saved": "Contact Support saved"
+      "saved": "Contact Support saved",
+      "phone": "Phone",
+      "phoneHint": "Empty: the app shows no Call button.",
+      "whatsapp": "WhatsApp",
+      "addressEn": "Address (English)",
+      "addressAr": "Address (Arabic)",
+      "hoursEn": "Opening hours (English)",
+      "hoursAr": "Opening hours (Arabic)",
+      "hoursHint": "For example: Saturday to Thursday, 8 am to 8 pm."
     }
   },
   "confirm": {
@@ -1427,7 +1445,10 @@
       "acceptAgain": "Accept again"
     },
     "yes": "Yes",
-    "no": "No"
+    "no": "No",
+    "changesEn": "What changed (English)",
+    "changesAr": "What changed (Arabic)",
+    "changesHint": "A few lines shown in the app when members are asked to accept again."
   },
   "comingSoonDetails": {
     "bookings": "Every booking and request from the app and the website, for Cleany and every partner: the arrival time, the team, the initial quotation, the site visit, the inspection and the final quotation, the job's steps, payments, rescheduling, cancelling and refunds.",
@@ -4043,6 +4064,8 @@
     "types": {
       "booking": "A booking",
       "team": "The team",
+      "late": "Late arrival",
+      "quality": "Cleaning quality",
       "damage": "Damage",
       "payment": "Payment",
       "app": "The app",
@@ -4080,7 +4103,20 @@
     "replySent": "Reply sent: the customer is told",
     "noteSaved": "Note saved",
     "statusSaved": "Status changed: the customer is told",
-    "about": "About"
+    "about": "About",
+    "resolution": "Resolution",
+    "noResolution": "Not chosen yet",
+    "resolutionHint": "What the team did about it: the customer sees it.",
+    "resolutionSaved": "Resolution saved",
+    "resolutions": {
+      "reclean": "Free re-clean",
+      "refund": "Refunded",
+      "partial_refund": "Partly refunded",
+      "credit": "Credit for a next booking",
+      "explained": "Answered",
+      "no_action": "No action needed",
+      "other": "Other"
+    }
   },
   "walletHistory": {
     "type": "Type",

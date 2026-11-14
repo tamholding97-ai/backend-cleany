@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { WEBSITE_URL } from "@/config/brand";
 import type { Locale } from "@/config/constants";
 import { cached, ttl } from "@/lib/cache";
 import { db, queryRows, type Queryable } from "@/lib/db";
@@ -24,13 +25,15 @@ interface Doc {
   body_ar: string;
   requires_acceptance: boolean;
   published_at: Date;
+  changes_en: string;
+  changes_ar: string;
 }
 
 /** The latest version of each (the same for everyone: cached a few seconds) */
 const latest = () =>
   cached("legal:latest", ttl(), () =>
     queryRows<Doc>(
-      `SELECT DISTINCT ON (kind) kind, version, title_en, title_ar, body_en, body_ar, requires_acceptance, published_at
+      `SELECT DISTINCT ON (kind) kind, version, title_en, title_ar, body_en, body_ar, requires_acceptance, published_at, changes_en, changes_ar
        FROM legal_documents ORDER BY kind, version DESC`,
     ),
   );
@@ -38,18 +41,28 @@ const latest = () =>
 /** The latest version that needs accepting, per kind: the newest one marked "requires acceptance" */
 const latestRequired = () =>
   cached("legal:required", ttl(), () =>
-    queryRows<{ kind: LegalKind; version: number }>(
-      `SELECT DISTINCT ON (kind) kind, version FROM legal_documents WHERE requires_acceptance ORDER BY kind, version DESC`,
+    queryRows<{ kind: LegalKind; version: number; title_en: string; title_ar: string; changes_en: string; changes_ar: string }>(
+      `SELECT DISTINCT ON (kind) kind, version, title_en, title_ar, changes_en, changes_ar FROM legal_documents WHERE requires_acceptance ORDER BY kind, version DESC`,
     ),
   );
 
-/** What the member still has to accept: kinds whose required version they haven't accepted (or a later one). */
-export async function pendingLegal(memberId: string) {
+/** The page on the website (the stores' privacy policy link), in the language */
+export const legalUrl = (kind: LegalKind, locale: Locale) => `${WEBSITE_URL}/${locale}/${kind}`;
+
+const changesOf = (d: { changes_en: string; changes_ar: string }, locale: Locale) => (locale === "ar" ? d.changes_ar || d.changes_en : d.changes_en) || null;
+
+/**
+ * What the member still has to accept: kinds whose required version they haven't accepted (or a later one), with its
+ * title, what changed (null when not written) and the page's address.
+ */
+export async function pendingLegal(memberId: string, locale: Locale = "en") {
   const [required, accepted] = await Promise.all([
     latestRequired(),
     queryRows<{ kind: LegalKind; version: number }>(`SELECT kind, max(version) AS version FROM legal_acceptances WHERE member_id = $1 GROUP BY kind`, [memberId]),
   ]);
-  return required.filter((r) => (accepted.find((a) => a.kind === r.kind)?.version ?? 0) < r.version).map((r) => ({ kind: r.kind, version: r.version }));
+  return required
+    .filter((r) => (accepted.find((a) => a.kind === r.kind)?.version ?? 0) < r.version)
+    .map((r) => ({ kind: r.kind, version: r.version, title: locale === "ar" ? r.title_ar : r.title_en, changes: changesOf(r, locale), url: legalUrl(r.kind, locale) }));
 }
 
 /** Refuses versions that aren't the latest (checked before signing up, so no account is made with an old one). */
@@ -87,6 +100,10 @@ const present = (d: Doc, locale: Locale) => ({
   body: locale === "ar" ? d.body_ar : d.body_en,
   requiresAcceptance: d.requires_acceptance,
   publishedAt: d.published_at.toISOString(),
+  /** What changed in this version (null: not written) */
+  changes: changesOf(d, locale),
+  /** The same page on the website (for the stores and a share link) */
+  url: legalUrl(d.kind, locale),
 });
 
 // GET /api/v1/legal/{terms|privacy}  (public; works in maintenance mode) -> the latest version
@@ -99,8 +116,8 @@ export const getRoute = publicRoute<{ kind: string }>(
   { skipVersionCheck: true, skipMaintenance: true },
 );
 
-// GET /api/v1/legal/status  (signed in) -> { pending: [{ kind, version }] }   empty: nothing to accept
-export const statusRoute = route(async ({ member }) => ok({ pending: await pendingLegal(member.id) }), { empty: { pending: [] } });
+// GET /api/v1/legal/status  (signed in) -> { pending: [{ kind, version, title, changes, url }] }   empty: nothing to accept
+export const statusRoute = route(async ({ member, locale }) => ok({ pending: await pendingLegal(member.id, locale) }), { empty: { pending: [] } });
 
 const acceptBody = z.object({
   kind: z.enum(LEGAL_KINDS),
@@ -108,8 +125,8 @@ const acceptBody = z.object({
 });
 
 // POST /api/v1/legal/accept  (signed in) { kind, version } -> { pending }
-export const acceptRoute = route(async ({ req, member, client, ip }) => {
+export const acceptRoute = route(async ({ req, member, client, ip, locale }) => {
   const b = await parseBody(req, acceptBody);
   await acceptLegal(member.id, { [b.kind]: b.version }, client, ip);
-  return ok({ pending: await pendingLegal(member.id) });
+  return ok({ pending: await pendingLegal(member.id, locale) });
 });

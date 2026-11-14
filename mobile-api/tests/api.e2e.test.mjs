@@ -1955,3 +1955,94 @@ describe("[g2] the bell, the notification settings and Offers & news", { skip: !
     }
   });
 });
+
+describe("[g3] Help & Support, support requests and the legal pages", { skip: !DASHBOARD_API_URL || !process.env.ADMIN_EMAIL }, () => {
+  let adminToken, demo;
+  const signInAdmin = async () => (adminToken ||= data(await admin("POST", "/api/v1/auth/login", { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).accessToken);
+
+  test("[g3] Help & Support: contact details, FAQ categories, request types with icons, statuses, resolutions and limits", async () => {
+    await signInAdmin();
+    const { updatedAt, ...keep } = data(await admin("GET", "/api/v1/support/contact", { token: adminToken }));
+    assert.ok(updatedAt);
+    const contact = { phone: "+974 4000 1234", whatsapp: "+974 5000 1234", addressEn: "West Bay, Doha", addressAr: "الخليج الغربي، الدوحة", hoursEn: "Sat–Thu, 8 am–8 pm", hoursAr: "السبت–الخميس، 8 ص–8 م" };
+    data(await admin("PUT", "/api/v1/support/contact", { token: adminToken, body: { ...keep, ...contact } }));
+    const faq = data(await admin("POST", "/api/v1/support/articles", { token: adminToken, body: { questionEn: "G3: where is my order?", questionAr: "أين طلبي؟", answerEn: "Open My orders.", answerAr: "افتح طلباتي.", category: "shop" } }), 201);
+    try {
+      const s = data(await call("GET", "/api/v1/support", { lang: "ar" }));
+      assert.deepEqual([s.contact.phone, s.contact.whatsapp, s.contact.address, s.contact.hours], [contact.phone, contact.whatsapp, contact.addressAr, contact.hoursAr]);
+      assert.equal(s.faqs.find((f) => f.id === faq.id).category, "shop");
+      assert.ok(s.faqCategories.find((c) => c.key === "shop" && c.name === "متجر كليني"));
+      const late = s.requestTypes.find((x) => x.key === "late");
+      assert.deepEqual([late.name, late.icon, late.aboutBooking], ["تأخر الوصول", "clock", true]);
+      assert.ok(s.requestTypes.find((x) => x.key === "quality"));
+      assert.deepEqual(s.statuses.map((x) => x.key), ["open", "in_review", "resolved"]);
+      assert.ok(s.resolutions.find((x) => x.key === "reclean"));
+      assert.deepEqual([s.limits.description.max, s.limits.reply.max, s.limits.feedback.max, s.limits.photos], [2000, 2000, 1000, 4]);
+    } finally {
+      data(await admin("DELETE", `/api/v1/support/articles/${faq.id}`, { token: adminToken }));
+      data(await admin("PUT", "/api/v1/support/contact", { token: adminToken, body: keep }));
+    }
+  });
+
+  test("[g3] a late-arrival request about a booking: the row's fields, a reply with photos, signed links, the team's answer and resolution", async () => {
+    await signInAdmin();
+    demo = data(await call("POST", "/api/v1/auth/login", { body: { phone: "+974 5512 3456", password: "cleany123" } })).accessToken;
+    const booking = data(await call("GET", "/api/v1/bookings?pageSize=1", { token: demo })).items[0];
+    const r = data(await call("POST", "/api/v1/support-requests", { token: demo, body: { type: "late", description: "The team came an hour late.", bookingId: booking.id } }), 201);
+    assert.deepEqual([r.type, r.booking.id, r.booking.ref, typeof r.booking.serviceName, r.lastMessage, r.resolution], ["late", booking.id, booking.ref, "string", null, null]);
+    assert.ok(r.updatedAt && r.createdAt && "preferredDate" in r.booking);
+
+    const form = new FormData();
+    form.set("body", "Here is when they arrived.");
+    form.append("photos", new Blob([png(1200, 900)], { type: "image/png" }), "a.png");
+    form.append("photos", new Blob([png(600, 600)], { type: "image/png" }), "b.png");
+    const res = await fetch(`${API_URL}/api/v1/support-requests/${r.id}/messages`, { method: "POST", headers: { ...DEVICE, Authorization: `Bearer ${demo}` }, body: form });
+    const withPhotos = data({ status: res.status, body: await res.json() });
+    const mine = withPhotos.messages.at(-1);
+    assert.deepEqual([mine.from, mine.agent, mine.body, mine.photos.length, withPhotos.photos.length], ["you", null, "Here is when they arrived.", 2, 0]);
+    // The signed links open without the token (the small copy is smaller); a forged one or the bare path doesn't
+    const big = await fetch(`${API_URL}${mine.photos[0].url}`);
+    const small = await fetch(`${API_URL}${mine.photos[0].thumbUrl}`);
+    assert.deepEqual([big.status, big.headers.get("content-type"), small.status, small.headers.get("content-type")], [200, "image/webp", 200, "image/webp"]);
+    assert.ok(Number(small.headers.get("content-length")) < Number(big.headers.get("content-length")));
+    const forged = await fetch(`${API_URL}${mine.photos[0].url.replace(/sig=[^&]{4}/, "sig=AAAA")}`);
+    assert.notEqual(forged.headers.get("content-type"), "image/webp");
+    assert.equal((await fetch(`${API_URL}${mine.photos[0].url.split("?")[0]}`)).status, 401);
+    expectError(await call("POST", `/api/v1/support-requests/${r.id}/messages`, { token: demo, body: { body: "  " } }), 400, "VALIDATION_ERROR");
+
+    const team = data(await admin("POST", `/api/v1/support-requests/${r.id}/messages`, { token: adminToken, body: { body: "We'll send the team again on Sunday.", status: "resolved", resolution: "reclean" } }));
+    assert.deepEqual([team.resolution, team.events.find((e) => e.photos.length === 2)?.from], ["reclean", "customer"]);
+    const d = data(await call("GET", `/api/v1/support-requests/${r.id}`, { token: demo, lang: "ar" }));
+    assert.deepEqual([d.status, d.resolution.key, d.resolution.name, d.messages.at(-1).kind, d.messages.at(-1).status], ["resolved", "reclean", "إعادة تنظيف مجانية", "status", "resolved"]);
+    const answer = d.messages.find((m) => m.from === "cleany" && m.kind === "message");
+    assert.ok(answer.agent && !answer.agent.includes(" "), "the team member's first name");
+    const row = data(await call("GET", "/api/v1/support-requests", { token: demo })).items.find((x) => x.id === r.id);
+    assert.deepEqual([row.lastMessage.from, row.lastMessage.body, row.hasReply, row.updatedAt >= row.createdAt], ["cleany", "We'll send the team again on Sunday.", true, true]);
+  });
+
+  test("[g3] the legal pages: the website's address and what changed, also in what's left to accept", async () => {
+    await signInAdmin();
+    const p = data(await call("GET", "/api/v1/legal/privacy", { lang: "ar" }));
+    assert.deepEqual([p.url, "changes" in p], ["https://cleany.qa/ar/privacy", true]);
+    expectError(await call("GET", "/api/v1/legal/cookies"), 200, "LEGAL_NOT_FOUND");
+    const cur = data(await admin("GET", "/api/v1/legal", { token: adminToken })).items.find((i) => i.kind === "terms").current;
+    const pub = data(
+      await admin("POST", "/api/v1/legal/terms", {
+        token: adminToken,
+        body: { titleEn: cur.titleEn, titleAr: cur.titleAr, bodyEn: `${cur.bodyEn}\n\nG3.`, bodyAr: cur.bodyAr, requiresAcceptance: true, changesEn: "A line about G3.", changesAr: "سطر عن G3." },
+      }),
+      201,
+    );
+    assert.equal(pub.changesAr, "سطر عن G3.");
+    // The latest versions are cached for a few seconds
+    let pending, terms;
+    for (let i = 0; i < 40 && (pending?.version !== pub.version || terms?.version !== pub.version); i++) {
+      if (i) await new Promise((ok) => setTimeout(ok, 250));
+      pending = data(await call("GET", "/api/v1/legal/status", { token: demo, lang: "ar" })).pending.find((x) => x.kind === "terms");
+      terms = data(await call("GET", "/api/v1/legal/terms"));
+    }
+    assert.deepEqual([pending.version, pending.changes, pending.url, pending.title], [pub.version, "سطر عن G3.", "https://cleany.qa/ar/terms", cur.titleAr]);
+    assert.deepEqual([terms.version, terms.changes], [pub.version, "A line about G3."]);
+    data(await call("POST", "/api/v1/legal/accept", { token: demo, body: { kind: "terms", version: pub.version } }));
+  });
+});

@@ -312,7 +312,28 @@ const legalExample = {
   body: "Welcome to our app…\n\nBy creating an account you agree to…",
   requiresAcceptance: true,
   publishedAt: "2026-10-01T09:00:00.000Z",
+  changes: "We now explain how long we keep booking photos.",
+  url: "https://cleany.qa/en/terms",
 };
+
+/** A support request as the list and the detail show it */
+const supportRequestExample = {
+  id: "6c1f…",
+  ref: "SR-1001",
+  type: "quality",
+  description: "The bathroom wasn't cleaned.",
+  contactPhone: "+97455551234",
+  status: "resolved",
+  resolution: { key: "reclean", name: "Free re-clean" },
+  booking: { id: "…", ref: "CL-1042", startAt: "2026-11-20T06:00:00.000Z", preferredDate: "2026-11-20", serviceName: "Regular cleaning" },
+  hasReply: true,
+  lastMessage: { from: "cleany", body: "We'll send the team again on Sunday.", createdAt: "…" },
+  createdAt: "…",
+  updatedAt: "…",
+  lastActivityAt: "…",
+  resolvedAt: "…",
+};
+const supportPhotoExample = { id: "…", url: "/api/v1/support-requests/…/photos/…?exp=1795000000&sig=…", thumbUrl: "/api/v1/support-requests/…/photos/…?size=small&exp=1795000000&sig=…", width: 1600, height: 1200 };
 
 export const openApiSpec = {
   openapi: "3.0.3",
@@ -737,6 +758,8 @@ export const openApiSpec = {
               "Members who accepted an older version are asked again",
           },
           publishedAt: { type: "string", format: "date-time" },
+          changes: { type: "string", nullable: true, description: "What changed in this version (null: not written)" },
+          url: { type: "string", description: "The same page on the website (the stores' privacy policy link)" },
         },
       },
     },
@@ -2457,14 +2480,22 @@ export const openApiSpec = {
       get: {
         tags: ["Help & Support"],
         summary: "The customer's support requests, latest activity first (hasReply: Cleany replied since they last wrote)",
+        description:
+          "Each row: `type`, `status` (open · in_review · resolved), `resolution` ({ key, name }, null until set), `booking` " +
+          "({ id, ref, startAt: the confirmed time or null, preferredDate, serviceName }), `lastMessage` ({ from: you · cleany, " +
+          "body, createdAt }), `createdAt`, `updatedAt` (the latest message or status). The names of the types, statuses and " +
+          "resolutions: GET /support.",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "status", in: "query", schema: { type: "string", enum: ["open", "in_review", "resolved"] } }, { name: "page", in: "query", schema: { type: "integer", default: 1 } }, { name: "pageSize", in: "query", schema: { type: "integer", default: 20, maximum: 50 } }],
-        responses: { 200: ok("A page of requests", { type: "object" }, { items: [{ id: "…", ref: "SR-1001", type: "damage", status: "in_review", booking: null, hasReply: true }], total: 1, page: 1, pageSize: 20, pages: 1 }) },
+        responses: { 200: ok("A page of requests", { type: "object" }, { items: [supportRequestExample], total: 1, page: 1, pageSize: 20, pages: 1 }) },
       },
       post: {
         tags: ["Help & Support"],
         summary: "Send a support request: type, what happened, optionally a booking of theirs, a phone to call back (the account's by default) and up to 4 photos",
-        description: "multipart/form-data with the fields and `photos` (up to 4 files, 10 MB each; cleaned of metadata, resized, kept private), or JSON without photos. Types: booking · team · damage · payment · app · account · other.",
+        description:
+          "multipart/form-data with the fields and `photos` (up to 4 files, 10 MB each; cleaned of metadata, resized, kept private), " +
+          "or JSON without photos. Types: booking · team · late · quality · damage · payment · app · account · other (names and " +
+          "icons: GET /support → requestTypes). `description` 5 to 2000 characters.",
         security: [{ bearerAuth: [] }],
         requestBody: {
           required: true,
@@ -2473,31 +2504,61 @@ export const openApiSpec = {
             "application/json": { schema: { type: "object" }, example: { type: "booking", description: "The team arrived late.", bookingId: "…" } },
           },
         },
-        responses: { 201: ok("The request", { type: "object" }, { id: "…", ref: "SR-1001", status: "open", photos: [{ id: "…", url: "/api/v1/support-requests/…/photos/…" }], messages: [] }), 400: errors(400, [["BOOKING_NOT_FOUND", "Not this customer's booking"], ["TOO_MANY_PHOTOS", "More than 4"], ["FILE_TOO_LARGE", "Over 10 MB"], ["FILE_NOT_ALLOWED", "Not a photo"]]) },
+        responses: { 201: ok("The request", { type: "object" }, { ...supportRequestExample, status: "open", resolution: null, photos: [supportPhotoExample], messages: [] }), 400: errors(400, [["BOOKING_NOT_FOUND", "Not this customer's booking"], ["TOO_MANY_PHOTOS", "More than 4"], ["FILE_TOO_LARGE", "Over 10 MB"], ["FILE_NOT_ALLOWED", "Not a photo"], VALIDATION]) },
       },
     },
     "/api/v1/support-requests/{id}": {
       get: {
         tags: ["Help & Support"],
         summary: "One request: its photos and the conversation with Cleany (status changes included)",
+        description:
+          "The row's fields with `photos[] { id, url, thumbUrl, width, height }` and `messages[]`, oldest first: " +
+          "`{ id, kind: message, from: you · cleany, agent (the team member's first name; null for you), body, photos, createdAt }` " +
+          "or `{ kind: status, from, status (the new one), body: null, photos: [] }`. The photo links are signed: they open " +
+          "without the token for a day (fetch the request again for fresh ones); `thumbUrl` is a 400 px copy.",
         security: [{ bearerAuth: [] }],
-        responses: { 200: ok("The request", { type: "object" }, { ref: "SR-1001", status: "in_review", messages: [{ kind: "message", from: "cleany", body: "We have asked the team.", createdAt: "…" }] }), 400: errors(400, [["REQUEST_NOT_FOUND", "Not this customer's"]]) },
+        responses: {
+          200: ok("The request", { type: "object" }, {
+            ...supportRequestExample,
+            photos: [supportPhotoExample],
+            messages: [
+              { id: "41", kind: "message", from: "you", agent: null, body: "Here's the bathroom.", status: null, photos: [supportPhotoExample], createdAt: "…" },
+              { id: "42", kind: "message", from: "cleany", agent: "Sara", body: "We'll send the team again on Sunday.", status: null, photos: [], createdAt: "…" },
+              { id: "43", kind: "status", from: "cleany", agent: "Sara", body: null, status: "resolved", photos: [], createdAt: "…" },
+            ],
+          }),
+          400: errors(400, [["REQUEST_NOT_FOUND", "Not this customer's"]]),
+        },
       },
     },
     "/api/v1/support-requests/{id}/messages": {
       post: {
         tags: ["Help & Support"],
-        summary: "Add to a request (a resolved one opens again)",
+        summary: "Add to a request, with photos (a resolved one opens again)",
+        description:
+          "JSON `{ body }` or multipart/form-data with `body` and `photos` (up to 4 files, 10 MB each; up to 20 photos on one " +
+          "request). Words (up to 2000 characters) or at least one photo. Answers the request as GET does.",
         security: [{ bearerAuth: [] }],
-        requestBody: jsonBody({ type: "object", required: ["body"] }, { body: "It is about 10 cm long." }),
-        responses: { 200: ok("The request", { type: "object" }, { status: "open" }), 400: errors(400, [["REQUEST_NOT_FOUND", "Not this customer's"]]) },
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": { schema: { type: "object", properties: { body: { type: "string", maxLength: 2000 } } }, example: { body: "It is about 10 cm long." } },
+            "multipart/form-data": { schema: { type: "object", properties: { body: { type: "string" }, photos: { type: "array", items: { type: "string", format: "binary" } } } } },
+          },
+        },
+        responses: {
+          200: ok("The request", { type: "object" }, { ...supportRequestExample, status: "open" }),
+          400: errors(400, [["REQUEST_NOT_FOUND", "Not this customer's"], ["TOO_MANY_PHOTOS", "More than 4 on a reply, or 20 on the request"], ["FILE_TOO_LARGE", "Over 10 MB"], ["FILE_NOT_ALLOWED", "Not a photo"], VALIDATION]),
+        },
       },
     },
     "/api/v1/support-requests/{id}/photos/{photoId}": {
       get: {
         tags: ["Help & Support"],
         summary: "A photo of the customer's request (WebP)",
-        security: [{ bearerAuth: [] }],
+        description: "Open the signed `url` / `thumbUrl` from the request as it is (no token), or this path with the token. `?size=small`: the 400 px copy.",
+        parameters: [{ name: "size", in: "query", schema: { type: "string", enum: ["small"] } }],
+        security: [{ bearerAuth: [] }, {}],
         responses: { 200: { description: "The photo", content: { "image/webp": {} } }, 400: errors(400, [["FILE_NOT_FOUND", "No such photo"]]) },
       },
     },
@@ -2610,8 +2671,12 @@ export const openApiSpec = {
         summary: "Help & Support and Contact Support",
         description:
           "Everything on the Help & Support screen, managed in the dashboard, in the app's language (`Accept-Language`). " +
-          "`faqs`: the questions in order; tap one to show its `answer`. `contact`: the Contact Support screen: `title`, `text`, " +
-          'the `email` for "Write an Email" (mailto:) and "Copy address", and the "For a faster reply" `tips`. No sign-in needed.',
+          "`faqs`: the questions in order with their `category`; tap one to show its `answer`; `faqCategories`: the tabs (only " +
+          "those with questions). `contact`: the Contact Support screen: `title`, `text`, the `email` for \"Write an Email\" " +
+          "(mailto:) and \"Copy address\", `phone`, `whatsapp`, `address` and `hours` (null: not offered) and the \"For a " +
+          "faster reply\" `tips`. For a support request: `requestTypes` ({ key, name, icon, aboutBooking: offer to choose the " +
+          "booking }), `statuses`, `resolutions` and `limits` (characters of a description, a reply and feedback; photos per " +
+          "request and per reply; MB per photo). No sign-in needed.",
         responses: {
           200: ok(
             "Help & Support",
@@ -2624,11 +2689,13 @@ export const openApiSpec = {
                     type: "object",
                     properties: {
                       id: { type: "string", format: "uuid" },
+                      category: { type: "string", enum: ["bookings", "payments", "account", "shop", "partners", "general"] },
                       question: { type: "string" },
                       answer: { type: "string" },
                     },
                   },
                 },
+                faqCategories: { type: "array", items: { type: "object", properties: { key: { type: "string" }, name: { type: "string" }, icon: { type: "string" } } } },
                 contact: {
                   type: "object",
                   nullable: true,
@@ -2636,28 +2703,46 @@ export const openApiSpec = {
                     title: { type: "string" },
                     text: { type: "string" },
                     email: { type: "string" },
+                    phone: { type: "string", nullable: true },
+                    whatsapp: { type: "string", nullable: true },
+                    address: { type: "string", nullable: true },
+                    hours: { type: "string", nullable: true },
                     tips: { type: "array", items: { type: "string" } },
                   },
                 },
+                requestTypes: { type: "array", items: { type: "object", properties: { key: { type: "string" }, name: { type: "string" }, icon: { type: "string" }, aboutBooking: { type: "boolean" } } } },
+                statuses: { type: "array", items: { type: "object", properties: { key: { type: "string" }, name: { type: "string" } } } },
+                resolutions: { type: "array", items: { type: "object", properties: { key: { type: "string" }, name: { type: "string" } } } },
+                limits: { type: "object" },
               },
             },
             {
               faqs: [
                 {
                   id: "0b6f3c5e-1d2a-4f7b-9c8e-2a1b3c4d5e6f",
+                  category: "account",
                   question: "How do I change my password?",
                   answer: "Open Profile → Security → Change password.",
                 },
               ],
+              faqCategories: [{ key: "account", name: "Account", icon: "user" }],
               contact: {
                 title: "We're here to help",
                 text: "Questions about the app or your account? Write to us and we'll get back to you by email.",
                 email: "support@cleany.qa",
+                phone: "+974 4000 0000",
+                whatsapp: "+974 5000 0000",
+                address: "West Bay, Doha",
+                hours: "Saturday to Thursday, 8 am to 8 pm",
                 tips: [
                   "Write from the email on your account.",
                   "Tell us what happened and on which screen.",
                 ],
               },
+              requestTypes: [{ key: "late", name: "Late arrival", icon: "clock", aboutBooking: true }],
+              statuses: [{ key: "open", name: "Open" }, { key: "in_review", name: "In review" }, { key: "resolved", name: "Resolved" }],
+              resolutions: [{ key: "reclean", name: "Free re-clean" }],
+              limits: { description: { min: 5, max: 2000 }, reply: { min: 1, max: 2000 }, feedback: { min: 10, max: 1000 }, photos: 4, replyPhotos: 4, photoMb: 10 },
             },
           ),
         },
@@ -3355,7 +3440,8 @@ export const openApiSpec = {
         tags: ["Legal"],
         summary: "The Terms of use or the Privacy policy",
         description:
-          "The latest version, in the app's language. No sign-in needed; works in maintenance mode too.",
+          "The latest version, in the app's language, with `changes` (what changed in it; null when not written) and `url` " +
+          "(the same page on the website: use it as the stores' privacy policy link). No sign-in needed; works in maintenance mode too.",
         parameters: [
           {
             name: "kind",
@@ -3384,7 +3470,8 @@ export const openApiSpec = {
         tags: ["Legal"],
         summary: "What the member still has to accept",
         description:
-          "The same as the profile's `legalPending`. Empty: nothing to do. Otherwise show each document and accept it.",
+          "The same as the profile's `legalPending`. Empty: nothing to do. Otherwise show each one's `title` and `changes` (what " +
+          "changed; null when not written), open the document (GET /legal/{kind} or `url`) and accept it.",
         security: [{ bearerAuth: [] }],
         responses: {
           200: ok(
@@ -3399,12 +3486,15 @@ export const openApiSpec = {
                     properties: {
                       kind: { type: "string" },
                       version: { type: "integer" },
+                      title: { type: "string" },
+                      changes: { type: "string", nullable: true },
+                      url: { type: "string" },
                     },
                   },
                 },
               },
             },
-            { pending: [{ kind: "terms", version: 3 }] },
+            { pending: [{ kind: "terms", version: 3, title: "Terms of use", changes: "We now explain how long we keep booking photos.", url: "https://cleany.qa/en/terms" }] },
           ),
           401: errors(401, TOKEN_ERRORS),
         },

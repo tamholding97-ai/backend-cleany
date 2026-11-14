@@ -21,6 +21,8 @@ interface Row {
   body_en: string;
   body_ar: string;
   requires_acceptance: boolean;
+  changes_en: string;
+  changes_ar: string;
   published_at: Date;
   published_by_name: string | null;
   accepted: number;
@@ -35,6 +37,9 @@ const present = (r: Row) => ({
   bodyEn: r.body_en,
   bodyAr: r.body_ar,
   requiresAcceptance: r.requires_acceptance,
+  /** What changed, shown in the app when members are asked to accept it again */
+  changesEn: r.changes_en,
+  changesAr: r.changes_ar,
   publishedAt: r.published_at.toISOString(),
   publishedBy: r.published_by_name,
   /** App users who accepted this version */
@@ -42,7 +47,7 @@ const present = (r: Row) => ({
 });
 
 const SELECT = `
-  SELECT d.id, d.kind, d.version, d.title_en, d.title_ar, d.body_en, d.body_ar, d.requires_acceptance, d.published_at, u.name AS published_by_name,
+  SELECT d.id, d.kind, d.version, d.title_en, d.title_ar, d.body_en, d.body_ar, d.requires_acceptance, d.changes_en, d.changes_ar, d.published_at, u.name AS published_by_name,
          (SELECT count(*)::int FROM legal_acceptances a WHERE a.kind = d.kind AND a.version = d.version) AS accepted
   FROM legal_documents d LEFT JOIN users u ON u.id = d.published_by`;
 
@@ -72,9 +77,12 @@ const publishBody = z.object({
   bodyAr: z.string().trim().min(1).max(100_000),
   /** Ask app users who accepted an older version to accept this one (default true) */
   requiresAcceptance: z.boolean().default(true),
+  /** What changed (a few lines; shown when members are asked to accept again) */
+  changesEn: z.string().trim().max(1000).default(""),
+  changesAr: z.string().trim().max(1000).default(""),
 });
 
-// POST /api/v1/legal/:kind { titleEn, titleAr, bodyEn, bodyAr, requiresAcceptance } -> 201 the new version
+// POST /api/v1/legal/:kind { titleEn, titleAr, bodyEn, bodyAr, requiresAcceptance, changesEn?, changesAr? } -> 201 the new version
 export const publishRoute = route<{ kind: string }>(
   async ({ req, params, user }) => {
     if (!KINDS.includes(params.kind as Kind)) throw new AppError("VALIDATION_ERROR", "kind: terms or privacy");
@@ -84,9 +92,9 @@ export const publishRoute = route<{ kind: string }>(
       await tx.query(`SELECT pg_advisory_xact_lock(hashtext('legal:' || $1))`, [params.kind]);
       const next = await queryOne<{ v: number }>(`SELECT COALESCE(max(version), 0) + 1 AS v FROM legal_documents WHERE kind = $1`, [params.kind], tx);
       return queryOne<{ id: string; version: number }>(
-        `INSERT INTO legal_documents (kind, version, title_en, title_ar, body_en, body_ar, requires_acceptance, published_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, version`,
-        [params.kind, next!.v, b.titleEn, b.titleAr, b.bodyEn, b.bodyAr, b.requiresAcceptance, user.id],
+        `INSERT INTO legal_documents (kind, version, title_en, title_ar, body_en, body_ar, requires_acceptance, published_by, changes_en, changes_ar)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, version`,
+        [params.kind, next!.v, b.titleEn, b.titleAr, b.bodyEn, b.bodyAr, b.requiresAcceptance, user.id, b.changesEn, b.changesAr],
         tx,
       );
     });

@@ -325,6 +325,25 @@ the whole address. `isDefault: true` makes it the default (the earlier one stops
   link kind **`book`**: "Book now" for the category in `link.value`. `photo` is the one added in the dashboard → App →
   Offers & news (16:9); the items on the server have none yet.
 
+### 4.9 Help & Support and the legal pages
+
+- **Help & Support** (`GET /support`, no sign-in): `faqs[] { id, category, question, answer }` and `faqCategories[] { key,
+  name, icon }` (the tabs: only those with questions); `contact { title, text, email, phone, whatsapp, address, hours,
+  tips }` (null: not offered: hide that button); and for a request: `requestTypes[] { key, name, icon, aboutBooking }`
+  (booking, team, **late**, **quality**, damage, payment, app, account, other; `aboutBooking`: offer to choose the
+  booking), `statuses`, `resolutions` and `limits` (description 5–2000 characters, a reply up to 2000, feedback 10–1000,
+  4 photos per request and per reply, 10 MB each).
+- **Requests:** each row (list and detail) has `type`, `status`, `resolution { key, name }` (null until the team sets
+  it), `booking { id, ref, startAt, preferredDate, serviceName }`, `hasReply`, `lastMessage { from, body, createdAt }`,
+  `createdAt` and `updatedAt`. The detail adds `photos[]` and `messages[]`: `{ kind: "message", from: "you" | "cleany",
+  agent, body, photos }` or `{ kind: "status", status, body: null }`; `agent` is the team member's first name.
+  **Replying with photos:** `POST /support-requests/{id}/messages` as multipart (`body`, `photos` up to 4) or JSON
+  `{ body }`; words or a photo. **Photo links** (`url`, `thumbUrl`: 400 px) are signed: they open without the token for a
+  day (an `Image.network` needs no headers); fetch the request again for fresh links.
+- **Legal pages:** `GET /legal/{kind}` adds `changes` (what changed in this version, null when not written) and `url`
+  (the page on the website: the stores' privacy policy link). Each `pending` item (`GET /legal/status`, the profile's
+  `legalPending`) has `title`, `changes` and `url`: show them on the "We've updated our terms" screen.
+
 ## 5. The Partner app
 
 ### 5.1 The admin: a normal service
@@ -729,6 +748,15 @@ the `offers` filter (`messages` still works); `GET /notifications/settings` list
 `GET /updates` adds `button`, `companyId`, `pinned` and the `book` link. A support reply's `data` has
 `supportRequestId` (the older `requestId` stays). Dashboard: Offers & news has Book now, the offer's company and the
 button's words; Bookings, Cleany Shop orders and Support are always on; sending a message works again.
+
+### The customer app's other requests, group 3: Help & Support and the legal pages (14 November)
+
+App API (section 4.9): `GET /support` adds the contact's `phone`, `whatsapp`, `address`, `hours`, each FAQ's `category`,
+`faqCategories`, `requestTypes` (with `late` and `quality`), `statuses`, `resolutions` and `limits`; support requests
+add `resolution`, `booking.startAt` / `preferredDate` / `serviceName`, `lastMessage`, `updatedAt`, a message's `agent`
+and `photos`, photos on a reply (multipart) and signed photo links with `thumbUrl`; `GET /legal/{kind}` and the
+`pending` items add `changes` and `url`. Dashboard: Support has the phone, WhatsApp, address, hours and each question's
+category; a support request has its resolution and shows the customer's reply photos; Legal pages ask what changed.
 
 ## 9. What comes next
 

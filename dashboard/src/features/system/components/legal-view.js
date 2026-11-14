@@ -59,10 +59,11 @@ function Editor({ doc }) {
   const publish = usePublishLegal();
   const [confirm, confirmDialog] = useConfirm();
   const current = doc?.current;
-  const empty = { titleEn: "", titleAr: "", bodyEn: "", bodyAr: "", requiresAcceptance: true };
+  const empty = { titleEn: "", titleAr: "", bodyEn: "", bodyAr: "", requiresAcceptance: true, changesEn: "", changesAr: "" };
   const [v, setV] = useState(empty);
   useEffect(() => {
-    setV(current ? { titleEn: current.titleEn, titleAr: current.titleAr, bodyEn: current.bodyEn, bodyAr: current.bodyAr, requiresAcceptance: true } : empty);
+    // What changed is written for each new version
+    setV(current ? { titleEn: current.titleEn, titleAr: current.titleAr, bodyEn: current.bodyEn, bodyAr: current.bodyAr, requiresAcceptance: true, changesEn: "", changesAr: "" } : empty);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset when another version is published
   }, [current?.version]);
   const set = (key) => (e) => setV((x) => ({ ...x, [key]: e.target.value }));
@@ -104,6 +105,16 @@ function Editor({ doc }) {
           <textarea id="lg-body-ar" dir="rtl" lang="ar" rows={14} className={textarea} value={v.bodyAr} onChange={set("bodyAr")} />
         </Field>
       </div>
+      {v.requiresAcceptance && current && (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Field label={t("changesEn")} htmlFor="lg-changes-en" hint={t("changesHint")}>
+            <textarea id="lg-changes-en" dir="ltr" rows={3} maxLength={1000} className={cn(controlClass, "h-auto min-h-20 py-2")} value={v.changesEn} onChange={set("changesEn")} />
+          </Field>
+          <Field label={t("changesAr")} htmlFor="lg-changes-ar">
+            <textarea id="lg-changes-ar" dir="rtl" lang="ar" rows={3} maxLength={1000} className={cn(controlClass, "h-auto min-h-20 py-2")} value={v.changesAr} onChange={set("changesAr")} />
+          </Field>
+        </div>
+      )}
       <label className="flex items-start gap-2.5 text-sm">
         <input type="checkbox" className="mt-0.5 size-4 accent-[var(--color-brand)]" checked={v.requiresAcceptance} onChange={(e) => setV((x) => ({ ...x, requiresAcceptance: e.target.checked }))} />
         <span>

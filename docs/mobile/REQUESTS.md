@@ -84,10 +84,12 @@ first: it explains the APIs, the flows and what changed.
 
 | # | Status | Answer |
 | --- | --- | --- |
-| C22 | Later, Content | Phone, WhatsApp, hours: later. The FAQs: Cleany's team adds them in the dashboard → Support. |
+| C22 | Done, Content | `contact.phone`, `whatsapp`, `address`, `hours` (null until set in the dashboard → Support), each FAQ's `category` and `faqCategories` (the tabs). The FAQs themselves: Cleany's team adds them in the dashboard → Support. |
 | C27 | Content | **Needed before release:** Cleany's team publishes the Terms and the Privacy policy (English and Arabic) in the dashboard → Legal pages, and the FAQs. |
-| C57 | Answer, Later | The public pages exist: `https://cleany.qa/en/privacy`, `https://cleany.qa/ar/privacy` (and `/terms`), showing the published texts. A `url` and a `changes` summary in the answer: later. |
-| C63, C64, C11, C34, C65 | Later | Support requests' fields, types, limits. |
+| C57 | Done | `url` (`https://cleany.qa/{en\|ar}/privacy`, `/terms`: the stores' link) and `changes` (what changed, written when publishing; null if not) on `GET /legal/{kind}`, and `title`, `changes`, `url` on each `pending` item (`/legal/status`, the profile's `legalPending`). `LEGAL_NOT_FOUND` is in Swagger. |
+| C63 | Done | Rows: `createdAt`, `updatedAt` (the latest message or status), `lastMessage { from, body, createdAt }`, `resolution`. |
+| C64, C11 | Done | Swagger documents every field; `booking { id, ref, startAt, preferredDate, serviceName }`; `photos[] { id, url, thumbUrl, width, height }`; `from`: `you` · `cleany`; a status item is `{ kind: "status", status, body: null }`; `agent` (the team member's first name); `resolution { key, name }` (reclean, refund, partial_refund, credit, explained, no_action, other), set by the team in the dashboard. |
+| C34, C65 | Done | `GET /support`: `requestTypes` (`{ key, name, icon, aboutBooking }`, with **`late`** and **`quality`** new), `statuses`, `resolutions`, `limits` (description 5–2000, reply up to 2000, feedback 10–1000, 4 photos per request and per reply, 10 MB each). Photos on a reply: multipart `photos` on `POST /support-requests/{id}/messages`. The photo links are signed (they open without the token for a day) and `thumbUrl` is a 400 px copy. |
 
 ### 2.6 Home, catalogue, companies, search
 
