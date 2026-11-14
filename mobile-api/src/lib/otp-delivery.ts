@@ -19,7 +19,7 @@ import { APP_NAME } from "@/config/brand";
 // Email that isn't set up still falls back to the log in development only.
 
 export type OtpChannel = "email" | "sms";
-export type OtpPurpose = "register" | "login" | "reset_password" | "change_phone" | "change_email";
+export type OtpPurpose = "register" | "login" | "reset_password" | "change_phone" | "change_email" | "confirm_email";
 
 const isProduction = () => process.env.NODE_ENV === "production";
 
@@ -79,6 +79,11 @@ const SMS_TEXT: Record<OtpPurpose, Record<Locale, (code: string, minutes: number
   change_email: {
     en: (c, m) => `${c} is your ${APP_NAME.en} code to confirm this email. It expires in ${minutesText(m, "en")}. Don't share it.`,
     ar: (c, m) => `${c} هو رمز تأكيد هذا البريد الإلكتروني في ${APP_NAME.ar}. صالح لمدة ${minutesText(m, "ar")}. لا تشاركه مع أحد.`,
+  },
+  // Sent by email only (a link and a code): kept for the type
+  confirm_email: {
+    en: (c, m) => `${c} is your ${APP_NAME.en} code to confirm your email. It expires in ${minutesText(m, "en")}.`,
+    ar: (c, m) => `${c} هو رمز تأكيد بريدك الإلكتروني في ${APP_NAME.ar}. صالح لمدة ${minutesText(m, "ar")}.`,
   },
 };
 

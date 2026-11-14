@@ -67,14 +67,18 @@ test("times of day: past, closed, full, and the earliest start", () => {
 
   // A 4-hour visit in the evening doesn't fit before 20:00
   assert.equal(day({ need: { ...need, hours: 4.5 } }).evening.reason, "full");
-  // Two people for the evening: only Joy works then
-  assert.equal(day({ need: { ...need, teamSize: 2 } }).evening.reason, "full");
+  // Two people for the evening: only Joy works then (the shifts can't make the team: no_team)
+  assert.equal(day({ need: { ...need, teamSize: 2 } }).evening.reason, "no_team");
   assert.equal(day({ need: { ...need, teamSize: 2 } }).afternoon.ok, true);
   // Busy all morning
   const busy = [{ staffId: "m", start: at(SUN, "08:00"), end: at(SUN, "12:00") }];
   assert.equal(day({ busy, members: [maria] }).morning.reason, "full");
   // A public holiday
   assert.equal(day({ closedDays: [SUN] }).afternoon.reason, "closed");
+  // Nobody trained for it works in the morning: no_team, not full (Joy alone, who starts later)
+  assert.equal(day({ members: [joy] }).morning.reason, "no_team");
+  // Not enough of them on shift for the team size: no_team too; enough, but busy: full
+  assert.equal(day({ members: [maria], need: { types: ["res_regular"], hours: 2, teamSize: 2 } }).morning.reason, "no_team");
 });
 
 test("Fridays start at 13:00: no morning, the afternoon from 13:00", () => {

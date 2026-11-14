@@ -124,6 +124,40 @@ and a customer only their own bookings.
   how far ahead, **closed days** (public holidays) and the discounts (first booking, quiet mornings; one per
   visit, the largest, never on materials).
 
+## Decisions: the apps' requests (14 November 2026)
+
+The mobile team's list "What the Cleany apps need from the backend" (14 November; items C…, P…, B…), answered
+item by item in `docs/mobile/REQUESTS.md`; the guide for the apps' developers is `docs/mobile/README.md`.
+
+- **Team app sign-in stays as built (12 November).** The company's owner and managers sign in with their email
+  and password (the dashboard's company logins); **team members sign in with their employee ID** (E1001…) and the
+  password the company sets on the member's page, not an email. They reset it through the company (a new
+  password on the member's page); they change it themselves in the app. The Companies API's "no login" line was
+  out of date.
+- **Quotations without the first estimate or the customer's visit approval**, for every company, Cleany
+  included (step 2). A request priced by quotation: the company books the site visit straight from *received*
+  (day, time, technician; the customer is told) → the technician (or the office) records the inspection and
+  sends the final quotation → the customer accepts or declines → accepted, it is booked like any other order
+  (accept at a time, assign, start, finish, payment). The initial quotation and the visit approval go;
+  `visit_approval` / `visit_approved` stay only for requests already in them.
+- **Cleany Shop deliveries in the Team app** (step 3), run by Cleany's own company: its drivers become Cleany
+  team members with Team app sign-ins; a new shop order waits to be accepted, is assigned to a driver, picked
+  up, on the way, delivered (photos, cash or card).
+- **Customer sign-up with a mobile number and an email.** The mobile number is confirmed by the SMS code at
+  sign-up; the email is kept and confirmed afterwards by one email holding a **Confirm my email** button and the
+  same as a 6-digit code (24 hours; "Send email again" in Profile). Nothing waits for the email: booking works
+  before it is confirmed. App bookings need no extra code (the account's mobile number is confirmed). A code
+  for the website's guest bookings is proposed (to decide with the SMS gateway).
+- **Cash that differs from the total is allowed** (step 2): the team records what it collected, both amounts
+  are kept and the order shows "collected X of Y"; what is still owed shows on the customer's booking (`due`).
+- Also decided: **Start works straight from Assigned** (On the way and Arrived are optional; Start records the
+  arrival); the booking keeps every answer of the form, the map pin, the building name, the floor, the accepted
+  Terms version and the customer's photos and videos (kept private); repeat bookings (how often) are kept on the
+  booking but not created yet; both APIs' Swagger shows real schemas; test accounts and sample bookings in
+  `database/seeds/demo/006_app_testing_demo.sql` (run again any time: fresh dates). On the server, nginx's live
+  copy is edited by hand (certbot changed it): the App API's location for `/api/v1/bookings/{id}/files` needs
+  `client_max_body_size 110m` (see `deploy/hostinger/nginx.conf`).
+
 ## Main dashboard (admin.cleany.qa)
 
 | Group | Page (address · permission) |
@@ -279,6 +313,25 @@ the company pages.
 10. **Reports:** bookings, revenue, payments, order fees, payouts, companies.
 11. **Go live:** the VPS, domains and HTTPS, email, an SMS gateway, a card gateway, Firebase, Google Maps, the
     import of real records, and the apps connected to the App API and the Companies API.
+
+## The apps' requests, in this order (14 November 2026)
+
+1. **Booking requests and test data:** done (14 November). Migration `014_app_requests`; sign-up with a mobile
+   number and an email (the email confirmed later); every answer of the booking form, the address's pin,
+   building name and floor, the Terms version; photos and videos with a request (shown to the company, its team
+   member and Cleany's team, also in the dashboard's order page); the booking's detail and list with the
+   company, team, times, money, cancellation, what is owed and the tabs' counts; saved addresses with home /
+   work / other, the property type and the floor; availability says `no_team` when nobody trained works then;
+   the Team app's Start from Assigned; the photos on the employee's job; Swagger with real schemas in both
+   APIs; the test accounts; the mobile developers' guide (`docs/mobile`).
+2. **The Team app:** the new quotation flow (above) with the technician sending it, photos when finishing and
+   with the inspection, "my jobs" (active and past), the cash collected against the total, the reason when
+   unable, the customer's time of day and free times when accepting, totals for Home, the notices' kinds.
+3. **Cleany Shop in the Team app:** shop orders for Cleany's company: accept or reject, assign a driver,
+   picked up, on the way, delivered with photos and the payment.
+4. **The customer app's other requests (P2, then P3):** sessions, areas with their outlines, the booking form
+   from the API, notifications' groups, support details, the catalogue's extra fields, receipts, the shop's
+   extras (`docs/mobile/REQUESTS.md` lists each one and its step).
 
 ## Connections to choose (each has a stand-in until then)
 

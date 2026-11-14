@@ -111,7 +111,7 @@ export async function markContactVerified(memberId: string, channel: "email" | "
 export interface OtpRow {
   id: string;
   member_id: string | null;
-  payload: { name?: string; passwordHash?: string; acceptedLegal?: { terms?: number; privacy?: number } };
+  payload: { name?: string; passwordHash?: string; acceptedLegal?: { terms?: number; privacy?: number }; email?: string; link?: string };
   /** null once the code was used or locked out (erased: it can't be used again) */
   code_hash: string | null;
   attempts: number;
@@ -190,7 +190,8 @@ export async function countFailedOtp(id: string, maxTries: number, q: Queryable)
 
 /** Used: the code (and any sign-up details kept with it) is erased, so it works only once. */
 export async function markOtpVerified(id: string, q: Queryable) {
-  await q.query(`UPDATE member_otps SET verified_at = now(), code_hash = NULL, payload = '{}' WHERE id = $1`, [id]);
+  // The email confirmation keeps its button's hash (nothing else in it), so a later click still says "confirmed"
+  await q.query(`UPDATE member_otps SET verified_at = now(), code_hash = NULL, payload = CASE WHEN purpose = 'confirm_email' THEN payload ELSE '{}' END WHERE id = $1`, [id]);
 }
 
 /** Forgot password step 2: the code was right; the new password may be set in the next 10 minutes. */

@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { BOOKING_STATUSES } from "@cleany/rules/statuses";
 import { cancelDecisionBody, decideCancellation, loadOrder, type OrderActor } from "@cleany/server/orders";
+import { bookingFileFor, fileResponse } from "@cleany/server/booking-files";
+import { getPrivate } from "@/lib/storage";
 import { audit } from "@/lib/audit";
 import { db, queryOne, queryRows, withTransaction } from "@/lib/db";
 import { AppError } from "@/lib/errors";
@@ -180,11 +182,27 @@ async function companyOf(id: string) {
 async function loadBooking(id: string) {
   const c = await companyOf(id);
   const o = await loadOrder(db, c.company_id, id);
-  return { ...o, company: { id: c.company_id, cleany: c.kind === "cleany", nameEn: c.name_en, nameAr: c.name_ar, ref: c.ref } };
+  return {
+    ...o,
+    files: o.files.map((f) => ({ ...f, url: `/api/v1/bookings/${o.order.id}/files/${f.id}` })),
+    company: { id: c.company_id, cleany: c.kind === "cleany", nameEn: c.name_en, nameAr: c.name_ar, ref: c.ref },
+  };
 }
 
-// GET /api/v1/bookings/:id -> { order, company, quotes, siteVisit, cancellation, lines, team, payments, events }
+// GET /api/v1/bookings/:id -> { order, company, quotes, siteVisit, cancellation, files, lines, team, payments, events }
 export const detailRoute = route<{ id: string }>(async ({ params }) => ok(await loadBooking(params.id)), { permission: "bookings.view" });
+
+// GET /api/v1/bookings/:id/files/:fileId -> the customer's photo (WebP) or video sent with the request
+export const fileRoute = route<{ id: string; fileId: string }>(
+  async ({ params }) => {
+    const c = await companyOf(params.id);
+    const file = await bookingFileFor(db, params.id, params.fileId);
+    const body = await getPrivate(file.storage_key);
+    if (!body || !c) throw new AppError("FILE_NOT_FOUND", "This file doesn't exist");
+    return fileResponse(file, body);
+  },
+  { permission: "bookings.view" },
+);
 
 // ---------------------------------------------------------------- cancellation requests
 

@@ -85,7 +85,16 @@ const ERRORS: Record<string, Text> = {
 REQUEST_NOT_FOUND: { en: "This request doesn't exist.", ar: "هذا الطلب غير موجود." },
   TOO_MANY_PHOTOS: { en: "You can add up to 4 photos.", ar: "يمكنك إضافة 4 صور كحد أقصى." },
   FILE_TOO_LARGE: { en: "Each photo can be up to 10 MB.", ar: "يمكن أن يصل حجم كل صورة إلى 10 ميغابايت." },
-  FILE_NOT_ALLOWED: { en: "Add photos (JPG, PNG, WebP or HEIC).", ar: "أضف صورًا (JPG أو PNG أو WebP أو HEIC)." },
+  FILE_NOT_ALLOWED: { en: "Add photos (JPG, PNG or WebP).", ar: "أضف صورًا (JPG أو PNG أو WebP)." },
+  // A booking's photos and videos
+  VIDEO_TOO_LARGE: { en: "Each video can be up to 40 MB.", ar: "يمكن أن يصل حجم كل فيديو إلى 40 ميغابايت." },
+  MEDIA_NOT_ALLOWED: { en: "Add photos (JPG, PNG or WebP) or videos (MP4, MOV or WebM).", ar: "أضف صورًا (JPG أو PNG أو WebP) أو مقاطع فيديو (MP4 أو MOV أو WebM)." },
+  TOO_MANY_FILES: { en: "You can add up to 6 photos or videos.", ar: "يمكنك إضافة 6 صور أو مقاطع فيديو كحد أقصى." },
+  FILES_TOO_LARGE: { en: "Photos and videos can be up to 100 MB in all.", ar: "يمكن أن يصل الحجم الإجمالي للصور ومقاطع الفيديو إلى 100 ميغابايت." },
+  FILES_CLOSED: { en: "Photos and videos can't be added once the work has started.", ar: "لا يمكن إضافة الصور ومقاطع الفيديو بعد بدء العمل." },
+  // The email given at sign-up, confirmed afterwards
+  NO_EMAIL: { en: "There's no email on your account yet: add one in your profile.", ar: "لا يوجد بريد إلكتروني في حسابك بعد: أضفه من ملفك الشخصي." },
+  EMAIL_ALREADY_CONFIRMED: { en: "Your email is already confirmed.", ar: "بريدك الإلكتروني مؤكد بالفعل." },
   FILE_NOT_FOUND: { en: "This photo doesn't exist.", ar: "هذه الصورة غير موجودة." },
   ADDRESS_NOT_FOUND: { en: "This address doesn't exist.", ar: "هذا العنوان غير موجود." },
   TOO_MANY_ADDRESSES: { en: "You can save up to 20 addresses: delete one first.", ar: "يمكنك حفظ 20 عنوانًا كحد أقصى: احذف عنوانًا أولًا." },

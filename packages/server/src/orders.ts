@@ -7,6 +7,7 @@ import type { Queryable } from "./db";
 import { AppError } from "./errors";
 import { availabilityInputs } from "./team";
 import { workHoursOf } from "./work-hours";
+import { listBookingFiles, type BookingFile } from "./booking-files";
 
 // The order engine (BUILD-PLAN.md: Bookings), shared by the Companies API (each company runs its own orders in its
 // company dashboard: Cleany's own company and the partners alike) and, to oversee them, the Dashboard API. The rules
@@ -32,6 +33,7 @@ interface OrderRow {
   contact_phone: string;
   contact_email: string | null;
   business_name: string | null;
+  vat_number: string | null;
   category_key: string;
   category_en: string;
   category_ar: string;
@@ -68,17 +70,20 @@ interface OrderRow {
   payment_status: string;
   fee_pct: string | null;
   fee_amount: string | null;
+  rescheduled_count: number;
+  terms_version: number | null;
+  cancelled_at: Date | null;
   created_at: Date;
 }
 
 const ORDER_SELECT = `
   SELECT b.id, b.ref, b.company_id, co.name_en AS company_en, co.name_ar AS company_ar, b.member_id, b.source, b.lang, b.customer_type,
-         b.contact_name, b.contact_phone, b.contact_email, b.business_name, b.category_key, c.name_en AS category_en, c.name_ar AS category_ar,
+         b.contact_name, b.contact_phone, b.contact_email, b.business_name, b.vat_number, b.category_key, c.name_en AS category_en, c.name_ar AS category_ar,
          b.pricing, b.answers, b.instructions, b.address, b.area_key, ar.name_en AS area_en, ar.name_ar AS area_ar, b.booking_type,
          to_char(b.preferred_date, 'YYYY-MM-DD') AS preferred_date, b.time_window, to_char(b.alt_date, 'YYYY-MM-DD') AS alt_date,
          b.start_at, b.end_at, b.time_confirmed_at, b.workers, b.hours, b.materials, b.status, b.status_at, b.on_the_way_at, b.arrived_at,
          b.started_at, b.completed_at, b.cancel_reason, b.subtotal, b.discount_kind, b.discount_amount, b.vat_amount, b.total,
-         b.payment_method, b.payment_status, b.fee_pct, b.fee_amount, b.created_at
+         b.payment_method, b.payment_status, b.fee_pct, b.fee_amount, b.rescheduled_count, b.terms_version, b.cancelled_at, b.created_at
     FROM bookings b
     JOIN companies co ON co.id = b.company_id
     JOIN service_categories c ON c.key = b.category_key
@@ -275,7 +280,8 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
       [o.id],
     ),
   ]);
-  // A quoted request's quotations (the live ones, and the earlier replaced) and its site visit
+  // A quoted request's quotations (the live ones, and the earlier replaced) and its site visit; the customer's photos and videos
+  const files = await listBookingFiles(q, o.id);
   const [quotes, visits] = await Promise.all([
     q.query<QuoteRow>(`SELECT ${QUOTE_COLUMNS} FROM booking_quotes WHERE booking_id = $1 ORDER BY sent_at DESC`, [o.id]),
     q.query<{ id: string; start_at: Date; end_at: Date; status: string; staff_id: string | null; staff: string | null; findings: string | null; issue: string | null; inspected_at: Date | null }>(
@@ -322,6 +328,7 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
         phone: o.contact_phone,
         email: o.contact_email,
         business: o.business_name,
+        taxNumber: o.vat_number,
         signedIn: Boolean(o.member_id),
       },
       address: o.address,
@@ -343,6 +350,11 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
       startedAt: iso(o.started_at),
       completedAt: iso(o.completed_at),
       cancelReason: o.cancel_reason,
+      cancelledAt: iso(o.cancelled_at),
+      /** How many times the customer moved it */
+      rescheduled: o.rescheduled_count,
+      /** The Terms version the customer accepted when booking (null: before it was kept) */
+      termsVersion: o.terms_version,
       money: {
         subtotal: num(o.subtotal),
         discountKind: o.discount_kind,
@@ -368,6 +380,8 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
     siteVisit: visit
       ? { id: visit.id, start: iso(visit.start_at), end: iso(visit.end_at), status: visit.status, staffId: visit.staff_id, staff: visit.staff, issue: visit.issue, findings: visit.findings, inspectedAt: iso(visit.inspected_at) }
       : null,
+    /** The customer's photos and videos (each API adds the address to fetch one) */
+    files,
     lines: lines.rows.map((l) => ({ id: l.id, typeKey: l.type_key, nameEn: l.name_en, nameAr: l.name_ar, hours: num(l.hours), rate: num(l.rate), amount: num(l.amount), done: ticked.has(l.id) })),
     team: team.rows.map((s) => ({ id: s.id, name: s.name, nameAr: s.name_ar, phone: s.phone, jobTitle: s.job_title })),
     payments: payments.rows.map((p) => ({ id: p.id, kind: p.kind, method: p.method, amount: Number(p.amount), status: p.status, createdAt: iso(p.created_at) })),
@@ -849,17 +863,36 @@ export async function customerBooking(q: Queryable, bookingId: string, who: { me
       [bookingId],
     )
   ).rows[0];
-  // What the customer reads: no internal notes, no order fee, the team by name only
+  const company = (await q.query<{ id: string; kind: string; name_en: string; name_ar: string }>(`SELECT id, kind, name_en, name_ar FROM companies WHERE id = $1`, [row.company_id])).rows[0];
+  const completedAt = d.order.completedAt ? Date.parse(d.order.completedAt) : null;
+  // What the customer still owes: a visit done and not paid, or a late cancellation's fee (paid in cash for now;
+  // online with the card gateway)
+  const paid = d.payments.filter((p) => p.kind === "charge" && p.status === "succeeded").reduce((n, p) => n + p.amount, 0);
+  const owed =
+    d.order.money.paymentStatus === "due" && d.order.status === "completed" && (d.order.money.total ?? 0) > paid
+      ? { amount: Math.round(((d.order.money.total ?? 0) - paid) * 100) / 100, reason: "outstanding" as const }
+      : d.order.money.paymentStatus === "due" && d.order.status === "cancelled" && (d.cancellation?.fee ?? 0) > 0
+        ? { amount: d.cancellation!.fee, reason: "late_fee" as const }
+        : null;
+  // What the customer reads: no internal notes, no order fee, the team by name and role only (no personal phones)
   return {
     review: review ? { rating: review.rating, tags: review.tags, comment: review.comment, status: review.status, reply: review.reply, createdAt: iso(review.created_at) } : null,
-    booking: { ...d.order, money: { ...d.order.money, feePct: undefined, fee: undefined }, customer: undefined },
-    company: { nameEn: (await q.query<{ name_en: string; name_ar: string }>(`SELECT name_en, name_ar FROM companies WHERE id = $1`, [row.company_id])).rows[0] },
+    booking: { ...d.order, money: { ...d.order.money, feePct: undefined, fee: undefined }, customer: undefined, tab: undefined },
+    company: { id: company.id, kind: company.kind, nameEn: company.name_en, nameAr: company.name_ar },
     lines: d.lines,
     payments: d.payments,
-    team: d.team.map((m) => ({ name: m.name, nameAr: m.nameAr })),
+    team: d.team.map((m) => ({ name: m.name, nameAr: m.nameAr, jobTitle: m.jobTitle })),
     quotes: d.quotes,
     siteVisit: d.siteVisit ? { start: d.siteVisit.start, end: d.siteVisit.end, status: d.siteVisit.status, technician: d.siteVisit.staff, issue: d.siteVisit.issue, findings: d.siteVisit.findings } : null,
-    events: d.events.filter((e) => !["checklist"].includes(e.kind)).map((e) => ({ kind: e.kind, status: e.status, createdAt: e.createdAt })),
+    /** The customer's cancellation request: waiting for the company, or decided (fee: what a late cancellation costs) */
+    cancellation: d.cancellation ? { id: d.cancellation.id, reason: d.cancellation.reason, note: d.cancellation.note, fee: d.cancellation.fee, feePct: d.cancellation.feePct, status: d.cancellation.status, createdAt: d.cancellation.createdAt, decidedAt: d.cancellation.decidedAt } : null,
+    /** The photos and videos sent with the request (`url` added by the API) */
+    files: d.files,
+    /** What the customer still owes, or null (expiresAt: a payment link's, with the card gateway) */
+    due: owed ? { ...owed, expiresAt: null } : null,
+    /** Until when the visit can be rated (REVIEW_DAYS after it ended), or null */
+    reviewUntil: completedAt ? new Date(completedAt + REVIEW_DAYS * 86_400_000).toISOString() : null,
+    events: d.events.filter((e) => !["checklist"].includes(e.kind)).map((e) => ({ kind: e.kind, status: e.status, note: e.kind.startsWith("cancel") || e.status === "unable" ? e.note : null, createdAt: e.createdAt })),
     can: {
       approveVisit: canOrder("approveVisit", d.order.status),
       declineVisit: canOrder("declineVisit", d.order.status),

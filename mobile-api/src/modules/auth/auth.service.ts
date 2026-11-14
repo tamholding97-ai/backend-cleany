@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Locale } from "@/config/constants";
 import { env } from "@/config/env";
 import { isUniqueViolation, withTransaction, type Queryable } from "@/lib/db";
@@ -47,6 +47,9 @@ import {
 import type { AuthMember, AuthResult, AuthTokens, MemberCredentials, TwoFactorChallenge } from "./auth.types";
 import { newChallengeToken, sha256 } from "@/lib/totp";
 import { saveChallenge } from "@/modules/two-factor/two-factor.repository";
+import { confirmEmailMail } from "./auth.emails";
+import { sendMail, isMailConfigured } from "@/lib/mailer";
+import { db, queryOne } from "@/lib/db";
 import type {
   ChangePasswordBody,
   ContactInput,
@@ -66,6 +69,8 @@ const OTP_MAX_TRIES = 5;
 const RESET_WINDOW_SECONDS = 10 * 60;
 const OTP_RESEND_SECONDS = 60;
 const OTP_MAX_PER_HOUR = 5;
+/** The email confirmation (a link and a code in one email) works for a day: people open emails later */
+const EMAIL_CONFIRM_MINUTES = 24 * 60;
 const MINUTE = 60_000;
 
 const emailTaken = () => new AppError("EMAIL_ALREADY_EXISTS", "An account with this email already exists");
@@ -111,6 +116,18 @@ function contactOf(input: ContactInput): Contact {
     ? { channel: "email", destination: input.email.toLowerCase(), email: input.email.toLowerCase(), phone: null }
     : { channel: "sms", destination: input.phone!, email: null, phone: input.phone! };
 }
+
+/**
+ * Sign-up: a mobile number, an email, or both. With both, the code goes to the mobile number and the email is kept
+ * unconfirmed (confirmed afterwards by the link or the code in its own email: sendEmailConfirmation).
+ */
+function registrationContact(input: ContactInput): { contact: Contact; laterEmail: string | null } {
+  if (input.phone) return { contact: contactOf({ phone: input.phone }), laterEmail: input.email ? input.email.toLowerCase() : null };
+  return { contact: contactOf(input), laterEmail: null };
+}
+
+/** Sign-up step 2: the code went to the mobile number when one was given (the app may send the email again too) */
+const registrationCodeContact = (input: ContactInput): Contact => (input.phone ? contactOf({ phone: input.phone }) : contactOf(input));
 
 const findMemberByContact = (contact: Contact, q?: Queryable) =>
   contact.email ? findMemberByEmail(contact.email, q) : findMemberByPhone(contact.phone!, q);
@@ -245,6 +262,8 @@ export interface SignInRequest {
   userAgent: string | null;
   client: ClientInfo;
   deviceName?: string;
+  /** Where the request came to (for the email's button when PUBLIC_API_URL isn't set) */
+  origin?: string | null;
 }
 
 export type SignInMethod = "password" | "google" | "apple" | "register" | "otp";
@@ -340,10 +359,10 @@ export function inactiveError(status: string, httpStatus: 400 | 401 = 400) {
  */
 export async function register(input: RegisterBody, ip: string, locale: Locale) {
   limit(`register:${ip}`, 60, 10);
-  const contact = contactOf(input);
+  const { contact, laterEmail } = registrationContact(input);
   assertChannelAvailable(contact.channel);
   await assertLegalCurrent(input.acceptedLegal);
-  const taken = await findMemberConflict(contact.email, contact.phone);
+  const taken = await findMemberConflict(contact.email ?? laterEmail, contact.phone);
   if (taken.email) throw emailTaken();
   if (taken.phone) throw phoneTaken();
   const passwordHash = await hashPassword(input.password);
@@ -352,7 +371,7 @@ export async function register(input: RegisterBody, ip: string, locale: Locale) 
     contact,
     memberId: null,
     name: input.name,
-    payload: { name: input.name, passwordHash, acceptedLegal: input.acceptedLegal },
+    payload: { name: input.name, passwordHash, acceptedLegal: input.acceptedLegal, ...(laterEmail ? { email: laterEmail } : {}) },
     ip,
     locale,
     appSignature: input.appSignature,
@@ -364,14 +383,16 @@ export async function register(input: RegisterBody, ip: string, locale: Locale) 
  */
 export async function verifyRegistration(input: VerifyCodeBody, req: SignInRequest, locale: Locale) {
   limit(`register-verify:${req.ip}`, 60, 10);
-  const contact = contactOf(input);
+  const contact = registrationCodeContact(input);
   const otp = await useCode("register", contact, input.code);
   const { name, passwordHash } = otp.payload;
   if (!name || !passwordHash) throw otpInvalid();
+  // Signed up with a mobile number and an email: the email is kept, unconfirmed until its link or code
+  const laterEmail = contact.channel === "sms" && typeof otp.payload.email === "string" ? otp.payload.email : null;
 
   const memberId = await insertAppMember({
     name,
-    email: contact.email,
+    email: contact.email ?? laterEmail,
     phone: contact.phone,
     passwordHash,
     googleSub: null,
@@ -380,8 +401,107 @@ export async function verifyRegistration(input: VerifyCodeBody, req: SignInReque
     throw conflictError(error);
   });
   if (otp.payload.acceptedLegal) await acceptLegal(memberId, otp.payload.acceptedLegal, req.client, req.ip);
+  // Never blocks the sign-up: the customer can send it again from the profile (POST /profile/email/resend)
+  if (laterEmail) await sendEmailConfirmation({ memberId, email: laterEmail, name, ip: req.ip, locale, origin: req.origin }).catch((error) => console.error("[mobile-api] email confirmation", (error as Error).message));
   const member = (await findMemberById(memberId))!;
   return signIn(member, "register", req, locale);
+}
+
+// ---------------------------------------------------------------- confirming the email (a link or a code)
+
+const linkSecret = (token: string) => createHash("sha256").update(token).digest("hex");
+const emailContact = (email: string): Contact => ({ channel: "email", destination: email, email, phone: null });
+
+/** Where the email's button opens: this API's confirmation page (PUBLIC_API_URL, else the address the request came to) */
+function confirmLink(otpId: string, secret: string, origin?: string | null) {
+  const base = (env().PUBLIC_API_URL ?? origin ?? `http://localhost:${process.env.PORT ?? 4130}`).replace(/\/$/, "");
+  return `${base}/api/v1/auth/confirm-email?token=${otpId}.${secret}`;
+}
+
+/**
+ * The email's confirmation: one email with a button (the link) and a 6-digit code, valid a day. A new one replaces the
+ * earlier ones; asking again within a minute sends nothing (the answer says how long to wait).
+ */
+async function sendEmailConfirmation(input: { memberId: string; email: string; name: string | null; ip: string; locale: Locale; origin?: string | null }) {
+  const contact = emailContact(input.email);
+  const code = newResetCode();
+  const secret = randomBytes(24).toString("base64url");
+  const id = randomUUID();
+  const waitSeconds = await withTransaction(async (tx) => {
+    const stats = await otpSendStats("confirm_email", contact.destination, tx);
+    if (stats.sinceLast !== null && stats.sinceLast < OTP_RESEND_SECONDS) return OTP_RESEND_SECONDS - stats.sinceLast;
+    if (stats.lastHour >= OTP_MAX_PER_HOUR) throw Errors.tooManyAttempts();
+    await insertOtp(
+      { id, purpose: "confirm_email", channel: "email", destination: contact.destination, memberId: input.memberId, payload: { link: linkSecret(secret) }, codeHash: hashResetCode(id, code), minutes: EMAIL_CONFIRM_MINUTES, ip: input.ip },
+      tx,
+    );
+    return 0;
+  });
+  const answer = (resendAfterSeconds: number) => ({ emailSent: true, destination: maskDestination("email", contact.destination), expiresInSeconds: EMAIL_CONFIRM_MINUTES * 60, resendAfterSeconds });
+  if (waitSeconds > 0) return answer(waitSeconds);
+  const link = confirmLink(id, secret, input.origin);
+  if (!isMailConfigured()) {
+    if (process.env.NODE_ENV === "production") throw new AppError("OTP_DELIVERY_UNAVAILABLE", "Emails can't be sent right now.");
+    console.info(`[otp] (development, no SMTP) confirm_email for ${contact.destination}: code ${code}, link ${link}`);
+  } else {
+    const sent = await sendMail(confirmEmailMail({ to: contact.destination, name: input.name, code, link, hours: EMAIL_CONFIRM_MINUTES / 60, locale: input.locale }));
+    if (!sent.sent) throw new AppError("OTP_DELIVERY_FAILED", "The email couldn't be sent. Please try again.");
+  }
+  return answer(OTP_RESEND_SECONDS);
+}
+
+/** The member's email waiting to be confirmed, or why there's none */
+async function unconfirmedEmail(memberId: string) {
+  const m = await queryOne<{ email: string | null; confirmed: boolean; name: string | null }>(
+    `SELECT lower(email) AS email, email_verified_at IS NOT NULL AS confirmed, name FROM members WHERE id = $1`,
+    [memberId],
+    db,
+  );
+  if (!m) throw Errors.tokenInvalid();
+  if (!m.email) throw new AppError("NO_EMAIL", "There's no email on this account: add one with POST /profile/email");
+  if (m.confirmed) throw new AppError("EMAIL_ALREADY_CONFIRMED", "This email is already confirmed");
+  return { email: m.email, name: m.name };
+}
+
+/** Profile: "Send email again" -> { emailSent, destination, expiresInSeconds, resendAfterSeconds } */
+export async function resendEmailConfirmation(member: AuthMember, ip: string, locale: Locale, origin?: string | null) {
+  limit(`email-confirm:${member.id}`, 10, 15);
+  const { email, name } = await unconfirmedEmail(member.id);
+  return sendEmailConfirmation({ memberId: member.id, email, name, ip, locale, origin });
+}
+
+/** Profile: the 6-digit code from the confirmation email */
+export async function confirmEmailWithCode(member: AuthMember, code: string) {
+  limit(`email-confirm-verify:${member.id}`, 20, 15);
+  const { email } = await unconfirmedEmail(member.id);
+  const otp = await useCode("confirm_email", emailContact(email), code);
+  if (otp.member_id !== member.id) throw otpInvalid();
+  await markContactVerified(member.id, "email", db);
+  return { confirmed: true };
+}
+
+/** The email's button (GET /auth/confirm-email?token=): "confirmed", "expired" (send it again from the app) or "invalid" */
+export async function confirmEmailWithLink(token: string): Promise<"confirmed" | "expired" | "invalid"> {
+  const [id, secret] = token.split(".");
+  if (!id || !secret || !/^[0-9a-f-]{36}$/i.test(id)) return "invalid";
+  return withTransaction(async (tx) => {
+    const row = (
+      await tx.query<{ member_id: string | null; destination: string; payload: { link?: string }; verified: boolean; expired: boolean }>(
+        `SELECT member_id, destination, payload, verified_at IS NOT NULL AS verified, expires_at < now() AS expired
+           FROM member_otps WHERE id = $1 AND purpose = 'confirm_email' FOR UPDATE`,
+        [id],
+      )
+    ).rows[0];
+    if (!row || !row.member_id) return "invalid";
+    if (!row.payload.link || !sameHash(row.payload.link, linkSecret(secret))) return "invalid";
+    // A second click on the same button: already done
+    if (row.verified) return "confirmed";
+    if (row.expired) return "expired";
+    // The member's email must still be this one (changed since: the old link does nothing)
+    const changed = await tx.query(`UPDATE members SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id = $1 AND lower(email) = $2`, [row.member_id, row.destination]);
+    await markOtpVerified(id, tx);
+    return changed.rowCount ? "confirmed" : "invalid";
+  });
 }
 
 // ---------------------------------------------------------------- login

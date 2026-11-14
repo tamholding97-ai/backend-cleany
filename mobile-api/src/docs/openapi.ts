@@ -2,6 +2,10 @@
 // /api/docs. Keep it in step with the routes in src/app/api/v1 and the modules they call.
 
 import { APP_NAME } from "@/config/brand";
+import { fromExample, fromZod, isBareObject } from "@cleany/server/openapi-schema";
+import { bookingBody } from "@/modules/bookings/bookings";
+import { estimateInput } from "@/modules/catalog/catalog";
+import { createBody as addressBody, updateBody as addressPatch } from "@/modules/addresses/addresses";
 
 const errorExample = (code: string, message: string) => ({
   success: false,
@@ -304,16 +308,20 @@ export const openApiSpec = {
       "**Language:** send `Accept-Language: en` or `ar`. Everything comes back in that language: error",
       "`message`s, legal pages, help, notifications, and display labels (`statusLabel`, `sourceLabel`).",
       "",
-      "**Email or mobile number:** members sign up and sign in with an email **or** a mobile number. Every auth body takes",
+      "**Email or mobile number:** members sign in with an email **or** a mobile number. Every auth body takes",
       "exactly one of `email` / `phone` (`EMAIL_OR_PHONE_REQUIRED` otherwise); codes go to whichever was used.",
+      "Sign-up is the one exception: the app's sign-up sends **both** (the code goes to the mobile number by SMS; the",
+      "email is confirmed afterwards by a button or a code in one email, valid 24 hours, without blocking anything).",
       "",
-      "- **Sign up:** `POST /auth/register` (name, email or phone, password) sends a 6-digit code →",
-      "  `POST /auth/register/verify` with the code creates the account and signs in.",
+      "- **Sign up:** `POST /auth/register` (name, mobile number and / or email, password) sends a 6-digit code →",
+      "  `POST /auth/register/verify` with the code creates the account and signs in. The email's confirmation:",
+      "  `POST /profile/email/verify { code }` or the email's button; again: `POST /profile/email/resend`.",
       "- **Sign in with a password:** `POST /auth/login`.",
       "- **Sign in with a code:** `POST /auth/otp/send` → `POST /auth/otp/verify`.",
       "- **Forgot password:** `POST /auth/forgot-password` → `POST /auth/reset-password`.",
       "",
-      "Codes are valid **1 minute**, allow 5 wrong tries (the 5th erases the code), work once, and can be re-sent after",
+      "Codes are valid **1 minute** (after a forgot-password code is checked, the new password can be set for 10 minutes;",
+      "the email confirmation's code: 24 hours), allow 5 wrong tries (the 5th erases the code), work once, and can be re-sent after",
       "`resendAfterSeconds` (60) by calling the",
       "same send endpoint again (the new code replaces the old one); at most 5 per hour. Calling again sooner (a double",
       "tap) sends nothing and answers the same, with `resendAfterSeconds` = the seconds left: show a countdown.",
@@ -421,6 +429,12 @@ export const openApiSpec = {
         scheme: "bearer",
         bearerFormat: "JWT",
         description: "The `accessToken` from sign-in or refresh",
+      },
+      bookingToken: {
+        type: "apiKey",
+        in: "header",
+        name: "X-Booking-Token",
+        description: "Without an account (the website): the `trackingToken` POST /bookings answered, for that booking only (or `?token=`)",
       },
     },
     parameters: {
@@ -699,9 +713,11 @@ export const openApiSpec = {
         tags: ["Auth"],
         summary: "Sign up, step 1: send a code",
         description:
-          "Name, an email **or** a mobile number and a password (and `acceptedLegal` when the sign-up screen shows the Terms / Privacy). " +
-          "Sends a 6-digit code to that email / number; **no account exists yet**. Next: `/auth/register/verify`. " +
-          "To resend, call this again after `resendAfterSeconds`. The email / number must not belong to another member.",
+          "Name, a mobile number, an email, **or both**, and a password (and `acceptedLegal` when the sign-up screen shows the Terms / Privacy). " +
+          "Sends a 6-digit code to the mobile number (to the email when there's no number); **no account exists yet**. Next: `/auth/register/verify`. " +
+          "**With both** (the app's sign-up): the code goes by SMS; the email is kept and confirmed afterwards (see `/auth/register/verify`). " +
+          "To resend, call this again after `resendAfterSeconds`. Neither the email nor the number may belong to another member. " +
+          "Codes last 1 minute (`expiresInSeconds`); the email confirmation's code and button last 24 hours.",
         requestBody: jsonBody(
           {
             type: "object",
@@ -722,7 +738,8 @@ export const openApiSpec = {
           },
           {
             name: "Mona Saeed",
-            phone: "+1 555 123 4567",
+            phone: "+974 5512 3456",
+            email: "mona@example.com",
             password: "Secret123!",
             acceptedLegal: { terms: 3, privacy: 2 },
           },
@@ -758,7 +775,10 @@ export const openApiSpec = {
         summary: "Sign up, step 2: the code",
         description:
           "Creates the member **active** right away (no admin approval), records the accepted Terms / Privacy, marks the email / " +
-          "number as verified and signs them in.",
+          "number the code went to as verified and signs them in. Signed up with a mobile number **and** an email: the email is saved " +
+          "unconfirmed (`member.emailVerified: false`) and one email is sent to it with a **Confirm my email** button (GET /auth/confirm-email) " +
+          "and the same as a 6-digit code (POST /profile/email/verify `{ code }`), both valid 24 hours; Profile → Send email again: POST " +
+          "/profile/email/resend. Booking never waits for the email. Send the mobile number with the code (the email may be sent too).",
         requestBody: jsonBody(
           {
             type: "object",
@@ -1780,8 +1800,11 @@ export const openApiSpec = {
         description:
           "Public. For each day from `from` (today when left out, up to the booking window), the morning, afternoon and evening, each `ok` when a team " +
           "trained for every service in `types` is on shift and free for the whole visit (`hours`, `teamSize`; 30 minutes of travel between jobs), " +
-          "inside Cleany's service hours, the company's working hours and outside closed days, at least the lead time ahead; else `reason`: past, " +
-          "closed or full. Requests waiting to be accepted and confirmed visits without a team count too. `next`: the next four free ones.",
+          "inside Cleany's service hours, the company's working hours and outside closed days, at least the lead time ahead; else `reason`: " +
+          "`past` (over, or less than the lead time away: today's answers change as the day goes on), `closed` (Cleany or the company is closed then), " +
+          "`no_team` (not enough people trained for these services work then, even with no other visits) or `full` (they're busy with other " +
+          "visits, or the visit doesn't fit). " +
+          "Requests waiting to be accepted and confirmed visits without a team count too. `next`: the next four free ones.",
         parameters: [
           { name: "company", in: "query", schema: { type: "string", format: "uuid" }, description: "The company (Cleany when left out)" },
           { name: "types", in: "query", schema: { type: "string" }, example: "res_regular,deep_home", description: "service_types keys, comma-separated" },
@@ -1804,13 +1827,20 @@ export const openApiSpec = {
       post: {
         tags: ["Bookings"],
         summary: "Send a booking request (the six-step booking form)",
+        // Signed in (the app) or not (the website)
+        security: [{}, { bearerAuth: [] }],
         description:
           "Signed in or not (the website). The estimate's fields, plus `schedule` (immediate, or a date, a time of day and an optional alternative day), " +
           "`contact`, `address` (an area Cleany and the company serve; signed in, `addressId` instead: a saved address), `instructions` and `payment` (cash or card to the team; online comes with the card " +
           "gateway). Priced here like POST /estimate, and checked against the free times of day (Immediate takes the earliest free today or tomorrow). " +
           "The company accepts it at an exact arrival time in its company dashboard. A partner's order fee is taken from the category's wallet now. " +
-          "Without an account the answer has `trackingToken` (the website's private link). The same `idempotencyKey` from a signed-in customer makes one booking.",
-        requestBody: jsonBody({ type: "object", required: ["category", "types", "schedule", "contact", "address"] }, {
+          "Without an account the answer has `trackingToken` (the website's private link). The same `idempotencyKey` from a signed-in customer makes one booking. " +
+          "**The form's other answers** go at the top level, as the booking kit's form asks them per family (each checked when sent, kept on " +
+          "the booking's `answers` and shown to the company): `propertyType`, `frequency` (kept: repeat visits aren't created yet), `equipment`, " +
+          "`description`, `started`, `urgency`, `problemLocation`, `requiredServices`, `contract`, `facilityType`, `totalArea`, `floors`, " +
+          "`facilityUnits`, `units`; plus `taxNumber` (a business's) and `termsVersion` (the Terms accepted on the last step). The address keeps " +
+          "the map pin (`lat`/`lng`), `buildingName`, `floor` and `propertyType` (a saved address's too). Photos and videos: POST /bookings/{id}/files right after.",
+        requestBody: jsonBody(fromZod(bookingBody), {
           companyId: "5a1d0000-0000-4000-8000-000000000001",
           category: "deep_cleaning",
           types: ["deep_home"],
@@ -1820,9 +1850,13 @@ export const openApiSpec = {
           materials: "company",
           schedule: { type: "scheduled", date: "2026-11-16", window: "afternoon", altDate: "2026-11-17" },
           contact: { type: "individual", name: "Fatima Al-Kaabi", phone: "+974 3344 5566", email: "fatima@example.qa" },
-          address: { area: "the_pearl", zone: "66", street: "Porto Arabia", building: "Tower 9", unit: "Apt 1204", mapLink: "", notes: "Call on arrival." },
+          address: { area: "the_pearl", zone: "66", street: "Porto Arabia", building: "9", buildingName: "Tower 9", unit: "1204", floor: "12", lat: 25.3701, lng: 51.5513, propertyType: "apartment", mapLink: "", notes: "Call on arrival." },
           instructions: "Please focus on the kitchen.",
-          payment: "card_on_site",
+          propertyType: "apartment",
+          frequency: "once",
+          equipment: "cleany",
+          termsVersion: 3,
+          payment: "cash",
           idempotencyKey: "5f0c…",
         }),
         responses: {
@@ -1855,7 +1889,37 @@ export const openApiSpec = {
           ...PAGING,
         ],
         responses: {
-          200: ok("Bookings", { type: "object" }, { total: 1, page: 1, pageSize: 20, pages: 1, items: [{ id: "…", ref: "CLN-40002", status: "confirmed", pricing: "estimate", categoryKey: "deep_cleaning", preferredDate: "2026-11-16", timeWindow: "afternoon", startAt: "2026-11-16T10:00:00.000Z", total: 504, company: "Sidra Cleaning Services" }] }),
+          200: ok("Bookings, and each tab's count (`counts`)", { type: "object" }, {
+            total: 1,
+            page: 1,
+            pageSize: 20,
+            pages: 1,
+            counts: { upcoming: 3, active: 1, past: 4 },
+            items: [
+              {
+                id: "…",
+                ref: "CLN-40002",
+                status: "confirmed",
+                pricing: "estimate",
+                categoryKey: "deep_cleaning",
+                preferredDate: "2026-11-16",
+                timeWindow: "afternoon",
+                startAt: "2026-11-16T10:00:00.000Z",
+                endAt: "2026-11-16T14:00:00.000Z",
+                arrivedAt: null,
+                completedAt: null,
+                total: 504,
+                company: { id: "5a1d0000-0000-4000-8000-000000000001", kind: "partner", nameEn: "Sidra Cleaning Services", nameAr: "سدرة لخدمات التنظيف" },
+                companyName: "Sidra Cleaning Services",
+                services: [{ typeKey: "deep_home", nameEn: "Deep cleaning", nameAr: "التنظيف العميق" }],
+                hours: 4,
+                workers: 2,
+                address: { area: { key: "the_pearl", nameEn: "The Pearl", nameAr: "اللؤلؤة" }, zone: "66", street: "Porto Arabia", building: "9" },
+                reviewed: false,
+                cancelRequest: null,
+              },
+            ],
+          }),
           401: errors(401, TOKEN_ERRORS),
         },
       },
@@ -1866,7 +1930,13 @@ export const openApiSpec = {
         summary: "One booking, as its customer sees it: where it stands, the services, the price, the team, the quotations, the site visit, the timeline, and the decisions open now",
         description:
           "The signed-in customer's booking, or the one the website's private link opens: its token as `X-Booking-Token` (or `?token=`). " +
-          "`quotes.initial` / `quotes.final` are null until sent; `can` says which of the customer's decisions are open.",
+          "`quotes.initial` / `quotes.final` are null until sent; `can` says which of the customer's decisions are open. " +
+          "`booking` has every answer (`answers`), the address (`address`: pin, building name, floor), the times (`startAt`, `endAt`, " +
+          "`timeConfirmedAt`, `onTheWayAt`, `arrivedAt`, `startedAt`, `completedAt`, `cancelledAt`), `rescheduled` (how many times it was moved) " +
+          "and `money` (`subtotal`, `discountKind`, `discount`, `vat`, `total`, `paymentMethod`, `paymentStatus`); `lines` the services (hours, rate, " +
+          "amount, `done` on the checklist); `events` the timeline; `cancellation` the customer's cancellation request; `files` the photos and " +
+          "videos sent with it; `due` what's still owed (`outstanding` after the visit, or a late cancellation's `late_fee`), else null; " +
+          "`reviewUntil` until when it can be rated.",
         parameters: [
           { name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } },
           { name: "X-Booking-Token", in: "header", required: false, schema: { type: "string" }, description: "Without an account: the token POST /bookings answered" },
@@ -1876,11 +1946,54 @@ export const openApiSpec = {
             booking: { id: "…", ref: "CLN-40004", status: "quote_sent", pricing: "quote" },
             quotes: { initial: { amount: 250, min: 150, max: 400, status: "approved" }, final: { amount: 290, work: ["Clear the drain line"], materials: [{ name: "Drain tray", qty: 1, price: 85, amount: 85 }], labour: 180, duration: { value: 3, unit: "hours" }, validUntil: "…", expired: false, status: "sent" } },
             siteVisit: { start: "…", end: "…", status: "done", technician: "Rahul Nair", issue: "Blocked drain line" },
-            can: { approveVisit: false, declineVisit: false, acceptFinal: true, declineFinal: true },
+            company: { id: "…", kind: "cleany", nameEn: "Cleany", nameAr: "كليني" },
+            team: [{ name: "Rahul Nair", nameAr: "راهول ناير", jobTitle: "Technician" }],
+            cancellation: null,
+            files: [{ id: "…", kind: "image", name: "leak.webp", mimeType: "image/webp", sizeBytes: 184220, width: 1600, height: 1200, createdAt: "…", url: "/api/v1/bookings/…/files/…" }],
+            due: null,
+            reviewUntil: null,
+            events: [{ kind: "status", status: "received", note: null, createdAt: "…" }],
+            can: { approveVisit: false, declineVisit: false, acceptFinal: true, declineFinal: true, review: false, receipt: false },
+            review: null,
           }),
           400: errors(400, [["BOOKING_NOT_FOUND", "Not yours, or no such booking"]]),
           401: errors(401, TOKEN_ERRORS),
         },
+      },
+    },
+    "/api/v1/bookings/{id}/files": {
+      post: {
+        tags: ["Bookings"],
+        summary: "Add the request's photos and videos (step 5 of the booking form), right after POST /bookings",
+        description:
+          "multipart/form-data, field `files` (one or more). Up to **6** per booking in all; a photo up to **10 MB** (JPG, PNG or WebP: kept as " +
+          "WebP; send iPhone HEIC photos as JPEG), a video up to **40 MB** (MP4, MOV, WebM), **100 MB** in all. The type is read from the file itself, not its name. Until the work " +
+          "starts. The company, its team member and Cleany's team see them with the order. Same owner rules as GET /bookings/{id}.",
+        requestBody: { required: true, content: { "multipart/form-data": { schema: { type: "object", required: ["files"], properties: { files: { type: "array", items: { type: "string", format: "binary" } } } } } } },
+        responses: {
+          201: ok("The booking's files now", { type: "object" }, { files: [{ id: "…", kind: "video", name: "leak.mp4", mimeType: "video/mp4", sizeBytes: 8240000, width: null, height: null, createdAt: "…", url: "/api/v1/bookings/…/files/…" }] }),
+          400: errors(400, [
+            ["BOOKING_NOT_FOUND", "Not yours, or no such booking"],
+            ["FILES_CLOSED", "The work has started (or the booking is closed)"],
+            ["TOO_MANY_FILES", "More than 6 in all"],
+            ["FILE_TOO_LARGE", "A photo over 10 MB"],
+            ["VIDEO_TOO_LARGE", "A video over 40 MB"],
+            ["FILES_TOO_LARGE", "Over 100 MB in all"],
+            ["MEDIA_NOT_ALLOWED", "Not a photo (JPG, PNG, WebP) or a video (MP4, MOV, WebM): iPhone HEIC photos too"],
+            VALIDATION,
+            TOO_MANY,
+          ]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/bookings/{id}/files/{fileId}": {
+      get: {
+        tags: ["Bookings"],
+        summary: "One of the booking's photos (image/webp) or videos (video/mp4, video/quicktime, video/webm): the file itself",
+        description: "Same owner rules as GET /bookings/{id}. Errors answer JSON (FILE_NOT_FOUND, BOOKING_NOT_FOUND).",
+        parameters: [{ name: "fileId", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+        responses: { 200: { description: "The file", content: { "image/webp": { schema: { type: "string", format: "binary" } }, "video/mp4": { schema: { type: "string", format: "binary" } } } } },
       },
     },
     "/api/v1/bookings/{id}/visit/approve": {
@@ -2183,8 +2296,9 @@ export const openApiSpec = {
         tags: ["Addresses"],
         summary: "Save an address (the first one becomes the default; up to 20)",
         security: [{ bearerAuth: [] }],
-        requestBody: jsonBody({ type: "object", required: ["area"] }, { label: "Home", area: "al_sadd", zone: "38", street: "Al Sadd St", building: "12", buildingName: "Tower B", unit: "Flat 1204", mapUrl: "https://maps.app.goo.gl/abc", lat: 25.2854, lng: 51.531, accessNotes: "Gate code 2580", isDefault: true }),
-        responses: { 201: ok("The address", { type: "object" }, { id: "…", isDefault: true }), 400: errors(400, [["AREA_NOT_SERVED", "An area Cleany doesn't serve"], ["TOO_MANY_ADDRESSES", "Already 20"]]) },
+        description: "`kind` (home · work · other) is the icon beside the free-text `label`; `propertyType` the booking kit's (apartment · villa · office · commercial · other); the pin is `lat`/`lng`. Answers the whole address. `isDefault: true` makes it the default (the earlier one stops being it).",
+        requestBody: jsonBody(fromZod(addressBody), { label: "Home", kind: "home", propertyType: "apartment", area: "al_sadd", zone: "38", street: "Al Sadd St", building: "12", buildingName: "Tower B", unit: "Flat 1204", floor: "12", lat: 25.2854, lng: 51.531, accessNotes: "Gate code 2580", isDefault: true }),
+        responses: { 201: ok("The address", { type: "object" }, { id: "…", label: "Home", kind: "home", propertyType: "apartment", area: { key: "al_sadd", name: "Al Sadd" }, zone: "38", street: "Al Sadd St", building: "12", buildingName: "Tower B", unit: "Flat 1204", floor: "12", mapUrl: null, lat: 25.2854, lng: 51.531, accessNotes: "Gate code 2580", isDefault: true, createdAt: "…" }), 400: errors(400, [["AREA_NOT_SERVED", "An area Cleany doesn't serve"], ["TOO_MANY_ADDRESSES", "Already 20"], VALIDATION]) },
       },
     },
     "/api/v1/addresses/{id}": {
@@ -2192,8 +2306,8 @@ export const openApiSpec = {
         tags: ["Addresses"],
         summary: "Change an address (any of the fields); isDefault: true makes it the default",
         security: [{ bearerAuth: [] }],
-        requestBody: jsonBody({ type: "object" }, { label: "Office", isDefault: true }),
-        responses: { 200: ok("The address", { type: "object" }, { id: "…", label: "Office", isDefault: true }), 400: errors(400, [["ADDRESS_NOT_FOUND", "Not this customer's"]]) },
+        requestBody: jsonBody(fromZod(addressPatch), { label: "Office", kind: "work", floor: "22", isDefault: true }),
+        responses: { 200: ok("The whole address", { type: "object" }, { id: "…", label: "Office", kind: "work", propertyType: "office", area: { key: "al_sadd", name: "Al Sadd" }, zone: "38", street: "Al Sadd St", building: "12", buildingName: "Tower B", unit: "Office 2204", floor: "22", mapUrl: null, lat: 25.2854, lng: 51.531, accessNotes: "", isDefault: true, createdAt: "…" }), 400: errors(400, [["ADDRESS_NOT_FOUND", "Not this customer's"], VALIDATION]) },
       },
       delete: {
         tags: ["Addresses"],
@@ -2336,7 +2450,7 @@ export const openApiSpec = {
           "priced by quotation), mixed (some of each), big (longer than the longest visit), or the customer asked (`wantsQuote`). One " +
           "discount, the largest: the first booking (signed-in customers with no booking yet), the morning time of day on its days. " +
           "Sign-in optional: send the token to get the first-booking discount (a bad or old token answers 401).",
-        requestBody: jsonBody({ type: "object", required: ["category", "types"] }, {
+        requestBody: jsonBody(fromZod(estimateInput), {
           companyId: "5a1d0000-0000-4000-8000-000000000001",
           category: "residential_cleaning",
           types: ["res_regular"],
@@ -2852,14 +2966,16 @@ export const openApiSpec = {
     "/api/v1/profile/email/verify": {
       post: {
         tags: ["Profile"],
-        summary: "Confirm the new email with its code",
+        summary: "Confirm an email with its code: a new one (email + code), or the one given at sign-up (the code only)",
         description:
-          "The code sent to it; when right, it's saved on the account (verified) and the profile is returned.",
+          "`{ email, code }`: the code sent to a NEW email (POST /profile/email, valid 1 minute); when right, it's saved on the account (verified). " +
+          "`{ code }`: the code in the confirmation email sent after signing up with a mobile number and an email (valid 24 hours; the email's " +
+          "button does the same). Answers the profile (`emailVerified: true`).",
         security: [{ bearerAuth: [] }],
         requestBody: jsonBody(
           {
             type: "object",
-            required: ["email", "code"],
+            required: ["code"],
             properties: {
               email: { type: "string" },
               code: { type: "string", pattern: "^\\d{6}$" },
@@ -2876,10 +2992,36 @@ export const openApiSpec = {
           400: errors(400, [
             ["OTP_INVALID", "Wrong code (5 wrong tries erase it)"],
             ["OTP_EXPIRED", "The code's minute is up: request a new one"],
+            ["NO_EMAIL", "`{ code }` only: there's no email on the account"],
+            ["EMAIL_ALREADY_CONFIRMED", "`{ code }` only: it's confirmed already"],
             VALIDATION,
           ]),
           401: errors(401, TOKEN_ERRORS),
         },
+      },
+    },
+    "/api/v1/profile/email/resend": {
+      post: {
+        tags: ["Profile"],
+        summary: "Send the email confirmation again (Profile → Send email again)",
+        description:
+          "For the account's email that isn't confirmed yet (signed up with a mobile number and an email): a new email with the button and a " +
+          "new code (24 hours; the earlier ones stop working). Asked again within a minute, nothing is sent and `resendAfterSeconds` says how long to wait.",
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: ok("Sent", { type: "object" }, { emailSent: true, destination: "mo***@example.com", expiresInSeconds: 86400, resendAfterSeconds: 60 }),
+          400: errors(400, [["NO_EMAIL", "There's no email on the account: add one with POST /profile/email"], ["EMAIL_ALREADY_CONFIRMED", "It's confirmed already"], ["OTP_DELIVERY_FAILED", "The email couldn't be sent: try again"], TOO_MANY]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/auth/confirm-email": {
+      get: {
+        tags: ["Auth"],
+        summary: "The confirmation email's button: confirms the email and shows a page (HTML, English and Arabic)",
+        description: "Opened in a browser, not called by the app. 200: confirmed (a second click says so too); 400: expired (send it again from the app) or not valid.",
+        parameters: [{ name: "token", in: "query", required: true, schema: { type: "string" } }],
+        responses: { 200: { description: "An HTML page: the email is confirmed", content: { "text/html": { schema: { type: "string" } } } }, 400: { description: "An HTML page: the link expired or isn't valid", content: { "text/html": { schema: { type: "string" } } } } },
       },
     },
     "/api/v1/profile": {
@@ -3128,11 +3270,50 @@ type Operation = { parameters?: object[]; responses: Record<string, Response> };
 
 /** The [code, message] pairs an errors() response lists. */
 const codesOf = (response?: Response): [string, string][] =>
-  Object.values(response?.content?.["application/json"].examples ?? {}).map(
+  Object.values(response?.content?.["application/json"]?.examples ?? {}).map(
     ({ value }) => [value.code, value.message],
   );
 
+// The booking routes take the signed-in customer's token or the website's private link (X-Booking-Token)
 for (const [path, operations] of Object.entries(openApiSpec.paths)) {
+  if (!path.startsWith("/api/v1/bookings/{id}")) continue;
+  for (const operation of Object.values(operations) as { security?: object[] }[]) operation.security = [{ bearerAuth: [] }, { bookingToken: [] }];
+}
+
+// Every {name} in a path is declared as a path parameter (the ones an entry doesn't list itself)
+for (const [path, operations] of Object.entries(openApiSpec.paths)) {
+  const names = [...path.matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
+  for (const operation of Object.values(operations) as { parameters?: { name?: string; in?: string }[] }[]) {
+    const have = new Set((operation.parameters ?? []).filter((p) => p.in === "path").map((p) => p.name));
+    const missing = names.filter((n) => !have.has(n)).map((name) => ({ name, in: "path", required: true, schema: { type: "string" } }));
+    if (missing.length) operation.parameters = [...missing, ...(operation.parameters ?? [])];
+  }
+}
+
+// Bodies and answers described by an example only get their fields' types from it (the request bodies checked with
+// zod have their full schema above)
+type Content = { schema?: { properties?: { data?: unknown } } & Record<string, unknown>; example?: unknown };
+for (const operations of Object.values(openApiSpec.paths)) {
+  for (const operation of Object.values(operations) as { requestBody?: { content?: Record<string, Content> }; responses?: Record<string, { content?: Record<string, Content> }> }[]) {
+    const body = operation.requestBody?.content?.["application/json"];
+    if (body?.schema && isBareObject(body.schema) && body.example && typeof body.example === "object") {
+      const required = (body.schema as { required?: string[] }).required;
+      body.schema = { ...fromExample(body.example), ...(required ? { required } : {}) };
+    }
+    for (const code of ["200", "201"]) {
+      const content = operation.responses?.[code]?.content?.["application/json"];
+      const data = content?.schema?.properties?.data;
+      const example = (content?.example as { data?: unknown } | undefined)?.data;
+      if (content?.schema?.properties && isBareObject(data) && example !== undefined) content.schema.properties.data = fromExample(example);
+    }
+  }
+}
+
+/** Opened in a browser (an email's button), not called by the app: no app headers, no version check, an HTML page */
+const IN_BROWSER = new Set(["/api/v1/auth/confirm-email"]);
+
+for (const [path, operations] of Object.entries(openApiSpec.paths)) {
+  if (IN_BROWSER.has(path)) continue;
   for (const [method, operation] of Object.entries(operations) as [
     string,
     Operation,

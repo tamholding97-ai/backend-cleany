@@ -7,12 +7,21 @@ import { parseBody, route } from "@/middleware/route";
 
 // A customer's saved addresses (the app's Profile → Addresses, and step 3 of the booking form: a saved address or
 // a new one). One is the default (the first one saved, until another is chosen). Up to 20; a deleted one is kept
-// for the bookings that used it, but no longer listed.
+// for the bookings that used it, but no longer listed. Each has home / work / other (`kind`) beside its free-text label,
+// and the property type and floor the booking form asks for.
 
 const MAX_ADDRESSES = 20;
 
+/** The booking kit's property types (the address and the booking form share them) */
+export const PROPERTY_TYPES = ["apartment", "villa", "office", "commercial", "other"] as const;
+export const ADDRESS_KINDS = ["home", "work", "other"] as const;
+
 const fields = {
   label: z.string().trim().max(40).default(""),
+  /** home · work · other (the app's icons); the label is free text beside it */
+  kind: z.enum(ADDRESS_KINDS).default("other"),
+  propertyType: z.enum(PROPERTY_TYPES).nullable().optional(),
+  floor: z.string().trim().max(10).default(""),
   area: z.string().trim().min(1).max(60),
   zone: z.string().trim().max(10).default(""),
   street: z.string().trim().max(60).default(""),
@@ -25,8 +34,9 @@ const fields = {
   accessNotes: z.string().trim().max(500).default(""),
   isDefault: z.boolean().optional(),
 };
-const createBody = z.object(fields);
-const updateBody = z.object(fields).partial();
+/** Also the Swagger docs' schemas */
+export const createBody = z.object(fields);
+export const updateBody = z.object(fields).partial();
 
 interface AddressRow {
   id: string;
@@ -39,6 +49,9 @@ interface AddressRow {
   building: string;
   building_name: string;
   unit: string;
+  floor: string;
+  kind: string;
+  property_type: string | null;
   map_url: string | null;
   lat: string | null;
   lng: string | null;
@@ -48,18 +61,21 @@ interface AddressRow {
 }
 
 const SELECT = `SELECT a.id, a.label, a.area_key, ar.name_en AS area_en, ar.name_ar AS area_ar, a.zone, a.street, a.building, a.building_name,
-                       a.unit, a.map_url, a.lat, a.lng, a.access_notes, a.is_default, a.created_at
+                       a.unit, a.floor, a.kind, a.property_type, a.map_url, a.lat, a.lng, a.access_notes, a.is_default, a.created_at
                   FROM customer_addresses a LEFT JOIN service_areas ar ON ar.key = a.area_key`;
 
 const present = (r: AddressRow, locale: Locale) => ({
   id: r.id,
   label: r.label,
+  kind: r.kind,
+  propertyType: r.property_type,
   area: r.area_key ? { key: r.area_key, name: locale === "ar" ? r.area_ar || r.area_en : r.area_en } : null,
   zone: r.zone,
   street: r.street,
   building: r.building,
   buildingName: r.building_name,
   unit: r.unit,
+  floor: r.floor,
   mapUrl: r.map_url,
   lat: r.lat === null ? null : Number(r.lat),
   lng: r.lng === null ? null : Number(r.lng),
@@ -89,7 +105,9 @@ export const listRoute = route(
   { empty: { items: [] } },
 );
 
-// POST /api/v1/addresses (signed in) { label?, area, zone?, street?, building?, buildingName?, unit?, mapUrl?, lat?, lng?, accessNotes?, isDefault? } -> 201 the address
+// POST /api/v1/addresses (signed in) { label?, kind?, propertyType?, area, zone?, street?, building?, buildingName?, unit?, floor?, mapUrl?,
+//   lat?, lng?, accessNotes?, isDefault? } -> 201 the address (all of it). isDefault: true makes it the default (the
+//   earlier default stops being one); the first address is the default anyway.
 export const createRoute = route(async ({ req, member, locale }) => {
   const b = await parseBody(req, createBody);
   const area = await areaKey(b.area);
@@ -100,9 +118,10 @@ export const createRoute = route(async ({ req, member, locale }) => {
     const makeDefault = count === 0 || b.isDefault === true;
     if (makeDefault) await q.query(`UPDATE customer_addresses SET is_default = false WHERE member_id = $1 AND is_default`, [member.id]);
     const { rows } = await q.query<{ id: string }>(
-      `INSERT INTO customer_addresses (member_id, label, area_key, zone, street, building, building_name, unit, map_url, lat, lng, access_notes, is_default)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
-      [member.id, b.label, area, b.zone, b.street, b.building, b.buildingName, b.unit, b.mapUrl ?? null, b.lat ?? null, b.lng ?? null, b.accessNotes, makeDefault],
+      `INSERT INTO customer_addresses (member_id, label, area_key, zone, street, building, building_name, unit, map_url, lat, lng, access_notes, is_default,
+                                       kind, property_type, floor)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id`,
+      [member.id, b.label, area, b.zone, b.street, b.building, b.buildingName, b.unit, b.mapUrl ?? null, b.lat ?? null, b.lng ?? null, b.accessNotes, makeDefault, b.kind, b.propertyType ?? null, b.floor],
     );
     return rows[0].id;
   });
@@ -116,6 +135,9 @@ export const updateRoute = route<{ id: string }>(async ({ req, params, member, l
   const area = b.area === undefined ? undefined : await areaKey(b.area);
   const cols: Array<[string, unknown]> = [
     ["label", b.label],
+    ["kind", b.kind],
+    ["property_type", b.propertyType],
+    ["floor", b.floor],
     ["area_key", area],
     ["zone", b.zone],
     ["street", b.street],
@@ -163,8 +185,13 @@ export async function savedAddress(memberId: string, id: string) {
     zone: r.zone || undefined,
     street: r.street || undefined,
     building: r.building || undefined,
-    unit: [r.building_name, r.unit].filter(Boolean).join(", ") || undefined,
+    buildingName: r.building_name || undefined,
+    unit: r.unit || undefined,
+    floor: r.floor || undefined,
     mapLink: r.map_url ?? undefined,
+    lat: r.lat === null ? undefined : Number(r.lat),
+    lng: r.lng === null ? undefined : Number(r.lng),
+    propertyType: r.property_type ?? undefined,
     notes: r.access_notes || undefined,
   };
 }

@@ -78,6 +78,7 @@ Fill them in (`nano dashboard-api/.env.production`, etc.):
 | | `SMS_PROVIDER=twilio`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_MESSAGING_SERVICE_SID` (or `TWILIO_FROM`) | SMS codes through Twilio (or the Qatar provider chosen in the Customer app section); until set, SMS codes aren't sent: the app gets "code sent" and the code is in `pm2 logs cleany-mobile-api` (temporary) |
 | | `SMS_FIXED_CODE=123456` | **Temporary, until an SMS gateway is connected** (only while `SMS_PROVIDER` is empty): every code by phone is this one and no SMS is sent. Anyone who knows it can sign in with any number: remove it at go-live |
 | | `DASHBOARD_URL` | `https://admin.cleany.qa` (the company's email about each new order links to its order page) |
+| | `PUBLIC_API_URL` | `https://app-api.cleany.qa` (the "Confirm my email" button in the email sent after signing up; empty: the address the request came to) |
 | | `MIN_APP_VERSION_*`, `LATEST_APP_VERSION_*`, `STORE_URL_*` | optional: the dashboard's Super Admin → App versions replaces them once saved |
 | | `API_DOCS` | `off` unless you want Swagger public |
 | | `MEDIA_BASE_URL` | the same `https://api.cleany.qa/media` |
@@ -131,6 +132,18 @@ The config also limits requests per client address before they reach the apps: 2
 ```bash
 su - cleany && cd ~/cleany && bash deploy/hostinger/deploy.sh main
 ```
+
+**After the update of 14 November (the apps' requests),** once:
+
+- nginx: certbot changed the live file, so add the App API's upload location by hand. In
+  `/etc/nginx/sites-available/cleany`, in the `server_name app-api.cleany.qa` block that listens on 443, set
+  `client_max_body_size 12m;` and add the `location ~ ^/api/v1/bookings/[^/]+/files$ { … }` block from
+  `deploy/hostinger/nginx.conf` above `location /api/v1/auth/`; then `nginx -t && systemctl reload nginx` (as root).
+- `mobile-api/.env.production`: `PUBLIC_API_URL=https://app-api.cleany.qa` (the "Confirm my email" button), then
+  `pm2 reload cleany-mobile-api --update-env`.
+- **Test accounts for the apps' developers (a test server with the sample companies only, never with real
+  customers):** `psql "$(grep '^DATABASE_URL=' mobile-api/.env.production | cut -d= -f2-)" -v ON_ERROR_STOP=1 -1 -f database/seeds/demo/006_app_testing_demo.sql`.
+  Run it again any time to make the sample bookings again with fresh dates (`docs/mobile/README.md` lists the accounts).
 
 Each deploy backs up the database to `~/backups` (kept 14 days) before migrating. To restore one: `pg_restore --clean -d "$DATABASE_URL" ~/backups/<file>.dump`. Copy backups off the server now and then (Hostinger's VPS backups cover the whole disk weekly).
 

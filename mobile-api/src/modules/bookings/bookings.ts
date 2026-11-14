@@ -7,6 +7,8 @@ import { BOOKING_STATUSES } from "@cleany/rules/statuses";
 import { addDays, dayWindows, isDay, nextFreeTimes, qatarDay, qatarTime } from "@cleany/rules/team";
 import { cancelRequestBody, customerBooking, customerDecision, customerPolicy, customerReceipt, requestCancellation, rescheduleBody, rescheduleBooking, reviewBody, reviewBooking, takeOrderFee } from "@cleany/server/orders";
 import { receiptHtml } from "./receipt-html";
+import { addBookingFiles, bookingFileFor, BOOKING_FILE_LIMITS, canAddBookingFiles, fileResponse } from "@cleany/server/booking-files";
+import { getPrivate, putPrivate } from "@/lib/storage";
 import { availabilityInputs } from "@cleany/server/team";
 import { bilingualMail, type MailLang } from "@cleany/server/mail-layout";
 import { env } from "@/config/env";
@@ -19,7 +21,8 @@ import { authenticate } from "@/middleware/auth.middleware";
 import { parseBody, parseQuery, publicRoute, route } from "@/middleware/route";
 import { optionalText, paged, pageQuery } from "@/utils/paging";
 import { estimateFor, estimateInput } from "@/modules/catalog/catalog";
-import { savedAddress } from "@/modules/addresses/addresses";
+import { PROPERTY_TYPES, savedAddress } from "@/modules/addresses/addresses";
+import { BOOKING_KIT } from "@cleany/rules/kits";
 
 // A booking request from the booking form (the app, and the website without an account): priced on the server like
 // the estimate, checked against the company's free times of day (a team trained for every service, on shift and
@@ -32,13 +35,57 @@ const addressBody = z.object({
   area: text(60).min(1, "Choose the area"),
   zone: text(20).default(""),
   street: text(120).default(""),
+  /** The building number; its name is buildingName */
   building: text(60).default(""),
+  buildingName: text(100).default(""),
   unit: text(60).default(""),
+  floor: text(10).default(""),
+  /** The map pin (the app's saved pin; the website: the current location) */
+  lat: z.number().min(-90).max(90).nullable().optional(),
+  lng: z.number().min(-180).max(180).nullable().optional(),
+  propertyType: z.enum(PROPERTY_TYPES).optional(),
   mapLink: z.union([z.literal(""), z.string().trim().url().max(500)]).default(""),
   notes: text(500).default(""),
 });
 
-const bookingBody = estimateInput.omit({ date: true, window: true }).extend({
+/** The booking kit's options for a question (its keys, as the form sends them) */
+const kitOption = (name: string) => z.enum(BOOKING_KIT.options[name].map((o) => o.k) as [string, ...string[]]);
+
+/**
+ * The form's answers beyond the price's (BOOKING_KIT.form: which family asks which): kept on the booking (`answers`)
+ * and shown to the company and in the booking. Each is checked when sent; the form decides which it asks.
+ */
+const answerFields = {
+  /** apartment · villa · office · commercial · other */
+  propertyType: z.enum(PROPERTY_TYPES).optional(),
+  /** once · daily · weekly · monthly (cleaning). Kept on the booking: repeat visits aren't created yet */
+  frequency: kitOption("frequency").optional(),
+  /** Who brings the equipment: cleany (the team) · customer */
+  equipment: z.enum(["cleany", "customer"]).optional(),
+  /** What needs doing; maintenance: the problem; repair: the damage */
+  description: text(2000).optional(),
+  /** Maintenance: when it started (today · days · weeks · unsure) */
+  started: kitOption("started").optional(),
+  /** Maintenance, repair: urgent · soon · flexible */
+  urgency: kitOption("urgency").optional(),
+  /** Repair: kitchen · bathroom · living · bedroom · outdoor · whole · other */
+  problemLocation: kitOption("problem_location").optional(),
+  /** Facility management: the services needed */
+  requiredServices: z.array(kitOption("required_services")).max(11).optional(),
+  /** Facility management: one_time · monthly · yearly */
+  contract: kitOption("contract").optional(),
+  /** Facility management: the facility's type */
+  facilityType: kitOption("facility_type").optional(),
+  /** Facility management: m² */
+  totalArea: z.coerce.number().min(0).max(10_000_000).optional(),
+  floors: z.coerce.number().int().min(0).max(300).optional(),
+  facilityUnits: z.coerce.number().int().min(0).max(100_000).optional(),
+  /** Maintenance: affected units (AC units, rooms, points) */
+  units: z.coerce.number().int().min(0).max(1000).optional(),
+};
+
+/** The booking request (POST /bookings): also the Swagger docs' schema */
+export const bookingBody = estimateInput.omit({ date: true, window: true }).extend({
   schedule: z.discriminatedUnion("type", [
     z.object({ type: z.literal("immediate") }),
     z.object({
@@ -62,6 +109,11 @@ const bookingBody = estimateInput.omit({ date: true, window: true }).extend({
   address: addressBody.optional(),
   addressId: z.string().uuid().optional(),
   instructions: text(1000).default(""),
+  ...answerFields,
+  /** A business's VAT / tax number (the same as contact.vat) */
+  taxNumber: text(40).optional(),
+  /** The version of the Terms the customer accepted on the last step (GET /legal/terms) */
+  termsVersion: z.coerce.number().int().positive().optional(),
   /** Online payment comes with the card gateway (Go live) */
   payment: z.enum(["cash", "card_on_site"]).default("cash"),
   /** The same key sent twice makes one booking (a double tap, a retry) */
@@ -135,8 +187,8 @@ export const createRoute = publicRoute(async ({ req, ip, locale }) => {
       `INSERT INTO bookings (company_id, member_id, source, lang, customer_type, contact_name, contact_phone, contact_email, business_name, vat_number,
                              category_key, pricing, answers, instructions, address, area_key, booking_type, preferred_date, time_window, alt_date,
                              workers, hours, materials, estimate, subtotal, discount_kind, discount_amount, vat_amount, total, payment_method,
-                             tracking_token_hash, idempotency_key)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32)
+                             tracking_token_hash, idempotency_key, terms_version)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33)
        RETURNING id, ref`,
       [
         company.id,
@@ -148,12 +200,35 @@ export const createRoute = publicRoute(async ({ req, ip, locale }) => {
         input.contact.phone,
         input.contact.email || null,
         input.contact.type === "business" ? input.contact.business || null : null,
-        input.contact.type === "business" ? input.contact.vat || null : null,
+        input.contact.type === "business" ? input.contact.vat || input.taxNumber || null : null,
         input.category,
         result.pricing,
-        JSON.stringify({ rooms: input.rooms, bathrooms: input.bathrooms, size: input.size, workers: input.workers, hours: input.hours, materials: input.materials, wantsQuote: input.wantsQuote }),
+        JSON.stringify({
+          rooms: input.rooms,
+          bathrooms: input.bathrooms,
+          size: input.size,
+          workers: input.workers,
+          hours: input.hours,
+          materials: input.materials,
+          wantsQuote: input.wantsQuote,
+          // The form's other answers, as sent (the property type falls back to the address's)
+          ...Object.fromEntries(Object.keys(answerFields).map((k) => [k, input[k as keyof typeof answerFields]]).filter(([, v]) => v !== undefined && v !== "")),
+          ...(input.propertyType || address.propertyType ? { propertyType: input.propertyType ?? address.propertyType } : {}),
+        }),
         input.instructions || null,
-        JSON.stringify({ zone: address.zone, street: address.street, building: address.building, unit: address.unit, mapLink: address.mapLink, notes: address.notes }),
+        JSON.stringify({
+          zone: address.zone,
+          street: address.street,
+          building: address.building,
+          buildingName: address.buildingName,
+          unit: address.unit,
+          floor: address.floor,
+          lat: address.lat ?? null,
+          lng: address.lng ?? null,
+          propertyType: address.propertyType ?? input.propertyType ?? null,
+          mapLink: address.mapLink,
+          notes: address.notes,
+        }),
         area.key,
         scheduled ? "scheduled" : "immediate",
         day,
@@ -171,6 +246,7 @@ export const createRoute = publicRoute(async ({ req, ip, locale }) => {
         input.payment,
         tracking ? createHash("sha256").update(tracking).digest("hex") : null,
         member ? input.idempotencyKey ?? null : null,
+        input.termsVersion ?? null,
       ],
       tx,
     );
@@ -248,7 +324,10 @@ const SORT_SQL = {
 } as const;
 
 // GET /api/v1/bookings?tab=&status=&category=&q=&sort=newest|oldest|date&page=&pageSize= (signed in)
-//   -> { items: [{ id, ref, status, pricing, categoryKey, preferredDate, timeWindow, startAt, total, company }], total, page, pageSize, pages }
+//   -> { items: [{ id, ref, status, pricing, categoryKey, preferredDate, timeWindow, startAt, endAt, arrivedAt, completedAt, total,
+//        company: { id, kind, nameEn, nameAr }, companyName, services: [{ typeKey, nameEn, nameAr }], hours, workers,
+//        address: { area, zone, street, building }, reviewed, cancelRequest: { status } | null }],
+//        counts: { upcoming, active, past }, total, page, pageSize, pages }
 export const listRoute = route(
   async ({ req, member }) => {
     const q = parseQuery(req, listQuery);
@@ -256,10 +335,20 @@ export const listRoute = route(
     const where = `b.member_id = $1 AND ($2::text IS NULL OR b.status = $2) AND ($3::text IS NULL OR b.category_key = $3)
       AND ($4::text IS NULL OR b.ref ILIKE $4)${q.tab ? ` AND (${TAB_SQL[q.tab]})` : ""}`;
     const values = [member.id, q.status ?? null, q.category ?? null, q.q ? `%${q.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null];
-    const [rows, count] = await Promise.all([
-      queryRows<{ id: string; ref: string; status: string; pricing: string; category_key: string; preferred_date: string | null; time_window: string | null; start_at: Date | null; total: string | null; company: string }>(
-        `SELECT b.id, b.ref, b.status, b.pricing, b.category_key, to_char(b.preferred_date, 'YYYY-MM-DD') AS preferred_date, b.time_window, b.start_at, b.total, co.name_en AS company
-           FROM bookings b JOIN companies co ON co.id = b.company_id
+    const [rows, count, tabs] = await Promise.all([
+      queryRows<{
+        id: string; ref: string; status: string; pricing: string; category_key: string; preferred_date: string | null; time_window: string | null;
+        start_at: Date | null; end_at: Date | null; arrived_at: Date | null; completed_at: Date | null; total: string | null; hours: string | null; workers: number | null;
+        company_id: string; company_kind: string; company_en: string; company_ar: string; address: Record<string, string | undefined>; area_en: string | null; area_ar: string | null; area_key: string | null;
+        services: { typeKey: string; nameEn: string; nameAr: string }[]; reviewed: boolean; cancel_status: string | null;
+      }>(
+        `SELECT b.id, b.ref, b.status, b.pricing, b.category_key, to_char(b.preferred_date, 'YYYY-MM-DD') AS preferred_date, b.time_window, b.start_at, b.end_at,
+                b.arrived_at, b.completed_at, b.total, b.hours, b.workers, co.id AS company_id, co.kind AS company_kind, co.name_en AS company_en, co.name_ar AS company_ar,
+                b.address, b.area_key, ar.name_en AS area_en, ar.name_ar AS area_ar,
+                COALESCE((SELECT json_agg(json_build_object('typeKey', l.type_key, 'nameEn', l.name_en, 'nameAr', l.name_ar) ORDER BY l.sort_order) FROM booking_lines l WHERE l.booking_id = b.id), '[]') AS services,
+                EXISTS (SELECT 1 FROM reviews rv WHERE rv.booking_id = b.id) AS reviewed,
+                (SELECT cr.status FROM cancellation_requests cr WHERE cr.booking_id = b.id ORDER BY cr.created_at DESC LIMIT 1) AS cancel_status
+           FROM bookings b JOIN companies co ON co.id = b.company_id LEFT JOIN service_areas ar ON ar.key = b.area_key
           WHERE ${where}
           ORDER BY ${SORT_SQL[q.sort]} LIMIT $5 OFFSET $6`,
         [...values, q.pageSize, (q.page - 1) * q.pageSize],
@@ -270,15 +359,47 @@ export const listRoute = route(
         values,
         db,
       ),
+      // Each tab's count (the app's tab badges), whatever tab is asked for
+      queryOne<{ upcoming: number; active: number; past: number }>(
+        `SELECT count(*) FILTER (WHERE ${TAB_SQL.upcoming})::int AS upcoming, count(*) FILTER (WHERE ${TAB_SQL.active})::int AS active,
+                count(*) FILTER (WHERE ${TAB_SQL.past})::int AS past
+           FROM bookings b WHERE b.member_id = $1`,
+        [member.id],
+        db,
+      ),
     ]);
-    return ok(
-      paged(
-        rows.map((r) => ({ id: r.id, ref: r.ref, status: r.status, pricing: r.pricing, categoryKey: r.category_key, preferredDate: r.preferred_date, timeWindow: r.time_window, startAt: r.start_at?.toISOString() ?? null, total: r.total === null ? null : Number(r.total), company: r.company })),
+    const iso = (d: Date | null) => d?.toISOString() ?? null;
+    return ok({
+      ...paged(
+        rows.map((r) => ({
+          id: r.id,
+          ref: r.ref,
+          status: r.status,
+          pricing: r.pricing,
+          categoryKey: r.category_key,
+          preferredDate: r.preferred_date,
+          timeWindow: r.time_window,
+          startAt: iso(r.start_at),
+          endAt: iso(r.end_at),
+          arrivedAt: iso(r.arrived_at),
+          completedAt: iso(r.completed_at),
+          total: r.total === null ? null : Number(r.total),
+          company: { id: r.company_id, kind: r.company_kind, nameEn: r.company_en, nameAr: r.company_ar || r.company_en },
+          /** The company's name (kept for the app versions that read it as a string) */
+          companyName: r.company_en,
+          services: r.services,
+          hours: r.hours === null ? null : Number(r.hours),
+          workers: r.workers,
+          address: { area: r.area_key ? { key: r.area_key, nameEn: r.area_en, nameAr: r.area_ar } : null, zone: r.address.zone ?? "", street: r.address.street ?? "", building: r.address.building ?? "" },
+          reviewed: r.reviewed,
+          cancelRequest: r.cancel_status ? { status: r.cancel_status } : null,
+        })),
         count?.n ?? 0,
         q.page,
         q.pageSize,
       ),
-    );
+      counts: tabs ?? { upcoming: 0, active: 0, past: 0 },
+    });
   },
   { empty: { items: [], total: 0, page: 1, pageSize: 20, pages: 1 } },
 );
@@ -296,8 +417,63 @@ async function bookingOwner(req: NextRequest) {
   return { memberId: member?.id ?? null, tokenHash: token ? createHash("sha256").update(token).digest("hex") : null };
 }
 
-// GET /api/v1/bookings/:id -> { booking, company, lines, team, quotes: { initial, final }, siteVisit, events, can }
-export const detailRoute = publicRoute<{ id: string }>(async ({ req, params }) => ok(await customerBooking(db, params.id, await bookingOwner(req))));
+/** The booking as the customer sees it, each photo or video with the address to fetch it */
+async function customerView(id: string, who: Awaited<ReturnType<typeof bookingOwner>>) {
+  const b = await customerBooking(db, id, who);
+  return { ...b, files: b.files.map((f) => ({ ...f, url: `/api/v1/bookings/${b.booking.id}/files/${f.id}` })) };
+}
+
+// GET /api/v1/bookings/:id -> { booking, company, lines, team, quotes: { initial, final }, siteVisit, cancellation, files, due,
+//   reviewUntil, events, can, review } (signed in, or the website's private link: X-Booking-Token / ?token=)
+export const detailRoute = publicRoute<{ id: string }>(async ({ req, params }) => ok(await customerView(params.id, await bookingOwner(req))));
+
+/** The booking's id and status when it's this customer's (BOOKING_NOT_FOUND otherwise) */
+async function ownBooking(id: string, who: Awaited<ReturnType<typeof bookingOwner>>, lock = false) {
+  const b = /^[0-9a-f-]{36}$/i.test(id)
+    ? await queryOne<{ id: string; status: string }>(
+        `SELECT id, status FROM bookings WHERE id = $1 AND ((member_id IS NOT NULL AND member_id = $2) OR (tracking_token_hash IS NOT NULL AND tracking_token_hash = $3))${lock ? " FOR UPDATE" : ""}`,
+        [id, who.memberId, who.tokenHash],
+      )
+    : null;
+  if (!b) throw new AppError("BOOKING_NOT_FOUND", "This booking doesn't exist");
+  return b;
+}
+
+// POST /api/v1/bookings/:id/files  multipart: files (1–6 photos or videos) -> 201 { files: [{ id, kind, name, mimeType, sizeBytes, width, height, url }] }
+//   Right after the booking request (step 5's photos and videos), until the work starts. Up to 6 in all; a photo up to
+//   10 MB (JPG, PNG or WebP: kept as WebP), a video up to 40 MB (MP4, MOV, WebM), 100 MB in all.
+export const uploadFilesRoute = publicRoute<{ id: string }>(async ({ req, params, ip }) => {
+  if (hitRateLimit(`booking-files:${ip}`, 30, 60 * 60_000)) throw Errors.tooManyAttempts();
+  const who = await bookingOwner(req);
+  const booking = await ownBooking(params.id, who);
+  if (!canAddBookingFiles(booking.status)) throw new AppError("FILES_CLOSED", "Photos and videos can be added until the work starts");
+  let form: FormData;
+  try {
+    form = await req.formData();
+  } catch {
+    throw new AppError("VALIDATION_ERROR", "Send the files as multipart/form-data (files)");
+  }
+  const files = form.getAll("files").filter((f): f is File => typeof f !== "string" && f.size > 0);
+  if (files.length > BOOKING_FILE_LIMITS.files) throw new AppError("TOO_MANY_FILES", `Up to ${BOOKING_FILE_LIMITS.files} photos or videos for a booking`);
+  // Larger than any file can be: refused before reading it (the exact checks, by content, follow)
+  const huge = files.find((f) => f.size > BOOKING_FILE_LIMITS.videoBytes);
+  if (huge) throw huge.type.startsWith("video/") ? new AppError("VIDEO_TOO_LARGE", "A video can be up to 40 MB") : new AppError("FILE_TOO_LARGE", "A photo can be up to 10 MB");
+  const bodies = await Promise.all(files.map(async (f) => ({ name: f.name, body: Buffer.from(await f.arrayBuffer()) })));
+  const saved = await withTransaction(async (tx) => {
+    await ownBooking(params.id, who, true);
+    return addBookingFiles(tx, params.id, bodies, putPrivate);
+  });
+  return created({ files: saved.map((f) => ({ ...f, url: `/api/v1/bookings/${params.id}/files/${f.id}` })) });
+});
+
+// GET /api/v1/bookings/:id/files/:fileId -> the photo (WebP) or video (signed in, or the private link)
+export const fileRoute = publicRoute<{ id: string; fileId: string }>(async ({ req, params }) => {
+  const booking = await ownBooking(params.id, await bookingOwner(req));
+  const file = await bookingFileFor(db, booking.id, params.fileId);
+  const body = await getPrivate(file.storage_key);
+  if (!body) throw new AppError("FILE_NOT_FOUND", "This file doesn't exist");
+  return fileResponse(file, body);
+});
 
 const decisionBody = z.object({ reason: text(500).optional() });
 
@@ -308,7 +484,7 @@ const decide = (move: "approveVisit" | "declineVisit" | "acceptFinal" | "decline
     const text = await req.text();
     const body = decisionBody.parse(text ? JSON.parse(text) : {});
     await withTransaction((tx) => customerDecision(tx, params.id, who, move, body.reason));
-    return ok(await customerBooking(db, params.id, who));
+    return ok(await customerView(params.id, who));
   });
 
 // POST /api/v1/bookings/:id/visit/approve · /visit/decline { reason? } -> the booking (the free site visit, after the initial quotation)
@@ -326,7 +502,7 @@ export const rescheduleRoute = publicRoute<{ id: string }>(async ({ req, params 
   const who = await bookingOwner(req);
   const body = await parseBody(req, rescheduleBody);
   await withTransaction((tx) => rescheduleBooking(tx, params.id, who, body));
-  return ok(await customerBooking(db, params.id, who));
+  return ok(await customerView(params.id, who));
 });
 
 // POST /api/v1/bookings/:id/cancel-request { reason, note? } -> the booking (a partner's: the company accepts or declines)
@@ -334,7 +510,7 @@ export const cancelRequestRoute = publicRoute<{ id: string }>(async ({ req, para
   const who = await bookingOwner(req);
   const body = await parseBody(req, cancelRequestBody);
   await withTransaction((tx) => requestCancellation(tx, params.id, who, body));
-  return ok(await customerBooking(db, params.id, who));
+  return ok(await customerView(params.id, who));
 });
 
 /** The company's owners hear of a new order by email too (after it is saved; a failure is only logged) */
@@ -366,7 +542,7 @@ export const reviewRoute = publicRoute<{ id: string }>(async ({ req, params }) =
   const who = await bookingOwner(req);
   const body = await parseBody(req, reviewBody);
   await withTransaction((tx) => reviewBooking(tx, params.id, who, body));
-  return ok(await customerBooking(db, params.id, who));
+  return ok(await customerView(params.id, who));
 });
 
 // GET /api/v1/bookings/:id/receipt -> { number, issuedAt, company, customer, address, visit, lines, money, payments, paid, due }

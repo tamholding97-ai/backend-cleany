@@ -1,6 +1,7 @@
 // OpenAPI 3 description of the Companies API, served at /api/openapi.json and shown by Swagger UI at
 // /api/docs. Built from the ROUTES table below: one line per endpoint. Add a line with every new route.
 
+import { fromExample } from "@cleany/server/openapi-schema";
 import { APP_NAME } from "@/config/brand";
 
 type Method = "get" | "post" | "put" | "patch" | "delete";
@@ -22,8 +23,74 @@ interface RouteDoc {
   multipart?: Record<string, string>;
   example?: unknown;
   status?: 200 | 201;
+  /** The answer is a file (a customer's photo or video), not JSON */
+  file?: true;
   errors?: [string, string][];
 }
+
+// One order as GET /orders/{id} (and every step) answers it; the Team app's job (GET /staff/jobs/{id}) is the same
+// without the order fee, the customer's email and the timeline
+const ORDER_EXAMPLE = {
+  order: {
+    id: "…",
+    ref: "CLN-40003",
+    status: "assigned",
+    statusAt: "…",
+    tab: "upcoming",
+    source: "app",
+    pricing: "estimate",
+    category: { key: "deep_cleaning", nameEn: "Deep Cleaning", nameAr: "التنظيف العميق" },
+    customer: { type: "individual", name: "Test Customer", phone: "+97455123456", email: "demo@cleany.qa", business: null, taxNumber: null, signedIn: true },
+    address: { zone: "66", street: "Porto Arabia", building: "9", buildingName: "Tower 9", unit: "1204", floor: "12", lat: 25.3701, lng: 51.5513, propertyType: "apartment", mapLink: "", notes: "Call on arrival." },
+    area: { key: "the_pearl", nameEn: "The Pearl", nameAr: "اللؤلؤة" },
+    instructions: "Please focus on the kitchen.",
+    answers: { rooms: 2, bathrooms: 2, size: null, workers: 2, hours: 4, materials: true, wantsQuote: false, propertyType: "apartment", frequency: "once", equipment: "cleany" },
+    immediate: false,
+    preferredDate: "2026-11-16",
+    timeWindow: "afternoon",
+    altDate: null,
+    startAt: "2026-11-16T10:00:00.000Z",
+    endAt: "2026-11-16T14:00:00.000Z",
+    timeConfirmedAt: "…",
+    workers: 2,
+    hours: 4,
+    materials: true,
+    onTheWayAt: null,
+    arrivedAt: null,
+    startedAt: null,
+    completedAt: null,
+    cancelReason: null,
+    cancelledAt: null,
+    rescheduled: 0,
+    termsVersion: 3,
+    money: { subtotal: 480, discountKind: null, discount: 0, vat: 24, total: 504, paymentMethod: "cash", paymentStatus: "due", feePct: 15, fee: 75.6 },
+    createdAt: "…",
+  },
+  quotes: { initial: null, final: null },
+  cancellation: null,
+  siteVisit: null,
+  files: [{ id: "…", kind: "image", name: "kitchen.webp", mimeType: "image/webp", sizeBytes: 184220, width: 1600, height: 1200, createdAt: "…", url: "/api/v1/orders/…/files/…" }],
+  lines: [{ id: "…", typeKey: "deep_home", nameEn: "Deep cleaning", nameAr: "التنظيف العميق", hours: 4, rate: 60, amount: 480, done: false }],
+  team: [{ id: "…", name: "Maria Santos", nameAr: "ماريا سانتوس", phone: "+97455121001", jobTitle: "Team leader" }],
+  payments: [],
+  events: [{ id: "…", kind: "status", status: "assigned", actorType: "company", by: "Hamad Al Kuwari", note: null, data: {}, createdAt: "…" }],
+  can: { accept: false, sendInitial: false, scheduleVisit: false, inspect: false, sendFinal: false, assign: true, onTheWay: true, arrive: false, start: true, checklist: false, finish: false, collect: false, unable: true, decideCancel: false },
+};
+const { fee: _fee, feePct: _feePct, ...JOB_MONEY } = ORDER_EXAMPLE.order.money;
+const { email: _email, ...JOB_CUSTOMER } = ORDER_EXAMPLE.order.customer;
+const JOB_EXAMPLE = {
+  order: { ...ORDER_EXAMPLE.order, money: JOB_MONEY, customer: JOB_CUSTOMER },
+  role: "work",
+  quotes: ORDER_EXAMPLE.quotes,
+  siteVisit: null,
+  files: [{ ...ORDER_EXAMPLE.files[0], url: "/api/v1/staff/jobs/…/files/…" }],
+  lines: ORDER_EXAMPLE.lines,
+  team: ORDER_EXAMPLE.team,
+  payments: [],
+  can: { onTheWay: true, arrive: false, start: true, checklist: false, finish: false, collect: false, inspect: false },
+};
+const FILE_TEXT =
+  "The file itself: a photo (image/webp) or a video (video/mp4, video/quicktime or video/webm), with the same token. In the app, load it with the `Authorization` header (it's private: no public link).";
 
 const TOKENS_EXAMPLE = {
   accessToken: "eyJhbGciOiJIUzI1NiJ9…",
@@ -791,7 +858,7 @@ const ROUTES: RouteDoc[] = [
     path: "/api/v1/team",
     tag: "Team & schedule",
     access: "signedIn",
-    summary: "Add a team member (no login: the office gives them work)",
+    summary: "Add a team member (the office gives them work; their Team app sign-in: POST /team/{id}/login)",
     description: "`shift`: the days and the usual hours, `hours` other hours on some of those days, `dates` a date's own hours (worked even on a day off of the week). `daysOff`: dates. Answers 201 with the member.",
     body: { name: "Lina Haddad", nameAr: "لينا حداد", phone: "+974 5500 7788", jobTitle: "Cleaner", skills: ["res_regular"], shift: { days: ["sun", "mon", "tue", "wed", "thu"], from: "08:00", to: "17:00", hours: {}, dates: {} }, daysOff: [], status: "active", notes: "" },
     errors: [
@@ -860,8 +927,14 @@ const ROUTES: RouteDoc[] = [
     tag: "Orders",
     access: "signedIn",
     summary: "One order: the visit, the customer, the money (and the order fee), the team, the payments, the timeline, and the steps open now (`can`)",
+    description:
+      "`order.answers`: every answer of the booking form (property type, equipment, frequency, the problem's description…, as the customer gave them); " +
+      "`order.address`: the map pin (`lat`/`lng`), building name, floor; `files`: the customer's photos and videos (GET each `url` with the same token); " +
+      "`can`: the steps open now (each a POST below). Every step answers the order as it is after it.",
+    example: ORDER_EXAMPLE,
     errors: [["ORDER_NOT_FOUND", "Not this company's"]],
   },
+  { method: "get", path: "/api/v1/orders/{id}/files/{fileId}", tag: "Orders", access: "signedIn", summary: "One of the customer's photos or videos sent with the request", description: FILE_TEXT, file: true, errors: [["ORDER_NOT_FOUND", "Not this company's"], ["FILE_NOT_FOUND", "Not this order's"]] },
   { method: "get", path: "/api/v1/orders/{id}/candidates", tag: "Orders", access: "signedIn", summary: "Who can do it: every active member, `free` when trained for every service and free for the whole visit, else `reason` (busy, not_trained)", example: { needed: 2, members: [{ id: "…", name: "Joy Mendoza", free: true, reason: null }] } },
   {
     method: "post",
@@ -889,7 +962,7 @@ const ROUTES: RouteDoc[] = [
   },
   { method: "post", path: "/api/v1/orders/{id}/on-the-way", tag: "Orders", access: "signedIn", summary: "The team is on its way (the customer is told)", errors: [["NO_TEAM", "No team yet"]] },
   { method: "post", path: "/api/v1/orders/{id}/arrived", tag: "Orders", access: "signedIn", summary: "The team arrived (after On the way)" },
-  { method: "post", path: "/api/v1/orders/{id}/start", tag: "Orders", access: "signedIn", summary: "Start the visit (assigned → in progress; the customer is told)" },
+  { method: "post", path: "/api/v1/orders/{id}/start", tag: "Orders", access: "signedIn", summary: "Start the visit (assigned → in progress; the customer is told). Straight from assigned too: On the way and Arrived are optional (Start records the arrival)" },
   { method: "post", path: "/api/v1/orders/{id}/checklist", tag: "Orders", access: "signedIn", summary: "The checklist: the visit's services done so far (booking line ids)", body: { done: ["…"] } },
   { method: "post", path: "/api/v1/orders/{id}/finish", tag: "Orders", access: "signedIn", summary: "Finish the visit (in progress → completed; the customer is asked to rate it)" },
   {
@@ -971,10 +1044,11 @@ const ROUTES: RouteDoc[] = [
   {"method":"get","path":"/api/v1/staff/me","tag":"Team app: employees","access":"staff","summary":"The signed-in member and their company","example":{"id":"…","employeeId":"E1001","name":"Grace Wanjiru","nameAr":"غريس وانجيرو","jobTitle":"Cleaner","phone":null,"lang":"en","company":{"id":"…","nameEn":"Sidra Cleaning","nameAr":"سدرة","kind":"partner"}}},
   {"method":"put","path":"/api/v1/staff/me/password","tag":"Team app: employees","access":"staff","summary":"Change the member's own password (their other sign-ins end)","body":{"currentPassword":"Team-pass-123","newPassword":"New-pass-456"},"errors":[["WRONG_PASSWORD","The current password isn't right"],["WEAK_PASSWORD","At least 8 characters"]]},
   {"method":"get","path":"/api/v1/staff/schedule","tag":"Team app: employees","access":"staff","summary":"The member's own days: shift (or off) and their jobs and site visits, in order","description":"Query: `from` (YYYY-MM-DD, default today in Qatar), `days` (1–31, default 7).","query":["from","days"],"example":{"from":"2026-11-12","today":"2026-11-12","open":[],"days":[{"day":"2026-11-12","shift":{"from":"08:00","to":"17:00"},"items":[{"kind":"job","bookingId":"…","ref":"CLN-40012","status":"assigned","start":"…","end":"…"}]}]}},
-  {"method":"get","path":"/api/v1/staff/jobs/{id}","tag":"Team app: employees","access":"staff","summary":"One of the member's jobs (the booking id): the visit, customer, address, services, payment, and the steps open to them","description":"`role`: `work` (assigned to the job) or `site_visit` (the inspection before a quotation). No order fee and no internal timeline. Another job answers ORDER_NOT_FOUND.","example":{"role":"work","can":{"onTheWay":true,"arrive":false,"start":false,"checklist":false,"finish":false,"collect":false,"inspect":false}},"errors":[["ORDER_NOT_FOUND","Not one of the member's jobs"]]},
+  {"method":"get","path":"/api/v1/staff/jobs/{id}","tag":"Team app: employees","access":"staff","summary":"One of the member's jobs (the booking id): the visit, customer, address, services, payment, the customer's photos and videos, and the steps open to them","description":"`role`: `work` (assigned to the job) or `site_visit` (the inspection before a quotation). No order fee, no customer email and no internal timeline. `order.answers`: the booking form's answers; `files`: the customer's photos and videos (GET each `url` with the member's token). `can.start` is true from `assigned`: On the way and Arrived are optional. Another job answers ORDER_NOT_FOUND.","example":JOB_EXAMPLE,"errors":[["ORDER_NOT_FOUND","Not one of the member's jobs"]]},
+  {"method":"get","path":"/api/v1/staff/jobs/{id}/files/{fileId}","tag":"Team app: employees","access":"staff","summary":"One of the customer's photos or videos on the member's job","description":FILE_TEXT,"file":true,"errors":[["ORDER_NOT_FOUND","Not one of the member's jobs"],["FILE_NOT_FOUND","Not this job's"]]},
   {"method":"post","path":"/api/v1/staff/jobs/{id}/on-the-way","tag":"Team app: employees","access":"staff","summary":"On the way (the customer is told)"},
   {"method":"post","path":"/api/v1/staff/jobs/{id}/arrived","tag":"Team app: employees","access":"staff","summary":"Arrived"},
-  {"method":"post","path":"/api/v1/staff/jobs/{id}/start","tag":"Team app: employees","access":"staff","summary":"Start the work"},
+  {"method":"post","path":"/api/v1/staff/jobs/{id}/start","tag":"Team app: employees","access":"staff","summary":"Start the work: straight from assigned too (On the way and Arrived are optional; it records the arrival)"},
   {"method":"post","path":"/api/v1/staff/jobs/{id}/checklist","tag":"Team app: employees","access":"staff","summary":"Tick the services done","body":{"done":["line id"]}},
   {"method":"post","path":"/api/v1/staff/jobs/{id}/finish","tag":"Team app: employees","access":"staff","summary":"Finish the work"},
   {"method":"post","path":"/api/v1/staff/jobs/{id}/payment","tag":"Team app: employees","access":"staff","summary":"Payment collected on site","body":{"method":"cash","amount":135.9}},
@@ -1006,10 +1080,11 @@ function operation(r: RouteDoc) {
     description: [ACCESS_TEXT[r.access], r.description].filter(Boolean).join("\n\n"),
     ...(r.access === "public" ? {} : { security: [{ bearerAuth: [] }] }),
     parameters: [
+      ...[...r.path.matchAll(/\{(\w+)\}/g)].map((m) => ({ name: m[1], in: "path", required: true, schema: { type: "string" } })),
       ...(r.query ?? []).map((name) => ({ name, in: "query", required: false, schema: { type: "string" } })),
       { $ref: "#/components/parameters/AcceptLanguage" },
     ],
-    ...(r.body ? { requestBody: { required: true, content: { "application/json": { schema: { type: "object" }, example: r.body } } } } : {}),
+    ...(r.body ? { requestBody: { required: true, content: { "application/json": { schema: fromExample(r.body), example: r.body } } } } : {}),
     ...(r.multipart
       ? {
           requestBody: {
@@ -1028,15 +1103,20 @@ function operation(r: RouteDoc) {
         }
       : {}),
     responses: {
-      [r.status ?? 200]: {
-        description: "OK",
-        content: {
-          "application/json": {
-            schema: { type: "object", properties: { success: { type: "boolean", example: true }, data: {} } },
-            ...(r.example ? { example: { success: true, data: r.example } } : {}),
+      [r.status ?? 200]: r.file
+        ? {
+            description: "The file (errors answer JSON)",
+            content: Object.fromEntries(["image/webp", "video/mp4", "video/quicktime", "video/webm"].map((t) => [t, { schema: { type: "string", format: "binary" } }])),
+          }
+        : {
+            description: "OK",
+            content: {
+              "application/json": {
+                schema: { type: "object", properties: { success: { type: "boolean", example: true }, data: r.example === undefined ? {} : fromExample(r.example) } },
+                ...(r.example ? { example: { success: true, data: r.example } } : {}),
+              },
+            },
           },
-        },
-      },
       400: { description: `Failed. Codes:\n\n${errorList(usual)}`, content: { "application/json": { schema: ERROR } } },
       ...(r.access === "public"
         ? {}

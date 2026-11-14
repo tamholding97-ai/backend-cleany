@@ -1,10 +1,12 @@
-import type { ClientInfo } from "@/lib/client-info";
+import { type ClientInfo, requestOrigin } from "@/lib/client-info";
 import { created, ok, okWith } from "@/lib/response";
 import { successMessage } from "@/i18n/messages";
 import type { Locale } from "@/config/constants";
 import { parseBody, publicRoute, route } from "@/middleware/route";
+import { confirmEmailPage } from "./auth.emails";
 import {
   changePassword,
+  confirmEmailWithLink,
   forgotPassword,
   appleSignIn,
   googleSignIn,
@@ -41,11 +43,12 @@ const signInReply = (result: object, locale: Locale) =>
   "twoFactorRequired" in result ? okWith(result, "TWO_FACTOR_REQUIRED", successMessage("TWO_FACTOR_REQUIRED", locale)) : ok(result);
 
 /** The request details a sign-in records. */
-const signInRequest = (ctx: { ip: string; userAgent: string | null; client: ClientInfo }, body: { deviceName?: string }) => ({
+const signInRequest = (ctx: { req: Request; ip: string; userAgent: string | null; client: ClientInfo }, body: { deviceName?: string }) => ({
   ip: ctx.ip,
   userAgent: ctx.userAgent,
   client: ctx.client,
   deviceName: body.deviceName,
+  origin: requestOrigin(ctx.req),
 });
 
 // Every body identifies the member by `email` OR `phone` (exactly one).
@@ -114,4 +117,17 @@ export const resetPasswordRoute = publicRoute(async ({ req, ip }) =>
 // POST /api/v1/auth/change-password  (signed in)  { currentPassword, newPassword }
 export const changePasswordRoute = route(async ({ req, member, client }) =>
   ok(await changePassword(member, await parseBody(req, changePasswordBody, NEW_PASSWORD_CODES), client)),
+);
+
+// GET /api/v1/auth/confirm-email?token=…  (the button in the confirmation email) -> an HTML page: confirmed, expired
+// (send it again from the app: POST /profile/email/resend) or not valid. Works once; a second click says confirmed.
+export const confirmEmailRoute = publicRoute(
+  async ({ req }) => {
+    const result = await confirmEmailWithLink(req.nextUrl.searchParams.get("token") ?? "");
+    return new Response(confirmEmailPage(result), {
+      status: result === "confirmed" ? 200 : 400,
+      headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" },
+    });
+  },
+  { skipMaintenance: true, skipVersionCheck: true },
 );

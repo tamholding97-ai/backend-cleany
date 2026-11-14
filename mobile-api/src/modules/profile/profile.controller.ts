@@ -1,6 +1,7 @@
+import { requestOrigin } from "@/lib/client-info";
 import { AppError } from "@/lib/errors";
 import { ok } from "@/lib/response";
-import { confirmContactChange, sendContactChangeCode } from "@/modules/auth/auth.service";
+import { confirmContactChange, confirmEmailWithCode, resendEmailConfirmation, sendContactChangeCode } from "@/modules/auth/auth.service";
 import { contactChangeBody, contactChangeVerifyBody } from "@/modules/auth/auth.validation";
 import { parseBody, route } from "@/middleware/route";
 import { closeAccount, editProfile, getProfile } from "./profile.service";
@@ -42,10 +43,19 @@ export const emailCode = route(async ({ req, member, locale, ip }) => {
   return ok(await sendContactChangeCode(member, { email: body.email }, ip, locale));
 });
 
-// POST /api/v1/profile/email/verify  (signed in)  { email, code }  -> the profile (with the new email, verified)
+// POST /api/v1/profile/email/verify  (signed in)
+//   { email, code }: the code sent to a NEW email (POST /profile/email) -> the profile (with the new email, verified)
+//   { code }: the code in the confirmation email after signing up with a mobile number and an email -> the profile
+//   (emailVerified: true). The same email's button does it too (GET /auth/confirm-email).
 export const emailVerify = route(async ({ req, member, locale }) => {
   const body = await parseBody(req, contactChangeVerifyBody);
-  if (!body.email || body.phone) throw new AppError("VALIDATION_ERROR", "Send the new email and the code");
-  await confirmContactChange(member, { email: body.email, code: body.code });
+  if (body.phone) throw new AppError("VALIDATION_ERROR", "Send the email and the code, or the code only");
+  if (body.email) await confirmContactChange(member, { email: body.email, code: body.code });
+  else await confirmEmailWithCode(member, body.code);
   return ok(await getProfile(member.id, locale));
 });
+
+// POST /api/v1/profile/email/resend  (signed in)  -> { emailSent, destination, expiresInSeconds, resendAfterSeconds }
+// "Send email again": a new confirmation email (a button and a code, valid a day) for the account's unconfirmed email.
+// NO_EMAIL / EMAIL_ALREADY_CONFIRMED; asked again within a minute, nothing is sent (resendAfterSeconds says how long).
+export const emailResend = route(async ({ req, member, locale, ip }) => ok(await resendEmailConfirmation(member, ip, locale, requestOrigin(req))));

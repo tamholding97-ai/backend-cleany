@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
-import { AlertCircle, Building2, Check, MapPin, Phone } from "lucide-react";
+import { AlertCircle, Building2, Check, MapPin, Phone, Video } from "lucide-react";
+import { BOOKING_KIT } from "@cleany/rules/kits";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Breadcrumbs } from "@/components/ui/breadcrumbs";
@@ -70,6 +71,104 @@ export function OrderPage({ id, admin = false }) {
   return <Loaded data={data} list={list} admin={admin} />;
 }
 
+// The form's answers shown on an order (BOOKING_KIT.fields gives each one's name, BOOKING_KIT.options its choices)
+const ANSWERS = [
+  ["propertyType", "property_type"],
+  ["size", "size"],
+  ["frequency", "frequency"],
+  ["equipment", null],
+  ["description", "description"],
+  ["started", "started"],
+  ["urgency", "urgency"],
+  ["problemLocation", "problem_location"],
+  ["units", "units"],
+  ["requiredServices", "required_services"],
+  ["contract", "contract"],
+  ["facilityType", "facility_type"],
+  ["totalArea", "total_area"],
+  ["floors", "floors"],
+  ["facilityUnits", "facility_units"],
+];
+
+/** An answer as words: a choice's name from the kit, a list joined, a number as it is */
+function answerText(locale, field, value) {
+  const choice = (v) => {
+    const o = BOOKING_KIT.options[field]?.find((x) => x.k === v);
+    return o ? pick(locale, o.en, o.ar) : String(v);
+  };
+  if (Array.isArray(value)) return value.map(choice).join(", ");
+  return BOOKING_KIT.options[field] ? choice(value) : String(value);
+}
+
+/** The details the customer gave beyond the price's (property, the problem, the facility…) */
+function Answers({ order }) {
+  const t = useTranslations("orders");
+  const locale = useLocale();
+  const a = order.answers ?? {};
+  // Only what was answered: an empty field, an empty list or a size of 0 (the form's default) says nothing
+  const given = (v) => v !== undefined && v !== null && v !== "" && v !== 0 && !(Array.isArray(v) && !v.length);
+  const rows = ANSWERS.filter(([key]) => given(a[key])).map(([key, field]) => {
+    const label = field ? pick(locale, BOOKING_KIT.fields[field]?.en ?? key, BOOKING_KIT.fields[field]?.ar) : t("equipment");
+    const value = key === "equipment" ? t(a[key] === "customer" ? "equipmentCustomer" : "equipmentCompany") : answerText(locale, field, a[key]);
+    return { key, label, value: key === "size" || key === "totalArea" ? `${value} m²` : value };
+  });
+  if (!rows.length) return null;
+  return (
+    <section className={section}>
+      {heading(t("details"))}
+      <dl className="divide-line divide-y">
+        {rows.map((r) =>
+          r.key === "description" ? (
+            <div key={r.key} className="py-1.5 text-[13.5px]">
+              <dt className="text-muted">{r.label}</dt>
+              <dd dir="auto" className="text-ink mt-0.5 whitespace-pre-line">
+                {r.value}
+              </dd>
+            </div>
+          ) : (
+            <Row key={r.key} label={r.label}>
+              {r.value}
+            </Row>
+          ),
+        )}
+      </dl>
+    </section>
+  );
+}
+
+/** A private photo or video: fetched with the sign-in, shown from an object URL */
+function CustomerFile({ file, admin, label }) {
+  const [src, setSrc] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    let objectUrl = null;
+    (admin ? bookingsService.file(file.url) : ordersService.file(file.url))
+      .then((blob) => {
+        objectUrl = URL.createObjectURL(blob);
+        if (alive) setSrc(objectUrl);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [file.url, admin]);
+  if (!src)
+    return (
+      <div className="bg-paper grid h-28 place-items-center rounded-xl">
+        <Spinner />
+      </div>
+    );
+  return file.kind === "video" ? (
+    <video src={src} controls preload="metadata" className="border-line h-28 w-full rounded-xl border bg-black object-cover" aria-label={label} />
+  ) : (
+    <a href={src} target="_blank" rel="noreferrer" className="border-line block overflow-hidden rounded-xl border">
+      {/* eslint-disable-next-line @next/next/no-img-element -- a private photo from an object URL */}
+      <img src={src} alt={label} className="h-28 w-full object-cover" />
+    </a>
+  );
+}
+
 function Loaded({ data, list, admin }) {
   const t = useTranslations("orders");
   const tc = useTranslations("common");
@@ -79,7 +178,19 @@ function Loaded({ data, list, admin }) {
   const o = data.order;
   const money = (v) => formatMoney(v ?? 0, locale);
   const a = o.address ?? {};
-  const address = [a.building && `${t("building")} ${a.building}`, a.unit, a.street, a.zone && `${t("zone")} ${a.zone}`].filter(Boolean).join(", ");
+  const address = [
+    a.buildingName,
+    a.building && `${t("building")} ${a.building}`,
+    a.floor && `${t("floor")} ${a.floor}`,
+    a.unit,
+    a.street,
+    a.zone && `${t("zone")} ${a.zone}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  // The map: the pin when there is one, else the link the customer pasted
+  const mapHref = a.lat != null && a.lng != null ? `https://www.google.com/maps?q=${a.lat},${a.lng}` : a.mapLink;
+  const files = data.files ?? [];
 
   return (
     <>
@@ -125,6 +236,22 @@ function Loaded({ data, list, admin }) {
             </dl>
           </section>
 
+          <Answers order={o} />
+
+          {files.length > 0 && (
+            <section className={section}>
+              {heading(t("files"), <span className="text-muted text-[13px]">{files.length}</span>)}
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {files.map((f, i) => (
+                  <div key={f.id} className="relative">
+                    <CustomerFile file={f} admin={admin} label={t(f.kind === "video" ? "videoN" : "photoN", { n: i + 1 })} />
+                    {f.kind === "video" && <Video className="pointer-events-none absolute start-2 top-2 size-4 text-white drop-shadow" aria-hidden />}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
           {o.pricing === "quote" && <QuoteCards data={data} />}
 
           <section className={section}>
@@ -142,8 +269,8 @@ function Loaded({ data, list, admin }) {
                 <MapPin className="text-muted mt-0.5 size-4 shrink-0" aria-hidden />
                 <span>
                   {[o.area && pick(locale, o.area.nameEn, o.area.nameAr), address].filter(Boolean).join(" · ") || "—"}
-                  {a.mapLink && (
-                    <a href={a.mapLink} target="_blank" rel="noreferrer" className="text-brand ms-2 hover:underline">
+                  {mapHref && (
+                    <a href={mapHref} target="_blank" rel="noreferrer" className="text-brand ms-2 hover:underline">
                       {t("map")}
                     </a>
                   )}

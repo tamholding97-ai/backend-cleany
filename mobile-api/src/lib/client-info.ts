@@ -47,3 +47,14 @@ export function requireDevice(client: ClientInfo) {
   }
   return { deviceId: client.deviceId!, platform: client.platform! };
 }
+
+/**
+ * The address the request came to (https://app-api.cleany.qa behind nginx, which passes Host and X-Forwarded-Proto),
+ * for links in emails when PUBLIC_API_URL isn't set.
+ */
+export function requestOrigin(req: Request): string | null {
+  const host = (req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? "").split(",")[0].trim();
+  if (!/^[a-z0-9.-]+(:\d+)?$/i.test(host)) return null;
+  const proto = (req.headers.get("x-forwarded-proto") ?? "").split(",")[0].trim() || (/^(localhost|127\.)/.test(host) ? "http" : "https");
+  return `${proto === "http" ? "http" : "https"}://${host}`;
+}

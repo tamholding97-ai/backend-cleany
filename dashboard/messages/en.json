@@ -3881,7 +3881,15 @@
         "declined": "You declined the customer's cancellation request.",
         "lapsed": "The cancellation request wasn't answered before the visit: it closed."
       }
-    }
+    },
+    "details": "Details",
+    "equipment": "Equipment",
+    "equipmentCompany": "The team brings it",
+    "equipmentCustomer": "The customer has it",
+    "files": "Photos and videos from the customer",
+    "photoN": "Photo {n}",
+    "videoN": "Video {n}",
+    "floor": "Floor"
   },
   "bookings": {
     "title": "Bookings",

@@ -1,0 +1,184 @@
+# Your requests, item by item
+
+The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
+first: it explains the APIs, the flows and what changed.
+
+**Status:** **Done** (on the server once this step is deployed) · **Answer** (it already works this way) ·
+**Decided** (Cleany's decision) · **Step 2** (the Partner app, next) · **Step 3** (Cleany Shop in the Partner app) ·
+**Later** (after steps 2 and 3, in this list's order) · **Content** (Cleany's team fills it in the dashboard; no code).
+
+## 0. The flows
+
+| Part | Status | Answer |
+| --- | --- | --- |
+| 0.1 Normal service | Done / Step 2 | Works today. Start straight from `assigned`: done. "My jobs" (Active / Past), photos when finishing and the cash against the total: step 2. |
+| 0.2 Inspection service | Decided, Step 2 | Exactly your flow, for every company (Cleany included): no initial estimate, no visit approval. README §5.3 shows it, and today's flow until then. |
+| 0.3 Shop order in the Partner app | Decided, Step 3 | Shop orders are delivered by Cleany's own company: its drivers are Cleany team members who sign in with an employee ID. "With my next visit" will show on that visit's job. |
+| 0.4 Other paths | Answer | Cancel request, reschedule and unable work as listed. An expired quotation stays `quote_sent` with `quotes.final.expired: true`; accepting it answers `QUOTE_EXPIRED` and the company can send a new one. |
+| 0.5 Status names | Done | One list for both APIs, and each tab's statuses: README §6. `visit_approval` / `visit_approved` stay only on requests made before step 2; `reviewing` exists (rare). |
+
+## 1. Most urgent (P1)
+
+| # | Status | Answer |
+| --- | --- | --- |
+| C2 | Done | Customer `+974 5512 3456` / `demo@cleany.qa`, password `cleany123`, with sample bookings in every state (README §7). |
+| P4 | Done | Admins `ops@sidra.qa`, `desk@sidra.qa`, `ops@cleany.qa`; employees `E1001`–`E1004` (README §7). |
+| C7 | Done | Exactly your flow: README §3.1. The email's confirmation is one email with a button **and** a 6-digit code (24 hours); `POST /profile/email/resend` and `POST /profile/email/verify { code }`. |
+| C80 | Done | Every answer is a field of `POST /bookings` (README §4.2) and comes back in `booking.answers`; the full body is in Swagger. |
+| C81 | Decided | `frequency` is kept on the booking (and shown to the company), but repeat visits aren't created yet. Show it as the customer's wish ("weekly, ask the company"), not as booked repeats. How repeats will work comes later. |
+| C82 | Done | `address.lat`, `lng`, `buildingName`, `floor`, `propertyType` (a saved address's too). |
+| C85 | Done | `GET /bookings/{id}`: `events[] { kind, status, note, createdAt }` (the timeline), `booking.createdAt`, `onTheWayAt`, `arrivedAt`, `startedAt`, `completedAt`, `cancelledAt`, `rescheduled` (a count). The confirmed time: `startAt` and `timeConfirmedAt`; what the customer asked: `preferredDate`, `timeWindow`, `altDate`. |
+| C86 | Done | `booking.money { subtotal, discountKind, discount, vat, total, paymentMethod, paymentStatus }` and `lines[] { typeKey, nameEn, nameAr, hours, rate, amount }`; the team size is `booking.workers`. |
+| C87 | Done | `booking.answers`: `rooms`, `bathrooms`, `size`, `workers`, `hours`, `materials`, `wantsQuote` and every answer of the form. |
+| C4 | Done | The status list: README §6. The policy's `reason` values are listed with `GET /bookings/{id}/policy` in Swagger. |
+| C6, C92 | Later | Card payments wait for the card gateway Cleany chooses. Already there: `due { amount, reason: outstanding · late_fee, expiresAt }` on the booking. `payment: "pay_link"` and `POST /bookings/{id}/pay` come with the gateway. |
+| C1 | Done | Najma had no team in the sample data (it has two members now, so its times are real). Cleany's AC technician works from 12:00, so AC mornings answer `no_team` (new reason) instead of `full`. Sidra's Fridays: the morning is `closed` (Cleany serves Fridays from 13:00) and the rest `no_team` (Sidra's team doesn't work Fridays). Answers change during the day because of the lead time (a time less than `leadMinutes` away becomes `past`) and as other bookings take the team. |
+| Employee sign-in | Done, Decided | Built: employees sign in with their **employee ID** and password, not an email (README §3.3). Forgot password: the company sets a new one. Start from `assigned`: done. "My jobs" as a list, and the employee sending the final quotation: step 2. |
+| Job photos | Step 2 | Up to 4 photos on finish. |
+| P6 | Step 2 | As decided (0.2). |
+| P18 | Step 3 | As decided (0.3). |
+| P10 | Done | `GET /orders/{id}` is documented in full in Swagger (README §5.1); every step answers the same shape. |
+
+## 2. Customer app
+
+### 2.1 Sign-in, sign-up and codes
+
+| # | Status | Answer |
+| --- | --- | --- |
+| C49 | Answer | Every code is valid **1 minute**. Forgot password: after the code is checked, the new password can be set for 10 minutes (that's the "10 minutes"). The sign-up email's confirmation: 24 hours. |
+| C51 | Later | With the sessions list (C56). |
+
+### 2.2 App start
+
+| # | Status | Answer |
+| --- | --- | --- |
+| C52 | Later | Meanwhile every call answers `MAINTENANCE` with the team's message while it's on (`/app/version`, `/app/errors`, `/legal/{kind}` keep working). |
+| C53 | Content | Cleany's team sets the minimum and latest versions and the store links in the dashboard → App versions. |
+| C54, C13 | Later | Swagger now types `/app/config`'s answer from its example. `nextAvailable.max`, the default category and the allowed values come later. |
+| C36 | Answer | Both read the same switch (dashboard → App home → Shop). Use `/app/config` at start; `/search/home`'s is for the search screen. |
+| C55 | Answer | `Accept-Language` only; `X-Locale` isn't read. |
+
+### 2.3 Profile, devices, addresses
+
+| # | Status | Answer |
+| --- | --- | --- |
+| C56, C24 | Later | Signed-in sessions (list, sign out one, sign out the others). |
+| C23 | Later | Profile photo. |
+| C47 | Answer | The API lets a member change a verified email or number with a code sent to the new one (`POST /profile/email`, `/profile/phone`). If the app shouldn't offer it, hide it; tell us if the API must refuse it too. |
+| C43 | Later | The areas with their outlines and a pin → area lookup. `GET /catalog` already lists the areas (key and names). |
+| C8, C44, C45 | Done | `propertyType`: `apartment`, `villa`, `office`, `commercial`, `other` (the same 5 as the form); `townhouse` isn't accepted (`VALIDATION_ERROR`). `floor` up to 10 characters. Limits: `zone` 10, `street` 60, `building` 20, `buildingName` 100, `unit` 40, `label` 40, `accessNotes` 500 characters. The pin is `lat` / `lng`; `mapUrl` stays optional. |
+| C46 | Answer | Yes: `isDefault: true` (new or edited) makes the earlier default stop being it. |
+| C58 | Done | `kind` (`home`, `work`, `other`); POST and PATCH answer the whole address. Errors: `VALIDATION_ERROR`, `AREA_NOT_SERVED`, `TOO_MANY_ADDRESSES` (20), `ADDRESS_NOT_FOUND`; the pin isn't checked against the area. `accessNotes` stays (the address's standing notes; a booking's own notes are `instructions`). |
+
+### 2.4 Notifications, offers & news
+
+| # | Status | Answer |
+| --- | --- | --- |
+| C59, C20, C60, C48 | Later | Groups, counts per group, `kind` values, `data` keys, `pages`. |
+| C21, C61 | Later | Channel switches, `locked`. |
+| C62, C14 | Later, Content | The fields come later; the photos are added in the dashboard → App news. |
+
+### 2.5 Support, FAQ, legal
+
+| # | Status | Answer |
+| --- | --- | --- |
+| C22 | Later, Content | Phone, WhatsApp, hours: later. The FAQs: Cleany's team adds them in the dashboard → Support. |
+| C27 | Content | **Needed before release:** Cleany's team publishes the Terms and the Privacy policy (English and Arabic) in the dashboard → Legal pages, and the FAQs. |
+| C57 | Answer, Later | The public pages exist: `https://cleany.qa/en/privacy`, `https://cleany.qa/ar/privacy` (and `/terms`), showing the published texts. A `url` and a `changes` summary in the answer: later. |
+| C63, C64, C11, C34, C65 | Later | Support requests' fields, types, limits. |
+
+### 2.6 Home, catalogue, companies, search
+
+| # | Status | Answer |
+| --- | --- | --- |
+| C37 | Content, Later | Photos: Cleany's team uploads them (dashboard → Categories & services, Shop → Products); partners add their logo and cover in their profile. `photo` on types: later. |
+| C66, C68, C41, C19, C40, C69, C70, C39, C71, C67 | Later | The catalogue's extra fields. |
+| C72 | Later | `record=false`. |
+| C73, C9, C18, C42, C74 | Later | Fewer calls at start; the companies' extra fields. |
+| C38 | Later | Cleany's own company page. |
+| C9, C91 (tags) | Answer | Tags are your ids (up to 6, 30 characters each): send `punctual`, `thorough`… as they are. The comment can be 1000 characters. The tags' labels list, `items[].id` and `review.id`: later (`review.createdAt` is there). |
+| C75 | Later | Search keywords. |
+
+### 2.7 Availability and estimate
+
+| # | Status | Answer |
+| --- | --- | --- |
+| C76 | Later | Availability and estimate by the customer's area. |
+| C77 | Done (part) | `no_team` added. The form's answers, `workers` as the name and the per-window `promo`: later. |
+| C78, C25 | Done (part) | `POST /estimate`'s body schema is now in Swagger (from the server's rules: `hours` `{ typeKey: 1–8 }`, `workers` `"auto"` or 1–5, `materials` `company` · `customer`, `size` in m²). `quote` reasons: `family` (priced by quotation), `type` (a service without estimate rules), `mixed`, `big` (longer than the longest visit), `empty`. `discount.kind`: `first` (first booking), `morning` (quiet mornings), `company` (the company's offer). Rate limit: 120 a minute per address. |
+
+### 2.8 Booking form
+
+| # | Status | Answer |
+| --- | --- | --- |
+| C80–C82 | Done | Section 1. |
+| C79 | Later | The booking form from the API. |
+| C5, C83 | Done | Swagger has every field and value: `contact.type` `individual` · `business`, `contact.business` (the company's name; there's no `contact.company`), `contact.vat`, `payment` `cash` · `card_on_site` (`pay_link` and online with the card gateway), `schedule.type` `immediate` · `scheduled`, `workers` `"auto"` or 1–5, `wantsQuote`, `materials` `company` · `customer`. |
+| C10 | Done | `POST /bookings/{id}/files` (README §4.3). Send iPhone photos as JPEG. |
+
+### 2.9 My bookings
+
+| # | Status | Answer |
+| --- | --- | --- |
+| C85–C87 | Done | Section 1. |
+| C16, C84 | Done | Rows: `company { id, kind, nameEn, nameAr }` (**`company` is now an object**; the name as text is `companyName`), `services`, `hours`, `workers`, `address`, `reviewed`, `completedAt`, `endAt`, `arrivedAt`, `cancelRequest`, and `counts` per tab. |
+| C88 | Done (part) | `team[] { name, nameAr, jobTitle }` (no personal phones: decided for the team's privacy; photos later); the checklist is `lines[].done` (a skipped reason: later); `address.buildingName`, `floor`, `notes`; `cancellation { id, reason, note, fee, feePct, status, createdAt, decidedAt }` (`fee: 0` means free); `booking.cancelReason` and `cancelledAt`; `can.review` and `reviewUntil`: **30 days** after the visit. |
+| C17 | Answer | `quotes.final` has `work`, `materials` (names, qty, price), `parts`, `labour`, `duration`, `amount`, `validUntil`, `expired`, `status`, `sentAt`, `decidedAt` (declined on) and `declineReason`. Per-service prices and `basis`: later. |
+| C89 | Later | The policy's extra fields. |
+| C90 | Answer, Later | The cancellation reasons are exactly yours: `plans`, `mistake`, `time`, `price`, `other` (and `note`). The visit decline goes away with step 2. `reasonKey` on the quotation's decline: later. |
+| C91 | Answer | See C9 above. |
+
+### 2.10 Payments and receipts
+
+| # | Status | Answer |
+| --- | --- | --- |
+| C6, C92 | Later | With the card gateway (section 1). |
+| C35, C93, C94 | Later | Payments' and receipts' fields. |
+
+### 2.11 Shop
+
+| # | Status | Answer |
+| --- | --- | --- |
+| C95, C96, C31, C102 | Step 3 | The shop order's receipt, history, delivery window and the "with my next visit" option come with the deliveries in the Partner app. |
+| C98 | Step 3, Later | The driver on `/track`: step 3. The other points: later. |
+| C32, C33, C97 | Later, Content | The fields come later; the products' photos are added in the dashboard → Shop → Products. |
+
+### 2.12 The spec in general
+
+| # | Status | Answer |
+| --- | --- | --- |
+| C30, C99 | Done | Both APIs: request bodies from the server's own rules, answers typed from their examples, every path parameter, and the booking routes marked with their sign-in (Bearer, or the website's `X-Booking-Token`). |
+| B2 | Done (part) | Each endpoint lists its error codes in Swagger (on the 400 answer; GETs on the 200 answer). |
+| C100 | Answer | `vatRate` is a **percent** (`5` = 5 %), `0` today. Don't read ≤ 1 as a fraction. |
+| C101 | Answer | `booking.leadMinutes` and `booking.daysAhead` are always sent. |
+| C102 | Step 3 | See 2.11. |
+
+## 3. Partner app
+
+| # | Status | Answer |
+| --- | --- | --- |
+| Employee sign-in | Done, Decided | With the employee ID (not an email), README §3.3. |
+| Photos when finishing | Step 2 | Up to 4 photos, shown to the admin and the customer. |
+| P6 | Step 2 | Decided as you wrote it. |
+| P7 | Step 2 | Up to 4 photos with the inspection. |
+| P8 | Step 2 | `reason` optional (300 characters), shown to the customer. |
+| P9 | Decided, Step 2 | Allowed: both amounts are kept, the order shows "collected X of Y", and what's still owed shows on the customer's booking (`due`). |
+| P18 | Step 3 | Decided (0.3). |
+| Order totals | Step 2 | `counts` per tab is there now; `total`, `completed` and `waiting` for Home: step 2. |
+| P10 | Done | Section 1. |
+| P11, P12, P13, P14, P16, P17 | Step 2 | Time of day on orders, free times when accepting and for site visits, quotation settings, team load, `startOpensAt`. |
+| P15 | Answer | README §6: `quote_accepted` and `inspected` are in **New** (the company has the next step), `visit_scheduled` and `quote_sent` in Current. |
+| P4 | Done | Section 1. |
+| P5 | Step 2 | The notices' kinds and `data` keys, for admins and employees. |
+
+## 4. Both apps
+
+| # | Status | Answer |
+| --- | --- | --- |
+| B1 | Content | Cleany's team creates the Firebase apps (`com.sayndtech.cleany`, `com.sayndtech.cleany.partner`, and the iOS APNs key) and puts the service account on the server. |
+| B2 | Done (part) | See 2.12. |
+| B3 | Answer | `MAINTENANCE` and `APP_UPDATE_REQUIRED` use the normal failure answer: HTTP 400 for writes, HTTP 200 with `success: false` for GETs. |
+
+## 5. Decided (no action)
+
+Agreed: `DELETE /profile` deletes at once; the address's pin is `lat` / `lng`.

@@ -1,15 +1,18 @@
 // End-to-end tests against a running Mobile API and a migrated, seeded database.
 //
-// Sign-up codes go by SMS to a catcher this file starts, so run the API with
-//   SMS_PROVIDER=webhook SMS_WEBHOOK_URL=http://127.0.0.1:<TEST_SMS_PORT>/sms
+// Sign-up codes go by SMS to a catcher this file starts, and emails to a small SMTP catcher it starts too, so run
+// the API with
+//   SMS_PROVIDER=webhook SMS_WEBHOOK_URL=http://127.0.0.1:<TEST_SMS_PORT>/sms SMTP_HOST=127.0.0.1 SMTP_PORT=<TEST_SMTP_PORT>
 // and then
-//   API_URL=http://localhost:4130 TEST_SMS_PORT=4199 npm test
+//   API_URL=http://localhost:4130 TEST_SMS_PORT=4199 TEST_SMTP_PORT=4198 npm test
 //
 // They create members (and delete one), so point them at a disposable database.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import http from "node:http";
+import net from "node:net";
 import { after, before, describe, test } from "node:test";
+import zlib from "node:zlib";
 
 const API_URL = (process.env.API_URL || "http://localhost:4130").replace(/\/$/, "");
 const SMS_PORT = Number(process.env.TEST_SMS_PORT) || 4199;
@@ -296,15 +299,15 @@ describe("free times of day (Team & schedule)", () => {
     assert.equal(one.evening.ok, true, "Grace works until 20:00");
     const three = await windows(`from=${sunday}&types=res_regular&hours=2&teamSize=3`);
     assert.equal(three.afternoon.ok, true, "all three from 12:00 to 14:00");
-    assert.equal(three.evening.reason, "full", "only Grace in the evening");
+    assert.equal(three.evening.reason, "no_team", "only Grace works in the evening: not a team of three");
     const bath = await windows(`from=${sunday}&types=deep_bath&hours=2&teamSize=2`);
-    assert.ok(Object.values(bath).every((w) => w.reason === "full"), "only Joy is trained for bathrooms");
+    assert.ok(Object.values(bath).every((w) => w.reason === "no_team"), "only Joy is trained for bathrooms");
   });
 
   test("Fridays open at 13:00, and Sidra's team doesn't work then", async () => {
     const friday = await windows(`from=${next(5)}&types=res_regular`);
     assert.equal(friday.morning.reason, "closed");
-    assert.equal(friday.afternoon.reason, "full");
+    assert.equal(friday.afternoon.reason, "no_team", "open, but nobody works then");
   });
 
   test("the next free times, and what's refused", async () => {
@@ -939,5 +942,294 @@ describe("Cleany Shop: Cleany's team packs the order, sends it with a driver and
     const kinds = data(await call("GET", "/api/v1/notifications", { token })).items.map((n) => n.kind);
     for (const k of ["shop_placed", "shop_packed", "shop_out", "shop_delivered"]) assert.ok(kinds.includes(k), k);
     data(await admin("DELETE", `/api/v1/shop/drivers/${driver.id}`, { token: adminToken }));
+  });
+});
+
+// ---------------------------------------------------------------- the apps' requests (14 November: step 1)
+
+// Emails: a minimal SMTP server that keeps each message (decoded enough to read the code and the link)
+const SMTP_PORT = Number(process.env.TEST_SMTP_PORT) || 4198;
+const mails = [];
+let smtp;
+const readable = (raw) => {
+  const parts = [raw.replace(/=\r?\n/g, "").replace(/=([0-9A-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))];
+  for (const m of raw.matchAll(/Content-Transfer-Encoding: base64\r?\n(?:[^\r\n]+\r?\n)*\r?\n([A-Za-z0-9+/=\r\n]+)/gi)) parts.push(Buffer.from(m[1].replace(/\s/g, ""), "base64").toString("utf8"));
+  return parts.join("\n");
+};
+before(async () => {
+  smtp = net.createServer((socket) => {
+    let buf = "";
+    let body = null;
+    let to = [];
+    socket.write("220 test\r\n");
+    socket.on("data", (chunk) => {
+      buf += chunk.toString("latin1");
+      for (;;) {
+        if (body !== null) {
+          const end = buf.indexOf("\r\n.\r\n");
+          if (end < 0) return;
+          mails.push({ to, text: readable(body + buf.slice(0, end)) });
+          buf = buf.slice(end + 5);
+          body = null;
+          to = [];
+          socket.write("250 kept\r\n");
+          continue;
+        }
+        const nl = buf.indexOf("\r\n");
+        if (nl < 0) return;
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 2);
+        const verb = line.slice(0, 4).toUpperCase();
+        if (verb === "EHLO" || verb === "HELO") socket.write("250 test\r\n");
+        else if (verb === "RCPT") (to.push(line.replace(/^RCPT TO:\s*<?([^>]*)>?.*$/i, "$1").toLowerCase()), socket.write("250 ok\r\n"));
+        else if (verb === "DATA") (body = "", socket.write("354 go\r\n"));
+        else if (verb === "QUIT") socket.end("221 bye\r\n");
+        else socket.write("250 ok\r\n");
+      }
+    });
+    socket.on("error", () => {});
+  });
+  await new Promise((resolve) => smtp.listen(SMTP_PORT, "127.0.0.1", resolve));
+});
+after(() => smtp?.close());
+
+/** The code and the button's token in the latest email to this address (after `since` emails) */
+async function mailTo(email, since = 0) {
+  for (let i = 0; i < 80; i++) {
+    const m = mails.slice(since).findLast((x) => x.to.includes(email.toLowerCase()));
+    if (m) return { code: m.text.match(/code in the app: (\d{6})/)?.[1], token: m.text.match(/confirm-email\?token=([A-Za-z0-9_.-]+)/)?.[1], count: mails.length };
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`no email to ${email}: run the API with SMTP_HOST=127.0.0.1 SMTP_PORT=${SMTP_PORT}`);
+}
+
+/** A small PNG (w × h, one colour) and a file the server reads as an MP4 video */
+function png(w, h) {
+  const chunk = (type, d) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(d.length);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(zlib.crc32(Buffer.concat([Buffer.from(type), d])));
+    return Buffer.concat([len, Buffer.from(type), d, crc]);
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(w, 0);
+  head.writeUInt32BE(h, 4);
+  head.set([8, 2, 0, 0, 0], 8);
+  const rows = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) rows.set([200, 150, 100], y * (w * 3 + 1) + 1 + x * 3);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", zlib.deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
+}
+const mp4 = (bytes) => {
+  const b = Buffer.alloc(bytes);
+  b.set([0, 0, 0, 0x18], 0);
+  b.write("ftypisom", 4, "latin1");
+  return b;
+};
+
+async function upload(path, token, files) {
+  const form = new FormData();
+  for (const f of files) form.append("files", new Blob([f.body], { type: f.type }), f.name);
+  const res = await fetch(`${API_URL}${path}`, { method: "POST", headers: { "Accept-Language": "en", ...DEVICE, Authorization: `Bearer ${token}` }, body: form });
+  return { status: res.status, body: await res.json() };
+}
+/** A private file: its HTTP status, type and size */
+async function fileAt(base, url, token) {
+  const res = await fetch(`${base}${url}`, { headers: { ...DEVICE, Authorization: `Bearer ${token}` } });
+  const body = Buffer.from(await res.arrayBuffer());
+  return { status: res.status, type: res.headers.get("content-type"), size: body.length, json: res.headers.get("content-type")?.includes("json") ? JSON.parse(body.toString()) : null };
+}
+
+describe("[step1] sign-up with the mobile number and the email; the email confirmed afterwards", () => {
+  let legal, token, first;
+  const phone = uniquePhone();
+  const email = `both-${Date.now()}@example.com`;
+
+  test("[step1] the code goes by SMS; the account starts with the email unconfirmed and one email with a button and a code", async () => {
+    legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    const sent = data(await call("POST", "/api/v1/auth/register", { body: { name: "Both Contacts", phone, email, password: PASSWORD, acceptedLegal: legal } }));
+    assert.equal(sent.channel, "sms");
+    const before = mails.length;
+    const tokens = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201);
+    token = tokens.accessToken;
+    assert.equal(tokens.member.phoneVerified, true);
+    assert.equal(tokens.member.email, email);
+    assert.equal(tokens.member.emailVerified, false);
+    first = await mailTo(email, before);
+    assert.match(first.code, /^\d{6}$/);
+    assert.ok(first.token, "the button's link");
+  });
+
+  test("[step1] the email and the number can't be another account's", async () => {
+    expectError(await call("POST", "/api/v1/auth/register", { body: { name: "Copy", phone: uniquePhone(), email, password: PASSWORD, acceptedLegal: legal } }), 400, "EMAIL_ALREADY_EXISTS");
+    expectError(await call("POST", "/api/v1/auth/register", { body: { name: "Copy", phone, email: `x-${email}`, password: PASSWORD, acceptedLegal: legal } }), 400, "PHONE_ALREADY_EXISTS");
+  });
+
+  test("[step1] send it again: not within the minute (it says how long to wait); then confirm with the code", async () => {
+    const before = mails.length;
+    const soon = data(await call("POST", "/api/v1/profile/email/resend", { token }));
+    assert.ok(soon.resendAfterSeconds > 0 && soon.resendAfterSeconds <= 60, "the sign-up email went a moment ago");
+    assert.ok(soon.expiresInSeconds >= 86_000, "a day");
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(mails.length, before, "nothing sent within the minute");
+    expectError(await call("POST", "/api/v1/profile/email/verify", { token, body: { code: first.code === "000000" ? "111111" : "000000" } }), 400, "OTP_INVALID");
+    data(await call("POST", "/api/v1/profile/email/verify", { token, body: { code: first.code } }));
+    assert.equal(data(await call("GET", "/api/v1/profile", { token })).emailVerified, true);
+    expectError(await call("POST", "/api/v1/profile/email/resend", { token }), 400, "EMAIL_ALREADY_CONFIRMED");
+  });
+
+  test("[step1] or with the email's button: a page in both languages; a second click says it's done", async () => {
+    const p2 = uniquePhone();
+    const e2 = `button-${Date.now()}@example.com`;
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Button", phone: p2, email: e2, password: PASSWORD, acceptedLegal: legal } }));
+    const before = mails.length;
+    const t2 = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone: p2, code: await codeSentTo(p2) } }), 201).accessToken;
+    const { token: link } = await mailTo(e2, before);
+    const open = async (t) => {
+      const res = await fetch(`${API_URL}/api/v1/auth/confirm-email?token=${encodeURIComponent(t)}`);
+      return { status: res.status, type: res.headers.get("content-type"), html: await res.text() };
+    };
+    const first = await open(link);
+    assert.equal(first.status, 200);
+    assert.match(first.type, /text\/html/);
+    assert.match(first.html, /lang="ar"|dir="rtl"/);
+    assert.equal(data(await call("GET", "/api/v1/profile", { token: t2 })).emailVerified, true);
+    assert.equal((await open(link)).status, 200, "a second click");
+    assert.equal((await open(`${link.slice(0, -2)}xx`)).status, 400, "not valid");
+  });
+});
+
+describe("[step1] the booking's answers, address details, photos and videos, and what each side sees", () => {
+  const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
+  // A Monday: the other tests book Sundays to Wednesdays nearer
+  const day = nextDay(1, 5);
+  let token, other, sidra, id, home, staffId, staff;
+
+  test("[step1] a saved address with its kind, property type and floor", async () => {
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    for (const who of ["me", "other"]) {
+      const phone = uniquePhone();
+      data(await call("POST", "/api/v1/auth/register", { body: { name: `Files ${who}`, phone, password: PASSWORD, acceptedLegal: legal } }));
+      const t = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+      if (who === "me") token = t;
+      else other = t;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    expectError(await call("POST", "/api/v1/addresses", { token, body: { area: "the_pearl", propertyType: "townhouse" } }), 400, "VALIDATION_ERROR");
+    home = data(
+      await call("POST", "/api/v1/addresses", {
+        token,
+        body: { label: "Home", kind: "home", propertyType: "apartment", area: "the_pearl", zone: "66", street: "Porto Arabia", building: "9", buildingName: "Tower 9", unit: "1204", floor: "12", lat: 25.3701, lng: 51.5513 },
+      }),
+      201,
+    );
+    assert.deepEqual([home.kind, home.propertyType, home.floor, home.buildingName, home.lat, home.isDefault], ["home", "apartment", "12", "Tower 9", 25.3701, true]);
+    const changed = data(await call("PATCH", `/api/v1/addresses/${home.id}`, { token, body: { kind: "work", floor: "14" } }));
+    assert.deepEqual([changed.kind, changed.floor, changed.street], ["work", "14", "Porto Arabia"], "the whole address");
+  });
+
+  test("[step1] the request keeps every answer, the pin, the floor and the Terms version", async () => {
+    expectError(
+      await call("POST", "/api/v1/bookings", { token, body: { companyId: SIDRA, category: "residential_cleaning", types: ["res_regular"], frequency: "hourly", schedule: { type: "scheduled", date: day, window: "morning" }, contact: { name: "Files", phone: "+974 5555 0110" }, addressId: home.id } }),
+      400,
+      "VALIDATION_ERROR",
+    );
+    const b = data(
+      await call("POST", "/api/v1/bookings", {
+        token,
+        body: {
+          companyId: SIDRA,
+          category: "residential_cleaning",
+          types: ["res_regular"],
+          rooms: 2,
+          bathrooms: 1,
+          workers: 1,
+          schedule: { type: "scheduled", date: day, window: "morning" },
+          contact: { name: "Files Customer", phone: "+974 5555 0110" },
+          addressId: home.id,
+          propertyType: "villa",
+          frequency: "weekly",
+          equipment: "customer",
+          description: "The kitchen needs the most care.",
+          termsVersion: 3,
+          payment: "cash",
+        },
+      }),
+      201,
+    );
+    id = b.id;
+    const v = data(await call("GET", `/api/v1/bookings/${id}`, { token }));
+    assert.deepEqual([v.booking.answers.propertyType, v.booking.answers.frequency, v.booking.answers.equipment, v.booking.answers.rooms], ["villa", "weekly", "customer", 2]);
+    assert.equal(v.booking.answers.description, "The kitchen needs the most care.");
+    assert.deepEqual([v.booking.address.floor, v.booking.address.buildingName, v.booking.address.lat, v.booking.address.lng], ["14", "Tower 9", 25.3701, 51.5513]);
+    assert.equal(v.booking.termsVersion, 3);
+    assert.equal(v.company.kind, "partner");
+    assert.deepEqual(v.files, []);
+    assert.equal(v.due, null);
+    assert.equal(v.booking.customer, undefined, "no customer block for the customer");
+    assert.equal(v.booking.money.fee, undefined, "no order fee for the customer");
+  });
+
+  test("[step1] photos and videos: checked by their content, within the limits, private", async () => {
+    const P = `/api/v1/bookings/${id}/files`;
+    expectError(await upload(P, token, [{ name: "notes.txt", type: "text/plain", body: Buffer.from("not a photo") }]), 400, "MEDIA_NOT_ALLOWED");
+    expectError(await upload(P, token, [{ name: "huge.mp4", type: "video/mp4", body: mp4(41 * 1024 * 1024) }]), 400, "VIDEO_TOO_LARGE");
+    expectError(await upload(P, other, [{ name: "a.png", type: "image/png", body: png(40, 30) }]), 400, "BOOKING_NOT_FOUND");
+    const sent = data(await upload(P, token, [{ name: "kitchen.png", type: "image/png", body: png(1200, 900) }, { name: "leak.mp4", type: "video/mp4", body: mp4(30 * 1024 * 1024) }]), 201);
+    assert.deepEqual(sent.files.map((f) => [f.kind, f.mimeType]), [["image", "image/webp"], ["video", "video/mp4"]]);
+    assert.ok(sent.files[0].width > 0 && sent.files[0].name === "kitchen.webp");
+    assert.ok(sent.files.every((f) => f.url === `/api/v1/bookings/${id}/files/${f.id}`));
+    const photo = await fileAt(API_URL, sent.files[0].url, token);
+    assert.deepEqual([photo.status, photo.type], [200, "image/webp"]);
+    const video = await fileAt(API_URL, sent.files[1].url, token);
+    assert.deepEqual([video.status, video.type, video.size], [200, "video/mp4", 30 * 1024 * 1024]);
+    const theirs = await fileAt(API_URL, sent.files[0].url, other);
+    assert.equal(theirs.json?.code, "BOOKING_NOT_FOUND", "another customer can't open it");
+    expectError(await upload(P, token, Array.from({ length: 5 }, (_, i) => ({ name: `p${i}.png`, type: "image/png", body: png(20, 20) }))), 400, "TOO_MANY_FILES");
+    assert.equal(data(await call("GET", `/api/v1/bookings/${id}`, { token })).files.length, 2, "a refused upload saves none");
+  });
+
+  test("[step1] the list: the company as an object, the services, the address and each tab's count", async () => {
+    const list = data(await call("GET", "/api/v1/bookings?tab=upcoming", { token }));
+    const row = list.items.find((r) => r.id === id);
+    assert.deepEqual([row.company.id, row.company.kind, typeof row.companyName], [SIDRA, "partner", "string"]);
+    assert.ok(row.services.length === 1 && row.services[0].typeKey === "res_regular");
+    assert.equal(row.address.zone, "66");
+    assert.equal(row.reviewed, false);
+    assert.deepEqual(list.counts, { upcoming: 1, active: 0, past: 0 });
+  });
+
+  test("[step1] the company sees the answers and the files; its team member too; Start straight from assigned", async () => {
+    sidra = await companyLogin("ops@sidra.qa");
+    const O = `/api/v1/orders/${id}`;
+    let order = data(await company("GET", O, { token: sidra }));
+    assert.equal(order.order.answers.equipment, "customer");
+    assert.equal(order.files.length, 2);
+    assert.ok(order.files.every((f) => f.url === `${O}/files/${f.id}`));
+    const seen = await fileAt(PARTNER_API_URL, order.files[0].url, sidra);
+    assert.deepEqual([seen.status, seen.type], [200, "image/webp"]);
+    data(await company("POST", `${O}/accept`, { token: sidra, body: { start: `${day}T09:00:00+03:00` } }));
+    const c = data(await company("GET", `${O}/candidates`, { token: sidra }));
+    const free = c.members.filter((m) => m.free).map((m) => m.id);
+    order = data(await company("POST", `${O}/assign`, { token: sidra, body: { staffIds: free.slice(0, c.needed) } }));
+    assert.equal(order.order.status, "assigned");
+    staffId = free[0];
+    const on = data(await company("POST", `/api/v1/team/${staffId}/login`, { token: sidra, body: {} }));
+    staff = data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: on.employeeId, password: on.password } })).accessToken;
+    const J = `/api/v1/staff/jobs/${id}`;
+    const job = data(await company("GET", J, { token: staff }));
+    assert.equal(job.can.start, true, "Start without On the way / Arrived");
+    assert.equal(job.files.length, 2);
+    assert.ok(job.files.every((f) => f.url === `${J}/files/${f.id}`));
+    const theirs = await fileAt(PARTNER_API_URL, job.files[1].url, staff);
+    assert.deepEqual([theirs.status, theirs.type], [200, "video/mp4"]);
+    assert.equal(data(await company("POST", `${J}/start`, { token: staff })).order.status, "in_progress");
+    expectError(await upload(`/api/v1/bookings/${id}/files`, token, [{ name: "late.png", type: "image/png", body: png(20, 20) }]), 400, "FILES_CLOSED");
+    const active = data(await call("GET", "/api/v1/bookings?tab=active", { token }));
+    assert.deepEqual(active.counts, { upcoming: 0, active: 1, past: 0 });
+    assert.ok(active.items[0].arrivedAt, "Start records the arrival");
+    // Done, so the member is free again for the next run
+    assert.equal(data(await company("POST", `${J}/finish`, { token: staff })).order.status, "completed");
+    data(await company("DELETE", `/api/v1/team/${staffId}/login`, { token: sidra }));
   });
 });

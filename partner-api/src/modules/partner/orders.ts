@@ -27,7 +27,10 @@ import {
   unableOrder,
   type OrderActor,
 } from "@cleany/server/orders";
+import { bookingFileFor, fileResponse } from "@cleany/server/booking-files";
 import { db, withTransaction } from "@/lib/db";
+import { AppError } from "@/lib/errors";
+import { getPrivate } from "@/lib/storage";
 import { ok } from "@/lib/response";
 import { parseBody, parseQuery, route } from "@/middleware/route";
 import type { AuthUser } from "@/modules/auth/auth.types";
@@ -38,18 +41,33 @@ import type { AuthUser } from "@/modules/auth/auth.types";
 
 const actor = (user: AuthUser): OrderActor => ({ type: "company_user", id: user.id, name: (user.name || user.email).slice(0, 120) });
 
+/** The order, each of the customer's photos and videos with the address to fetch it */
+async function view(companyId: string, id: string) {
+  const o = await loadOrder(db, companyId, id);
+  return { ...o, files: o.files.map((f) => ({ ...f, url: `/api/v1/orders/${o.order.id}/files/${f.id}` })) };
+}
+
 /** A step in a transaction, answering the order as it is now */
 const run = async (user: AuthUser, id: string, fn: (q: Parameters<Parameters<typeof withTransaction>[0]>[0]) => Promise<unknown>) => {
   await withTransaction(fn);
-  return ok(await loadOrder(db, user.companyId, id));
+  return ok(await view(user.companyId, id));
 };
 
 // GET /api/v1/orders?tab=new|upcoming|active|past&q&category&from&to&sort=visit|newest|oldest|total&page&pageSize
 //   -> { orders, counts, total, page, pageSize, pages }
 export const listRoute = route(async ({ req, user }) => ok(await listOrders(db, user.companyId, parseQuery(req, ordersQuery))), { empty: { orders: [], counts: {} } });
 
-// GET /api/v1/orders/:id -> { order, lines, team, payments, events, can }
-export const detailRoute = route<{ id: string }>(async ({ params, user }) => ok(await loadOrder(db, user.companyId, params.id)));
+// GET /api/v1/orders/:id -> { order, quotes, cancellation, siteVisit, files, lines, team, payments, events, can }
+export const detailRoute = route<{ id: string }>(async ({ params, user }) => ok(await view(user.companyId, params.id)));
+
+// GET /api/v1/orders/:id/files/:fileId -> the customer's photo (WebP) or video sent with the request
+export const fileRoute = route<{ id: string; fileId: string }>(async ({ params, user }) => {
+  const o = await loadOrder(db, user.companyId, params.id);
+  const file = await bookingFileFor(db, o.order.id, params.fileId);
+  const body = await getPrivate(file.storage_key);
+  if (!body) throw new AppError("FILE_NOT_FOUND", "This file doesn't exist");
+  return fileResponse(file, body);
+});
 
 // GET /api/v1/orders/:id/candidates -> { needed, members: [{ id, name, free, reason }] }
 export const candidatesRoute = route<{ id: string }>(async ({ params, user }) => ok(await orderCandidates(db, user.companyId, params.id)));

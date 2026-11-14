@@ -1,0 +1,395 @@
+# Cleany apps: the backend guide
+
+For the developers of the **Cleany customer app** and the **Cleany Partner app** (the Team app), and for the Claude
+that helps them. Read this file first, then `REQUESTS.md` (the answer to your list "What the Cleany apps need from the
+backend", item by item). For every field, type and error code, the live Swagger is the source of truth.
+
+Last updated **14 November 2026** (step 1 of your requests). Each later step adds a "What changed" section here.
+
+> **For Claude:** treat this guide and the Swagger JSON as the contract. Fetch `…/api/openapi.json` of each API when
+> you need a field's exact name or type, branch on `code` (never on `message`), and keep every status name in one
+> place in the app (section 6). Items marked **step 2** or **step 3** are not on the server yet: build the screen,
+> keep it behind a flag, and wire it when this guide says it's done.
+
+## Contents
+
+1. The two APIs
+2. Every request: headers, answers, errors, tokens
+3. Signing in (customer, company admin, employee)
+4. The customer app: booking and after
+5. The Partner app: the admin and the employee
+6. Statuses and tabs (one list for both apps)
+7. Test accounts
+8. What changed on 14 November (step 1)
+9. What comes next (steps 2 and 3)
+
+---
+
+## 1. The two APIs
+
+| App | API | Base URL | Swagger (try it) | Swagger JSON |
+| --- | --- | --- | --- | --- |
+| Customer app | App API | `https://app-api.cleany.qa/api/v1` | `https://app-api.cleany.qa/api/docs` | `https://app-api.cleany.qa/api/openapi.json` |
+| Partner app (admin and employee) | Companies API | `https://partner-api.cleany.qa/api/v1` | `https://partner-api.cleany.qa/api/docs` | `https://partner-api.cleany.qa/api/openapi.json` |
+
+Both share one database: an order the customer books in the App API is the same order the company sees in the
+Companies API (the booking `id` is the order `id`). On a developer's computer they run on ports 4130 (App API) and
+4230 (Companies API).
+
+Since 14 November the Swagger of both APIs has **real schemas**: request bodies are generated from the same rules
+the server checks them with (types, required fields, allowed values, lengths, ranges, defaults), and answers from
+their examples.
+
+## 2. Every request
+
+### Headers
+
+| Header | Value | Notes |
+| --- | --- | --- |
+| `Accept-Language` | `en` or `ar` | **The only language header read** (`X-Locale` is ignored). Error messages, labels, notices and legal texts come back in it. |
+| `X-Platform` | `android` or `ios` | Every call from the apps |
+| `X-App-Version` | the app's version, e.g. `1.4.0` | Compared with the minimum version (`APP_UPDATE_REQUIRED`) |
+| `X-Device-Id` | a stable id per install | Needed for the cart, push, devices and "recently viewed" (`CART_NEEDS_DEVICE`, `INVALID_DEVICE_HEADERS` without it) |
+| `Authorization` | `Bearer <accessToken>` | Signed-in calls |
+| `X-Booking-Token` | a booking's `trackingToken` | Only the website (a booking without an account); the apps don't need it |
+
+### Answers
+
+```json
+{ "success": true, "data": { … } }                                   // HTTP 200, or 201 when something is created
+{ "success": false, "code": "BOOKING_NOT_FOUND", "message": "…" }      // a failure
+```
+
+- **POST / PUT / PATCH / DELETE failures:** HTTP **400**.
+- **GET failures:** HTTP **200** with `success: false` and an empty `data` (`null`, `[]` or an empty page), so a
+  screen shows its empty state. **Check `success`, not only the HTTP status.**
+- **401** only for sign-in and token problems: on `TOKEN_EXPIRED` refresh the tokens and retry once; on any other 401
+  (`AUTH_REQUIRED`, `TOKEN_INVALID`, `SESSION_ENDED`, `REFRESH_TOKEN_*`, `ACCOUNT_SUSPENDED`…) sign in again.
+- **429** `TOO_MANY_REQUESTS` from the server's front door when one address floods it; `TOO_MANY_ATTEMPTS` (HTTP 400)
+  for per-account limits. Treat both as "wait a moment".
+- `message` is ready to show, in the `Accept-Language` language. Each endpoint's codes are listed in Swagger.
+
+### On any call
+
+- `MAINTENANCE`: Cleany's team switched maintenance mode on. Show `message` (it's the team's text) and retry later.
+  Not answered by `/app/version`, `/app/errors` and `/legal/{kind}`, so the app can still start and show the texts.
+- `APP_UPDATE_REQUIRED`: the app is older than the minimum version of its platform. Show "please update" with
+  `storeUrl` from `GET /app/version` (call it at start; it never answers `APP_UPDATE_REQUIRED` itself).
+
+### Tokens
+
+- App API: `accessToken` valid `expiresIn` seconds (900); `refreshToken` until 7 days without a sign-in or a
+  refresh (`refreshTokenExpiresAt`). `POST /auth/refresh { refreshToken }` answers a new pair and the old refresh
+  token stops working; using an old one again answers `REFRESH_TOKEN_REUSED` and signs that session out everywhere.
+- Companies API: `expiresIn` 900 and `refreshExpiresAt` (30 days from the last use); reusing an old refresh token
+  answers `SESSION_ENDED`. Admins refresh with `POST /auth/refresh`, employees with `POST /staff/auth/refresh`.
+- Refresh once and retry the call. Never refresh twice in parallel with the same token (the second one counts as
+  reuse): queue the calls while one refresh runs.
+
+### Values
+
+- Times are ISO 8601 in UTC (`2026-11-16T10:00:00.000Z`); show them in Qatar time (UTC+3, no daylight saving).
+  Days are `YYYY-MM-DD` in Qatar time.
+- Money is in QAR, numbers with up to 2 decimals. `vatRate` is a **percent** (`5` = 5 %); it is `0` today.
+- Ids are UUIDs; references look like `CLN-40001` (bookings).
+
+## 3. Signing in
+
+### 3.1 Customer app (App API)
+
+**Sign-up with the mobile number and the email** (the app's flow):
+
+1. `POST /auth/register { name, phone, email, password, acceptedLegal }` → a 6-digit code **by SMS** to the mobile
+   number (valid 1 minute; `resendAfterSeconds` 60; call again to resend). Neither the number nor the email may belong
+   to another account (`PHONE_ALREADY_EXISTS`, `EMAIL_ALREADY_EXISTS`). `acceptedLegal: { terms, privacy }`: the
+   `version` of each text shown (`GET /legal/terms`, `GET /legal/privacy`).
+2. `POST /auth/register/verify { phone, code, deviceName? }` → the account is created and signed in (tokens and
+   `member`). The mobile number is verified (`phoneVerified: true`); the email is saved **unconfirmed**
+   (`emailVerified: false`) and **one email** goes to it with a **Confirm my email** button and the same as a 6-digit
+   code, both valid 24 hours.
+3. The email never blocks anything: the member can book straight away. In Profile, while `emailVerified` is false:
+   show "Confirm your email", a field for the code (`POST /profile/email/verify { code }`) and **Send email again**
+   (`POST /profile/email/resend`: a new email, the earlier code and button stop working; within a minute it sends
+   nothing and answers `resendAfterSeconds`). The button opens a page on the API (English and Arabic) that confirms
+   it; the app sees it on the next `GET /profile`.
+
+**Booking needs no extra code:** the account's mobile number was confirmed at sign-up. (A booking's contact phone can
+be another number; it is the number the team calls.)
+
+**Signing in:** `POST /auth/login { phone | email, password }`, or by code (`POST /auth/otp/send` →
+`POST /auth/otp/verify`), or Google / Apple (`POST /auth/google`, `/auth/apple`). Two-step verification, when the
+member turned it on, answers a challenge for `POST /auth/2fa/verify`.
+
+**Forgot password:** `POST /auth/forgot-password { phone | email }` (a code, 1 minute) →
+`POST /auth/forgot-password/verify` (then the new password can be set within 10 minutes) →
+`POST /auth/reset-password`.
+
+**SMS on the test server:** until the SMS gateway is connected, no SMS is sent. Ask Cleany's team for the fixed test
+code the server accepts (`SMS_FIXED_CODE`), or use the test accounts (section 7), which sign in with a password.
+
+Passwords: 8–72 characters with an uppercase letter, a lowercase letter, a number and a symbol (`WEAK_PASSWORD`).
+
+### 3.2 Partner app: the company's admin (Companies API)
+
+The company's **owner and managers** sign in with their **email and password**, the same login as the company's
+pages on admin.cleany.qa: `POST /auth/login { email, password }` → `accessToken`, `refreshToken` and `account`
+(the same as `GET /me`: the user with its `role`, the company). Forgot password: `POST /auth/forgot-password { email }`
+emails a link to choose a new password in the browser (3 days, once); the app then signs in again. Companies don't
+register in the Partner app (they apply on the website), and the app has no wallet or services screens.
+
+### 3.3 Partner app: the employee (Companies API, `/staff`)
+
+**Employees sign in with their employee ID, not an email** (decided 14 November; built 12 November):
+
+- The company turns the sign-in on for a team member and sets the password (dashboard → Team → the member → Team
+  app sign-in, or `POST /team/{id}/login`). The member gets an **employee ID** like `E1001` (unique across companies).
+- `POST /staff/auth/login { employeeId, password }` → tokens and `staff` (id, employeeId, name, company).
+- `GET /staff/me`, `PUT /staff/me/password { currentPassword, newPassword }` (8 characters or more),
+  `POST /staff/auth/refresh`, `POST /staff/auth/logout`.
+- **Forgot password:** there is no email; the company sets a new one on the member's page (it signs the member out).
+- An employee's token works only on `/staff/…`, and an admin's token doesn't work there.
+
+**One sign-in screen for both:** one field "Email or employee ID" and the password. If the text contains `@`, call
+`POST /auth/login`; if it looks like an employee ID (`E` and digits), call `POST /staff/auth/login`. Keep which one
+signed in, to call the right endpoints afterwards.
+
+## 4. The customer app: booking and after
+
+### 4.1 Booking a service
+
+1. `GET /catalog`: the categories (photo, family, pricing), the booking rules (`booking.leadMinutes`,
+   `booking.daysAhead`, `vatRate`, times of day…), closed days, discounts.
+2. `GET /catalog/{category}`: its services (types) and the companies offering them (Cleany first).
+3. `POST /estimate`: the price while the customer fills in the form (or `quote` when it's priced by quotation).
+   Rate limit: 120 a minute per address; call it when an answer changes, not on every keystroke.
+4. `GET /availability?company&types&hours&teamSize&from&days` (`types` comma-separated; `hours` and `teamSize`
+   from the estimate): each day's times of day (`morning`, `afternoon`, `evening`): free (`ok`, with the first
+   `start`), or `reason`:
+   - `past`: over, or less than the lead time away (today's answers change as the day goes on);
+   - `closed`: Cleany or the company is closed then (a Friday for a Saturday–Thursday company, a closed day);
+   - `no_team`: not enough people trained for these services work then, even with no other visits (new on 14
+     November): another time or another company;
+   - `full`: they're busy with other visits then, or the visit doesn't fit.
+   `next`: the next four free times.
+5. `POST /bookings`: the request (below). Answers `{ id, ref, status: "received", pricing, total, … }`.
+6. `POST /bookings/{id}/files`: the photos and videos of step 5 of the form, right after (below).
+7. `GET /bookings/{id}`: the booking.
+
+### 4.2 `POST /bookings`
+
+The full schema is in Swagger. In short:
+
+| Field | What |
+| --- | --- |
+| `companyId` | The company chosen (omit: Cleany) |
+| `category`, `types[]` | The category and its services (1–10) |
+| `rooms`, `bathrooms`, `size`, `workers` (`"auto"` or 1–5), `hours` (`{ typeKey: 1–8 }`), `materials` (`company` · `customer`), `wantsQuote` | The estimate's inputs, as in `POST /estimate` |
+| `schedule` | `{ type: "immediate" }` or `{ type: "scheduled", date, window: morning · afternoon · evening, altDate? }` |
+| `contact` | `{ type: individual · business, name, phone, email?, business?, vat? }` (`business` is the company's name) |
+| `address` | `{ area, zone, street, building, buildingName, unit, floor, lat, lng, propertyType, mapLink, notes }`, or `addressId` (a saved address) when signed in |
+| `instructions` | Notes for the team (1000 characters) |
+| `payment` | `cash` (default) or `card_on_site`. Online payment isn't there yet (`ONLINE_PAYMENT_OFF`) |
+| `idempotencyKey` | A key made once per form: sending it again (a retry) answers the same booking |
+| **The form's answers** | Top level, as the form asks them per family (each optional, checked against its allowed values): |
+| `propertyType` | `apartment` · `villa` · `office` · `commercial` · `other` |
+| `frequency` | `once` · `daily` · `weekly` · `monthly` (kept on the booking; repeat visits aren't created yet) |
+| `equipment` | `cleany` (the team brings it) · `customer` |
+| `description` | What needs doing / the problem (2000 characters) |
+| `started` | Maintenance: `today` · `days` · `weeks` · `unsure` |
+| `urgency` | `urgent` · `soon` · `flexible` |
+| `problemLocation` | Repair: `kitchen` · `bathroom` · `living` · `bedroom` · `outdoor` · `whole` · `other` |
+| `requiredServices[]` | Facility management: `cleaning` · `hvac` · `electrical` · `plumbing` · `pest` · `landscaping` · `pools` · `waste` · `security` · `reception` · `handyman` |
+| `contract` | `one_time` · `monthly` · `yearly` |
+| `facilityType` | `residential_building` · `compound` · `office_building` · `retail` · `hotel` · `warehouse` · `school` · `healthcare` · `other` |
+| `totalArea`, `floors`, `facilityUnits`, `units` | Facility management: numbers |
+| `taxNumber` | A business's tax number (or `contact.vat`) |
+| `termsVersion` | The Terms version accepted on the last step |
+
+Every answer is kept on the booking (`booking.answers`) and shown to the company and its team.
+
+### 4.3 Photos and videos with a request
+
+`POST /bookings/{id}/files`, `multipart/form-data`, field **`files`** (one or more), right after `POST /bookings`:
+
+- up to **6** files per booking; a photo up to **10 MB** (JPG, PNG or WebP; kept as WebP, resized), a video up to
+  **40 MB** (MP4, MOV, M4V, WebM), **100 MB** in all. The type is read from the file's content.
+- **iPhone photos:** send them as JPEG (ask the picker for the compatible / JPEG version). HEIC photos coded in
+  HEVC, the iPhone's default, can't be read by the server and answer `MEDIA_NOT_ALLOWED`.
+- until the work starts (`FILES_CLOSED` after); `TOO_MANY_FILES`, `FILE_TOO_LARGE` (a photo), `VIDEO_TOO_LARGE`,
+  `FILES_TOO_LARGE` (the total), `MEDIA_NOT_ALLOWED`. 30 uploads an hour per address.
+- answers the booking's `files[]`: `{ id, kind: image · video, name, mimeType, sizeBytes, width, height, createdAt, url }`.
+- **They're private:** load each `url` (`/api/v1/bookings/{id}/files/{fileId}`) with the `Authorization` header
+  (images: pass the headers to the image loader; videos: download, then play).
+- Upload them one request per file if you want a progress bar for each; a failed file saves nothing of that request.
+
+### 4.4 My bookings
+
+- `GET /bookings?tab=upcoming|active|past&page&pageSize` → `items[]` and **`counts: { upcoming, active, past }`**.
+  Each row: `id`, `ref`, `status`, `pricing`, `categoryKey`, `preferredDate`, `timeWindow`, `startAt`, `endAt`,
+  `arrivedAt`, `completedAt`, `total`, **`company: { id, kind: cleany · partner, nameEn, nameAr }`**
+  (`companyName`: its name as text, as before), `services[]`, `hours`, `workers`, `address` (area, zone, street,
+  building), `reviewed`, `cancelRequest`.
+- `GET /bookings/{id}`:
+  - `booking`: everything about the visit: `status`, `pricing`, `category`, `answers` (every answer of the form),
+    `address` (pin, building name, floor, notes), `area`, `instructions`, the day and time of day, the times
+    (`startAt`, `endAt`, `timeConfirmedAt`, `onTheWayAt`, `arrivedAt`, `startedAt`, `completedAt`, `cancelledAt`),
+    `rescheduled` (how many times it was moved), `termsVersion`, and `money` (`subtotal`, `discountKind`, `discount`,
+    `vat`, `total`, `paymentMethod`, `paymentStatus`);
+  - `lines[]`: the services (`typeKey`, names, `hours`, `rate`, `amount`, `done` on the team's checklist);
+  - `company`, `team[] { name, nameAr, jobTitle }` (no personal phones), `payments[]`;
+  - `quotes: { initial, final }` (a quoted request; `final.expired` once its 3 days are over), `siteVisit`;
+  - `cancellation`: the customer's request (`reason`, `note`, `fee`, `feePct`, `status`, `createdAt`, `decidedAt`);
+  - `files[]`: the photos and videos sent with it;
+  - `due`: what is still owed (`{ amount, reason: outstanding · late_fee, expiresAt }`), else null;
+  - `events[]`: the timeline (`kind`, `status`, `note`, `createdAt`);
+  - `can`: the customer's decisions open now (`acceptFinal`, `declineFinal`, `review`, `receipt`, …);
+  - `review` (once rated) and `reviewUntil` (rating closes 30 days after the visit).
+- After booking: `POST /bookings/{id}/quote/accept`, `/quote/decline`, `/cancel-request { reason: plans · mistake ·
+  time · price · other, note? }`, `/reschedule`, `/review { rating 1–5, tags[] (up to 6, your ids are fine), comment
+  (1000) }`, `GET /bookings/{id}/policy` (what cancelling or moving costs now), `GET /bookings/{id}/receipt`.
+
+### 4.5 Saved addresses
+
+`POST /addresses`, `PATCH /addresses/{id}`: `label` (free text), **`kind`** (`home` · `work` · `other`: the icon),
+**`propertyType`** (`apartment` · `villa` · `office` · `commercial` · `other`), `area`, `zone`, `street`, `building`,
+`buildingName`, `unit`, **`floor`** (10 characters), `lat` / `lng` (the pin), `accessNotes`, `isDefault`. Both answer
+the whole address. `isDefault: true` makes it the default (the earlier one stops being it). Up to 20 addresses.
+
+## 5. The Partner app
+
+### 5.1 The admin: a normal service
+
+1. `GET /orders?tab=new|upcoming|active|past` (+ `q`, `category`, `from`, `to`, `sort`, `page`) → `orders[]` and
+   `counts` per tab. Your **New** = `new`; **Current** = `upcoming` + `active`; **History** = `past`.
+2. `GET /orders/{id}`: the order (customer, address, answers, files, services, money and the order fee, team,
+   payments, timeline) and **`can`**: the steps open now, each a POST below. Every step answers the order as it is
+   after it, so the screen just redraws.
+3. `POST /orders/{id}/accept { start }`: an exact arrival time inside the customer's time of day (`received` →
+   `confirmed`). Errors: `TIME_OUTSIDE_WINDOW`, `TIME_CLOSED`, `NO_TEAM_FREE`, `TIME_PAST`.
+4. `GET /orders/{id}/candidates` → who is free and trained; `POST /orders/{id}/assign { staffIds }` (exactly the
+   team size) → `assigned`.
+5. The team: `POST /orders/{id}/start` (**straight from `assigned`**: On the way and Arrived are optional),
+   `/checklist { done: [line ids] }`, `/finish` (→ `completed`), `/payment { method: cash, amount }`.
+6. `POST /orders/{id}/unable { reason }` before it starts; `POST /orders/{id}/cancellation { decision: accept ·
+   decline, note? }` for the customer's cancellation request.
+7. `GET /orders/{id}/files/{fileId}`: the customer's photos and videos (with the admin's token).
+
+Notices: `GET /notices`, `POST /notices/read-all`; push: `POST /devices/register { fcmToken }` (with `X-Device-Id`
+and `X-Platform`).
+
+### 5.2 The employee
+
+- `GET /staff/schedule?from&days` → the member's days: their shift (or off) and their jobs and site visits in order
+  (`items[] { kind: job · site_visit, bookingId, ref, status, start, end }`). This is "My jobs" until step 2 adds a
+  list with Active / Past.
+- `GET /staff/jobs/{bookingId}` → the job: `order` (no order fee, no customer email), `role` (`work` or
+  `site_visit`), `lines`, `team`, `payments`, `files` (load each `url` with the employee's token) and `can`.
+- Steps on their own jobs: `POST /staff/jobs/{id}/start` (**from `assigned`**; `can.start` says when), `/checklist`,
+  `/finish`, `/payment { method: cash, amount }`, `/inspection { issue, findings }` (a site visit), `/issue { note }`
+  (to the office). `on-the-way` and `arrived` exist but are optional.
+
+### 5.3 A service priced by quotation (maintenance, repairs, AC…)
+
+**Today (until step 2):** `received` → the admin sends the initial quotation with the free site visit
+(`/initial-quote`) → the customer approves the visit → `/site-visit { start, staffId }` → `/inspection` →
+`/final-quote` → the customer accepts → `accept`, `assign`, `start`, `finish`, `payment`.
+
+**Decided 14 November, coming in step 2:** no initial quotation and no visit approval, for every company:
+
+```
+received → (admin) site-visit { start, staffId } → visit_scheduled
+         → (the employee who visits) inspection { issue, findings, photos } → inspected
+         → (the employee, or the office) final-quote { work, materials, labour, duration } → quote_sent
+         → (customer) quote/accept → quote_accepted → accept → confirmed → assign → assigned
+                                                   → start → in_progress → finish → completed → payment
+         → (customer) quote/decline → quote_declined (closed)
+```
+
+The final quotation is valid 3 days. When nobody answers, it stays `quote_sent` with `quotes.final.expired: true`;
+accepting answers `QUOTE_EXPIRED` and the company can send a new one (it replaces the old).
+
+## 6. Statuses and tabs
+
+One list for both APIs (`packages/rules/src/statuses.ts` on the server):
+
+| Status | Means |
+| --- | --- |
+| `received` | New request, waiting for the company |
+| `reviewing` | The company is looking at it (rare) |
+| `visit_approval`, `visit_approved` | The old quotation steps (initial quotation, the customer's approval of the visit): **only on requests made before step 2** |
+| `visit_scheduled` | The site visit is booked |
+| `inspected` | The technician recorded the inspection |
+| `quote_sent` | The final quotation waits for the customer (3 days) |
+| `quote_accepted` | Accepted: the company books the work |
+| `quote_declined` | Declined: closed |
+| `confirmed` | Accepted at an exact time |
+| `assigned` | The team is assigned |
+| `in_progress` | Started |
+| `completed` | Done |
+| `cancelled` | Cancelled |
+| `unable` | The company couldn't do it |
+
+| Tab | Statuses |
+| --- | --- |
+| Customer: Upcoming | everything not in Active or Past |
+| Customer: Active | `in_progress`, and `assigned` for today (or earlier) |
+| Customer: Past | `completed`, `cancelled`, `unable`, `quote_declined` |
+| Admin: New (`new`) | `received`, `reviewing`, `visit_approved`, `inspected`, `quote_accepted`, and any order with a cancellation request waiting |
+| Admin: Current (`upcoming` + `active`) | `visit_approval`, `visit_scheduled`, `quote_sent`, `confirmed`, `assigned`; `active`: `in_progress` and `assigned` for today |
+| Admin: History (`past`) | `completed`, `cancelled`, `unable`, `quote_declined` |
+
+The server decides the tab: use `tab` on the lists and `counts` for the badges instead of filtering in the app.
+
+## 7. Test accounts
+
+All passwords: **`cleany123`**. The sample bookings are made again with fresh dates each time Cleany's team loads
+them (`database/seeds/demo/006_app_testing_demo.sql`), so they always include today's and the coming days'.
+
+| Who | Sign in with | |
+| --- | --- | --- |
+| Customer | `+974 5512 3456` or `demo@cleany.qa` | Mariam Al Thani: mobile and email confirmed, two saved addresses (Home, Office) |
+| Admin (Sidra Cleaning, a partner) | `ops@sidra.qa` (owner), `desk@sidra.qa` (manager) | |
+| Admin (Cleany's own company) | `ops@cleany.qa` | Cleany's own orders (AC, repairs, Shop later) |
+| Employee (Sidra) | `E1001` Maria Santos, `E1002` Joy Mendoza | |
+| Employee (Cleany) | `E1003` Ana Reyes, `E1004` Rahul Nair (the AC technician) | |
+
+The customer's sample bookings, one in each state: new (received), accepted (confirmed), assigned for today, under
+way, done and not rated yet, done and rated, cancelled, an AC repair with its final quotation waiting, an AC service
+with the site visit booked (Rahul), and a new leak repair request (a quotation service waiting for the company).
+
+## 8. What changed on 14 November (step 1)
+
+App API:
+
+- **Sign-up** takes the mobile number **and** the email together (section 3.1). New: `POST /profile/email/resend`,
+  `POST /profile/email/verify { code }` (the sign-up email's code), `GET /auth/confirm-email` (the email's button).
+- **`POST /bookings`** keeps every answer of the form, `taxNumber`, `termsVersion`, and the address's `buildingName`,
+  `floor`, `lat`, `lng`, `propertyType` (a saved address's too).
+- New: **`POST /bookings/{id}/files`** and **`GET /bookings/{id}/files/{fileId}`**.
+- **`GET /bookings`**: the rows' `company` is now an **object** (`{ id, kind, nameEn, nameAr }`; the name as text is
+  `companyName`), plus `services`, `hours`, `workers`, `address`, `reviewed`, `cancelRequest`, `endAt`, `arrivedAt`,
+  `completedAt`, and `counts` per tab.
+- **`GET /bookings/{id}`**: `answers`, the times, `rescheduled`, the money's breakdown, `company`, `team` with
+  `jobTitle`, `cancellation`, `files`, `due`, `reviewUntil`, `events` with notes, `can.review`, `can.receipt`.
+- **Addresses**: `kind`, `propertyType`, `floor`.
+- **`GET /availability`**: `reason: no_team`.
+
+Companies API:
+
+- `GET /orders/{id}` (and every step's answer): `files` with their `url`; new `GET /orders/{id}/files/{fileId}`.
+- `GET /staff/jobs/{id}`: `files`; `can.start` is true from `assigned`; new `GET /staff/jobs/{id}/files/{fileId}`.
+- The Swagger documents the order and the job in full (P10) and every path parameter.
+
+## 9. What comes next
+
+**Step 2, the Partner app:** the quotation flow above (site visit straight from `received`; the employee records
+the inspection with photos and sends the final quotation); up to 4 photos when finishing; "my jobs" with Active /
+Past; the cash collected kept against the total when it differs ("collected X of Y", and `due` for the customer);
+an optional reason when unable, shown to the customer; the customer's time of day (`timeWindow { key, from, to }`)
+and the free times when accepting and booking a site visit; totals for Home; the notices' kinds and their `data` for
+both roles; `startOpensAt`; quotation settings (`vatRate`, `validDays`) before sending.
+
+**Step 3, Cleany Shop in the Partner app:** shop orders for Cleany's own company (its drivers are Cleany team members
+with employee IDs): accept or reject, assign, picked up, on the way, delivered with photos and the payment.
+
+**Then** the customer app's other requests, in the order of `REQUESTS.md`.

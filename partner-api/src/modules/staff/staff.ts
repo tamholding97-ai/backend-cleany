@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { bookingFileFor, fileResponse } from "@cleany/server/booking-files";
+import { getPrivate } from "@/lib/storage";
 import { canSignIn } from "@cleany/rules/partners";
 import type { PartnerStatus } from "@cleany/rules/statuses";
 import {
@@ -216,13 +218,16 @@ async function myJob(staff: StaffUser, bookingId: string) {
     role: work ? "work" : "site_visit",
     quotes: o.quotes,
     siteVisit: o.siteVisit,
+    /** The customer's photos and videos sent with the request */
+    files: o.files.map((f) => ({ ...f, url: `/api/v1/staff/jobs/${o.order.id}/files/${f.id}` })),
     lines: o.lines,
     team: o.team,
     payments: o.payments,
     can: {
+      // On the way and arrived are optional: Start works straight from "assigned" (it records the arrival too)
       onTheWay: work && o.can.onTheWay,
       arrive: work && o.can.arrive,
-      start: work && o.can.start && Boolean(o.order.arrivedAt),
+      start: work && o.can.start,
       checklist: work && o.order.status === "in_progress",
       finish: work && o.can.finish,
       collect: work && o.can.collect,
@@ -289,4 +294,14 @@ export const issueRoute = staffRoute<{ id: string }>(async ({ req, params, staff
     ]);
   });
   return ok({ ok: true });
+});
+
+// GET /api/v1/staff/jobs/:id/files/:fileId -> the customer's photo (WebP) or video, on one of the member's jobs
+export const fileRoute = staffRoute<{ id: string; fileId: string }>(async ({ params, staff }) => {
+  const part = await myPart(db, staff, params.id);
+  if (!part.assigned && !part.visit) throw notMine();
+  const file = await bookingFileFor(db, params.id, params.fileId);
+  const body = await getPrivate(file.storage_key);
+  if (!body) throw new AppError("FILE_NOT_FOUND", "This file doesn't exist");
+  return fileResponse(file, body);
 });
