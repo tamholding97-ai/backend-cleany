@@ -6,8 +6,9 @@ import { processImage } from "./images";
 import { datedKey } from "./storage";
 
 // The photos and videos a customer sends with a booking request (step 5 of the booking form: up to 6 files, a picture
-// up to 10 MB, a video up to 40 MB, 100 MB in all: BOOKING_KIT.limits). Kept private (the `attachments` table,
-// owner_type 'booking'): the customer sees them on the booking, the company on the order, its team member on the job,
+// up to 10 MB, a video up to 40 MB, 100 MB in all: BOOKING_KIT.limits), and the team's photos of the job (the site
+// visit's inspection: up to 4). Kept private (the `attachments` table, owner_type 'booking', purpose 'customer_file'
+// or 'inspection_photo'): the customer sees them on the booking, the company on the order, its team member on the job,
 // Cleany's team in the dashboard. Pictures are cleaned and resized to WebP; videos are kept as sent.
 
 const MB = 1024 * 1024;
@@ -37,13 +38,16 @@ export function videoType(body: Buffer): string | null {
   return null;
 }
 
-/** The booking's files, in the order sent */
-export async function listBookingFiles(q: Queryable, bookingId: string): Promise<BookingFile[]> {
+/** What a booking's file is: the customer's (with the request) or the team's (the inspection) */
+export type BookingFilePurpose = "customer_file" | "inspection_photo";
+
+/** The booking's files of one kind (the customer's by default), in the order sent */
+export async function listBookingFiles(q: Queryable, bookingId: string, purpose: BookingFilePurpose = "customer_file"): Promise<BookingFile[]> {
   const rows = (
     await q.query<{ id: string; original_name: string; mime_type: string; size_bytes: number; width: number | null; height: number | null; created_at: Date }>(
       `SELECT id, original_name, mime_type, size_bytes, width, height, created_at FROM attachments
-        WHERE owner_type = 'booking' AND owner_id = $1 AND status = 'active' ORDER BY sort_order, created_at`,
-      [bookingId],
+        WHERE owner_type = 'booking' AND owner_id = $1 AND purpose = $2 AND status = 'active' ORDER BY sort_order, created_at`,
+      [bookingId, purpose],
     )
   ).rows;
   return rows.map((r) => ({
@@ -94,7 +98,12 @@ export async function addBookingFiles(
   files: { name: string; body: Buffer }[],
   putPrivate: (key: string, body: Buffer) => Promise<unknown>,
 ) {
-  const have = (await q.query<{ n: number; bytes: string | null }>(`SELECT count(*)::int AS n, sum(size_bytes) AS bytes FROM attachments WHERE owner_type = 'booking' AND owner_id = $1 AND status = 'active'`, [bookingId])).rows[0];
+  const have = (
+    await q.query<{ n: number; bytes: string | null }>(
+      `SELECT count(*)::int AS n, sum(size_bytes) AS bytes FROM attachments WHERE owner_type = 'booking' AND owner_id = $1 AND purpose = 'customer_file' AND status = 'active'`,
+      [bookingId],
+    )
+  ).rows[0];
   if (!files.length) throw new AppError("VALIDATION_ERROR", "files: send at least one file");
   if (have.n + files.length > BOOKING_FILE_LIMITS.files) throw new AppError("TOO_MANY_FILES", `Up to ${BOOKING_FILE_LIMITS.files} photos or videos for a booking`);
   let total = Number(have.bytes ?? 0);
@@ -132,4 +141,66 @@ export async function addBookingFiles(
     );
   }
   return listBookingFiles(q, bookingId);
+}
+
+// ---------------------------------------------------------------- the team's photos of the job
+
+/** Up to 4 photos with the site visit's inspection, 10 MB each (pictures only) */
+export const JOB_PHOTO_LIMITS = { photos: 4, imageBytes: L.image_mb * MB };
+
+/**
+ * The photos a team member takes at a step (the inspection): checked and saved; none is saved when one is refused.
+ * TOO_MANY_PHOTOS · FILE_TOO_LARGE · FILE_NOT_ALLOWED (not a JPG, PNG or WebP picture).
+ */
+export async function addJobPhotos(
+  q: Queryable,
+  bookingId: string,
+  purpose: Exclude<BookingFilePurpose, "customer_file">,
+  files: { name: string; body: Buffer }[],
+  putPrivate: (key: string, body: Buffer) => Promise<unknown>,
+) {
+  if (!files.length) return [];
+  const have = (await q.query<{ n: number }>(`SELECT count(*)::int AS n FROM attachments WHERE owner_type = 'booking' AND owner_id = $1 AND purpose = $2 AND status = 'active'`, [bookingId, purpose])).rows[0].n;
+  if (have + files.length > JOB_PHOTO_LIMITS.photos) throw new AppError("TOO_MANY_PHOTOS", `Up to ${JOB_PHOTO_LIMITS.photos} photos`);
+  const ready: { name: string; body: Buffer; width: number; height: number }[] = [];
+  for (const f of files) {
+    if (f.body.length > JOB_PHOTO_LIMITS.imageBytes) throw new AppError("FILE_TOO_LARGE", `A photo can be up to ${L.image_mb} MB`);
+    let image;
+    try {
+      image = await processImage(f.body);
+    } catch {
+      throw new AppError("FILE_NOT_ALLOWED", "Send photos (JPG, PNG or WebP)");
+    }
+    const best = image.variants.find((v) => v.name === "large") ?? image.variants[image.variants.length - 1];
+    ready.push({ name: f.name.replace(/\.[^.]+$/, "") + ".webp", body: best.body, width: best.width, height: best.height });
+  }
+  for (const [i, f] of ready.entries()) {
+    const id = randomUUID();
+    const key = `${datedKey("bookings", id)}.webp`;
+    await putPrivate(key, f.body);
+    await q.query(
+      `INSERT INTO attachments (id, owner_type, owner_id, purpose, original_name, mime_type, size_bytes, width, height, storage, storage_key, variants, sort_order)
+       VALUES ($1, 'booking', $2, $3, $4, 'image/webp', $5, $6, $7, 'private_local', $8, '{}', $9)`,
+      [id, bookingId, purpose, (f.name || `photo-${have + i + 1}.webp`).slice(0, 200), f.body.length, f.width, f.height, key, have + i],
+    );
+  }
+  return listBookingFiles(q, bookingId, purpose);
+}
+
+/** A multipart request's text fields and its pictures (`photos`), or null when it isn't multipart (a JSON body) */
+export async function readStepForm(req: Request): Promise<{ fields: Record<string, string>; photos: { name: string; body: Buffer }[] } | null> {
+  if (!(req.headers.get("content-type") ?? "").includes("multipart/form-data")) return null;
+  let form: FormData;
+  try {
+    form = await req.formData();
+  } catch {
+    throw new AppError("INVALID_REQUEST", "Send the step as multipart/form-data (its fields and `photos`) or as JSON");
+  }
+  const fields: Record<string, string> = {};
+  for (const [k, v] of form.entries()) if (typeof v === "string") fields[k] = v;
+  type Upload = { name: string; size: number; arrayBuffer(): Promise<ArrayBuffer> };
+  const files = form.getAll("photos").flatMap((f) => (typeof f === "string" ? [] : [f as unknown as Upload])).filter((f) => f.size > 0);
+  if (files.length > JOB_PHOTO_LIMITS.photos) throw new AppError("TOO_MANY_PHOTOS", `Up to ${JOB_PHOTO_LIMITS.photos} photos`);
+  if (files.some((f) => f.size > JOB_PHOTO_LIMITS.imageBytes)) throw new AppError("FILE_TOO_LARGE", `A photo can be up to ${L.image_mb} MB`);
+  return { fields, photos: await Promise.all(files.map(async (f) => ({ name: f.name, body: Buffer.from(await f.arrayBuffer()) }))) };
 }

@@ -399,13 +399,14 @@ describe("a booking priced by estimate, from the request to paid (Sidra)", () =>
   });
 });
 
-describe("a request priced by quotation, from the initial quotation to the work (Cleany's own company)", () => {
-  let cleany, id, guestToken;
+describe("a request priced by quotation: the site visit straight away, the technician's inspection and quotation, then the work (Cleany's own company)", () => {
+  let cleany, id, guestToken, rahulId, rahul;
   const visitDay = nextDay(0, 4);
   const C = () => `/api/v1/bookings/${id}`;
   const O = () => `/api/v1/orders/${id}`;
+  const J = () => `/api/v1/staff/jobs/${id}`;
 
-  test("the request, then the initial quotation; the customer approves the visit by the private link", async () => {
+  test("the request; the company books the free site visit with a trained technician (no initial quotation)", async () => {
     const b = data(
       await call("POST", "/api/v1/bookings", {
         body: {
@@ -415,6 +416,7 @@ describe("a request priced by quotation, from the initial quotation to the work 
           schedule: { type: "scheduled", date: visitDay, window: "afternoon" },
           contact: { name: "E2E Quote", phone: "+974 5555 0202" },
           address: { area: "west_bay" },
+          description: "Water drips from the indoor unit.",
         },
       }),
       201,
@@ -424,30 +426,50 @@ describe("a request priced by quotation, from the initial quotation to the work 
     guestToken = b.trackingToken;
     cleany = await companyLogin("ops@cleany.qa");
     expectError(await company("POST", `${O()}/accept`, { token: cleany, body: { start: `${visitDay}T13:00:00+03:00` } }), 400, "WRONG_STEP");
-    assert.equal(data(await company("POST", `${O()}/initial-quote`, { token: cleany, body: { amount: 250, min: 150, max: 400 } })).order.status, "visit_approval");
-    expectError(await guest("GET", C(), "not-the-token"), 200, "BOOKING_NOT_FOUND");
-    const seen = data(await guest("GET", C(), guestToken));
-    assert.equal(seen.quotes.initial.amount, 250);
-    assert.equal(seen.can.approveVisit, true);
-    assert.equal(data(await guest("POST", `${C()}/visit/approve`, guestToken, {})).booking.status, "visit_approved");
-  });
-
-  test("the site visit with a trained technician, the inspection, the final quotation", async () => {
+    const order = data(await company("GET", O(), { token: cleany }));
+    assert.equal(order.can.scheduleVisit, true, "straight from received");
+    assert.equal(order.can.sendInitial, undefined, "no initial quotation any more");
+    assert.deepEqual(order.quoteRules, { vatRate: order.quoteRules.vatRate, validDays: 3, visitMinutes: 45 });
     const start = `${visitDay}T13:00:00+03:00`;
     const vc = data(await company("GET", `${O()}/visit-candidates?start=${encodeURIComponent(start)}`, { token: cleany }));
     assert.equal(vc.members.find((m) => m.name === "Ana Reyes")?.reason, "not_trained", "a cleaner isn't sent to an AC repair");
-    const rahul = vc.members.find((m) => m.name === "Rahul Nair");
-    assert.equal(rahul?.free, true);
-    assert.equal(data(await company("POST", `${O()}/site-visit`, { token: cleany, body: { start, staffId: rahul.id } })).siteVisit.staff, "Rahul Nair");
-    expectError(await company("POST", `${O()}/final-quote`, { token: cleany, body: { issue: "x", work: ["x"], labour: 10, duration: { value: 1, unit: "hours" } } }), 400, "WRONG_STEP");
-    data(await company("POST", `${O()}/inspection`, { token: cleany, body: { issue: "Blocked drain line" } }));
-    const sent = data(
-      await company("POST", `${O()}/final-quote`, {
-        token: cleany,
-        body: { issue: "Blocked drain line", work: ["Clear the line", "Replace the tray"], materials: [{ name: "Tray", qty: 1, price: 85 }, { name: "Pipe (m)", qty: 2, price: 12.5 }], labour: 180, duration: { value: 3, unit: "hours" } },
-      }),
-    );
-    assert.equal(sent.quotes.final.amount, 290, "85 + 2 × 12.5 + 180");
+    const r = vc.members.find((m) => m.name === "Rahul Nair");
+    assert.equal(r?.free, true);
+    rahulId = r.id;
+    const booked = data(await company("POST", `${O()}/site-visit`, { token: cleany, body: { start, staffId: rahulId } }));
+    assert.deepEqual([booked.order.status, booked.siteVisit.staff], ["visit_scheduled", "Rahul Nair"]);
+    expectError(await guest("GET", C(), "not-the-token"), 200, "BOOKING_NOT_FOUND");
+    const seen = data(await guest("GET", C(), guestToken));
+    assert.deepEqual([seen.booking.status, seen.siteVisit.technician, seen.quotes.initial, seen.can.approveVisit], ["visit_scheduled", "Rahul Nair", null, false]);
+  });
+
+  test("Rahul, in the Team app: the inspection with photos, then the final quotation", async () => {
+    const on = data(await company("POST", `/api/v1/team/${rahulId}/login`, { token: cleany, body: { password: "cleany123" } }));
+    rahul = data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: on.employeeId, password: "cleany123" } })).accessToken;
+    let job = data(await company("GET", J(), { token: rahul }));
+    assert.deepEqual([job.role, job.can.inspect, job.can.sendFinal, job.quoteRules.validDays], ["site_visit", true, false, 3]);
+    const quote = { issue: "Blocked drain line", work: ["Clear the line", "Replace the tray"], materials: [{ name: "Tray", qty: 1, price: 85 }, { name: "Pipe (m)", qty: 2, price: 12.5 }], labour: 180, duration: { value: 3, unit: "hours" } };
+    expectError(await company("POST", `${J()}/final-quote`, { token: rahul, body: quote }), 400, "WRONG_STEP");
+    const form = new FormData();
+    form.append("issue", "Blocked drain line");
+    form.append("findings", "The drain tray is cracked.");
+    for (const n of ["tray", "line"]) form.append("photos", new Blob([png(800, 600)], { type: "image/png" }), `${n}.png`);
+    const res = await fetch(`${PARTNER_API_URL}${J()}/inspection`, { method: "POST", headers: { Authorization: `Bearer ${rahul}` }, body: form });
+    job = data({ status: res.status, body: await res.json() });
+    assert.deepEqual([job.order.status, job.siteVisit.issue, job.siteVisit.photos.length, job.can.sendFinal], ["inspected", "Blocked drain line", 2, true]);
+    assert.ok(job.siteVisit.photos.every((f) => f.url === `${J()}/files/${f.id}` && f.mimeType === "image/webp"));
+    const photo = await fileAt(PARTNER_API_URL, job.siteVisit.photos[0].url, rahul);
+    assert.deepEqual([photo.status, photo.type], [200, "image/webp"]);
+    job = data(await company("POST", `${J()}/final-quote`, { token: rahul, body: quote }));
+    assert.deepEqual([job.order.status, job.quotes.final.amount], ["quote_sent", 290], "85 + 2 × 12.5 + 180");
+    const order = data(await company("GET", O(), { token: cleany }));
+    assert.ok(order.events.some((e) => e.kind === "quote.final_sent" && e.actorType === "staff"), "sent by the technician");
+    assert.equal(order.siteVisit.photos[0].url, `${O()}/files/${order.siteVisit.photos[0].id}`);
+    // The customer sees the inspection's photos with the visit
+    const seen = data(await guest("GET", C(), guestToken));
+    assert.equal(seen.siteVisit.photos.length, 2);
+    const res2 = await fetch(`${API_URL}${seen.siteVisit.photos[1].url}`, { headers: { "X-Booking-Token": guestToken } });
+    assert.deepEqual([res2.status, res2.headers.get("content-type")], [200, "image/webp"]);
   });
 
   test("the customer accepts; the work is booked from the day after the visit", async () => {
@@ -459,7 +481,7 @@ describe("a request priced by quotation, from the initial quotation to the work 
     const booked = data(await company("POST", `${O()}/accept`, { token: cleany, body: { start: `${next}T13:00:00+03:00` } }));
     assert.equal(booked.order.status, "confirmed");
     const events = data(await guest("GET", C(), guestToken)).events.map((e) => e.kind);
-    for (const k of ["quote.initial_sent", "visit.approved", "visit.scheduled", "visit.inspected", "quote.final_sent", "quote.accepted"]) assert.ok(events.includes(k), k);
+    for (const k of ["visit.scheduled", "visit.inspected", "quote.final_sent", "quote.accepted"]) assert.ok(events.includes(k), k);
   });
 });
 

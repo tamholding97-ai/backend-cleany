@@ -136,8 +136,8 @@ function Answers({ order }) {
   );
 }
 
-/** A private photo or video: fetched with the sign-in, shown from an object URL */
-function CustomerFile({ file, admin, label }) {
+/** A private photo or video: fetched with the sign-in, shown from an object URL (`small`: a thumbnail) */
+function CustomerFile({ file, admin, label, small = false }) {
   const [src, setSrc] = useState(null);
   useEffect(() => {
     let alive = true;
@@ -153,18 +153,19 @@ function CustomerFile({ file, admin, label }) {
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [file.url, admin]);
+  const height = small ? "h-14" : "h-28";
   if (!src)
     return (
-      <div className="bg-paper grid h-28 place-items-center rounded-xl">
+      <div className={cn("bg-paper grid place-items-center rounded-xl", height)}>
         <Spinner />
       </div>
     );
   return file.kind === "video" ? (
-    <video src={src} controls preload="metadata" className="border-line h-28 w-full rounded-xl border bg-black object-cover" aria-label={label} />
+    <video src={src} controls preload="metadata" className={cn("border-line w-full rounded-xl border bg-black object-cover", height)} aria-label={label} />
   ) : (
     <a href={src} target="_blank" rel="noreferrer" className="border-line block overflow-hidden rounded-xl border">
       {/* eslint-disable-next-line @next/next/no-img-element -- a private photo from an object URL */}
-      <img src={src} alt={label} className="h-28 w-full object-cover" />
+      <img src={src} alt={label} className={cn("w-full object-cover", height)} />
     </a>
   );
 }
@@ -252,7 +253,7 @@ function Loaded({ data, list, admin }) {
             </section>
           )}
 
-          {o.pricing === "quote" && <QuoteCards data={data} />}
+          {o.pricing === "quote" && <QuoteCards data={data} admin={admin} />}
 
           <section className={section}>
             {heading(t("customer"))}
@@ -357,15 +358,15 @@ function NextStep({ data }) {
   const [ticks, setTicks] = useState(() => data.lines.filter((l) => l.done).map((l) => l.id));
 
   const buttons = [];
-  if (can.sendInitial) buttons.push(<Button key="initial" onClick={() => setDialog("initial")}>{t("step.sendInitial")}</Button>);
-  if (can.scheduleVisit) buttons.push(<Button key="visit" variant={o.status === "visit_approved" ? "primary" : "secondary"} onClick={() => setDialog("visit")}>{t(o.status === "visit_scheduled" ? "step.moveVisit" : "step.scheduleVisit")}</Button>);
+  if (can.scheduleVisit) buttons.push(<Button key="visit" variant={o.status === "visit_scheduled" ? "secondary" : "primary"} onClick={() => setDialog("visit")}>{t(o.status === "visit_scheduled" ? "step.moveVisit" : "step.scheduleVisit")}</Button>);
   if (can.inspect) buttons.push(<Button key="inspect" onClick={() => setDialog("inspect")}>{t("step.inspect")}</Button>);
   if (can.sendFinal) buttons.push(<Button key="final" variant={o.status === "inspected" ? "primary" : "secondary"} onClick={() => setDialog("final")}>{t(o.status === "quote_sent" ? "step.resendFinal" : "step.sendFinal")}</Button>);
   if (can.accept) buttons.push(<Button key="accept" onClick={() => setDialog("accept")}>{t(o.pricing === "quote" ? "step.bookWork" : "step.accept")}</Button>);
   if (can.assign && !o.onTheWayAt) buttons.push(<Button key="assign" variant={o.status === "confirmed" ? "primary" : "secondary"} onClick={() => setDialog("assign")}>{t(o.status === "confirmed" ? "step.assign" : "step.changeTeam")}</Button>);
   if (can.onTheWay) buttons.push(<Button key="otw" onClick={quick("on-the-way", "onTheWay")} loading={step.isPending}>{t("step.onTheWay")}</Button>);
   if (can.arrive) buttons.push(<Button key="arr" onClick={quick("arrived", "arrive")} loading={step.isPending}>{t("step.arrive")}</Button>);
-  if (can.start && o.arrivedAt) buttons.push(<Button key="start" onClick={quick("start", "start")} loading={step.isPending}>{t("step.start")}</Button>);
+  // Start straight from assigned: On the way and Arrived are optional
+  if (can.start) buttons.push(<Button key="start" variant={o.arrivedAt ? "primary" : "secondary"} onClick={quick("start", "start")} loading={step.isPending}>{t("step.start")}</Button>);
   if (can.finish) buttons.push(<Button key="finish" onClick={quick("finish", "finish")} loading={step.isPending}>{t("step.finish")}</Button>);
   if (can.collect) buttons.push(<Button key="collect" variant={o.status === "completed" ? "primary" : "secondary"} onClick={() => setDialog("collect")}>{t("step.collect")}</Button>);
 
@@ -389,7 +390,7 @@ function NextStep({ data }) {
       {data.cancellation && data.cancellation.status !== "pending" && o.status !== "cancelled" && (
         <p className="text-muted mt-2 text-[12.5px]">{t(`cancel.was.${data.cancellation.status}`)}</p>
       )}
-      {(() => { const k = o.status === "completed" && o.money.paymentStatus !== "due" ? "completedPaid" : o.status; return t.has(`hint.${k}`) ? <p className="text-ink mt-1.5 text-[13.5px]">{t(`hint.${k}`)}</p> : null; })()}
+      {(() => { const k = o.status === "completed" && o.money.paymentStatus !== "due" ? "completedPaid" : o.status === "received" && o.pricing === "quote" ? "receivedQuote" : o.status; return t.has(`hint.${k}`) ? <p className="text-ink mt-1.5 text-[13.5px]">{t(`hint.${k}`)}</p> : null; })()}
 
       {data.team.length > 0 && (
         <div className="mt-3">
@@ -429,7 +430,6 @@ function NextStep({ data }) {
       )}
 
       {dialog === "accept" && <AcceptDialog order={o} visit={data.siteVisit} onClose={() => setDialog(null)} run={run} />}
-      {dialog === "initial" && <InitialQuoteDialog onClose={() => setDialog(null)} run={run} />}
       {dialog === "visit" && <SiteVisitDialog order={o} current={data.siteVisit} onClose={() => setDialog(null)} run={run} />}
       {dialog === "inspect" && <InspectionDialog onClose={() => setDialog(null)} run={run} />}
       {dialog === "final" && <FinalQuoteDialog onClose={() => setDialog(null)} run={run} />}
@@ -750,8 +750,8 @@ function CleanySide({ data }) {
 
 // ---------------------------------------------------------------- a request priced by quotation
 
-/** The initial quotation, the site visit and the final quotation, as the company sent and recorded them */
-function QuoteCards({ data }) {
+/** The site visit (with the inspection's photos) and the final quotation; the initial quotation on requests from before 14 November */
+function QuoteCards({ data, admin }) {
   const t = useTranslations("orders");
   const locale = useLocale();
   const format = useFormatter();
@@ -763,33 +763,36 @@ function QuoteCards({ data }) {
   return (
     <section className={section}>
       {heading(t("quotation"))}
-      <div className="grid gap-3 md:grid-cols-3">
-        <div className="bg-paper/60 rounded-xl p-3.5">
-          <p className="text-muted text-[12px] font-semibold tracking-wide uppercase">{t("initialQuote")}</p>
-          {initial ? (
-            <>
-              <p className="text-ink mt-1 text-lg font-semibold">{money(initial.amount)}</p>
-              {initial.min !== null && initial.max !== null && <p className="text-muted text-[12.5px]">{t("range", { min: money(initial.min), max: money(initial.max) })}</p>}
-              {initial.note && <p className="text-ink/80 mt-1 text-[13px]">{initial.note}</p>}
-              <Badge className="mt-2" tone={tone(initial.status)}>
-                {t(`quoteStatus.${initial.status}`)}
-              </Badge>
-            </>
-          ) : (
-            <p className="text-muted mt-1 text-[13px]">{t("notYet")}</p>
-          )}
-        </div>
+      <div className={cn("grid gap-3", initial ? "md:grid-cols-3" : "md:grid-cols-2")}>
+        {initial && (
+          <div className="bg-paper/60 rounded-xl p-3.5">
+            <p className="text-muted text-[12px] font-semibold tracking-wide uppercase">{t("initialQuote")}</p>
+            <p className="text-ink mt-1 text-lg font-semibold">{money(initial.amount)}</p>
+            {initial.min !== null && initial.max !== null && <p className="text-muted text-[12.5px]">{t("range", { min: money(initial.min), max: money(initial.max) })}</p>}
+            {initial.note && <p className="text-ink/80 mt-1 text-[13px]">{initial.note}</p>}
+            <Badge className="mt-2" tone={tone(initial.status)}>
+              {t(`quoteStatus.${initial.status}`)}
+            </Badge>
+          </div>
+        )}
         <div className="bg-paper/60 rounded-xl p-3.5">
           <p className="text-muted text-[12px] font-semibold tracking-wide uppercase">{t("siteVisit")}</p>
           {v ? (
             <>
               <p className="text-ink mt-1 text-[14px] font-semibold">{when(v.start)}</p>
               <p className="text-muted text-[12.5px]">{v.staff ?? "—"}</p>
-              {v.issue && <p className="text-ink/80 mt-1 text-[13px]">{v.issue}</p>}
-              {v.findings && <p className="text-muted text-[12.5px]">{v.findings}</p>}
+              {v.issue && <p className="text-ink/80 mt-1 text-[13px]" dir="auto">{v.issue}</p>}
+              {v.findings && <p className="text-muted text-[12.5px]" dir="auto">{v.findings}</p>}
               <Badge className="mt-2" tone={v.status === "done" ? "success" : "brand"}>
                 {t(`visitStatus.${v.status}`)}
               </Badge>
+              {v.photos?.length > 0 && (
+                <div className="mt-2.5 grid grid-cols-4 gap-1.5" aria-label={t("inspectionPhotos")}>
+                  {v.photos.map((f, i) => (
+                    <CustomerFile key={f.id} file={f} admin={admin} label={t("photoN", { n: i + 1 })} small />
+                  ))}
+                </div>
+              )}
             </>
           ) : (
             <p className="text-muted mt-1 text-[13px]">{t("notYet")}</p>
@@ -871,40 +874,6 @@ function useSubmit(run, onClose) {
     }
   };
   return [saving, submit];
-}
-
-function InitialQuoteDialog({ onClose, run }) {
-  const t = useTranslations("orders");
-  const [v, setV] = useState({ amount: "", min: "", max: "", note: "" });
-  const [saving, submit] = useSubmit(run, onClose);
-  const set = (k) => (e) => setV((x) => ({ ...x, [k]: e.target.value }));
-  const n = (x) => (x === "" ? undefined : Number(x));
-  return (
-    <FormDialog
-      title={t("initialTitle")}
-      description={t("initialText")}
-      onClose={onClose}
-      saving={saving}
-      submitLabel={t("step.sendInitial")}
-      disabled={!(Number(v.amount) > 0)}
-      onSubmit={submit("initial-quote", () => ({ amount: Number(v.amount), min: n(v.min), max: n(v.max), note: v.note.trim() || undefined }), "sendInitial")}
-    >
-      <div className="grid grid-cols-3 gap-3">
-        <Field label={t("estimate")} htmlFor="iq-amount">
-          <Input id="iq-amount" inputMode="decimal" dir="ltr" value={v.amount} onChange={set("amount")} />
-        </Field>
-        <Field label={t("from")} htmlFor="iq-min">
-          <Input id="iq-min" inputMode="decimal" dir="ltr" value={v.min} onChange={set("min")} />
-        </Field>
-        <Field label={t("to")} htmlFor="iq-max">
-          <Input id="iq-max" inputMode="decimal" dir="ltr" value={v.max} onChange={set("max")} />
-        </Field>
-      </div>
-      <Field label={t("noteToCustomer")} htmlFor="iq-note">
-        <textarea id="iq-note" rows={3} maxLength={2000} className={cn(controlClass, "h-auto min-h-20 py-2")} value={v.note} onChange={set("note")} dir="auto" />
-      </Field>
-    </FormDialog>
-  );
 }
 
 function SiteVisitDialog({ order: o, current, onClose, run }) {

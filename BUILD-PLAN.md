@@ -327,6 +327,11 @@ the company pages.
 2. **The Team app:** the new quotation flow (above) with the technician sending it, photos when finishing and
    with the inspection, "my jobs" (active and past), the cash collected against the total, the reason when
    unable, the customer's time of day and free times when accepting, totals for Home, the notices' kinds.
+   Part 1 done (14 November): the quotation flow (migration `015_quote_flow`): the site visit booked from
+   *received*, no initial quotation; the technician records the inspection with up to 4 photos and sends the final
+   quotation from the Team app (`POST /staff/jobs/{id}/final-quote`); `quoteRules` (VAT, validity) for its
+   preview; the inspection's photos shown to the company, its team, the customer and Cleany's team; the dashboard's
+   order page books the visit first (and Start from Assigned there too).
 3. **Cleany Shop in the Team app:** shop orders for Cleany's company: accept or reject, assign a driver,
    picked up, on the way, delivered with photos and the payment.
 4. **The customer app's other requests (P2, then P3):** sessions, areas with their outlines, the booking form

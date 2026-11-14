@@ -182,9 +182,11 @@ async function companyOf(id: string) {
 async function loadBooking(id: string) {
   const c = await companyOf(id);
   const o = await loadOrder(db, c.company_id, id);
+  const url = <T extends { id: string }>(f: T) => ({ ...f, url: `/api/v1/bookings/${o.order.id}/files/${f.id}` });
   return {
     ...o,
-    files: o.files.map((f) => ({ ...f, url: `/api/v1/bookings/${o.order.id}/files/${f.id}` })),
+    files: o.files.map(url),
+    siteVisit: o.siteVisit ? { ...o.siteVisit, photos: o.siteVisit.photos.map(url) } : null,
     company: { id: c.company_id, cleany: c.kind === "cleany", nameEn: c.name_en, nameAr: c.name_ar, ref: c.ref },
   };
 }

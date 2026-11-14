@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { bookingFileFor, fileResponse } from "@cleany/server/booking-files";
-import { getPrivate } from "@/lib/storage";
+import { bookingFileFor, fileResponse, type BookingFile } from "@cleany/server/booking-files";
+import { getPrivate, putPrivate } from "@/lib/storage";
 import { canSignIn } from "@cleany/rules/partners";
 import type { PartnerStatus } from "@cleany/rules/statuses";
 import {
@@ -9,10 +9,11 @@ import {
   checklistOrder,
   collectBody,
   collectPayment,
-  inspectionBody,
+  finalQuoteBody,
   loadOrder,
   moveOrder,
   recordInspection,
+  sendFinalQuote,
   type OrderActor,
 } from "@cleany/server/orders";
 import { scheduleQuery, teamSchedule } from "@cleany/server/team";
@@ -27,6 +28,7 @@ import { ok } from "@/lib/response";
 import type { StaffUser } from "@/middleware/auth.middleware";
 import { parseBody, parseQuery, publicRoute, staffRoute, type PublicContext } from "@/middleware/route";
 import { hashToken, newToken } from "@/modules/auth/auth.repository";
+import { inspectionInput } from "@/modules/partner/orders";
 
 // The Team app's employee sign-in: a team member signs in with the employee ID the company's owner or manager
 // turned on for them (Team → a member → Team app sign-in) and the password set there. They see their own schedule
@@ -212,14 +214,18 @@ async function myJob(staff: StaffUser, bookingId: string) {
   const { fee: _fee, feePct: _feePct, ...money } = o.order.money;
   const { email: _email, ...customer } = o.order.customer;
   const work = part.assigned;
+  const url = (f: BookingFile) => ({ ...f, url: `/api/v1/staff/jobs/${o.order.id}/files/${f.id}` });
   return {
     order: { ...o.order, money, customer },
     /** What the member does: the work, or the site visit before a quotation */
     role: work ? "work" : "site_visit",
     quotes: o.quotes,
-    siteVisit: o.siteVisit,
+    /** The site visit, with the inspection's photos */
+    siteVisit: o.siteVisit ? { ...o.siteVisit, photos: o.siteVisit.photos.map(url) } : null,
+    /** A quoted request: VAT and how long the final quotation lasts, for the quotation's preview */
+    quoteRules: o.quoteRules,
     /** The customer's photos and videos sent with the request */
-    files: o.files.map((f) => ({ ...f, url: `/api/v1/staff/jobs/${o.order.id}/files/${f.id}` })),
+    files: o.files.map(url),
     lines: o.lines,
     team: o.team,
     payments: o.payments,
@@ -231,7 +237,9 @@ async function myJob(staff: StaffUser, bookingId: string) {
       checklist: work && o.order.status === "in_progress",
       finish: work && o.can.finish,
       collect: work && o.can.collect,
+      // The site visit's technician: the inspection, then the final quotation (sent again to replace it)
       inspect: part.visit && o.can.inspect,
+      sendFinal: part.visit && o.can.sendFinal,
     },
   };
 }
@@ -266,8 +274,21 @@ export const checklistRoute = step("work", (q, s, id, body) => checklistOrder(q,
 // POST /api/v1/staff/jobs/:id/payment { method: cash | card_on_site, amount, note? } -> the job (collected)
 export const paymentRoute = step("work", (q, s, id, body) => collectPayment(q, s.companyId, id, actorOf(s), body as z.infer<typeof collectBody>), collectBody);
 
-// POST /api/v1/staff/jobs/:id/inspection { issue, findings? } -> the job (the site visit's inspection)
-export const inspectionRoute = step("visit", (q, s, id, body) => recordInspection(q, s.companyId, id, actorOf(s), body as z.infer<typeof inspectionBody>), inspectionBody);
+// POST /api/v1/staff/jobs/:id/inspection { issue, findings? } (JSON, or multipart with up to 4 `photos`) -> the job
+// (the site visit's inspection, by its technician)
+export const inspectionRoute = staffRoute<{ id: string }>(async ({ req, params, staff }) => {
+  const { body, photos } = await inspectionInput(req);
+  await withTransaction(async (q) => {
+    const part = await myPart(q, staff, params.id);
+    if (!part.visit) throw notMine();
+    await recordInspection(q, staff.companyId, params.id, actorOf(staff), body, { files: photos, putPrivate });
+  });
+  return ok(await myJob(staff, params.id));
+});
+
+// POST /api/v1/staff/jobs/:id/final-quote { issue, work, materials, labour, duration, note? } -> the job (the
+// technician who did the site visit; the customer accepts or declines it)
+export const finalQuoteRoute = step("visit", (q, s, id, body) => sendFinalQuote(q, s.companyId, id, actorOf(s), body as z.infer<typeof finalQuoteBody>), finalQuoteBody);
 
 const issueBody = z.object({ note: z.string().trim().min(3).max(1000) });
 

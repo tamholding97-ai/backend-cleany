@@ -7,7 +7,7 @@ import type { Queryable } from "./db";
 import { AppError } from "./errors";
 import { availabilityInputs } from "./team";
 import { workHoursOf } from "./work-hours";
-import { listBookingFiles, type BookingFile } from "./booking-files";
+import { addJobPhotos, listBookingFiles, type BookingFile } from "./booking-files";
 
 // The order engine (BUILD-PLAN.md: Bookings), shared by the Companies API (each company runs its own orders in its
 // company dashboard: Cleany's own company and the partners alike) and, to oversee them, the Dashboard API. The rules
@@ -280,8 +280,9 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
       [o.id],
     ),
   ]);
-  // A quoted request's quotations (the live ones, and the earlier replaced) and its site visit; the customer's photos and videos
-  const files = await listBookingFiles(q, o.id);
+  // A quoted request's quotations (the live ones, and the earlier replaced) and its site visit; the customer's photos and
+  // videos, and the inspection's photos
+  const [files, inspectionPhotos] = await Promise.all([listBookingFiles(q, o.id), listBookingFiles(q, o.id, "inspection_photo")]);
   const [quotes, visits] = await Promise.all([
     q.query<QuoteRow>(`SELECT ${QUOTE_COLUMNS} FROM booking_quotes WHERE booking_id = $1 ORDER BY sent_at DESC`, [o.id]),
     q.query<{ id: string; start_at: Date; end_at: Date; status: string; staff_id: string | null; staff: string | null; findings: string | null; issue: string | null; inspected_at: Date | null }>(
@@ -305,7 +306,7 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
   const can = Object.fromEntries((Object.keys(ORDER_MOVES) as OrderMove[]).map((m) => [m, canOrder(m, o.status)])) as Record<OrderMove, boolean>;
   // A quoted request: its own steps, then the work once the final quotation is accepted
   if (o.pricing === "quote") can.accept = o.status === "quote_accepted";
-  else for (const m of ["sendInitial", "scheduleVisit", "inspect", "sendFinal", "approveVisit", "declineVisit", "acceptFinal", "declineFinal"] as OrderMove[]) can[m] = false;
+  else for (const m of ["scheduleVisit", "inspect", "sendFinal", "approveVisit", "declineVisit", "acceptFinal", "declineFinal"] as OrderMove[]) can[m] = false;
   // The customer's decisions are made in the app
   for (const m of ["approveVisit", "declineVisit", "acceptFinal", "declineFinal"] as OrderMove[]) can[m] = false;
   can.onTheWay = can.onTheWay && team.rows.length > 0 && !o.on_the_way_at;
@@ -378,8 +379,22 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
       ? { id: cancel.id, reason: cancel.reason, note: cancel.note, feePct: Number(cancel.fee_pct), fee: Number(cancel.fee_amount), status: cancel.status, decidedAt: iso(cancel.decided_at), decisionNote: cancel.decision_note, createdAt: iso(cancel.created_at) }
       : null,
     siteVisit: visit
-      ? { id: visit.id, start: iso(visit.start_at), end: iso(visit.end_at), status: visit.status, staffId: visit.staff_id, staff: visit.staff, issue: visit.issue, findings: visit.findings, inspectedAt: iso(visit.inspected_at) }
+      ? {
+          id: visit.id,
+          start: iso(visit.start_at),
+          end: iso(visit.end_at),
+          status: visit.status,
+          staffId: visit.staff_id,
+          staff: visit.staff,
+          issue: visit.issue,
+          findings: visit.findings,
+          inspectedAt: iso(visit.inspected_at),
+          /** The inspection's photos (each API adds the address to fetch one) */
+          photos: inspectionPhotos,
+        }
       : null,
+    /** A quoted request: what the final quotation adds and how long it lasts (the quotation screen's preview) */
+    quoteRules: o.pricing === "quote" ? { vatRate: await vatRateOf(q), validDays: FINAL_QUOTE_DAYS, visitMinutes: SITE_VISIT_MINUTES } : null,
     /** The customer's photos and videos (each API adds the address to fetch one) */
     files,
     lines: lines.rows.map((l) => ({ id: l.id, typeKey: l.type_key, nameEn: l.name_en, nameAr: l.name_ar, hours: num(l.hours), rate: num(l.rate), amount: num(l.amount), done: ticked.has(l.id) })),
@@ -398,7 +413,7 @@ async function step<T>(q: Queryable, companyId: string, id: string, move: OrderM
   if (!canOrder(move, o.status)) throw wrongStep();
   // A quoted request: its own steps first; the work is booked once the final quotation is accepted
   if (move === "accept" && o.pricing === "quote" && o.status !== "quote_accepted") throw wrongStep();
-  if (["sendInitial", "scheduleVisit", "inspect", "sendFinal"].includes(move) && o.pricing !== "quote") throw wrongStep();
+  if (["scheduleVisit", "inspect", "sendFinal"].includes(move) && o.pricing !== "quote") throw wrongStep();
   return fn(o);
 }
 
@@ -644,29 +659,6 @@ async function noticeCompany(q: Queryable, o: OrderRow, kind: string, title: { e
 
 const money = z.coerce.number().min(0).max(1_000_000);
 
-export const initialQuoteBody = z
-  .object({
-    amount: money,
-    min: money.optional(),
-    max: money.optional(),
-    note: z.string().trim().max(2000).optional(),
-  })
-  .refine((b) => b.min === undefined || b.max === undefined || b.min <= b.max, { message: "The range's low end is above its high end", path: ["min"] });
-
-/** The initial quotation (an estimate from the details), with the free site visit: received → visit_approval */
-export async function sendInitialQuote(q: Queryable, companyId: string, id: string, actor: OrderActor, body: z.infer<typeof initialQuoteBody>) {
-  return step(q, companyId, id, "sendInitial", async (o) => {
-    await q.query(
-      `INSERT INTO booking_quotes (booking_id, kind, amount, min_amount, max_amount, note, visit_minutes, visit_fee, sent_by_type, sent_by)
-       VALUES ($1, 'initial', $2, $3, $4, $5, $6, 0, $7, $8)`,
-      [o.id, body.amount, body.min ?? null, body.max ?? null, body.note || null, SITE_VISIT_MINUTES, actor.type, actor.id],
-    );
-    await setStatus(q, o.id, "visit_approval");
-    await addEvent(q, o.id, actor, "quote.initial_sent", { status: "visit_approval", data: { amount: body.amount, min: body.min ?? null, max: body.max ?? null } });
-    await notifyCustomer(q, o, "initial_quote");
-  });
-}
-
 /** Who can do the site visit at `start`: on shift and free for its 45 minutes, trained for the request's services */
 export async function visitCandidates(q: Queryable, companyId: string, id: string, startIso: string) {
   const o = (await q.query<OrderRow>(`${ORDER_SELECT} WHERE b.id = $1 AND b.company_id = $2`, [id, companyId])).rows[0];
@@ -714,14 +706,25 @@ export const inspectionBody = z.object({
   findings: z.string().trim().max(4000).optional(),
 });
 
-/** The inspection's report (what was found, the notes): visit_scheduled → inspected */
-export async function recordInspection(q: Queryable, companyId: string, id: string, actor: OrderActor, body: z.infer<typeof inspectionBody>) {
+/**
+ * The inspection's report (what was found, the notes, up to 4 photos): visit_scheduled → inspected. `photos` are
+ * saved with it (putPrivate: the calling API's private storage).
+ */
+export async function recordInspection(
+  q: Queryable,
+  companyId: string,
+  id: string,
+  actor: OrderActor,
+  body: z.infer<typeof inspectionBody>,
+  photos: { files: { name: string; body: Buffer }[]; putPrivate: (key: string, body: Buffer) => Promise<unknown> } | null = null,
+) {
   return step(q, companyId, id, "inspect", async (o) => {
     const v = await q.query(
       `UPDATE booking_site_visits SET status = 'done', inspected_at = now(), issue_en = $2, findings = $3 WHERE booking_id = $1 AND status = 'scheduled' RETURNING id`,
       [o.id, body.issue, body.findings || null],
     );
     if (!v.rowCount) throw wrongStep();
+    if (photos?.files.length) await addJobPhotos(q, o.id, "inspection_photo", photos.files, photos.putPrivate);
     await setStatus(q, o.id, "inspected");
     await addEvent(q, o.id, actor, "visit.inspected", { status: "inspected", note: body.issue });
     await notifyCustomer(q, o, "inspection_done");
@@ -737,11 +740,15 @@ export const finalQuoteBody = z.object({
   note: z.string().trim().max(2000).optional(),
 });
 
+/** VAT in percent (Booking form & rates) */
+async function vatRateOf(q: Queryable) {
+  return readBooking((await q.query<{ value: unknown }>(`SELECT value FROM platform_settings WHERE key = 'booking'`)).rows[0]?.value ?? null).vatRate;
+}
+
 /** The final quotation, after the inspection (valid 3 days; a new one replaces it): inspected → quote_sent */
 export async function sendFinalQuote(q: Queryable, companyId: string, id: string, actor: OrderActor, body: z.infer<typeof finalQuoteBody>) {
   return step(q, companyId, id, "sendFinal", async (o) => {
-    const settings = readBooking((await q.query<{ value: unknown }>(`SELECT value FROM platform_settings WHERE key = 'booking'`)).rows[0]?.value ?? null);
-    const t = finalQuoteTotal({ materials: body.materials, labour: body.labour, vatRate: settings.vatRate });
+    const t = finalQuoteTotal({ materials: body.materials, labour: body.labour, vatRate: await vatRateOf(q) });
     if (t.total <= 0) throw new AppError("QUOTE_EMPTY", "The quotation adds up to nothing");
     await q.query(`UPDATE booking_quotes SET status = 'replaced' WHERE booking_id = $1 AND kind = 'final' AND status = 'sent'`, [o.id]);
     await q.query(
@@ -883,7 +890,9 @@ export async function customerBooking(q: Queryable, bookingId: string, who: { me
     payments: d.payments,
     team: d.team.map((m) => ({ name: m.name, nameAr: m.nameAr, jobTitle: m.jobTitle })),
     quotes: d.quotes,
-    siteVisit: d.siteVisit ? { start: d.siteVisit.start, end: d.siteVisit.end, status: d.siteVisit.status, technician: d.siteVisit.staff, issue: d.siteVisit.issue, findings: d.siteVisit.findings } : null,
+    siteVisit: d.siteVisit
+      ? { start: d.siteVisit.start, end: d.siteVisit.end, status: d.siteVisit.status, technician: d.siteVisit.staff, issue: d.siteVisit.issue, findings: d.siteVisit.findings, photos: d.siteVisit.photos }
+      : null,
     /** The customer's cancellation request: waiting for the company, or decided (fee: what a late cancellation costs) */
     cancellation: d.cancellation ? { id: d.cancellation.id, reason: d.cancellation.reason, note: d.cancellation.note, fee: d.cancellation.fee, feePct: d.cancellation.feePct, status: d.cancellation.status, createdAt: d.cancellation.createdAt, decidedAt: d.cancellation.decidedAt } : null,
     /** The photos and videos sent with the request (`url` added by the API) */

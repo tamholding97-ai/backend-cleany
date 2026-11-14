@@ -417,10 +417,11 @@ async function bookingOwner(req: NextRequest) {
   return { memberId: member?.id ?? null, tokenHash: token ? createHash("sha256").update(token).digest("hex") : null };
 }
 
-/** The booking as the customer sees it, each photo or video with the address to fetch it */
+/** The booking as the customer sees it, each photo or video (theirs, and the inspection's) with the address to fetch it */
 async function customerView(id: string, who: Awaited<ReturnType<typeof bookingOwner>>) {
   const b = await customerBooking(db, id, who);
-  return { ...b, files: b.files.map((f) => ({ ...f, url: `/api/v1/bookings/${b.booking.id}/files/${f.id}` })) };
+  const url = <T extends { id: string }>(f: T) => ({ ...f, url: `/api/v1/bookings/${b.booking.id}/files/${f.id}` });
+  return { ...b, files: b.files.map(url), siteVisit: b.siteVisit ? { ...b.siteVisit, photos: b.siteVisit.photos.map(url) } : null };
 }
 
 // GET /api/v1/bookings/:id -> { booking, company, lines, team, quotes: { initial, final }, siteVisit, cancellation, files, due,

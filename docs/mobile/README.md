@@ -4,7 +4,8 @@ For the developers of the **Cleany customer app** and the **Cleany Partner app**
 that helps them. Read this file first, then `REQUESTS.md` (the answer to your list "What the Cleany apps need from the
 backend", item by item). For every field, type and error code, the live Swagger is the source of truth.
 
-Last updated **14 November 2026** (step 1 of your requests). Each later step adds a "What changed" section here.
+Last updated **14 November 2026** (step 1 of your requests, and step 2's first part: the quotation flow). Each later
+step adds a "What changed" section here (section 8).
 
 > **For Claude:** treat this guide and the Swagger JSON as the contract. Fetch `…/api/openapi.json` of each API when
 > you need a field's exact name or type, branch on `code` (never on `message`), and keep every status name in one
@@ -20,7 +21,7 @@ Last updated **14 November 2026** (step 1 of your requests). Each later step add
 5. The Partner app: the admin and the employee
 6. Statuses and tabs (one list for both apps)
 7. Test accounts
-8. What changed on 14 November (step 1)
+8. What changed (step by step)
 9. What comes next (steps 2 and 3)
 
 ---
@@ -285,28 +286,43 @@ and `X-Platform`).
 - `GET /staff/jobs/{bookingId}` → the job: `order` (no order fee, no customer email), `role` (`work` or
   `site_visit`), `lines`, `team`, `payments`, `files` (load each `url` with the employee's token) and `can`.
 - Steps on their own jobs: `POST /staff/jobs/{id}/start` (**from `assigned`**; `can.start` says when), `/checklist`,
-  `/finish`, `/payment { method: cash, amount }`, `/inspection { issue, findings }` (a site visit), `/issue { note }`
-  (to the office). `on-the-way` and `arrived` exist but are optional.
+  `/finish`, `/payment { method: cash, amount }`, `/issue { note }` (to the office). `on-the-way` and `arrived` exist
+  but are optional.
+- A site visit (`role: site_visit`, the technician the admin chose): `POST /staff/jobs/{id}/inspection` (the issue
+  found, notes and up to 4 photos), then `POST /staff/jobs/{id}/final-quote` (section 5.3). `can.inspect` and
+  `can.sendFinal` say when; `quoteRules` gives what the quotation's preview needs.
 
 ### 5.3 A service priced by quotation (maintenance, repairs, AC…)
 
-**Today (until step 2):** `received` → the admin sends the initial quotation with the free site visit
-(`/initial-quote`) → the customer approves the visit → `/site-visit { start, staffId }` → `/inspection` →
-`/final-quote` → the customer accepts → `accept`, `assign`, `start`, `finish`, `payment`.
-
-**Decided 14 November, coming in step 2:** no initial quotation and no visit approval, for every company:
+No initial quotation and no approval of the visit, for every company, Cleany included (on the server since 14
+November):
 
 ```
-received → (admin) site-visit { start, staffId } → visit_scheduled
-         → (the employee who visits) inspection { issue, findings, photos } → inspected
-         → (the employee, or the office) final-quote { work, materials, labour, duration } → quote_sent
-         → (customer) quote/accept → quote_accepted → accept → confirmed → assign → assigned
-                                                   → start → in_progress → finish → completed → payment
-         → (customer) quote/decline → quote_declined (closed)
+received → (admin) POST /orders/{id}/site-visit { start, staffId } → visit_scheduled   (the customer is told)
+         → (the employee who visits) POST /staff/jobs/{id}/inspection → inspected
+         → (the same employee, or the office) POST /staff/jobs/{id}/final-quote → quote_sent
+         → (customer) POST /bookings/{id}/quote/accept → quote_accepted
+              → (admin) accept { start } → confirmed → assign → assigned → start → in_progress → finish → completed → payment
+         → (customer) POST /bookings/{id}/quote/decline → quote_declined (closed)
 ```
 
-The final quotation is valid 3 days. When nobody answers, it stays `quote_sent` with `quotes.final.expired: true`;
-accepting answers `QUOTE_EXPIRED` and the company can send a new one (it replaces the old).
+- **Booking the visit (admin):** `GET /orders/{id}/visit-candidates?start=` → who is free and trained then (45
+  minutes: `quoteRules.visitMinutes`); `POST /orders/{id}/site-visit { start, staffId }`. Moving it: the same call
+  again. The technician sees it in `GET /staff/schedule` as a `site_visit` item.
+- **The inspection (employee):** `POST /staff/jobs/{id}/inspection` as JSON `{ issue, findings? }` or as
+  `multipart/form-data` with the fields `issue`, `findings` and `photos` (0–4 pictures, JPG, PNG or WebP, 10 MB each;
+  iPhone photos as JPEG). The photos come back in `siteVisit.photos` (each with its `url`), for the admin
+  (`GET /orders/{id}`), the employee and the customer (`GET /bookings/{id}`). Errors: `TOO_MANY_PHOTOS`,
+  `FILE_TOO_LARGE`, `FILE_NOT_ALLOWED`.
+- **The quotation (employee):** `POST /staff/jobs/{id}/final-quote { issue, work[], materials[{ name, qty, price }],
+  labour, duration: { value, unit: hours · days }, note? }` (the same body as the admin's
+  `POST /orders/{id}/final-quote`). For the preview before sending: `quoteRules { vatRate (percent), validDays,
+  visitMinutes }` on the job and the order; the total is materials + labour, plus VAT. Sending it again replaces it
+  until the customer answers.
+- The final quotation is valid 3 days. When nobody answers, it stays `quote_sent` with `quotes.final.expired: true`;
+  accepting answers `QUOTE_EXPIRED` and the company can send a new one (it replaces the old).
+- Requests made before 14 November may still be in `visit_approval` (the customer approves the visit:
+  `POST /bookings/{id}/visit/approve`) or `visit_approved` (the admin books the visit). New ones never are.
 
 ## 6. Statuses and tabs
 
@@ -357,7 +373,9 @@ The customer's sample bookings, one in each state: new (received), accepted (con
 way, done and not rated yet, done and rated, cancelled, an AC repair with its final quotation waiting, an AC service
 with the site visit booked (Rahul), and a new leak repair request (a quotation service waiting for the company).
 
-## 8. What changed on 14 November (step 1)
+## 8. What changed
+
+### Step 1 (14 November)
 
 App API:
 
@@ -380,14 +398,28 @@ Companies API:
 - `GET /staff/jobs/{id}`: `files`; `can.start` is true from `assigned`; new `GET /staff/jobs/{id}/files/{fileId}`.
 - The Swagger documents the order and the job in full (P10) and every path parameter.
 
+### Step 2, part 1: the quotation flow (14 November)
+
+Companies API:
+
+- `POST /orders/{id}/site-visit` works straight from `received`; **`POST /orders/{id}/initial-quote` is gone** (and
+  `can.sendInitial`).
+- New: **`POST /staff/jobs/{id}/final-quote`** (the technician who did the visit). `GET /staff/jobs/{id}`:
+  `can.sendFinal`, `quoteRules`, `siteVisit.photos`.
+- `POST /staff/jobs/{id}/inspection` and `POST /orders/{id}/inspection` take `multipart/form-data` with up to 4
+  `photos` too (JSON still works).
+- `GET /orders/{id}`: `quoteRules`, `siteVisit.photos`.
+
+App API:
+
+- `GET /bookings/{id}`: `siteVisit.photos` (the inspection's); `quotes.initial` stays null on new requests.
+
 ## 9. What comes next
 
-**Step 2, the Partner app:** the quotation flow above (site visit straight from `received`; the employee records
-the inspection with photos and sends the final quotation); up to 4 photos when finishing; "my jobs" with Active /
-Past; the cash collected kept against the total when it differs ("collected X of Y", and `due` for the customer);
+**Step 2, the rest of the Partner app:** up to 4 photos when finishing; "my jobs" with Active / Past; the cash collected kept against the total when it differs ("collected X of Y", and `due` for the customer);
 an optional reason when unable, shown to the customer; the customer's time of day (`timeWindow { key, from, to }`)
 and the free times when accepting and booking a site visit; totals for Home; the notices' kinds and their `data` for
-both roles; `startOpensAt`; quotation settings (`vatRate`, `validDays`) before sending.
+both roles; `startOpensAt`.
 
 **Step 3, Cleany Shop in the Partner app:** shop orders for Cleany's own company (its drivers are Cleany team members
 with employee IDs): accept or reject, assign, picked up, on the way, delivered with photos and the payment.

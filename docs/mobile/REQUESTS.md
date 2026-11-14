@@ -12,7 +12,7 @@ first: it explains the APIs, the flows and what changed.
 | Part | Status | Answer |
 | --- | --- | --- |
 | 0.1 Normal service | Done / Step 2 | Works today. Start straight from `assigned`: done. "My jobs" (Active / Past), photos when finishing and the cash against the total: step 2. |
-| 0.2 Inspection service | Decided, Step 2 | Exactly your flow, for every company (Cleany included): no initial estimate, no visit approval. README §5.3 shows it, and today's flow until then. |
+| 0.2 Inspection service | Done | Exactly your flow, for every company (Cleany included): no initial estimate, no visit approval; the visiting employee records the inspection with photos and sends the quotation. README §5.3. |
 | 0.3 Shop order in the Partner app | Decided, Step 3 | Shop orders are delivered by Cleany's own company: its drivers are Cleany team members who sign in with an employee ID. "With my next visit" will show on that visit's job. |
 | 0.4 Other paths | Answer | Cancel request, reschedule and unable work as listed. An expired quotation stays `quote_sent` with `quotes.final.expired: true`; accepting it answers `QUOTE_EXPIRED` and the company can send a new one. |
 | 0.5 Status names | Done | One list for both APIs, and each tab's statuses: README §6. `visit_approval` / `visit_approved` stay only on requests made before step 2; `reviewing` exists (rare). |
@@ -33,9 +33,9 @@ first: it explains the APIs, the flows and what changed.
 | C4 | Done | The status list: README §6. The policy's `reason` values are listed with `GET /bookings/{id}/policy` in Swagger. |
 | C6, C92 | Later | Card payments wait for the card gateway Cleany chooses. Already there: `due { amount, reason: outstanding · late_fee, expiresAt }` on the booking. `payment: "pay_link"` and `POST /bookings/{id}/pay` come with the gateway. |
 | C1 | Done | Najma had no team in the sample data (it has two members now, so its times are real). Cleany's AC technician works from 12:00, so AC mornings answer `no_team` (new reason) instead of `full`. Sidra's Fridays: the morning is `closed` (Cleany serves Fridays from 13:00) and the rest `no_team` (Sidra's team doesn't work Fridays). Answers change during the day because of the lead time (a time less than `leadMinutes` away becomes `past`) and as other bookings take the team. |
-| Employee sign-in | Done, Decided | Built: employees sign in with their **employee ID** and password, not an email (README §3.3). Forgot password: the company sets a new one. Start from `assigned`: done. "My jobs" as a list, and the employee sending the final quotation: step 2. |
+| Employee sign-in | Done, Decided | Built: employees sign in with their **employee ID** and password, not an email (README §3.3). Forgot password: the company sets a new one. Start from `assigned`: done. The employee's inspection and final quotation: done. "My jobs" as a list: step 2. |
 | Job photos | Step 2 | Up to 4 photos on finish. |
-| P6 | Step 2 | As decided (0.2). |
+| P6 | Done | As decided (0.2): `POST /orders/{id}/site-visit` from `received`, `POST /staff/jobs/{id}/inspection`, `POST /staff/jobs/{id}/final-quote`. |
 | P18 | Step 3 | As decided (0.3). |
 | P10 | Done | `GET /orders/{id}` is documented in full in Swagger (README §5.1); every step answers the same shape. |
 
@@ -125,7 +125,7 @@ first: it explains the APIs, the flows and what changed.
 | C88 | Done (part) | `team[] { name, nameAr, jobTitle }` (no personal phones: decided for the team's privacy; photos later); the checklist is `lines[].done` (a skipped reason: later); `address.buildingName`, `floor`, `notes`; `cancellation { id, reason, note, fee, feePct, status, createdAt, decidedAt }` (`fee: 0` means free); `booking.cancelReason` and `cancelledAt`; `can.review` and `reviewUntil`: **30 days** after the visit. |
 | C17 | Answer | `quotes.final` has `work`, `materials` (names, qty, price), `parts`, `labour`, `duration`, `amount`, `validUntil`, `expired`, `status`, `sentAt`, `decidedAt` (declined on) and `declineReason`. Per-service prices and `basis`: later. |
 | C89 | Later | The policy's extra fields. |
-| C90 | Answer, Later | The cancellation reasons are exactly yours: `plans`, `mistake`, `time`, `price`, `other` (and `note`). The visit decline goes away with step 2. `reasonKey` on the quotation's decline: later. |
+| C90 | Answer, Later | The cancellation reasons are exactly yours: `plans`, `mistake`, `time`, `price`, `other` (and `note`). The visit's approval and decline are gone for new requests (only older ones in `visit_approval` use them). `reasonKey` on the quotation's decline: later. |
 | C91 | Answer | See C9 above. |
 
 ### 2.10 Payments and receipts
@@ -159,14 +159,15 @@ first: it explains the APIs, the flows and what changed.
 | --- | --- | --- |
 | Employee sign-in | Done, Decided | With the employee ID (not an email), README §3.3. |
 | Photos when finishing | Step 2 | Up to 4 photos, shown to the admin and the customer. |
-| P6 | Step 2 | Decided as you wrote it. |
-| P7 | Step 2 | Up to 4 photos with the inspection. |
+| P6 | Done | As you wrote it: README §5.3. |
+| P7 | Done | Up to 4 photos with the inspection (`multipart/form-data`, `photos`), in `siteVisit.photos` for the admin, the employee and the customer. |
 | P8 | Step 2 | `reason` optional (300 characters), shown to the customer. |
 | P9 | Decided, Step 2 | Allowed: both amounts are kept, the order shows "collected X of Y", and what's still owed shows on the customer's booking (`due`). |
 | P18 | Step 3 | Decided (0.3). |
 | Order totals | Step 2 | `counts` per tab is there now; `total`, `completed` and `waiting` for Home: step 2. |
 | P10 | Done | Section 1. |
-| P11, P12, P13, P14, P16, P17 | Step 2 | Time of day on orders, free times when accepting and for site visits, quotation settings, team load, `startOpensAt`. |
+| P14 | Done | `quoteRules { vatRate (percent), validDays, visitMinutes }` on the job and the order. |
+| P11, P12, P13, P16, P17 | Step 2 | Time of day on orders, free times when accepting and for site visits, team load, `startOpensAt`. |
 | P15 | Answer | README §6: `quote_accepted` and `inspected` are in **New** (the company has the next step), `visit_scheduled` and `quote_sent` in Current. |
 | P4 | Done | Section 1. |
 | P5 | Step 2 | The notices' kinds and `data` keys, for admins and employees. |

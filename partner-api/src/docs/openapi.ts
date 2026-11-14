@@ -74,7 +74,9 @@ const ORDER_EXAMPLE = {
   team: [{ id: "…", name: "Maria Santos", nameAr: "ماريا سانتوس", phone: "+97455121001", jobTitle: "Team leader" }],
   payments: [],
   events: [{ id: "…", kind: "status", status: "assigned", actorType: "company", by: "Hamad Al Kuwari", note: null, data: {}, createdAt: "…" }],
-  can: { accept: false, sendInitial: false, scheduleVisit: false, inspect: false, sendFinal: false, assign: true, onTheWay: true, arrive: false, start: true, checklist: false, finish: false, collect: false, unable: true, decideCancel: false },
+  can: { accept: false, scheduleVisit: false, inspect: false, sendFinal: false, assign: true, onTheWay: true, arrive: false, start: true, checklist: false, finish: false, collect: false, unable: true, decideCancel: false },
+  /** A quoted request: VAT (percent) and the final quotation's days, for the quotation's preview; null otherwise */
+  quoteRules: null,
 };
 const { fee: _fee, feePct: _feePct, ...JOB_MONEY } = ORDER_EXAMPLE.order.money;
 const { email: _email, ...JOB_CUSTOMER } = ORDER_EXAMPLE.order.customer;
@@ -87,7 +89,29 @@ const JOB_EXAMPLE = {
   lines: ORDER_EXAMPLE.lines,
   team: ORDER_EXAMPLE.team,
   payments: [],
-  can: { onTheWay: true, arrive: false, start: true, checklist: false, finish: false, collect: false, inspect: false },
+  quoteRules: null,
+  can: { onTheWay: true, arrive: false, start: true, checklist: false, finish: false, collect: false, inspect: false, sendFinal: false },
+};
+
+// A site visit's job (role site_visit), after the inspection: the technician sends the final quotation
+const VISIT_JOB_EXAMPLE = {
+  ...JOB_EXAMPLE,
+  order: { ...JOB_EXAMPLE.order, status: "inspected", pricing: "quote", category: { key: "ac_services", nameEn: "AC Services", nameAr: "خدمات التكييف" } },
+  role: "site_visit",
+  siteVisit: {
+    id: "…",
+    start: "2026-11-16T07:00:00.000Z",
+    end: "2026-11-16T07:45:00.000Z",
+    status: "done",
+    staffId: "…",
+    staff: "Rahul Nair",
+    issue: "Blocked drain line",
+    findings: "The drain tray is cracked.",
+    inspectedAt: "…",
+    photos: [{ id: "…", kind: "image", name: "tray.webp", mimeType: "image/webp", sizeBytes: 120400, width: 1600, height: 1200, createdAt: "…", url: "/api/v1/staff/jobs/…/files/…" }],
+  },
+  quoteRules: { vatRate: 0, validDays: 3, visitMinutes: 45 },
+  can: { onTheWay: false, arrive: false, start: false, checklist: false, finish: false, collect: false, inspect: false, sendFinal: true },
 };
 const FILE_TEXT =
   "The file itself: a photo (image/webp) or a video (video/mp4, video/quicktime or video/webm), with the same token. In the app, load it with the `Authorization` header (it's private: no public link).";
@@ -930,11 +954,12 @@ const ROUTES: RouteDoc[] = [
     description:
       "`order.answers`: every answer of the booking form (property type, equipment, frequency, the problem's description…, as the customer gave them); " +
       "`order.address`: the map pin (`lat`/`lng`), building name, floor; `files`: the customer's photos and videos (GET each `url` with the same token); " +
+      "a quoted request's `siteVisit` (with the inspection's `photos`), `quotes` and `quoteRules` (`vatRate` in percent, `validDays`, `visitMinutes`); " +
       "`can`: the steps open now (each a POST below). Every step answers the order as it is after it.",
     example: ORDER_EXAMPLE,
     errors: [["ORDER_NOT_FOUND", "Not this company's"]],
   },
-  { method: "get", path: "/api/v1/orders/{id}/files/{fileId}", tag: "Orders", access: "signedIn", summary: "One of the customer's photos or videos sent with the request", description: FILE_TEXT, file: true, errors: [["ORDER_NOT_FOUND", "Not this company's"], ["FILE_NOT_FOUND", "Not this order's"]] },
+  { method: "get", path: "/api/v1/orders/{id}/files/{fileId}", tag: "Orders", access: "signedIn", summary: "One of the order's files: the customer's photos or videos, or the inspection's photos", description: FILE_TEXT, file: true, errors: [["ORDER_NOT_FOUND", "Not this company's"], ["FILE_NOT_FOUND", "Not this order's"]] },
   { method: "get", path: "/api/v1/orders/{id}/candidates", tag: "Orders", access: "signedIn", summary: "Who can do it: every active member, `free` when trained for every service and free for the whole visit, else `reason` (busy, not_trained)", example: { needed: 2, members: [{ id: "…", name: "Joy Mendoza", free: true, reason: null }] } },
   {
     method: "post",
@@ -984,16 +1009,6 @@ const ROUTES: RouteDoc[] = [
   },
   // ---------------------------------------------------------------- a request priced by quotation
   {
-    method: "post",
-    path: "/api/v1/orders/{id}/initial-quote",
-    tag: "Orders",
-    access: "signedIn",
-    summary: "Send the initial quotation (an estimate, an optional range, a note) with the free 45-minute site visit: received → visit_approval",
-    description: "The customer approves the visit (→ visit_approved) or declines it (→ quote_declined) in the app or by the website's private link.",
-    body: { amount: 250, min: 150, max: 400, note: "Likely a blocked drain line." },
-    errors: [["WRONG_STEP", "Not a quoted request, or not open now"]],
-  },
-  {
     method: "get",
     path: "/api/v1/orders/{id}/visit-candidates",
     tag: "Orders",
@@ -1006,18 +1021,29 @@ const ROUTES: RouteDoc[] = [
     path: "/api/v1/orders/{id}/site-visit",
     tag: "Orders",
     access: "signedIn",
-    summary: "Schedule (or move) the site visit with a technician free then: → visit_scheduled; the customer is told the day, the time and who comes",
+    summary: "Book (or move) the free site visit with a technician free then, straight from `received` (no initial quotation, no approval of the visit): → visit_scheduled; the customer is told the day, the time and who comes",
+    description: "Its length: `quoteRules.visitMinutes` (45). Who is free then: GET /orders/{id}/visit-candidates?start=. A request from before 14 November that waits in `visit_approval` needs the customer's approval first (WRONG_STEP until then).",
     body: { start: "2026-11-15T13:00:00+03:00", staffId: "…" },
     errors: [["MEMBER_NOT_FREE", "Not free or not trained then"], ["TIME_PAST", "In the past"]],
   },
-  { method: "post", path: "/api/v1/orders/{id}/inspection", tag: "Orders", access: "signedIn", summary: "Record the inspection (the issue found, notes): visit_scheduled → inspected", body: { issue: "Blocked drain line and a cracked tray", findings: "Tray replacement needed." } },
+  {
+    method: "post",
+    path: "/api/v1/orders/{id}/inspection",
+    tag: "Orders",
+    access: "signedIn",
+    summary: "Record the inspection (the issue found, notes, up to 4 photos): visit_scheduled → inspected",
+    description: "JSON, or multipart/form-data with the same fields and `photos` (0–4 pictures, JPG, PNG or WebP, 10 MB each; kept as WebP). The photos show with the site visit to the company, its team and the customer. The technician records it in the Team app: POST /staff/jobs/{id}/inspection.",
+    body: { issue: "Blocked drain line and a cracked tray", findings: "Tray replacement needed." },
+    multipart: { issue: "What was found (1000 characters)", findings: "Notes (4000 characters)", photos: "0–4 pictures" },
+    errors: [["TOO_MANY_PHOTOS", "More than 4"], ["FILE_TOO_LARGE", "A photo over 10 MB"], ["FILE_NOT_ALLOWED", "Not a JPG, PNG or WebP picture (send iPhone photos as JPEG)"]],
+  },
   {
     method: "post",
     path: "/api/v1/orders/{id}/final-quote",
     tag: "Orders",
     access: "signedIn",
     summary: "Send the final quotation (after the inspection; a new one replaces it): the work line by line, materials and parts (qty × price), labour, the time it takes; valid 3 days: → quote_sent",
-    description: "The total is worked out here (materials and labour, with VAT from Booking form & rates). Accepted by the customer (→ quote_accepted) it becomes the booking's price and a partner's order fee is taken; the company then books the work (POST /accept) from the day after the site visit.",
+    description: "The total is worked out here (materials and labour, with VAT from Booking form & rates: `quoteRules`). Accepted by the customer (→ quote_accepted) it becomes the booking's price and a partner's order fee is taken; the company then books the work (POST /accept) from the day after the site visit. The technician who did the visit sends it from the Team app: POST /staff/jobs/{id}/final-quote.",
     body: { issue: "Blocked drain line, cracked drain tray", work: ["Clear the drain line", "Replace the drain tray"], materials: [{ name: "Drain tray", qty: 1, price: 85 }], labour: 180, duration: { value: 3, unit: "hours" } },
     errors: [["QUOTE_EMPTY", "Adds up to nothing"], ["WRONG_STEP", "Before the inspection"]],
   },
@@ -1044,7 +1070,7 @@ const ROUTES: RouteDoc[] = [
   {"method":"get","path":"/api/v1/staff/me","tag":"Team app: employees","access":"staff","summary":"The signed-in member and their company","example":{"id":"…","employeeId":"E1001","name":"Grace Wanjiru","nameAr":"غريس وانجيرو","jobTitle":"Cleaner","phone":null,"lang":"en","company":{"id":"…","nameEn":"Sidra Cleaning","nameAr":"سدرة","kind":"partner"}}},
   {"method":"put","path":"/api/v1/staff/me/password","tag":"Team app: employees","access":"staff","summary":"Change the member's own password (their other sign-ins end)","body":{"currentPassword":"Team-pass-123","newPassword":"New-pass-456"},"errors":[["WRONG_PASSWORD","The current password isn't right"],["WEAK_PASSWORD","At least 8 characters"]]},
   {"method":"get","path":"/api/v1/staff/schedule","tag":"Team app: employees","access":"staff","summary":"The member's own days: shift (or off) and their jobs and site visits, in order","description":"Query: `from` (YYYY-MM-DD, default today in Qatar), `days` (1–31, default 7).","query":["from","days"],"example":{"from":"2026-11-12","today":"2026-11-12","open":[],"days":[{"day":"2026-11-12","shift":{"from":"08:00","to":"17:00"},"items":[{"kind":"job","bookingId":"…","ref":"CLN-40012","status":"assigned","start":"…","end":"…"}]}]}},
-  {"method":"get","path":"/api/v1/staff/jobs/{id}","tag":"Team app: employees","access":"staff","summary":"One of the member's jobs (the booking id): the visit, customer, address, services, payment, the customer's photos and videos, and the steps open to them","description":"`role`: `work` (assigned to the job) or `site_visit` (the inspection before a quotation). No order fee, no customer email and no internal timeline. `order.answers`: the booking form's answers; `files`: the customer's photos and videos (GET each `url` with the member's token). `can.start` is true from `assigned`: On the way and Arrived are optional. Another job answers ORDER_NOT_FOUND.","example":JOB_EXAMPLE,"errors":[["ORDER_NOT_FOUND","Not one of the member's jobs"]]},
+  {"method":"get","path":"/api/v1/staff/jobs/{id}","tag":"Team app: employees","access":"staff","summary":"One of the member's jobs (the booking id): the visit, customer, address, services, payment, the customer's photos and videos, and the steps open to them","description":"`role`: `work` (assigned to the job) or `site_visit` (the inspection before a quotation). No order fee, no customer email and no internal timeline. `order.answers`: the booking form's answers; `files`: the customer's photos and videos (GET each `url` with the member's token). `can.start` is true from `assigned`: On the way and Arrived are optional. A site visit (`role: site_visit`): `can.inspect`, then `can.sendFinal` (the final quotation, with `quoteRules` for its preview). Another job answers ORDER_NOT_FOUND.","example":JOB_EXAMPLE,"errors":[["ORDER_NOT_FOUND","Not one of the member's jobs"]]},
   {"method":"get","path":"/api/v1/staff/jobs/{id}/files/{fileId}","tag":"Team app: employees","access":"staff","summary":"One of the customer's photos or videos on the member's job","description":FILE_TEXT,"file":true,"errors":[["ORDER_NOT_FOUND","Not one of the member's jobs"],["FILE_NOT_FOUND","Not this job's"]]},
   {"method":"post","path":"/api/v1/staff/jobs/{id}/on-the-way","tag":"Team app: employees","access":"staff","summary":"On the way (the customer is told)"},
   {"method":"post","path":"/api/v1/staff/jobs/{id}/arrived","tag":"Team app: employees","access":"staff","summary":"Arrived"},
@@ -1052,7 +1078,8 @@ const ROUTES: RouteDoc[] = [
   {"method":"post","path":"/api/v1/staff/jobs/{id}/checklist","tag":"Team app: employees","access":"staff","summary":"Tick the services done","body":{"done":["line id"]}},
   {"method":"post","path":"/api/v1/staff/jobs/{id}/finish","tag":"Team app: employees","access":"staff","summary":"Finish the work"},
   {"method":"post","path":"/api/v1/staff/jobs/{id}/payment","tag":"Team app: employees","access":"staff","summary":"Payment collected on site","body":{"method":"cash","amount":135.9}},
-  {"method":"post","path":"/api/v1/staff/jobs/{id}/inspection","tag":"Team app: employees","access":"staff","summary":"The site visit's inspection (the technician of the visit)","body":{"issue":"Blocked drain line","findings":"Tray cracked"}},
+  {"method":"post","path":"/api/v1/staff/jobs/{id}/inspection","tag":"Team app: employees","access":"staff","summary":"The site visit's inspection, by its technician: the issue found, notes, up to 4 photos (visit_scheduled → inspected)","description":"JSON, or multipart/form-data with the same fields and `photos` (0–4 pictures, JPG, PNG or WebP, 10 MB each). Answers the job: `siteVisit.photos`, and `can.sendFinal` for the quotation.","body":{"issue":"Blocked drain line","findings":"Tray cracked"},"multipart":{"issue":"What was found (1000 characters)","findings":"Notes (4000 characters)","photos":"0–4 pictures"},"example":VISIT_JOB_EXAMPLE,"errors":[["WRONG_STEP","Not booked, or already recorded"],["TOO_MANY_PHOTOS","More than 4"],["FILE_TOO_LARGE","A photo over 10 MB"],["FILE_NOT_ALLOWED","Not a JPG, PNG or WebP picture (send iPhone photos as JPEG)"]]},
+  {"method":"post","path":"/api/v1/staff/jobs/{id}/final-quote","tag":"Team app: employees","access":"staff","summary":"The final quotation, by the technician who did the site visit (inspected → quote_sent; sent again, it replaces the earlier one)","description":"The work line by line, materials and parts (qty × price), labour, the time it takes. The server adds VAT (`quoteRules.vatRate`, percent) and the total; valid `quoteRules.validDays` (3). The customer accepts or declines it in the app; accepted, the company books the work like any order. Same body as POST /orders/{id}/final-quote.","body":{"issue":"Blocked drain line, cracked drain tray","work":["Clear the drain line","Replace the drain tray"],"materials":[{"name":"Drain tray","qty":1,"price":85}],"labour":180,"duration":{"value":3,"unit":"hours"},"note":"Parts in stock."},"example":VISIT_JOB_EXAMPLE,"errors":[["WRONG_STEP","Before the inspection, or the customer already answered"],["QUOTE_EMPTY","Adds up to nothing"],["ORDER_NOT_FOUND","Not the member's site visit"]]},
   {"method":"post","path":"/api/v1/staff/jobs/{id}/issue","tag":"Team app: employees","access":"staff","summary":"Report an issue to the office (the order's timeline and the company's bell)","body":{"note":"The customer isn't home"},"example":{"ok":true}},
   // ---------------------------------------------------------------- health
   { method: "get", path: "/api/v1/health", tag: "Health", access: "public", summary: "Uptime check", example: { status: "ok", database: "ok", databaseMs: 2 } },
@@ -1084,20 +1111,31 @@ function operation(r: RouteDoc) {
       ...(r.query ?? []).map((name) => ({ name, in: "query", required: false, schema: { type: "string" } })),
       { $ref: "#/components/parameters/AcceptLanguage" },
     ],
-    ...(r.body ? { requestBody: { required: true, content: { "application/json": { schema: fromExample(r.body), example: r.body } } } } : {}),
-    ...(r.multipart
+    ...(r.body || r.multipart
       ? {
           requestBody: {
             required: true,
             content: {
-              "multipart/form-data": {
-                schema: {
-                  type: "object",
-                  properties: Object.fromEntries(
-                    Object.entries(r.multipart).map(([k, why]) => [k, /file|slip/.test(k) ? { type: "string", format: "binary", description: why } : { type: "string", description: why }]),
-                  ),
-                },
-              },
+              ...(r.body ? { "application/json": { schema: fromExample(r.body), example: r.body } } : {}),
+              ...(r.multipart
+                ? {
+                    "multipart/form-data": {
+                      schema: {
+                        type: "object",
+                        properties: Object.fromEntries(
+                          Object.entries(r.multipart).map(([k, why]) => [
+                            k,
+                            k === "photos"
+                              ? { type: "array", items: { type: "string", format: "binary" }, description: why }
+                              : /file|slip/.test(k)
+                                ? { type: "string", format: "binary", description: why }
+                                : { type: "string", description: why },
+                          ]),
+                        ),
+                      },
+                    },
+                  }
+                : {}),
             },
           },
         }

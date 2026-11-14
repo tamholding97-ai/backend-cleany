@@ -9,12 +9,10 @@ import {
   checklistOrder,
   collectBody,
   finalQuoteBody,
-  initialQuoteBody,
   inspectionBody,
   recordInspection,
   scheduleSiteVisit,
   sendFinalQuote,
-  sendInitialQuote,
   siteVisitBody,
   visitCandidates,
   collectPayment,
@@ -27,10 +25,11 @@ import {
   unableOrder,
   type OrderActor,
 } from "@cleany/server/orders";
-import { bookingFileFor, fileResponse } from "@cleany/server/booking-files";
+import type { NextRequest } from "next/server";
+import { bookingFileFor, fileResponse, readStepForm, type BookingFile } from "@cleany/server/booking-files";
 import { db, withTransaction } from "@/lib/db";
 import { AppError } from "@/lib/errors";
-import { getPrivate } from "@/lib/storage";
+import { getPrivate, putPrivate } from "@/lib/storage";
 import { ok } from "@/lib/response";
 import { parseBody, parseQuery, route } from "@/middleware/route";
 import type { AuthUser } from "@/modules/auth/auth.types";
@@ -41,10 +40,23 @@ import type { AuthUser } from "@/modules/auth/auth.types";
 
 const actor = (user: AuthUser): OrderActor => ({ type: "company_user", id: user.id, name: (user.name || user.email).slice(0, 120) });
 
-/** The order, each of the customer's photos and videos with the address to fetch it */
+/** The order, each of the customer's photos and videos and the inspection's photos with the address to fetch it */
 async function view(companyId: string, id: string) {
   const o = await loadOrder(db, companyId, id);
-  return { ...o, files: o.files.map((f) => ({ ...f, url: `/api/v1/orders/${o.order.id}/files/${f.id}` })) };
+  const url = (f: BookingFile) => ({ ...f, url: `/api/v1/orders/${o.order.id}/files/${f.id}` });
+  return { ...o, files: o.files.map(url), siteVisit: o.siteVisit ? { ...o.siteVisit, photos: o.siteVisit.photos.map(url) } : null };
+}
+
+/**
+ * The inspection's report: JSON `{ issue, findings? }`, or multipart/form-data with the same fields and up to 4
+ * `photos` (the company's pages and the Team app)
+ */
+export async function inspectionInput(req: NextRequest) {
+  const form = await readStepForm(req);
+  if (!form) return { body: await parseBody(req, inspectionBody), photos: [] };
+  const parsed = inspectionBody.safeParse(form.fields);
+  if (!parsed.success) throw parsed.error;
+  return { body: parsed.data, photos: form.photos };
 }
 
 /** A step in a transaction, answering the order as it is now */
@@ -112,12 +124,6 @@ export const unableRoute = route<{ id: string }>(async ({ req, params, user }) =
 
 // ---------------------------------------------------------------- a request priced by quotation
 
-// POST /api/v1/orders/:id/initial-quote { amount, min?, max?, note? } -> the order (the customer approves the free site visit)
-export const initialQuoteRoute = route<{ id: string }>(async ({ req, params, user }) => {
-  const body = await parseBody(req, initialQuoteBody);
-  return run(user, params.id, (q) => sendInitialQuote(q, user.companyId, params.id, actor(user), body));
-});
-
 // GET /api/v1/orders/:id/visit-candidates?start= -> { start, end, members: [{ id, name, free, reason }] } (the 45-minute site visit)
 export const visitCandidatesRoute = route<{ id: string }>(async ({ req, params, user }) =>
   ok(await visitCandidates(db, user.companyId, params.id, req.nextUrl.searchParams.get("start") ?? "")),
@@ -129,10 +135,10 @@ export const siteVisitRoute = route<{ id: string }>(async ({ req, params, user }
   return run(user, params.id, (q) => scheduleSiteVisit(q, user.companyId, params.id, actor(user), body));
 });
 
-// POST /api/v1/orders/:id/inspection { issue, findings? } -> the order (inspected)
+// POST /api/v1/orders/:id/inspection { issue, findings? } (JSON, or multipart with up to 4 `photos`) -> the order (inspected)
 export const inspectionRoute = route<{ id: string }>(async ({ req, params, user }) => {
-  const body = await parseBody(req, inspectionBody);
-  return run(user, params.id, (q) => recordInspection(q, user.companyId, params.id, actor(user), body));
+  const { body, photos } = await inspectionInput(req);
+  return run(user, params.id, (q) => recordInspection(q, user.companyId, params.id, actor(user), body, { files: photos, putPrivate }));
 });
 
 // POST /api/v1/orders/:id/final-quote { issue, work, materials, labour, duration, note? } -> the order (the customer accepts or declines)

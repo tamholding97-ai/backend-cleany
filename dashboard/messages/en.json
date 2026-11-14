@@ -3706,12 +3706,13 @@
       "completedPaid": "Done and paid.",
       "unable": "The customer was told; the order fee went back to your wallet.",
       "visit_approval": "Waiting for the customer to approve the free site visit.",
-      "visit_approved": "The customer approved the visit: schedule it with a free technician.",
+      "visit_approved": "The customer approved the visit: book it with a free technician.",
       "visit_scheduled": "After the visit, record what was found.",
       "inspected": "Send the final quotation.",
       "quote_sent": "Waiting for the customer to accept the final quotation (3 days).",
       "quote_accepted": "The customer accepted: book the work, from the day after the visit.",
-      "quote_declined": "The customer declined: the request is closed."
+      "quote_declined": "The customer declined: the request is closed.",
+      "receivedQuote": "Book the free site visit with a technician who is free then: the customer is told the day, the time and who comes."
     },
     "step": {
       "accept": "Accept the order",
@@ -3723,8 +3724,7 @@
       "finish": "Finish the visit",
       "collect": "Payment collected",
       "unable": "Unable to do it",
-      "sendInitial": "Send the initial quotation",
-      "scheduleVisit": "Schedule the site visit",
+      "scheduleVisit": "Book the site visit",
       "moveVisit": "Move the site visit",
       "inspect": "Record the inspection",
       "sendFinal": "Send the final quotation",
@@ -3740,7 +3740,6 @@
       "finish": "The visit is done.",
       "collect": "The payment is recorded.",
       "unable": "The customer is told; the order fee is back in your wallet.",
-      "sendInitial": "Sent: the customer approves the site visit.",
       "scheduleVisit": "The site visit is scheduled; the customer is told.",
       "inspect": "The inspection is recorded.",
       "sendFinal": "Sent: the customer has 3 days to accept it.",
@@ -3889,7 +3888,8 @@
     "files": "Photos and videos from the customer",
     "photoN": "Photo {n}",
     "videoN": "Video {n}",
-    "floor": "Floor"
+    "floor": "Floor",
+    "inspectionPhotos": "The inspection's photos"
   },
   "bookings": {
     "title": "Bookings",

@@ -1930,7 +1930,9 @@ export const openApiSpec = {
         summary: "One booking, as its customer sees it: where it stands, the services, the price, the team, the quotations, the site visit, the timeline, and the decisions open now",
         description:
           "The signed-in customer's booking, or the one the website's private link opens: its token as `X-Booking-Token` (or `?token=`). " +
-          "`quotes.initial` / `quotes.final` are null until sent; `can` says which of the customer's decisions are open. " +
+          "A request priced by quotation: the company books the free site visit (`siteVisit`: day, technician, then the inspection's " +
+          "`issue`, `findings` and `photos`), then sends the final quotation (`quotes.final`, null until sent; `quotes.initial`: only on " +
+          "requests made before 14 November). `can` says which of the customer's decisions are open. " +
           "`booking` has every answer (`answers`), the address (`address`: pin, building name, floor), the times (`startAt`, `endAt`, " +
           "`timeConfirmedAt`, `onTheWayAt`, `arrivedAt`, `startedAt`, `completedAt`, `cancelledAt`), `rescheduled` (how many times it was moved) " +
           "and `money` (`subtotal`, `discountKind`, `discount`, `vat`, `total`, `paymentMethod`, `paymentStatus`); `lines` the services (hours, rate, " +
@@ -1944,8 +1946,8 @@ export const openApiSpec = {
         responses: {
           200: ok("The booking", { type: "object" }, {
             booking: { id: "…", ref: "CLN-40004", status: "quote_sent", pricing: "quote" },
-            quotes: { initial: { amount: 250, min: 150, max: 400, status: "approved" }, final: { amount: 290, work: ["Clear the drain line"], materials: [{ name: "Drain tray", qty: 1, price: 85, amount: 85 }], labour: 180, duration: { value: 3, unit: "hours" }, validUntil: "…", expired: false, status: "sent" } },
-            siteVisit: { start: "…", end: "…", status: "done", technician: "Rahul Nair", issue: "Blocked drain line" },
+            quotes: { initial: null, final: { amount: 290, issue: "Blocked drain line", work: ["Clear the drain line"], materials: [{ name: "Drain tray", qty: 1, price: 85, amount: 85 }], labour: 180, duration: { value: 3, unit: "hours" }, validUntil: "…", expired: false, status: "sent", sentAt: "…" } },
+            siteVisit: { start: "…", end: "…", status: "done", technician: "Rahul Nair", issue: "Blocked drain line", findings: "The drain tray is cracked.", photos: [{ id: "…", kind: "image", name: "tray.webp", mimeType: "image/webp", sizeBytes: 120400, width: 1600, height: 1200, createdAt: "…", url: "/api/v1/bookings/…/files/…" }] },
             company: { id: "…", kind: "cleany", nameEn: "Cleany", nameAr: "كليني" },
             team: [{ name: "Rahul Nair", nameAr: "راهول ناير", jobTitle: "Technician" }],
             cancellation: null,
@@ -1999,7 +2001,7 @@ export const openApiSpec = {
     "/api/v1/bookings/{id}/visit/approve": {
       post: {
         tags: ["Bookings"],
-        summary: "Approve the free site visit (after the initial quotation): the company schedules it",
+        summary: "Approve the free site visit: only a request made before 14 November that waits in `visit_approval` (new requests go straight to the visit)",
         requestBody: jsonBody({ type: "object" }, {}),
         responses: { 200: ok("The booking", { type: "object" }, { booking: { status: "visit_approved" } }), 400: errors(400, [["WRONG_STEP", "Not waiting for this"], ["BOOKING_NOT_FOUND", "Not yours"]]) },
       },
@@ -2007,7 +2009,7 @@ export const openApiSpec = {
     "/api/v1/bookings/{id}/visit/decline": {
       post: {
         tags: ["Bookings"],
-        summary: "Decline the site visit: the request closes",
+        summary: "Decline the site visit: the request closes (only a request made before 14 November, in `visit_approval`)",
         requestBody: jsonBody({ type: "object" }, { reason: "Too expensive." }),
         responses: { 200: ok("The booking", { type: "object" }, { booking: { status: "quote_declined" } }), 400: errors(400, [["WRONG_STEP", "Not waiting for this"]]) },
       },
