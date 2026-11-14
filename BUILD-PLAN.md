@@ -364,9 +364,31 @@ the company pages.
    member's name while it's on its way (no phone), the timeline (`steps`), the delivery time's hours, the photos,
    the receipt (and its printable page), the order history (`tab=past`, `counts`). The admin and the dashboard see
    the photos and who picked it up.
-4. **The customer app's other requests (P2, then P3):** sessions, areas with their outlines, the booking form
-   from the API, notifications' groups, support details, the catalogue's extra fields, receipts, the shop's
-   extras (`docs/mobile/REQUESTS.md` lists each one and its step).
+4. **The customer app's other requests (P2, then P3):** done (14 November), in seven groups, each with its tests
+   (`[g1]`–`[g6]` in `mobile-api/tests`) and Swagger; `docs/mobile/REQUESTS.md` answers each one.
+   1. *Account and app start* (migration `019_app_account`): signed-in devices (`GET /sessions`, sign one or all
+      others out: `SESSION_ENDED` at once), the profile photo, maintenance on `/app/version`, `/app/config`'s
+      defaults, options and every list of values, the areas with their zones and map outlines (`GET /areas`,
+      `/areas/lookup`; pasted in the dashboard → Areas & hours).
+   2. *Notifications and Offers & news* (`020_notices`): the bell's groups (bookings, offers, support, shop), unread
+      per group, `data.screen`; the settings with every type, `locked` and the channels (push, email); Bookings, Cleany
+      Shop orders and Support always on; a "Book now" offer with its button and company. Sending a message from the
+      dashboard works again (a leftover column in its query).
+   3. *Help & Support and the legal pages* (`021_support`): Contact Support's phone, WhatsApp, address and hours;
+      the FAQ's categories; support requests' types (late arrival, quality), resolution, reply photos and signed photo
+      links; the legal pages' web address and "what changed".
+   4. *Home, the catalogue and companies* (`022_catalogue_more`): `include=types,providers`, Home's featured
+      services, each service's summary, what's included, team, audience and starting hours (and photo), the
+      estimate's numbers and the booking policy; the companies' rating, jobs, response time, badges, languages,
+      listing level and promotion line (the dashboard's "In the app" panel), Cleany's own company page, search
+      words.
+   5. *Booking* (`023_booking_more`): `GET /booking/form` from the booking kit; availability from the form's
+      answers and the customer's area, the morning promo; the policy's numbers and refund; decline reasons; a
+      service skipped on the checklist with why.
+   6. *Payments, receipts and the shop* (`024_shop_more`): the payments list with the shop's and each row's
+      details; signed receipt links; the shop categories' tiles, stock counts, "Used by our team", the orders'
+      summary, payment details, history and map link.
+   Left for the connections below: card payments (C6, C92) and push (B1).
 
 ## Connections to choose (each has a stand-in until then)
 
