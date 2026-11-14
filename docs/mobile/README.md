@@ -5,8 +5,8 @@ that helps them. Read this file first, then `REQUESTS.md` (the answer to your li
 backend", item by item). For every field, type and error code, the live Swagger is the source of truth.
 
 Last updated **14 November 2026** (step 1 of your requests; step 2: the quotation flow, the end of a job, My jobs
-and notifications, the admin's helpers; step 3, part 1: Cleany Shop's orders for Cleany's own company). Each later
-step adds a "What changed" section here (section 8).
+and notifications, the admin's helpers; step 3: Cleany Shop's orders in the Team app, the drivers' deliveries and
+what the customer sees). Each later step adds a "What changed" section here (section 8).
 
 > **For Claude:** treat this guide and the Swagger JSON as the contract. Fetch `…/api/openapi.json` of each API when
 > you need a field's exact name or type, branch on `code` (never on `message`), and keep every status name in one
@@ -257,6 +257,25 @@ Every answer is kept on the booking (`booking.answers`) and shown to the company
 `buildingName`, `unit`, **`floor`** (10 characters), `lat` / `lng` (the pin), `accessNotes`, `isDefault`. Both answer
 the whole address. `isDefault: true` makes it the default (the earlier one stops being it). Up to 20 addresses.
 
+### 4.6 Cleany Shop orders (My orders)
+
+- `GET /shop/orders?tab=active|past` → `items[]` and **`counts { active, past }`**. Active: on their way (placed,
+  accepted, packed, out for delivery), soonest first; Past: the order history (delivered or cancelled), newest first.
+  (`active=true` still works.)
+- Each order: `status` (`placed` first: show "Waiting to be accepted"), `delivery { type, day, slot, label, window
+  { from, to }, visit }`, `driver` (while it's on its way: a Cleany team member by `name` only, `phone` and `plate`
+  null), `tracking`, `times` (with `accepted` and `pickedUp`), **`steps[]`** (the timeline: `key`, `label` in the
+  app's language, `at`, `done`, `current`; placed → accepted → packed → on the way, "With your team" for an order
+  coming with a visit → delivered; a cancelled order ends with `cancelled`) and `can { cancel, buyAgain, receipt }`.
+- `GET /shop/orders/{id}` adds `items[]` and **`deliveryPhotos[]`** (the driver's photos: load each `url` with the
+  customer's token, `GET /shop/orders/{id}/files/{fileId}`).
+- `GET /shop/orders/{id}/track` → `status`, `tracking`, `driver`, `steps` (ask again every few seconds while it's on
+  its way).
+- **Receipt:** `GET /shop/orders/{id}/receipt` once `can.receipt` (delivered, or paid online): `number`, `issuedAt`,
+  `seller`, `customer`, `address`, `delivery`, `items` (both languages), `money { subtotal, fee, total }`, `payment`,
+  `paid`, `due`; `?format=html` is the printable page in English and Arabic (open it in a browser view with the
+  token). Before that: `SHOP_RECEIPT_NOT_READY`.
+
 ## 5. The Partner app
 
 ### 5.1 The admin: a normal service
@@ -296,7 +315,7 @@ Notices: `GET /notices`, `POST /notices/read-all` (section 5.5); push: `POST /de
   `status`, `start`, `end`, **`startOpensAt`** (when to show Start: an hour before the arrival time; the API doesn't
   refuse an earlier start), `doneAt`, `category`, `services[]`, `customer.name`, `area`, `address` (zone, street,
   building, building name, unit, floor). A job taken off them, moved or cancelled leaves the list; their notice says
-  so.
+  so. Cleany's own team also gets **deliveries** here (`kind: delivery`, section 5.7).
 - `GET /staff/schedule?from&days` → their days: the shift (or off) and their jobs and site visits in order.
 - `GET /staff/jobs/{bookingId}` → the job: `order` (no order fee, no customer email), `role` (`work` or
   `site_visit`), `lines`, `team`, `payments`, `files` (load each `url` with the employee's token) and `can`.
@@ -385,14 +404,15 @@ Firebase is connected (B1).
 `data.bookingId` opens the order (`GET /orders/{id}`) for the admin and the job (`GET /staff/jobs/{id}`) for the
 employee. A notice can outlive what it's about (a job taken off them): show the job's own answer then.
 
-**Cleany Shop** (Cleany's own company and its team only; `data.shopOrderId` opens the order, `GET /shop/orders/{id}`
-for the admin; the employee's delivery screen comes with step 3 part 2):
+**Cleany Shop** (Cleany's own company and its team only; `data.shopOrderId` opens the order: `GET /shop/orders/{id}`
+for the admin, `GET /staff/deliveries/{id}` for the employee):
 
 | Who | `kind` | When | `data` |
 | --- | --- | --- | --- |
 | Admin (`GET /notices`) | `shop_new` | A new shop order: accept it and choose who delivers it | `shopOrderId`, `ref` |
 | | `shop_cancelled` | The customer (or Cleany's team) cancelled it | `shopOrderId`, `ref` |
 | | `shop_moved` | The visit it was coming with was cancelled: it goes out in a delivery window now, so choose who delivers it | `shopOrderId`, `ref` |
+| | `shop_unpaid` | Delivered, but the payment wasn't collected: it's still owed | `shopOrderId`, `ref` |
 | Employee (`GET /staff/notices`) | `delivery_assigned` | A delivery given to them | `shopOrderId`, `ref`, `day`, `slot` |
 | | `delivery_removed` | The office gave it to someone else | `shopOrderId`, `ref`, `day`, `slot` |
 | | `delivery_cancelled` | It won't go out | `shopOrderId`, `ref`, `day`, `slot` |
@@ -416,8 +436,11 @@ are Cleany team members with employee IDs.
 2. `GET /shop/orders/{id}` → the order: the customer (with `email`), the `address` (zone, street, building, unit,
    floor, notes, map link, area), the customer's `notes`, `items[]` (both languages, size, price, qty, total and the
    product's `photo { small, medium, large }`), `subtotal`, `fee`, `total`, `payment`, the delivery day and time,
-   `driver`, `times` (placed, accepted, packed, out, delivered, cancelled), `cancel { at, by, reason }`, the timeline
-   `events[]` and **`can { accept, reject, assign }`**. Every step below answers the order as it is after it.
+   `driver`, `times` (placed, accepted, packed, picked up, out, delivered, cancelled), `cancel { at, by, reason }`,
+   `deliveryPhotos[]` (the driver's photos when it was delivered: load each `url` with the admin's token, `GET
+   /shop/orders/{id}/files/{fileId}`), the timeline `events[]` (`kind`: status · driver · picked_up · payment · moved
+   · note; `by { type, name }`) and **`can { accept, reject, assign }`**. Every step below answers the order as it is
+   after it. `delivery.window { from, to }`: the delivery time's hours.
 3. **Accept:** `POST /shop/orders/{id}/accept` (`placed` → `confirmed`; the customer gets `shop_accepted`).
    `WRONG_STEP` once it isn't new.
 4. **Reject:** `POST /shop/orders/{id}/reject { reason }` (new or accepted, until it's packed): it's cancelled, the
@@ -430,8 +453,40 @@ are Cleany team members with employee IDs.
    { staffId }` (after accepting, until it's on its way; choosing someone else takes it from the one before). They
    get `delivery_assigned`; the one before `delivery_removed`. An order coming with the customer's visit
    (`delivery.type: visit`) goes with the visit's team: no driver (`VISIT_DELIVERY`, and `can.assign` is false).
-6. Packed, on the way and delivered (with photos and the payment) are the driver's steps in the Team app: **step 3
-   part 2**. Until then Cleany's team moves them on in the dashboard.
+6. Picked up, on the way and delivered (with photos and the payment) are the driver's steps in the Team app
+   (section 5.7); the admin follows them in Current (`status`, `times`, `events`). Delivered without the money, the
+   admin gets `shop_unpaid`.
+
+### 5.7 Cleany Shop: the driver and the visit's team (the employee)
+
+The team member the admin gave the delivery to sees it in **My jobs**; an order coming with the customer's visit is
+on that visit's job for its team.
+
+- **My jobs** (`GET /staff/jobs`) has deliveries as rows with **`kind: delivery`**: `shopOrderId` (open it with
+  `GET /staff/deliveries/{shopOrderId}`), `bookingId` null, `ref` (CS-…), `status`, `start` and `end` (the delivery
+  time), `doneAt` (delivered), `customer.name`, `area`, `address`, and `delivery { itemCount, total, payment { method,
+  status }, window { from, to } }`; `category` is null and `services` empty. Active: accepted, packed or on the way;
+  Past: delivered. A delivery given to someone else or cancelled leaves the list (`delivery_removed`,
+  `delivery_cancelled`). A job's row has `shopOrders`: how many shop orders come with that visit, still to hand over.
+- `GET /staff/deliveries/{id}` → the delivery: `role` (`driver`, or `visit_team` for an order coming with their visit),
+  `customer { name, phone }` (the number to call), `address`, the customer's `notes`, `delivery` (day, time, label,
+  `window`), `items[]` (both languages, size, qty, price, the product's `photo`), `subtotal`, `fee`, `total`,
+  `payment` (collect the total when `status` is `due`; nothing when it's `paid` online), `times`, `deliveryPhotos[]`
+  and **`can { pickUp, onTheWay, deliver }`**. Anyone else gets `SHOP_ORDER_NOT_FOUND`.
+- Steps (each answers the delivery as it is after it; each optional but the last):
+  - `POST /staff/deliveries/{id}/picked-up`: collected from Cleany (packed then, if it wasn't; the customer gets
+    `shop_packed`).
+  - `POST /staff/deliveries/{id}/on-the-way` (not with a visit): `out_for_delivery`; the customer gets `shop_out` and
+    tracks it with the driver's name.
+  - `POST /staff/deliveries/{id}/delivered`: no body, JSON `{ collected?, method? }`, or `multipart/form-data` with the
+    same fields and up to 4 `photos` (JPG, PNG or WebP, 10 MB each; send iPhone photos as JPEG). Paid on delivery:
+    `collected` (true by default) marks the money taken; `false` leaves it owed and tells the admin (`shop_unpaid`).
+    `method` (`cash` · `card_on_delivery`) when the customer paid another way than they chose. The customer gets
+    `shop_delivered`.
+  - `GET /staff/deliveries/{id}/files/{fileId}`: a delivery photo, with the employee's token.
+- **With the visit:** `GET /staff/jobs/{bookingId}` → **`shopOrders[]`** `{ id, ref, status, itemCount, total,
+  payment, pickedUp, can }`: the team brings them and hands them over with the same steps (no `on-the-way`). `can`
+  is all false until Cleany's company accepts the order. The admin's order (`GET /orders/{id}`) lists them too.
 
 ## 6. Statuses and tabs
 
@@ -590,10 +645,25 @@ App API:
 - New notification `shop_accepted`; `shop_cancelled` carries the reason when Cleany rejected the order;
   `times.accepted` on the order.
 
+### Step 3, part 2: the deliveries, and what the customer sees (14 November)
+
+Companies API:
+
+- New: **`GET /staff/deliveries/{id}`**, **`POST /staff/deliveries/{id}/picked-up`**, **`…/on-the-way`**,
+  **`…/delivered`** (photos and the payment), **`GET /staff/deliveries/{id}/files/{fileId}`** (section 5.7).
+- `GET /staff/jobs`: rows with **`kind: delivery`** (`shopOrderId`, `delivery { … }`; `bookingId` and `category`
+  null for them); every row has `shopOrderId`, `shopOrders` and `delivery` (null or 0 when not a delivery).
+- `GET /staff/jobs/{id}` and `GET /orders/{id}`: **`shopOrders[]`**, the shop orders coming with the visit.
+- `GET /shop/orders/{id}` (admin): `deliveryPhotos[]`, `times.pickedUp`, `delivery.window`; new
+  `GET /shop/orders/{id}/files/{fileId}`. New admin notice: `shop_unpaid`.
+
+App API (section 4.6):
+
+- `GET /shop/orders?tab=active|past` with `counts`; on every order `delivery.window`, `steps[]`, `times.pickedUp`,
+  `can.receipt`; `driver` is the Cleany team member's name while it's on its way.
+- New: **`GET /shop/orders/{id}/receipt`** (and `?format=html`), **`GET /shop/orders/{id}/files/{fileId}`**;
+  `deliveryPhotos[]` on the order; `steps` on `/track`.
+
 ## 9. What comes next
 
-**Step 3, part 2:** the driver's side in the Team app (the deliveries in My jobs and their notices; picked up, on
-the way, delivered with photos and the payment), the customer's tracking with the driver's name, the shop receipt
-and order history, and the delivery with the next visit given to the visit's team.
-
-**Then** the customer app's other requests, in the order of `REQUESTS.md`.
+The customer app's other requests (P2, then P3), in the order of `REQUESTS.md`.

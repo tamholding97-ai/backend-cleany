@@ -1,12 +1,18 @@
 import { z } from "zod";
 import { START_OPENS_MINUTES } from "@cleany/rules/orders";
+import { SHOP_SLOTS, shopWindow } from "@cleany/rules/shop";
 import { db } from "@/lib/db";
 import { ok } from "@/lib/response";
 import { parseQuery, staffRoute } from "@/middleware/route";
 
-// The Team app's "My jobs": the member's own work and site visits, in two tabs. Active: the jobs they're on that are
-// assigned or under way, and the site visits booked with them. Past: the jobs done and the visits inspected. A job
-// taken off them, moved or cancelled leaves the list (their notices say so).
+// The Team app's "My jobs": the member's own work, site visits and Cleany Shop deliveries, in two tabs. Active: the jobs
+// they're on that are assigned or under way, the site visits booked with them and the deliveries given to them. Past:
+// the jobs done, the visits inspected and the orders delivered. A job taken off them, moved or cancelled leaves the list
+// (their notices say so); so does a delivery. An order coming with a visit is on that visit's job (`shopOrders`).
+
+/** A delivery time's start and end in Qatar, from the order's day and window (SQL) */
+const windowAt = (edge: "from" | "to") =>
+  `((o.delivery_day + CASE o.delivery_slot ${SHOP_SLOTS.map((w) => `WHEN '${w.id}' THEN time '${w[edge]}'`).join(" ")} END) AT TIME ZONE 'Asia/Qatar')`;
 
 const jobsQuery = z.object({
   tab: z.enum(["active", "past"]).default("active"),
@@ -34,19 +40,28 @@ const MY_JOBS = `
     JOIN bookings b ON b.id = v.booking_id
     JOIN service_categories c ON c.key = b.category_key
     LEFT JOIN service_areas ar ON ar.key = b.area_key
-   WHERE v.staff_id = $1 AND b.company_id = $2 AND (v.status = 'done' OR (v.status = 'scheduled' AND b.status = 'visit_scheduled'))`;
+   WHERE v.staff_id = $1 AND b.company_id = $2 AND (v.status = 'done' OR (v.status = 'scheduled' AND b.status = 'visit_scheduled'))
+  UNION ALL
+  SELECT o.id, o.ref, 'delivery', o.status, ${windowAt("from")}, ${windowAt("to")}, o.delivered_at,
+         NULL, NULL, NULL, m.name, o.address,
+         o.area_key, ar.name_en, ar.name_ar,
+         CASE WHEN o.status = 'delivered' THEN 'past' ELSE 'active' END
+    FROM shop_orders o
+    JOIN members m ON m.id = o.member_id
+    LEFT JOIN service_areas ar ON ar.key = o.area_key
+   WHERE o.staff_id = $1 AND o.delivery_type <> 'visit' AND o.status IN ('confirmed', 'packed', 'out_for_delivery', 'delivered')`;
 
 interface Row {
   id: string;
   ref: string;
-  kind: "job" | "site_visit";
+  kind: "job" | "site_visit" | "delivery";
   status: string;
   start_at: Date | null;
   end_at: Date | null;
   done_at: Date | null;
-  category_key: string;
-  category_en: string;
-  category_ar: string;
+  category_key: string | null;
+  category_en: string | null;
+  category_ar: string | null;
   contact_name: string;
   address: Record<string, unknown> | null;
   area_key: string | null;
@@ -73,23 +88,49 @@ export const jobsRoute = staffRoute(
         [staff.id, staff.companyId],
       ),
     ]);
-    const ids = rows.rows.map((r) => r.id);
-    const lines = ids.length
-      ? (
-          await db.query<{ booking_id: string; type_key: string; name_en: string; name_ar: string }>(
-            `SELECT booking_id, type_key, name_en, name_ar FROM booking_lines WHERE booking_id = ANY($1::uuid[]) ORDER BY sort_order`,
-            [ids],
-          )
-        ).rows
-      : [];
+    const ids = rows.rows.filter((r) => r.kind !== "delivery").map((r) => r.id);
+    const deliveryIds = rows.rows.filter((r) => r.kind === "delivery").map((r) => r.id);
+    const [lines, shop, deliveries] = await Promise.all([
+      ids.length
+        ? db
+            .query<{ booking_id: string; type_key: string; name_en: string; name_ar: string }>(
+              `SELECT booking_id, type_key, name_en, name_ar FROM booking_lines WHERE booking_id = ANY($1::uuid[]) ORDER BY sort_order`,
+              [ids],
+            )
+            .then((r) => r.rows)
+        : [],
+      // Shop orders coming with each visit (still to hand over)
+      ids.length
+        ? db
+            .query<{ booking_id: string; n: number }>(
+              `SELECT booking_id, count(*)::int AS n FROM shop_orders WHERE booking_id = ANY($1::uuid[]) AND delivery_type = 'visit' AND status IN ('placed', 'confirmed', 'packed', 'out_for_delivery') GROUP BY booking_id`,
+              [ids],
+            )
+            .then((r) => new Map(r.rows.map((x) => [x.booking_id, x.n])))
+        : new Map<string, number>(),
+      deliveryIds.length
+        ? db
+            .query<{ id: string; slot: string | null; total: string; pay_method: string; payment_status: string; items: number }>(
+              `SELECT o.id, o.delivery_slot AS slot, o.total, o.pay_method, o.payment_status,
+                      (SELECT COALESCE(sum(i.qty), 0)::int FROM shop_order_items i WHERE i.order_id = o.id) AS items
+                 FROM shop_orders o WHERE o.id = ANY($1::uuid[])`,
+              [deliveryIds],
+            )
+            .then((r) => new Map(r.rows.map((x) => [x.id, x])))
+        : new Map<string, { id: string; slot: string | null; total: string; pay_method: string; payment_status: string; items: number }>(),
+    ]);
     const total = Number(rows.rows[0]?.total ?? 0);
     return ok({
       items: rows.rows.map((r) => {
         const a = (r.address ?? {}) as Record<string, string | number | null>;
+        const d = r.kind === "delivery" ? deliveries.get(r.id) : undefined;
         return {
-          bookingId: r.id,
+          /** The job or site visit's booking (GET /staff/jobs/{bookingId}); null for a delivery */
+          bookingId: r.kind === "delivery" ? null : r.id,
+          /** A delivery's shop order (GET /staff/deliveries/{shopOrderId}); null otherwise */
+          shopOrderId: r.kind === "delivery" ? r.id : null,
           ref: r.ref,
-          /** job (the work) · site_visit (the inspection before a quotation) */
+          /** job (the work) · site_visit (the inspection before a quotation) · delivery (a Cleany Shop order to deliver) */
           kind: r.kind,
           status: r.status,
           start: iso(r.start_at),
@@ -98,8 +139,12 @@ export const jobsRoute = staffRoute(
           startOpensAt: r.kind === "job" && r.start_at ? new Date(r.start_at.getTime() - START_OPENS_MINUTES * 60_000).toISOString() : null,
           /** Past: when the job was finished, or the visit inspected */
           doneAt: iso(r.done_at),
-          category: { key: r.category_key, nameEn: r.category_en, nameAr: r.category_ar },
+          category: r.category_key ? { key: r.category_key, nameEn: r.category_en, nameAr: r.category_ar } : null,
           services: lines.filter((l) => l.booking_id === r.id).map((l) => ({ typeKey: l.type_key, nameEn: l.name_en, nameAr: l.name_ar })),
+          /** A job: the shop orders coming with the visit, still to hand over (on the job: `shopOrders`) */
+          shopOrders: r.kind === "job" ? (shop.get(r.id) ?? 0) : 0,
+          /** A delivery: what to bring and collect, and the delivery time's hours */
+          delivery: d ? { itemCount: d.items, total: Number(d.total), payment: { method: d.pay_method, status: d.payment_status }, window: shopWindow(d.slot) } : null,
           customer: { name: r.contact_name },
           area: r.area_key ? { key: r.area_key, nameEn: r.area_en, nameAr: r.area_ar } : null,
           address: { zone: a.zone ?? "", street: a.street ?? "", building: a.building ?? "", buildingName: a.buildingName ?? "", unit: a.unit ?? "", floor: a.floor ?? "" },

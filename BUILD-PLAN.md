@@ -356,9 +356,14 @@ the company pages.
    Team app's driver shown (sent out without choosing a driver). The customer: `shop_accepted`, the reason with a
    rejection, cancelling while placed or accepted. The dashboard's own drivers (`shop_drivers`) stay for now; once
    Cleany's drivers are team members they can go (to decide).
-   Next, part 2: the driver's steps in the Team app (the deliveries in My jobs, picked up, on the way, delivered
-   with photos and the payment), the customer's tracking with the driver's name, the shop receipt and history, and
-   the delivery with the next visit given to the visit's team.
+   Part 2 done (14 November), and with it step 3: the deliveries (migration `018_shop_delivery`: `picked_up_at`, the
+   timeline's `picked_up`, the delivery photos as private attachments of the order): the team member's deliveries in
+   My jobs, `GET /staff/deliveries/{id}`, picked up (packed then), on the way, delivered with up to 4 photos and the
+   payment (not collected: still owed, and Cleany's company told with `shop_unpaid`; another way to pay recorded);
+   "with my next visit" orders on the visit's job (`shopOrders`), handed over by its team. The customer: the team
+   member's name while it's on its way (no phone), the timeline (`steps`), the delivery time's hours, the photos,
+   the receipt (and its printable page), the order history (`tab=past`, `counts`). The admin and the dashboard see
+   the photos and who picked it up.
 4. **The customer app's other requests (P2, then P3):** sessions, areas with their outlines, the booking form
    from the API, notifications' groups, support details, the catalogue's extra fields, receipts, the shop's
    extras (`docs/mobile/REQUESTS.md` lists each one and its step).

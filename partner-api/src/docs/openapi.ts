@@ -77,6 +77,8 @@ const ORDER_EXAMPLE = {
   files: [{ id: "…", kind: "image", name: "kitchen.webp", mimeType: "image/webp", sizeBytes: 184220, width: 1600, height: 1200, createdAt: "…", url: "/api/v1/orders/…/files/…" }],
   /** The team's photos of the finished work (after POST /finish with photos) */
   finishPhotos: [],
+  /** Cleany Shop orders coming with this visit (Cleany's own visits): the team brings them */
+  shopOrders: [],
   lines: [{ id: "…", typeKey: "deep_home", nameEn: "Deep cleaning", nameAr: "التنظيف العميق", hours: 4, rate: 60, amount: 480, done: false }],
   team: [{ id: "…", name: "Maria Santos", nameAr: "ماريا سانتوس", phone: "+97455121001", jobTitle: "Team leader" }],
   payments: [],
@@ -94,6 +96,8 @@ const JOB_EXAMPLE = {
   siteVisit: null,
   files: [{ ...ORDER_EXAMPLE.files[0], url: "/api/v1/staff/jobs/…/files/…" }],
   finishPhotos: [],
+  /** Cleany Shop orders coming with this visit: hand them over with GET /staff/deliveries/{id} and its steps */
+  shopOrders: [{ id: "…", ref: "CS-2026-0152", status: "confirmed", itemCount: 2, total: 43, payment: { method: "cash", status: "due" }, pickedUp: false, can: { pickUp: true, onTheWay: false, deliver: true } }],
   lines: ORDER_EXAMPLE.lines,
   team: ORDER_EXAMPLE.team,
   payments: [],
@@ -200,7 +204,7 @@ const SHOP_ROW_EXAMPLE = {
   tab: "current",
   customer: { name: "Aisha", phone: "+974 5555 0101" },
   area: { key: "al_sadd", nameEn: "Al Sadd", nameAr: "السد" },
-  delivery: { type: "window", day: "2026-11-21", slot: "w14", label: { en: "Sat 21 Nov, 2 PM–6 PM", ar: "السبت 21 نوفمبر، 2 م–6 م" }, visit: null },
+  delivery: { type: "window", day: "2026-11-21", slot: "w14", label: { en: "Sat 21 Nov, 2 PM–6 PM", ar: "السبت 21 نوفمبر، 2 م–6 م" }, window: { from: "14:00", to: "18:00" }, visit: null },
   itemCount: 3,
   total: 111,
   payment: { method: "cash", status: "due" },
@@ -227,14 +231,37 @@ const SHOP_ORDER_EXAMPLE = {
   ],
   subtotal: 101,
   fee: 10,
-  times: { placed: "…", accepted: "…", packed: null, out: null, delivered: null, cancelled: null },
+  times: { placed: "…", accepted: "…", packed: null, pickedUp: null, out: null, delivered: null, cancelled: null },
   cancel: null,
+  /** The photos the driver (or the visit's team) took when it was delivered */
+  deliveryPhotos: [],
   events: [
     { id: "1", kind: "status", status: "placed", note: null, by: { type: "customer", name: null }, at: "…" },
     { id: "2", kind: "status", status: "confirmed", note: null, by: { type: "company_user", name: "Sara" }, at: "…" },
     { id: "3", kind: "driver", status: null, note: "Rashid", by: { type: "company_user", name: "Sara" }, at: "…" },
   ],
   can: { accept: false, reject: true, assign: true },
+};
+
+// A delivery as its team member sees it in the Team app (GET /staff/deliveries/{id} and each of its steps)
+const DELIVERY_EXAMPLE = {
+  id: "…",
+  ref: "CS-2026-0141",
+  status: "out_for_delivery",
+  role: "driver",
+  customer: { name: "Aisha", phone: "+974 5555 0101" },
+  address: SHOP_ORDER_EXAMPLE.address,
+  notes: "Call me when you're outside",
+  delivery: SHOP_ROW_EXAMPLE.delivery,
+  items: SHOP_ORDER_EXAMPLE.items,
+  itemCount: 3,
+  subtotal: 101,
+  fee: 10,
+  total: 111,
+  payment: { method: "cash", status: "due" },
+  times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null },
+  deliveryPhotos: [],
+  can: { pickUp: false, onTheWay: false, deliver: true },
 };
 
 const ROUTES: RouteDoc[] = [
@@ -529,7 +556,8 @@ const ROUTES: RouteDoc[] = [
       "`cancel_decided_by_cleany`. The wallet and the account have their own kinds (transfer_received, funds_added, low_balance…). Older requests: " +
       "`visit_approved` / `visit_declined`. Cleany Shop (Cleany's own company only; `data.shopOrderId` opens the order, GET /shop/orders/{id}): " +
       "`shop_new` (a new order: accept it and choose who delivers it), `shop_cancelled` (the customer or Cleany's team cancelled it), `shop_moved` " +
-      "(the visit it was coming with was cancelled: it goes out in a delivery window now, so choose who delivers it).",
+      "(the visit it was coming with was cancelled: it goes out in a delivery window now, so choose who delivers it), `shop_unpaid` (delivered, but " +
+      "the payment wasn't collected: it's still owed).",
     query: ["limit", "before"],
     example: { notices: [{ id: "…", kind: "transfer_received", title: "Transfer received for checking", body: "QAR 200.00 · FT-26-118233…", data: {}, read: false, createdAt: "…" }], unread: 1, more: false },
   },
@@ -1176,9 +1204,9 @@ const ROUTES: RouteDoc[] = [
   {"method":"get","path":"/api/v1/staff/me","tag":"Team app: employees","access":"staff","summary":"The signed-in member and their company","example":{"id":"…","employeeId":"E1001","name":"Grace Wanjiru","nameAr":"غريس وانجيرو","jobTitle":"Cleaner","phone":null,"lang":"en","company":{"id":"…","nameEn":"Sidra Cleaning","nameAr":"سدرة","kind":"partner"}}},
   {"method":"put","path":"/api/v1/staff/me/password","tag":"Team app: employees","access":"staff","summary":"Change the member's own password (their other sign-ins end)","body":{"currentPassword":"Team-pass-123","newPassword":"New-pass-456"},"errors":[["WRONG_PASSWORD","The current password isn't right"],["WEAK_PASSWORD","At least 8 characters"]]},
   {"method":"get","path":"/api/v1/staff/schedule","tag":"Team app: employees","access":"staff","summary":"The member's own days: shift (or off) and their jobs and site visits, in order","description":"Query: `from` (YYYY-MM-DD, default today in Qatar), `days` (1–31, default 7).","query":["from","days"],"example":{"from":"2026-11-12","today":"2026-11-12","open":[],"days":[{"day":"2026-11-12","shift":{"from":"08:00","to":"17:00"},"items":[{"kind":"job","bookingId":"…","ref":"CLN-40012","status":"assigned","start":"…","end":"…"}]}]}},
-  {"method":"get","path":"/api/v1/staff/jobs/{id}","tag":"Team app: employees","access":"staff","summary":"One of the member's jobs (the booking id): the visit, customer, address, services, payment, the customer's photos and videos, and the steps open to them","description":"`role`: `work` (assigned to the job) or `site_visit` (the inspection before a quotation). No order fee, no customer email and no internal timeline. `order.answers`: the booking form's answers; `files`: the customer's photos and videos (GET each `url` with the member's token). `can.start` is true from `assigned`: On the way and Arrived are optional. A site visit (`role: site_visit`): `can.inspect`, then `can.sendFinal` (the final quotation, with `quoteRules` for its preview). Another job answers ORDER_NOT_FOUND.","example":JOB_EXAMPLE,"errors":[["ORDER_NOT_FOUND","Not one of the member's jobs"]]},
+  {"method":"get","path":"/api/v1/staff/jobs/{id}","tag":"Team app: employees","access":"staff","summary":"One of the member's jobs (the booking id): the visit, customer, address, services, payment, the customer's photos and videos, and the steps open to them","description":"`role`: `work` (assigned to the job) or `site_visit` (the inspection before a quotation). No order fee, no customer email and no internal timeline. `order.answers`: the booking form's answers; `files`: the customer's photos and videos (GET each `url` with the member's token). `can.start` is true from `assigned`: On the way and Arrived are optional. A site visit (`role: site_visit`): `can.inspect`, then `can.sendFinal` (the final quotation, with `quoteRules` for its preview). `shopOrders`: Cleany Shop orders the customer asked to come with this visit (Cleany's own visits): bring them and hand them over with GET /staff/deliveries/{id} and its steps (`can` once Cleany's company accepted them). Another job answers ORDER_NOT_FOUND.","example":JOB_EXAMPLE,"errors":[["ORDER_NOT_FOUND","Not one of the member's jobs"]]},
   {"method":"get","path":"/api/v1/staff/jobs/{id}/files/{fileId}","tag":"Team app: employees","access":"staff","summary":"One of the customer's photos or videos on the member's job","description":FILE_TEXT,"file":true,"errors":[["ORDER_NOT_FOUND","Not one of the member's jobs"],["FILE_NOT_FOUND","Not this job's"]]},
-  {"method":"get","path":"/api/v1/staff/jobs","tag":"Team app: employees","access":"staff","summary":"My jobs: the member's own work and site visits, Active (soonest first) or Past (latest first), with each tab's count","description":"Active: the jobs they're on that are assigned or under way, and the site visits booked with them. Past: the jobs done and the visits inspected. A job taken off them, moved or cancelled leaves the list (their notices say so). `startOpensAt`: when the app shows Start (an hour before the arrival time; the API doesn't refuse an earlier start). Query: `tab` (active · past), `page`, `pageSize` (20, up to 100).","query":["tab","page","pageSize"],"example":{"items":[{"bookingId":"…","ref":"CLN-40003","kind":"job","status":"assigned","start":"2026-11-16T10:00:00.000Z","end":"2026-11-16T14:00:00.000Z","startOpensAt":"2026-11-16T09:00:00.000Z","doneAt":null,"category":{"key":"residential_cleaning","nameEn":"Residential Cleaning","nameAr":"تنظيف المنازل"},"services":[{"typeKey":"res_regular","nameEn":"Regular home cleaning","nameAr":"تنظيف منزلي دوري"}],"customer":{"name":"Mariam Al Thani"},"area":{"key":"the_pearl","nameEn":"The Pearl","nameAr":"اللؤلؤة"},"address":{"zone":"66","street":"Porto Arabia Drive","building":"12","buildingName":"Tower 12","unit":"1504","floor":"15"}}],"counts":{"active":3,"past":12},"total":3,"page":1,"pageSize":20,"pages":1}},
+  {"method":"get","path":"/api/v1/staff/jobs","tag":"Team app: employees","access":"staff","summary":"My jobs: the member's own work, site visits and Cleany Shop deliveries, Active (soonest first) or Past (latest first), with each tab's count","description":"Active: the jobs they're on that are assigned or under way, the site visits booked with them, and the deliveries given to them (`kind: delivery`: `shopOrderId` opens it, GET /staff/deliveries/{id}; `bookingId` is null; `start` and `end` are the delivery time; `delivery { itemCount, total, payment, window }`; no `category` or `services`). Past: the jobs done, the visits inspected and the orders delivered. A job taken off them, moved or cancelled leaves the list (their notices say so); so does a delivery. A job's `shopOrders`: how many Cleany Shop orders come with the visit, still to hand over (they're on the job, not separate rows). `startOpensAt`: when the app shows Start (an hour before the arrival time; the API doesn't refuse an earlier start). Query: `tab` (active · past), `page`, `pageSize` (20, up to 100).","query":["tab","page","pageSize"],"example":{"items":[{"bookingId":"…","shopOrderId":null,"ref":"CLN-40003","kind":"job","status":"assigned","start":"2026-11-16T10:00:00.000Z","end":"2026-11-16T14:00:00.000Z","startOpensAt":"2026-11-16T09:00:00.000Z","doneAt":null,"category":{"key":"residential_cleaning","nameEn":"Residential Cleaning","nameAr":"تنظيف المنازل"},"services":[{"typeKey":"res_regular","nameEn":"Regular home cleaning","nameAr":"تنظيف منزلي دوري"}],"customer":{"name":"Mariam Al Thani"},"area":{"key":"the_pearl","nameEn":"The Pearl","nameAr":"اللؤلؤة"},"address":{"zone":"66","street":"Porto Arabia Drive","building":"12","buildingName":"Tower 12","unit":"1504","floor":"15"},"shopOrders":0,"delivery":null},{"bookingId":null,"shopOrderId":"…","ref":"CS-2026-0141","kind":"delivery","status":"confirmed","start":"2026-11-21T11:00:00.000Z","end":"2026-11-21T15:00:00.000Z","startOpensAt":null,"doneAt":null,"category":null,"services":[],"customer":{"name":"Aisha"},"area":{"key":"al_sadd","nameEn":"Al Sadd","nameAr":"السد"},"address":{"zone":"38","street":"Al Sadd St","building":"12","buildingName":"","unit":"4","floor":"2"},"shopOrders":0,"delivery":{"itemCount":3,"total":111,"payment":{"method":"cash","status":"due"},"window":{"from":"14:00","to":"18:00"}}}],"counts":{"active":4,"past":12},"total":4,"page":1,"pageSize":20,"pages":1}},
   {"method":"get","path":"/api/v1/staff/notices","tag":"Team app: employees","access":"staff","summary":"The member's own notices (their bell), newest first","description":"`kind`: `job_assigned` (a job given to them; `data.start`), `job_removed` (the office gave it to someone else), `job_moved` (the customer moved it: the office sets the new time and team), `job_cancelled` (it won't go ahead), `visit_assigned` / `visit_moved` (a site visit with them; `data.start`), `quote_accepted` / `quote_declined` (the customer's answer to their quotation). `data.bookingId` opens the job (GET /staff/jobs/{id}); `data.ref` is its reference. Cleany's own team, Cleany Shop's deliveries (`data.shopOrderId`, `data.day`, `data.slot`): `delivery_assigned` (a delivery given to them), `delivery_removed` (given to someone else), `delivery_cancelled` (it won't go out). Texts in `Accept-Language`. Query: `limit` (30, up to 100), `before` (a `createdAt`, for the next page).","query":["limit","before"],"example":{"notices":[{"id":"…","kind":"job_assigned","title":"New job","body":"CLN-40003, Mon 16 Nov, 13:00: you're on the team.","data":{"bookingId":"…","ref":"CLN-40003","start":"2026-11-16T10:00:00.000Z"},"read":false,"createdAt":"…"}],"unread":1,"more":false}},
   {"method":"post","path":"/api/v1/staff/notices/read-all","tag":"Team app: employees","access":"staff","summary":"Mark all the member's notices read","example":{"unread":0}},
   {"method":"post","path":"/api/v1/staff/devices/register","tag":"Team app: employees","access":"staff","summary":"The member's install and push token (headers X-Device-Id and X-Platform), after sign-in and whenever the token changes","description":"Push goes out once Firebase is connected (the same notices as GET /staff/notices).","body":{"fcmToken":"fcm-token-from-firebase…"},"example":{"ok":true},"errors":[["INVALID_DEVICE_HEADERS","X-Device-Id or X-Platform missing"]]},
@@ -1215,7 +1243,8 @@ const ROUTES: RouteDoc[] = [
     summary: "One order: the customer, the address, the items with their photos, the totals, the payment, the delivery day and time, its driver, the timeline and what can be done now",
     description:
       "`can.accept` (a new order), `can.reject` (until it's packed), `can.assign` (accepted, before it's on its way; not for an order coming with a visit). `times`: when it was placed, accepted, packed, " +
-      "sent out, delivered or cancelled. `cancel`: `{ at, by (customer · admin · company · system), reason }`. `events[].by.type`: customer · admin (Cleany's team) · company_user (a login of " +
+      "picked up, sent out, delivered or cancelled; the driver's steps are in the Team app (GET /staff/deliveries/{id}). `deliveryPhotos`: the photos taken when it was delivered (GET each `url` " +
+      "with the same token). `delivery.window`: the delivery time's hours. `cancel`: `{ at, by (customer · admin · company · system), reason }`. `events[].by.type`: customer · admin (Cleany's team) · company_user (a login of " +
       "this company; `name`) · staff (a team member; `name`) · system.",
     example: SHOP_ORDER_EXAMPLE,
     errors: [["SHOP_ORDER_NOT_FOUND", "No such order"]],
@@ -1271,6 +1300,70 @@ const ROUTES: RouteDoc[] = [
       ["STAFF_NOT_FOUND", "Not an active member of the company"],
     ],
   },
+  {
+    method: "get",
+    path: "/api/v1/shop/orders/{id}/files/{fileId}",
+    tag: "Cleany Shop: orders",
+    access: "cleany",
+    summary: "A photo taken when the order was delivered (image/webp, private: load it with the token)",
+    file: true,
+    errors: [["SHOP_ORDER_NOT_FOUND", "No such order"], ["FILE_NOT_FOUND", "Not this order's"]],
+  },
+  // ---------------------------------------------------------------- the Team app: a delivery (Cleany's own team)
+  {
+    method: "get",
+    path: "/api/v1/staff/deliveries/{id}",
+    tag: "Team app: employees",
+    access: "staff",
+    summary: "One delivery (the shop order's id): whom and where, what to bring, the money to collect, and the steps open to the member",
+    description:
+      "For the team member Cleany's company gave it to (`role: driver`; it's in their My jobs), or for the team of the visit it comes with (`role: visit_team`; it's on that visit's job). " +
+      "`customer.phone`: the number to call. `payment`: collect the total when `status` is `due` (cash or card on delivery); nothing when it's `paid` online. `delivery.window`: the delivery " +
+      "time's hours. `can`: `pickUp` (accepted or packed, not picked up yet), `onTheWay` (not with a visit), `deliver`; each optional but the last. Anyone else gets SHOP_ORDER_NOT_FOUND.",
+    example: DELIVERY_EXAMPLE,
+    errors: [["SHOP_ORDER_NOT_FOUND", "Not the member's delivery"]],
+  },
+  {
+    method: "post",
+    path: "/api/v1/staff/deliveries/{id}/picked-up",
+    tag: "Team app: employees",
+    access: "staff",
+    summary: "Picked up from Cleany: packed, if it wasn't (the customer is told)",
+    example: { ...DELIVERY_EXAMPLE, status: "packed", can: { pickUp: false, onTheWay: true, deliver: true } },
+    errors: [["WRONG_STEP", "Picked up already, on its way, delivered or cancelled"], ["SHOP_ORDER_NOT_FOUND", "Not the member's delivery"]],
+  },
+  {
+    method: "post",
+    path: "/api/v1/staff/deliveries/{id}/on-the-way",
+    tag: "Team app: employees",
+    access: "staff",
+    summary: "On the way: the customer is told and tracks it, with the member's name (not for an order coming with a visit)",
+    example: DELIVERY_EXAMPLE,
+    errors: [["WRONG_STEP", "With a visit, or on its way already, delivered or cancelled"], ["SHOP_ORDER_NOT_FOUND", "Not the member's delivery"]],
+  },
+  {
+    method: "post",
+    path: "/api/v1/staff/deliveries/{id}/delivered",
+    tag: "Team app: employees",
+    access: "staff",
+    summary: "Delivered (straight from accepted too), with up to 4 photos and the payment: the customer is told",
+    description:
+      "No body; JSON `{ collected?, method? }`; or multipart/form-data with the same fields and `photos` (0–4 pictures, JPG, PNG or WebP, 10 MB each). Paid on delivery: `collected` " +
+      "(true by default) marks the money taken; `false` leaves it owed (`payment.status: due`) and tells Cleany's company (`shop_unpaid`). `method` (`cash` · `card_on_delivery`) when " +
+      "the customer paid another way than they chose. Paid online: nothing to collect.",
+    body: { collected: true, method: "card_on_delivery" },
+    multipart: { collected: "true (default) or false", method: "cash or card_on_delivery (optional)", photos: "0–4 pictures of the delivery (optional)" },
+    optionalBody: true,
+    example: { ...DELIVERY_EXAMPLE, status: "delivered", payment: { method: "card_on_delivery", status: "collected" }, times: { ...DELIVERY_EXAMPLE.times, delivered: "…" }, deliveryPhotos: [{ id: "…", kind: "image", name: "door.webp", mimeType: "image/webp", sizeBytes: 96210, width: 1600, height: 1200, createdAt: "…", url: "/api/v1/staff/deliveries/…/files/…" }], can: { pickUp: false, onTheWay: false, deliver: false } },
+    errors: [
+      ["WRONG_STEP", "Not accepted yet, delivered or cancelled"],
+      ["SHOP_ORDER_NOT_FOUND", "Not the member's delivery"],
+      ["TOO_MANY_PHOTOS", "More than 4"],
+      ["FILE_TOO_LARGE", "A photo over 10 MB"],
+      ["FILE_NOT_ALLOWED", "Not a JPG, PNG or WebP picture (send iPhone photos as JPEG)"],
+    ],
+  },
+  { method: "get", path: "/api/v1/staff/deliveries/{id}/files/{fileId}", tag: "Team app: employees", access: "staff", summary: "A photo taken when it was delivered (image/webp, with the member's token)", file: true, errors: [["SHOP_ORDER_NOT_FOUND", "Not the member's delivery"], ["FILE_NOT_FOUND", "Not this delivery's"]] },
   // ---------------------------------------------------------------- health
   { method: "get", path: "/api/v1/health", tag: "Health", access: "public", summary: "Uptime check", example: { status: "ok", database: "ok", databaseMs: 2 } },
 ];

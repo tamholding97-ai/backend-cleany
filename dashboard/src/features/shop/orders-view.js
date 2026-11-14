@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { AlertCircle, ShoppingBag } from "lucide-react";
@@ -270,6 +270,17 @@ function OrderDialog({ id, onClose }) {
           </Table>
           {o.notes && <p className="text-muted text-[13px]">{t("customerNote", { note: o.notes })}</p>}
 
+          {o.deliveryPhotos?.length > 0 && (
+            <div>
+              <h3 className="text-ink mb-2 text-[13px] font-semibold">{t("deliveryPhotos")}</h3>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {o.deliveryPhotos.map((f, i) => (
+                  <PrivatePhoto key={f.id} file={f} label={t("deliveryPhoto", { n: i + 1 })} />
+                ))}
+              </div>
+            </div>
+          )}
+
           {(o.next || o.canCancel) && !cancelling && (
             <div className="border-line bg-paper/50 flex flex-wrap items-end gap-3 rounded-xl border p-3">
               {needsDriver && (
@@ -347,6 +358,38 @@ function OrderDialog({ id, onClose }) {
         </div>
       )}
     </Dialog>
+  );
+}
+
+/** A private photo (signed-in download), shown when loaded; opens full size */
+function PrivatePhoto({ file, label }) {
+  const [src, setSrc] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    let objectUrl = null;
+    shopService
+      .file(file.url)
+      .then((blob) => {
+        objectUrl = URL.createObjectURL(blob);
+        if (alive) setSrc(objectUrl);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [file.url]);
+  if (!src)
+    return (
+      <div className="bg-paper grid h-28 place-items-center rounded-xl">
+        <Spinner />
+      </div>
+    );
+  return (
+    <a href={src} target="_blank" rel="noreferrer" className="border-line block overflow-hidden rounded-xl border">
+      {/* eslint-disable-next-line @next/next/no-img-element -- a private photo from an object URL */}
+      <img src={src} alt={label} className="h-28 w-full object-cover" />
+    </a>
   );
 }
 

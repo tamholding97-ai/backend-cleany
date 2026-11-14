@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { companyCanReject, SHOP_ORDER_TABS, SHOP_SLOTS, shopOrderTab, windowLabel, type ShopOrderTab } from "@cleany/rules/shop";
 import { hoursOn, qatarTime } from "@cleany/rules/team";
+import { bookingFileFor, fileResponse, type BookingFile } from "@cleany/server/booking-files";
 import {
   acceptShopOrder,
   cancelShopOrder,
@@ -8,6 +9,7 @@ import {
   noticeShopStaff,
   presentShopOrder,
   SHOP_ORDER_SELECT,
+  shopDeliveryPhotos,
   shopOrderEvents,
   shopOrderItems,
   type ShopOrderRow,
@@ -17,6 +19,7 @@ import { env } from "@/config/env";
 import { db, queryOne, queryRows, withTransaction } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { ok } from "@/lib/response";
+import { getPrivate } from "@/lib/storage";
 import { parseBody, parseQuery, route } from "@/middleware/route";
 
 // Cleany Shop's orders, run by Cleany's own company in the Team app (its owners and managers; CLEANY_ONLY for a
@@ -93,7 +96,7 @@ export const listRoute = route(
 );
 
 /** The products' photos (WebP: small, medium, large) */
-async function productPhotos(ids: string[]) {
+export async function productPhotos(ids: string[]) {
   const out = new Map<string, { small: string | null; medium: string | null; large: string | null }>();
   if (!ids.length) return out;
   const base = env().MEDIA_BASE_URL.replace(/\/$/, "");
@@ -116,7 +119,7 @@ const canAssign = (o: { status: string; delivery: { type: string } }) => o.deliv
 async function detail(id: string) {
   const r = UUID.test(id) ? await queryOne<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE o.id = $1`, [id]) : null;
   if (!r) throw notFound();
-  const [items, events] = await Promise.all([shopOrderItems(db, [r.id]), shopOrderEvents(db, r.id)]);
+  const [items, events, delivered] = await Promise.all([shopOrderItems(db, [r.id]), shopOrderEvents(db, r.id), shopDeliveryPhotos(db, r.id)]);
   const list = items.get(r.id) ?? [];
   const photos = await productPhotos(list.map((i) => i.productId));
   const o = presentShopOrder(r);
@@ -132,6 +135,8 @@ async function detail(id: string) {
     total: o.total,
     times: o.times,
     cancel: o.cancel,
+    /** The photos the driver (or the visit's team) took when it was delivered */
+    deliveryPhotos: delivered.map((f: BookingFile) => ({ ...f, url: `/api/v1/shop/orders/${r.id}/files/${f.id}` })),
     events,
     can: { accept: o.status === "placed", reject: companyCanReject(o.status), assign: canAssign(o) },
   };
@@ -250,4 +255,13 @@ export const assignRoute = route<{ id: string }>(async ({ req, params, user }) =
     if (o.staff_id) await noticeShopStaff(tx, o.staff_id, "delivery_removed", o);
   });
   return ok(await detail(params.id));
+}, cleanyOnly);
+
+// GET /api/v1/shop/orders/:id/files/:fileId -> a photo taken when it was delivered
+export const fileRoute = route<{ id: string; fileId: string }>(async ({ params }) => {
+  if (!UUID.test(params.id)) throw notFound();
+  const file = await bookingFileFor(db, params.id, params.fileId, "shop_order");
+  const body = await getPrivate(file.storage_key);
+  if (!body) throw new AppError("FILE_NOT_FOUND", "This file doesn't exist");
+  return fileResponse(file, body);
 }, cleanyOnly);

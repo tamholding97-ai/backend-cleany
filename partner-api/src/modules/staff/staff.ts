@@ -3,6 +3,7 @@ import { z } from "zod";
 import { bookingFileFor, fileResponse, readStepForm, type BookingFile } from "@cleany/server/booking-files";
 import { getPrivate, putPrivate } from "@/lib/storage";
 import { canSignIn } from "@cleany/rules/partners";
+import { deliverySteps } from "@cleany/rules/shop";
 import type { PartnerStatus } from "@cleany/rules/statuses";
 import {
   checklistBody,
@@ -228,6 +229,11 @@ async function myJob(staff: StaffUser, bookingId: string) {
     files: o.files.map(url),
     /** The team's photos of the finished work */
     finishPhotos: o.finishPhotos.map(url),
+    /**
+     * Cleany Shop orders coming with this visit: the team brings them and hands them over (GET /staff/deliveries/{id}
+     * and its steps); `can` once Cleany's company accepted them
+     */
+    shopOrders: work ? o.shopOrders.map((s) => ({ ...s, can: deliverySteps({ status: s.status, deliveryType: "visit", pickedUp: s.pickedUp }) })) : [],
     lines: o.lines,
     team: o.team,
     payments: o.payments,

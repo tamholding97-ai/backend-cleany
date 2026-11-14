@@ -1,10 +1,12 @@
 import { z } from "zod";
 import { paymentOnDeliver, SHOP_NEXT, shopNotice, SLOT_IDS, teamCanCancel, type ShopOrderStatus } from "@cleany/rules/shop";
-import { acceptShopOrder, cancelShopOrder, presentShopOrder, SHOP_ORDER_SELECT, shopOrderEvents, shopOrderItems, type ShopOrderRow } from "@cleany/server/shop";
+import { bookingFileFor, fileResponse } from "@cleany/server/booking-files";
+import { acceptShopOrder, cancelShopOrder, presentShopOrder, SHOP_ORDER_SELECT, shopDeliveryPhotos, shopOrderEvents, shopOrderItems, type ShopOrderRow } from "@cleany/server/shop";
 import { audit } from "@/lib/audit";
 import { db, queryOne, queryRows, withTransaction } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { ok } from "@/lib/response";
+import { getPrivate } from "@/lib/storage";
 import { parseBody, parseQuery, route } from "@/middleware/route";
 import { notifyMember } from "@/modules/notifications/notifications.service";
 
@@ -76,13 +78,33 @@ export const listRoute = route(
 async function load(id: string) {
   const r = UUID.test(id) ? await queryOne<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE o.id = $1`, [id]) : null;
   if (!r) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
-  const [items, events] = await Promise.all([shopOrderItems(db, [r.id]), shopOrderEvents(db, r.id)]);
+  const [items, events, photos] = await Promise.all([shopOrderItems(db, [r.id]), shopOrderEvents(db, r.id), shopDeliveryPhotos(db, r.id)]);
   const o = presentShopOrder(r);
-  return { ...o, items: items.get(r.id) ?? [], events, next: SHOP_NEXT[o.status as ShopOrderStatus] ?? null, canCancel: teamCanCancel(o.status) };
+  return {
+    ...o,
+    items: items.get(r.id) ?? [],
+    // The photos taken when it was delivered (the Team app)
+    deliveryPhotos: photos.map((f) => ({ ...f, url: `/api/v1/shop/orders/${r.id}/files/${f.id}` })),
+    events,
+    next: SHOP_NEXT[o.status as ShopOrderStatus] ?? null,
+    canCancel: teamCanCancel(o.status),
+  };
 }
 
+// GET /api/v1/shop/orders/:id/files/:fileId -> a photo taken when it was delivered
+export const fileRoute = route<{ id: string; fileId: string }>(
+  async ({ params }) => {
+    if (!UUID.test(params.id)) throw new AppError("FILE_NOT_FOUND", "This file doesn't exist");
+    const file = await bookingFileFor(db, params.id, params.fileId, "shop_order");
+    const body = await getPrivate(file.storage_key);
+    if (!body) throw new AppError("FILE_NOT_FOUND", "This file doesn't exist");
+    return fileResponse(file, body);
+  },
+  { permission: "shopOrders.manage" },
+);
+
 // GET /api/v1/shop/orders/:id -> the order with its items, timeline (`events`), the next step (`next`: confirmed is
-// accepting it) and `canCancel`; `staff`: the team member delivering it (given in the Team app)
+// accepting it) and `canCancel`; `staff`: the team member delivering it (given in the Team app); `deliveryPhotos`
 export const detailRoute = route<{ id: string }>(async ({ params }) => ok(await load(params.id)), { permission: "shopOrders.manage" });
 
 const statusBody = z.object({

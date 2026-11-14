@@ -114,6 +114,7 @@ REQUEST_NOT_FOUND: { en: "This request doesn't exist.", ar: "هذا الطلب �
   ONLINE_PAYMENT_OFF: { en: "Online payment isn't available yet: pay by card or cash on delivery.", ar: "الدفع الإلكتروني غير متاح بعد: ادفع بالبطاقة أو نقدًا عند التوصيل." },
   SHOP_ORDER_NOT_FOUND: { en: "This order doesn't exist.", ar: "هذا الطلب غير موجود." },
   TOO_LATE: { en: "It's packed already, so it can't be cancelled.", ar: "تم تجهيز الطلب، لذا لا يمكن إلغاؤه." },
+  SHOP_RECEIPT_NOT_READY: { en: "The receipt is ready once the order is delivered or paid.", ar: "يصبح الإيصال جاهزًا بعد توصيل الطلب أو دفعه." },
   ALREADY_REVIEWED: { en: "You've already rated this visit.", ar: "لقد قيّمت هذه الزيارة من قبل." },
   CANNOT_REVIEW: { en: "You can rate a visit once it's completed, within 30 days.", ar: "يمكنك تقييم الزيارة بعد اكتمالها، خلال 30 يومًا." },
   NO_RECEIPT_YET: { en: "The receipt is ready once the visit is completed or paid.", ar: "يصبح الإيصال جاهزًا بعد اكتمال الزيارة أو الدفع." },

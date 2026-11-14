@@ -1623,3 +1623,157 @@ describe("[step3a] Cleany Shop in the Team app: Cleany's company accepts or reje
     assert.ok(data(await call("GET", "/api/v1/notifications", { token })).items.some((n) => n.kind === "shop_accepted" && n.body.includes(third.ref)));
   });
 });
+
+// ---------------------------------------------------------------- the apps' requests: step 3, part 2
+
+describe("[step3b] Cleany Shop's deliveries: the driver's steps, the visit's team, and what the customer sees", () => {
+  const ANA = "5a1d0000-0000-4000-8102-000000000001";
+  const RAHUL = "5a1d0000-0000-4000-8102-000000000002";
+  let token, cleany, ana, rahul, address, order;
+  const D = (id, path = "") => `/api/v1/staff/deliveries/${id}${path}`;
+  const staffSignIn = async (staffId) => {
+    const on = data(await company("POST", `/api/v1/team/${staffId}/login`, { token: cleany, body: { password: "cleany123" } }));
+    return data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: on.employeeId, password: "cleany123" } })).accessToken;
+  };
+  /** A new shop order from the cart, accepted by Cleany's company (and given to `staffId` unless it comes with a visit) */
+  const newOrder = async (delivery, staffId) => {
+    const product = data(await call("GET", "/api/v1/shop?q=Microfiber")).products[0];
+    data(await call("POST", "/api/v1/shop/cart", { token, body: { productId: product.id, qty: 1 } }));
+    const o = data(await call("POST", "/api/v1/shop/orders", { token, body: { delivery, ...(delivery.type === "visit" ? {} : { addressId: address.id }), payMethod: "cash" } }), 201);
+    data(await company("POST", `/api/v1/shop/orders/${o.id}/accept`, { token: cleany }));
+    if (staffId) data(await company("POST", `/api/v1/shop/orders/${o.id}/assign`, { token: cleany, body: { staffId } }));
+    return o;
+  };
+  const kinds = async () => data(await call("GET", "/api/v1/notifications", { token })).items.map((n) => n.kind);
+
+  test("[step3b] the delivery in the driver's My jobs; picked up, on the way (the customer sees the driver's name), delivered with photos and the payment", async () => {
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Shop Deliveries", phone, password: PASSWORD, acceptedLegal: legal } }));
+    token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    address = data(await call("POST", "/api/v1/addresses", { token, body: { area: "al_sadd", street: "Driver Lane", building: "9" } }), 201);
+    cleany = await companyLogin("ops@cleany.qa");
+    ana = await staffSignIn(ANA);
+    rahul = await staffSignIn(RAHUL);
+    order = await newOrder({ type: "standard" }, ANA);
+
+    const row = data(await company("GET", "/api/v1/staff/jobs?tab=active&pageSize=100", { token: ana })).items.find((r) => r.shopOrderId === order.id);
+    assert.ok(row, "in Ana's My jobs");
+    assert.deepEqual([row.kind, row.bookingId, row.ref, row.category, row.delivery.itemCount, row.delivery.payment.status], ["delivery", null, order.ref, null, 1, "due"]);
+    assert.deepEqual(row.delivery.window, { from: order.delivery.slot === "w10" ? "10:00" : order.delivery.slot === "w14" ? "14:00" : "18:00", to: row.delivery.window.to });
+    assert.ok(row.start && row.end && new Date(row.end) > new Date(row.start));
+
+    let d = data(await company("GET", D(order.id), { token: ana }));
+    assert.deepEqual([d.role, d.status, d.customer.name, d.can], ["driver", "confirmed", "Shop Deliveries", { pickUp: true, onTheWay: true, deliver: true }]);
+    assert.equal(d.address.street, "Driver Lane");
+    expectError(await company("GET", D(order.id), { token: rahul }), 200, "SHOP_ORDER_NOT_FOUND");
+    expectError(await company("POST", D(order.id, "/picked-up"), { token: rahul }), 400, "SHOP_ORDER_NOT_FOUND");
+
+    d = data(await company("POST", D(order.id, "/picked-up"), { token: ana }));
+    assert.deepEqual([d.status, d.can.pickUp, Boolean(d.times.pickedUp)], ["packed", false, true]);
+    expectError(await company("POST", D(order.id, "/picked-up"), { token: ana }), 400, "WRONG_STEP");
+    assert.ok((await kinds()).includes("shop_packed"));
+
+    d = data(await company("POST", D(order.id, "/on-the-way"), { token: ana }));
+    assert.deepEqual([d.status, d.can], ["out_for_delivery", { pickUp: false, onTheWay: false, deliver: true }]);
+    const track = data(await call("GET", `/api/v1/shop/orders/${order.id}/track`, { token }));
+    assert.deepEqual([track.tracking.phase, track.driver], ["driving", { name: "Ana Reyes", phone: null, plate: null }]);
+    assert.equal(track.steps.find((x) => x.current).key, "out_for_delivery");
+    expectError(await call("GET", `/api/v1/shop/orders/${order.id}/receipt`, { token }), 200, "SHOP_RECEIPT_NOT_READY");
+
+    const form = new FormData();
+    form.set("collected", "true");
+    form.set("method", "card_on_delivery");
+    for (const n of ["door", "bag"]) form.append("photos", new Blob([png(800, 600)], { type: "image/png" }), `${n}.png`);
+    const res = await fetch(`${PARTNER_API_URL}${D(order.id, "/delivered")}`, { method: "POST", headers: { Authorization: `Bearer ${ana}` }, body: form });
+    d = data({ status: res.status, body: await res.json() });
+    assert.deepEqual([d.status, d.payment, d.deliveryPhotos.length, d.can.deliver], ["delivered", { method: "card_on_delivery", status: "collected" }, 2, false]);
+    assert.equal((await fileAt(PARTNER_API_URL, d.deliveryPhotos[0].url, ana)).type, "image/webp");
+    expectError(await company("POST", D(order.id, "/delivered"), { token: ana }), 400, "WRONG_STEP");
+    assert.ok(data(await company("GET", "/api/v1/staff/jobs?tab=past&pageSize=100", { token: ana })).items.some((r) => r.shopOrderId === order.id && r.doneAt));
+
+    const admin = data(await company("GET", `/api/v1/shop/orders/${order.id}`, { token: cleany }));
+    assert.deepEqual([admin.deliveryPhotos.length, admin.events.some((e) => e.kind === "picked_up" && e.by.type === "staff" && e.by.name === "Ana Reyes")], [2, true]);
+    assert.equal((await fileAt(PARTNER_API_URL, admin.deliveryPhotos[1].url, cleany)).status, 200);
+  });
+
+  test("[step3b] the customer: the photos, the timeline, the receipt (and its printable page) and the order history", async () => {
+    const mine = data(await call("GET", `/api/v1/shop/orders/${order.id}`, { token }));
+    assert.deepEqual([mine.status, mine.can.receipt, mine.deliveryPhotos.length, mine.driver], ["delivered", true, 2, null]);
+    assert.equal((await fileAt(API_URL, mine.deliveryPhotos[0].url, token)).status, 200);
+    assert.deepEqual(mine.steps.map((x) => [x.key, x.done]), [["placed", true], ["confirmed", true], ["packed", true], ["out_for_delivery", true], ["delivered", true]]);
+    assert.ok(mine.delivery.window.from && mine.delivery.window.to);
+    assert.ok((await kinds()).includes("shop_delivered"));
+
+    const r = data(await call("GET", `/api/v1/shop/orders/${order.id}/receipt`, { token }));
+    assert.deepEqual([r.number, r.paid, r.due, r.items.length, r.payment.method, r.seller.nameEn.length > 0], [order.ref, mine.total, 0, 1, "card_on_delivery", true]);
+    const html = await fetch(`${API_URL}/api/v1/shop/orders/${order.id}/receipt?format=html`, { headers: { Authorization: `Bearer ${token}`, ...DEVICE } });
+    assert.match(html.headers.get("content-type"), /text\/html/);
+    assert.match(await html.text(), new RegExp(order.ref));
+
+    const past = data(await call("GET", "/api/v1/shop/orders?tab=past", { token }));
+    assert.ok(past.items.some((o) => o.id === order.id) && past.counts.past >= 1 && typeof past.counts.active === "number");
+    assert.ok(!data(await call("GET", "/api/v1/shop/orders?tab=active", { token })).items.some((o) => o.id === order.id));
+  });
+
+  test("[step3b] delivered without the money: it stays owed and Cleany's company is told", async () => {
+    const o = await newOrder({ type: "standard" }, RAHUL);
+    const d = data(await company("POST", D(o.id, "/delivered"), { token: rahul, body: { collected: false } }));
+    assert.deepEqual([d.status, d.payment.status, Boolean(d.times.packed)], ["delivered", "due", true]);
+    const bell = data(await company("GET", "/api/v1/notices", { token: cleany })).notices;
+    assert.ok(bell.some((n) => n.kind === "shop_unpaid" && n.data.shopOrderId === o.id));
+    assert.equal(data(await call("GET", `/api/v1/shop/orders/${o.id}`, { token })).can.receipt, true);
+    assert.equal(data(await call("GET", `/api/v1/shop/orders/${o.id}/receipt`, { token })).due, o.total);
+  });
+
+  test("[step3b] with my next visit: on the visit's job, handed over by its team (no driver, no on the way)", async () => {
+    // A Cleany visit within the week (Ana cleans Saturday to Thursday)
+    let day = null;
+    for (let i = 2; i <= 6 && !day; i++) {
+      const dt = new Date(Date.now() + i * 86400_000);
+      if (dt.getUTCDay() !== 5) day = dt.toISOString().slice(0, 10);
+    }
+    const b = data(
+      await call("POST", "/api/v1/bookings", {
+        token,
+        body: { category: "residential_cleaning", types: ["res_regular"], rooms: 1, bathrooms: 1, workers: 1, schedule: { type: "scheduled", date: day, window: "morning" }, contact: { name: "Shop Visit", phone: "+974 5555 0160" }, addressId: address.id, payment: "cash" },
+      }),
+      201,
+    );
+    const O = `/api/v1/orders/${b.id}`;
+    const slots = data(await company("GET", `${O}/slots?day=${day}`, { token: cleany }));
+    const free = slots.slots.find((s) => s.free);
+    assert.ok(free, "a free time for Cleany's team");
+    data(await company("POST", `${O}/accept`, { token: cleany, body: { start: free.start } }));
+    const c = data(await company("GET", `${O}/candidates`, { token: cleany }));
+    assert.ok(c.members.find((m) => m.id === ANA)?.free, "Ana is free then");
+    data(await company("POST", `${O}/assign`, { token: cleany, body: { staffIds: [ANA] } }));
+
+    const times = data(await call("GET", "/api/v1/shop/delivery", { token }));
+    assert.equal(times.visit?.bookingId, b.id);
+    const o = await newOrder({ type: "visit", bookingId: b.id });
+    expectError(await company("POST", `/api/v1/shop/orders/${o.id}/assign`, { token: cleany, body: { staffId: ANA } }), 400, "VISIT_DELIVERY");
+    assert.equal(data(await company("GET", O, { token: cleany })).shopOrders[0].id, o.id);
+
+    const job = data(await company("GET", `/api/v1/staff/jobs/${b.id}`, { token: ana }));
+    assert.deepEqual(job.shopOrders.map((s) => [s.id, s.status, s.can.onTheWay, s.can.deliver]), [[o.id, "confirmed", false, true]]);
+    assert.equal(data(await company("GET", "/api/v1/staff/jobs?tab=active&pageSize=100", { token: ana })).items.find((r) => r.bookingId === b.id).shopOrders, 1);
+    assert.equal(data(await company("GET", D(o.id), { token: ana })).role, "visit_team");
+    expectError(await company("GET", D(o.id), { token: rahul }), 200, "SHOP_ORDER_NOT_FOUND");
+    expectError(await company("POST", D(o.id, "/on-the-way"), { token: ana }), 400, "WRONG_STEP");
+    assert.equal(data(await company("POST", D(o.id, "/picked-up"), { token: ana })).status, "packed");
+    const done = data(await company("POST", D(o.id, "/delivered"), { token: ana }));
+    assert.deepEqual([done.status, done.payment.status], ["delivered", "collected"]);
+    const mine = data(await call("GET", `/api/v1/shop/orders/${o.id}`, { token }));
+    assert.equal(mine.steps.find((x) => x.key === "out_for_delivery").label, "With your team");
+    assert.deepEqual(data(await company("GET", `/api/v1/staff/jobs/${b.id}`, { token: ana })).shopOrders.map((s) => s.status), ["delivered"]);
+  });
+
+  test("[step3b] the dashboard: the delivery photos and who picked it up", { skip: !DASHBOARD_API_URL || !process.env.ADMIN_EMAIL }, async () => {
+    const adminToken = data(await admin("POST", "/api/v1/auth/login", { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).accessToken;
+    const o = data(await admin("GET", `/api/v1/shop/orders/${order.id}`, { token: adminToken }));
+    assert.deepEqual([o.deliveryPhotos.length, o.staff.name, o.events.find((e) => e.kind === "picked_up").by.name], [2, "Ana Reyes", "Ana Reyes"]);
+    const photo = await fileAt(DASHBOARD_API_URL, o.deliveryPhotos[0].url, adminToken);
+    assert.deepEqual([photo.status, photo.type], [200, "image/webp"]);
+  });
+});

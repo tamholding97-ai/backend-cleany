@@ -4381,8 +4381,11 @@
       "eventKinds": {
         "moved": "تغيّر موعد التوصيل",
         "driver": "تغيّر السائق",
-        "note": "ملاحظة"
+        "note": "ملاحظة",
+        "picked_up": "تم الاستلام"
       },
+      "deliveryPhotos": "صور التسليم",
+      "deliveryPhoto": "صورة التسليم {n}",
       "actors": {
         "customer": "العميل",
         "system": "تلقائي",

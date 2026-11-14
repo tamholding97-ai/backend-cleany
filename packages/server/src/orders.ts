@@ -352,11 +352,18 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
   ]);
   // A quoted request's quotations (the live ones, and the earlier replaced) and its site visit; the customer's photos and
   // videos, and the inspection's photos
-  const [files, inspectionPhotos, finishPhotos, settings] = await Promise.all([
+  const [files, inspectionPhotos, finishPhotos, settings, shop] = await Promise.all([
     listBookingFiles(q, o.id),
     listBookingFiles(q, o.id, "inspection_photo"),
     listBookingFiles(q, o.id, "finish_photo"),
     bookingSettings(q),
+    // Cleany Shop orders the customer asked to come with this visit (Cleany's own visits): the team brings them
+    q.query<{ id: string; ref: string; status: string; items: number; total: string; pay_method: string; payment_status: string; picked_up_at: Date | null }>(
+      `SELECT o.id, o.ref, o.status, (SELECT COALESCE(sum(i.qty), 0)::int FROM shop_order_items i WHERE i.order_id = o.id) AS items, o.total,
+              o.pay_method, o.payment_status, o.picked_up_at
+         FROM shop_orders o WHERE o.booking_id = $1 AND o.delivery_type = 'visit' AND o.status <> 'cancelled' ORDER BY o.created_at`,
+      [o.id],
+    ),
   ]);
   const [quotes, visits] = await Promise.all([
     q.query<QuoteRow>(`SELECT ${QUOTE_COLUMNS} FROM booking_quotes WHERE booking_id = $1 ORDER BY sent_at DESC`, [o.id]),
@@ -483,6 +490,16 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
     files,
     /** The team's photos of the finished work */
     finishPhotos,
+    /** Cleany Shop orders coming with this visit: the team brings them and hands them over (the Team app's delivery steps) */
+    shopOrders: shop.rows.map((r) => ({
+      id: r.id,
+      ref: r.ref,
+      status: r.status,
+      itemCount: r.items,
+      total: Number(r.total),
+      payment: { method: r.pay_method, status: r.payment_status },
+      pickedUp: Boolean(r.picked_up_at),
+    })),
     lines: lines.rows.map((l) => ({ id: l.id, typeKey: l.type_key, nameEn: l.name_en, nameAr: l.name_ar, hours: num(l.hours), rate: num(l.rate), amount: num(l.amount), done: ticked.has(l.id) })),
     team: team.rows.map((s) => ({ id: s.id, name: s.name, nameAr: s.name_ar, phone: s.phone, jobTitle: s.job_title })),
     payments: payments.rows.map((p) => ({ id: p.id, kind: p.kind, method: p.method, amount: Number(p.amount), status: p.status, createdAt: iso(p.created_at) })),

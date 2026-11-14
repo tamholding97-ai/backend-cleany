@@ -2,16 +2,20 @@ import { staffNotice, type StaffNoticeKind } from "@cleany/rules/orders";
 import {
   companyCanReject,
   customerCanCancel,
+  deliverySteps,
   nextDayWindow,
   paymentOnCancel,
+  paymentOnDeliver,
   readShopSettings,
   shopNotice,
+  shopWindow,
   teamCanCancel,
   trackOrder,
   windowLabel,
   type ShopSettings,
 } from "@cleany/rules/shop";
 import { addDays, qatarDay } from "@cleany/rules/team";
+import { addJobPhotos, listBookingFiles } from "./booking-files";
 import type { Queryable } from "./db";
 import { AppError } from "./errors";
 
@@ -92,6 +96,7 @@ export interface ShopOrderRow {
   staff_name_ar: string | null;
   staff_phone: string | null;
   accepted_at: Date | null;
+  picked_up_at: Date | null;
   cancel_reason: string | null;
   cancelled_by: string | null;
   packed_at: Date | null;
@@ -107,7 +112,7 @@ export const SHOP_ORDER_SELECT = `
          to_char(o.delivery_day, 'YYYY-MM-DD') AS delivery_day, o.delivery_slot, o.booking_id, b.ref AS booking_ref, b.status AS booking_status,
          b.start_at AS visit_start, o.address, o.area_key, ar.name_en AS area_en, ar.name_ar AS area_ar, o.contact_phone, o.notes, o.subtotal, o.fee, o.total,
          o.pay_method, o.payment_status, o.driver_id, d.name AS driver_name, d.phone AS driver_phone, d.van_plate AS driver_plate,
-         o.staff_id, st.name AS staff_name, st.name_ar AS staff_name_ar, st.phone AS staff_phone, o.accepted_at, o.cancel_reason,
+         o.staff_id, st.name AS staff_name, st.name_ar AS staff_name_ar, st.phone AS staff_phone, o.accepted_at, o.picked_up_at, o.cancel_reason,
          o.cancelled_by, o.packed_at, o.out_at, o.delivered_at, o.cancelled_at, o.created_at,
          (SELECT COALESCE(sum(i.qty), 0)::int FROM shop_order_items i WHERE i.order_id = o.id) AS items
     FROM shop_orders o
@@ -130,6 +135,8 @@ export function presentShopOrder(r: ShopOrderRow, now = new Date()) {
       day: r.delivery_day,
       slot: r.delivery_slot,
       label: windowLabel(r.delivery_day, r.delivery_slot),
+      /** The delivery time's hours ("10:00" to "14:00"); null with a visit */
+      window: shopWindow(r.delivery_slot),
       visit: r.booking_id ? { id: r.booking_id, ref: r.booking_ref, status: r.booking_status, startAt: iso(r.visit_start) } : null,
     },
     address: { ...r.address, area: r.area_key ? { key: r.area_key, nameEn: r.area_en, nameAr: r.area_ar } : null },
@@ -145,7 +152,7 @@ export function presentShopOrder(r: ShopOrderRow, now = new Date()) {
     staff: r.staff_id ? { id: r.staff_id, name: r.staff_name, nameAr: r.staff_name_ar || null, phone: r.staff_phone } : null,
     tracking: trackOrder({ status: r.status, deliveryType: r.delivery_type, day: r.delivery_day, slot: r.delivery_slot, outAt: r.out_at, deliveredAt: r.delivered_at, visitStart: r.visit_start }, now),
     cancel: r.cancelled_at ? { at: iso(r.cancelled_at), by: r.cancelled_by, reason: r.cancel_reason } : null,
-    times: { placed: iso(r.created_at), accepted: iso(r.accepted_at), packed: iso(r.packed_at), out: iso(r.out_at), delivered: iso(r.delivered_at), cancelled: iso(r.cancelled_at) },
+    times: { placed: iso(r.created_at), accepted: iso(r.accepted_at), packed: iso(r.packed_at), pickedUp: iso(r.picked_up_at), out: iso(r.out_at), delivered: iso(r.delivered_at), cancelled: iso(r.cancelled_at) },
     customer: { id: r.member_id, name: r.member_name, phone: r.member_phone, email: r.member_email },
     createdAt: r.created_at.toISOString(),
   };
@@ -186,7 +193,7 @@ export async function cleanyCompanyId(q: Queryable) {
   return rows[0]?.id ?? null;
 }
 
-export type ShopCompanyNoticeKind = "shop_new" | "shop_cancelled" | "shop_moved";
+export type ShopCompanyNoticeKind = "shop_new" | "shop_cancelled" | "shop_moved" | "shop_unpaid";
 
 /** The bell of Cleany's company (its dashboard and the Team app), for a shop order */
 export async function noticeShopCompany(q: Queryable, kind: ShopCompanyNoticeKind, o: { id: string; ref: string }, when?: { en: string; ar: string }) {
@@ -197,6 +204,7 @@ export async function noticeShopCompany(q: Queryable, kind: ShopCompanyNoticeKin
     shop_new: { title: { en: "New shop order", ar: "طلب جديد من المتجر" }, body: { en: `${o.ref}: accept it and choose who delivers it.`, ar: `${o.ref}: اقبله واختر من يوصله.` } },
     shop_cancelled: { title: { en: "Shop order cancelled", ar: "أُلغي طلب من المتجر" }, body: { en: `${o.ref} was cancelled.`, ar: `أُلغي ${o.ref}.` } },
     shop_moved: { title: { en: "Shop order to deliver", ar: "طلب من المتجر لتوصيله" }, body: { en: `${o.ref}: the visit was cancelled, so it goes out ${w.en}. Choose who delivers it.`, ar: `${o.ref}: أُلغيت الزيارة، لذا يُرسَل ${w.ar}. اختر من يوصله.` } },
+    shop_unpaid: { title: { en: "Delivered, not paid", ar: "سُلِّم دون دفع" }, body: { en: `${o.ref}: delivered, but the payment wasn't collected.`, ar: `${o.ref}: سُلِّم الطلب، لكن لم يُحصَّل المبلغ.` } },
   }[kind];
   await q.query(`INSERT INTO company_notices (company_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [
     companyId,
@@ -259,6 +267,74 @@ export async function acceptShopOrder(tx: Queryable, id: string, by: ShopActor, 
   await tx.query(`INSERT INTO shop_order_events (order_id, kind, status, actor_type, actor_id) VALUES ($1, 'status', 'confirmed', $2, $3)`, [o.id, actorType(by), by.id]);
   if (tell) await noticeShopCustomer(tx, o.member_id, "shop_accepted", { ref: o.ref }, o.id);
   return { id: o.id, ref: o.ref, memberId: o.member_id };
+}
+
+/** The photos taken when it was delivered (kept private: each API serves them to who may see them) */
+export const shopDeliveryPhotos = (q: Queryable, orderId: string) => listBookingFiles(q, orderId, "delivery_photo", "shop_order");
+
+export type DeliveryStep = "pick_up" | "on_the_way" | "deliver";
+
+/**
+ * A delivery's step in a transaction (its team member in the Team app, or the visit's team for an order coming with a
+ * visit; WRONG_STEP when it isn't open): picked up (packed then, if it wasn't), on the way (the customer tracks it),
+ * delivered with up to 4 photos and the payment (`collected: false` leaves it owed; `method` when the customer paid
+ * another way). The customer is told at each step.
+ */
+export async function shopDeliveryStep(
+  tx: Queryable,
+  id: string,
+  by: ShopActor,
+  step: DeliveryStep,
+  opts: { collected?: boolean; method?: "cash" | "card_on_delivery"; photos?: { files: { name: string; body: Buffer }[]; putPrivate: (key: string, body: Buffer) => Promise<unknown> } | null } = {},
+) {
+  const { rows } = await tx.query<{ id: string; ref: string; member_id: string; status: string; delivery_type: string; payment_status: string; pay_method: string; picked_up_at: Date | null }>(
+    `SELECT id, ref, member_id, status, delivery_type, payment_status, pay_method, picked_up_at FROM shop_orders WHERE id = $1 FOR UPDATE`,
+    [id],
+  );
+  const o = rows[0];
+  if (!o) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
+  const can = deliverySteps({ status: o.status, deliveryType: o.delivery_type, pickedUp: Boolean(o.picked_up_at) });
+  const wrong = () => new AppError("WRONG_STEP", o.status === "cancelled" ? "This order was cancelled" : o.status === "delivered" ? "This order is delivered already" : "This step isn't open now");
+  const event = (kind: string, status: string | null, note: string | null = null) =>
+    tx.query(`INSERT INTO shop_order_events (order_id, kind, status, note, actor_type, actor_id) VALUES ($1, $2, $3, $4, $5, $6)`, [o.id, kind, status, note, actorType(by), by.id]);
+  const visit = o.delivery_type === "visit";
+  // Packed on the way, when nobody marked it
+  const pack = async () => {
+    if (o.status !== "confirmed") return false;
+    await tx.query(`UPDATE shop_orders SET status = 'packed', packed_at = COALESCE(packed_at, now()) WHERE id = $1`, [o.id]);
+    await event("status", "packed");
+    return true;
+  };
+  if (step === "pick_up") {
+    if (!can.pickUp) throw wrong();
+    const packed = await pack();
+    await tx.query(`UPDATE shop_orders SET picked_up_at = now() WHERE id = $1`, [o.id]);
+    await event("picked_up", null);
+    if (packed) await noticeShopCustomer(tx, o.member_id, "shop_packed", { ref: o.ref, visit }, o.id);
+  } else if (step === "on_the_way") {
+    if (!can.onTheWay) throw wrong();
+    await pack();
+    await tx.query(`UPDATE shop_orders SET status = 'out_for_delivery', out_at = now(), picked_up_at = COALESCE(picked_up_at, now()) WHERE id = $1`, [o.id]);
+    await event("status", "out_for_delivery");
+    await noticeShopCustomer(tx, o.member_id, "shop_out", { ref: o.ref, visit }, o.id);
+  } else {
+    if (!can.deliver) throw wrong();
+    if (opts.photos?.files.length) await addJobPhotos(tx, o.id, "delivery_photo", opts.photos.files, opts.photos.putPrivate, "shop_order");
+    const onDelivery = o.pay_method !== "online";
+    const method = onDelivery && opts.method && opts.method !== o.pay_method ? opts.method : null;
+    const pay = opts.collected === false ? o.payment_status : paymentOnDeliver(o.payment_status);
+    await tx.query(
+      `UPDATE shop_orders SET status = 'delivered', delivered_at = now(), packed_at = COALESCE(packed_at, now()), picked_up_at = COALESCE(picked_up_at, now()),
+              payment_status = $2, pay_method = COALESCE($3, pay_method) WHERE id = $1`,
+      [o.id, pay, method],
+    );
+    // The photos and the way it was paid show on the order itself (no note to translate)
+    await event("status", "delivered");
+    if (pay !== o.payment_status) await event("payment", pay);
+    await noticeShopCustomer(tx, o.member_id, "shop_delivered", { ref: o.ref, visit }, o.id);
+    if (onDelivery && pay === "due") await noticeShopCompany(tx, "shop_unpaid", o);
+  }
+  return { id: o.id, ref: o.ref };
 }
 
 /**

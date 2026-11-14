@@ -56,6 +56,15 @@ const ok = (description: string, schema: object, example?: object) => ({
   },
 });
 
+// A shop order's timeline for the customer (GET /shop/orders… `steps`), on its way
+const SHOP_STEPS_EXAMPLE = [
+  { key: "placed", label: "Order placed", at: "…", done: true, current: false },
+  { key: "confirmed", label: "Accepted", at: "…", done: true, current: false },
+  { key: "packed", label: "Packed", at: "…", done: true, current: false },
+  { key: "out_for_delivery", label: "On the way", at: "…", done: true, current: true },
+  { key: "delivered", label: "Delivered", at: null, done: false, current: false },
+];
+
 const jsonBody = (schema: object, example: object) => ({
   required: true,
   content: { "application/json": { schema, example } },
@@ -2236,13 +2245,16 @@ export const openApiSpec = {
     "/api/v1/shop/orders": {
       get: {
         tags: ["Cleany Shop"],
-        summary: "The customer's orders, newest first; `active=true`: the ones on their way (Bookings → Upcoming), soonest first",
+        summary: "The customer's orders, newest first; `tab=active`: the ones on their way (Bookings → Upcoming), soonest first; `tab=past`: the order history (delivered or cancelled)",
         description:
           "`status`: `placed` (waiting for Cleany to accept it) → `confirmed` (accepted: being prepared) → `packed` → `out_for_delivery` → `delivered`, or `cancelled` (by the customer until it's packed, " +
-          "or by Cleany: the reason is in the notification). `can.cancel` while it's placed or confirmed. `times.accepted`: when Cleany accepted it.",
+          "or by Cleany: the reason is in the notification). `can.cancel` while it's placed or confirmed; `can.receipt` once it's delivered or paid online. `counts { active, past }` for the tabs' badges " +
+          "(`active=true` still works: the same as `tab=active`). `steps`: the timeline (placed → accepted → packed → on the way, \"With your team\" for an order coming with a visit → delivered; " +
+          "a cancelled order ends with `cancelled`), each with its time, `done` and the `current` one. `delivery.window`: the delivery time's hours. `driver` while it's on its way: a Cleany team " +
+          "member by name only (`phone` and `plate` null). `times.pickedUp`: when the driver picked it up.",
         security: [{ bearerAuth: [] }],
-        parameters: [{ name: "active", in: "query", schema: { type: "boolean" } }, { name: "status", in: "query", schema: {type: "string",enum: ["placed","confirmed","packed","out_for_delivery","delivered","cancelled"]} }, { name: "page", in: "query", schema: { type: "integer" } }, { name: "pageSize", in: "query", schema: { type: "integer" } }],
-        responses: { 200: ok("A page of orders", { type: "object" }, { items: [{ id: "…", ref: "CS-2026-0141", status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Rashid", phone: "+974 5550 1201", plate: "123456" }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, times: { placed: "…", accepted: "…", packed: "…", out: "…", delivered: null, cancelled: null }, can: { cancel: false, buyAgain: false } }], total: 1, page: 1, pageSize: 20, pages: 1 }) },
+        parameters: [{ name: "tab", in: "query", schema: { type: "string", enum: ["active", "past"] } }, { name: "active", in: "query", schema: { type: "boolean" } }, { name: "status", in: "query", schema: {type: "string",enum: ["placed","confirmed","packed","out_for_delivery","delivered","cancelled"]} }, { name: "page", in: "query", schema: { type: "integer" } }, { name: "pageSize", in: "query", schema: { type: "integer" } }],
+        responses: { 200: ok("A page of orders", { type: "object" }, { items: [{ id: "…", ref: "CS-2026-0141", status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false } }], total: 1, page: 1, pageSize: 20, pages: 1, counts: { active: 1, past: 4 } }) },
       },
       post: {
         tags: ["Cleany Shop"],
@@ -2251,7 +2263,7 @@ export const openApiSpec = {
         security: [{ bearerAuth: [] }],
         requestBody: jsonBody({ type: "object", required: ["delivery", "payMethod"] }, { delivery: { type: "window", day: "2026-11-21", slot: "w14" }, addressId: "…", payMethod: "cash", expectTotal: 46 }),
         responses: {
-          201: ok("The order", { type: "object" }, { id: "…", ref: "CS-2026-0141", status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Rashid", phone: "+974 5550 1201", plate: "123456" }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, times: { placed: "…", accepted: "…", packed: "…", out: "…", delivered: null, cancelled: null }, can: { cancel: false, buyAgain: false } }),
+          201: ok("The order", { type: "object" }, { id: "…", ref: "CS-2026-0141", status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false } }),
           400: errors(400, [["CART_EMPTY", "Nothing in the cart"], ["OUT_OF_STOCK", "data: { items: [{ id, left }] }"], ["WINDOW_CLOSED", "That time isn't open"], ["NO_DELIVERY_TIME", "Nothing free in two weeks"], ["VISIT_UNAVAILABLE", "Not a visit that can bring it"], ["ADDRESS_REQUIRED", "No addressId"], ["AREA_NOT_FOUND", "An area Cleany doesn't serve"], ["PRICE_CHANGED", "data: { total, subtotal, fee }"], ["ONLINE_PAYMENT_OFF", "Online payment isn't on yet"], ["SHOP_CLOSED", "The Shop is off"]]),
         },
       },
@@ -2259,10 +2271,10 @@ export const openApiSpec = {
     "/api/v1/shop/orders/{id}": {
       get: {
         tags: ["Cleany Shop"],
-        summary: "One order with its items (name, size and price at the time)",
+        summary: "One order with its items (name, size and price at the time) and the photos taken when it was delivered (`deliveryPhotos`: load each `url` with the customer's token)",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
-        responses: { 200: ok("The order", { type: "object" }, { ...{ id: "…", ref: "CS-2026-0141", status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Rashid", phone: "+974 5550 1201", plate: "123456" }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, times: { placed: "…", accepted: "…", packed: "…", out: "…", delivered: null, cancelled: null }, can: { cancel: false, buyAgain: false } }, items: [{ productId: "…", name: "All-Purpose Degreaser", size: "750 ml", price: 18, qty: 2, total: 36, photo: null }] }) },
+        responses: { 200: ok("The order", { type: "object" }, { ...{ id: "…", ref: "CS-2026-0141", status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false } }, items: [{ productId: "…", name: "All-Purpose Degreaser", size: "750 ml", price: 18, qty: 2, total: 36, photo: null }], deliveryPhotos: [] }) },
       },
     },
     "/api/v1/shop/orders/{id}/track": {
@@ -2272,7 +2284,41 @@ export const openApiSpec = {
         description: "The arrival is estimated until the drivers' live location is connected (Google Maps).",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
-        responses: { 200: ok("The tracking", { type: "object" }, { status: "out_for_delivery", tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, driver: { name: "Rashid", phone: "+974 5550 1201", plate: "123456" } }) },
+        responses: { 200: ok("The tracking", { type: "object" }, { status: "out_for_delivery", tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, driver: { name: "Ana Reyes", phone: null, plate: null }, steps: SHOP_STEPS_EXAMPLE }) },
+      },
+    },
+    "/api/v1/shop/orders/{id}/receipt": {
+      get: {
+        tags: ["Cleany Shop"],
+        summary: "The order's receipt once it's delivered or paid online (`can.receipt`); ?format=html: the printable page in English and Arabic",
+        description: "Both languages in the JSON (`nameEn` / `nameAr`). `paid` and `due`: what was paid (online, or collected on delivery) and what is still owed.",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }, { name: "format", in: "query", schema: { type: "string", enum: ["html"] } }],
+        responses: {
+          200: ok("The receipt", { type: "object" }, {
+            number: "CS-2026-0141",
+            issuedAt: "…",
+            seller: { nameEn: "Cleany", nameAr: "كليني", crNumber: null },
+            customer: { name: "Aisha", phone: "+974 5555 0101" },
+            address: { street: "Al Sadd St", area: { key: "al_sadd", nameEn: "Al Sadd", nameAr: "السد" } },
+            delivery: { type: "window", day: "2026-11-21", label: { en: "Sat 21 Nov, 2 PM–6 PM", ar: "…" }, deliveredAt: "…" },
+            items: [{ nameEn: "All-Purpose Degreaser", nameAr: "منظف متعدد الاستخدامات", sizeEn: "750 ml", sizeAr: "750 مل", price: 18, qty: 2, total: 36 }],
+            money: { subtotal: 36, fee: 10, total: 46, currency: "QAR" },
+            payment: { method: "cash", status: "collected" },
+            paid: 46,
+            due: 0,
+          }),
+          400: errors(400, [["SHOP_RECEIPT_NOT_READY", "Not delivered or paid yet"], ["SHOP_ORDER_NOT_FOUND", "Not this customer's"]]),
+        },
+      },
+    },
+    "/api/v1/shop/orders/{id}/files/{fileId}": {
+      get: {
+        tags: ["Cleany Shop"],
+        summary: "A photo taken when the order was delivered (image/webp, private: load it with the customer's token)",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }, { name: "fileId", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+        responses: { 200: { description: "The photo", content: { "image/webp": { schema: { type: "string", format: "binary" } } } }, 400: errors(400, [["SHOP_ORDER_NOT_FOUND", "Not this customer's"], ["FILE_NOT_FOUND", "Not this order's"]]) },
       },
     },
     "/api/v1/shop/orders/{id}/cancel": {

@@ -183,6 +183,62 @@ export type ShopOrderTab = (typeof SHOP_ORDER_TABS)[number];
 export const shopOrderTab = (status: string): ShopOrderTab => (status === "placed" ? "new" : status === "delivered" || status === "cancelled" ? "past" : "current");
 export const PAY_METHODS = ["online", "card_on_delivery", "cash"] as const;
 
+/** A delivery time's hours ("10:00" to "14:00"), or null (an order coming with a visit) */
+export function shopWindow(slot: string | null) {
+  const s = SHOP_SLOTS.find((x) => x.id === slot);
+  return s ? { from: s.from, to: s.to } : null;
+}
+
+/**
+ * The delivery's steps in the Team app (its team member, or the visit's team for an order coming with a visit), each
+ * optional but the last: picked up (packed then, if it wasn't), on the way (the customer tracks it; not with a visit),
+ * delivered (with photos and the payment).
+ */
+export function deliverySteps(o: { status: string; deliveryType: string; pickedUp: boolean }) {
+  const before = o.status === "confirmed" || o.status === "packed";
+  return {
+    pickUp: before && !o.pickedUp,
+    onTheWay: before && o.deliveryType !== "visit",
+    deliver: before || o.status === "out_for_delivery",
+  };
+}
+
+/** Its receipt: once it's delivered, or paid online (and not cancelled) */
+export const shopReceiptReady = (status: string, paymentStatus: string) => status === "delivered" || (paymentStatus === "paid" && status !== "cancelled");
+
+const STEP_KEYS = ["placed", "confirmed", "packed", "out_for_delivery", "delivered"] as const;
+const STEP_TEXT: Record<(typeof STEP_KEYS)[number] | "cancelled" | "with_team", { en: string; ar: string }> = {
+  placed: { en: "Order placed", ar: "تم تقديم الطلب" },
+  confirmed: { en: "Accepted", ar: "تم قبول الطلب" },
+  packed: { en: "Packed", ar: "تم التجهيز" },
+  out_for_delivery: { en: "On the way", ar: "في الطريق" },
+  with_team: { en: "With your team", ar: "مع فريقك" },
+  delivered: { en: "Delivered", ar: "تم التوصيل" },
+  cancelled: { en: "Cancelled", ar: "تم الإلغاء" },
+};
+
+/**
+ * The order's steps for the customer's timeline: each with its time (null when it wasn't recorded, e.g. an order
+ * accepted before acceptance existed), `done` and the `current` one. A cancelled order ends with its cancellation.
+ */
+export function shopSteps(o: {
+  status: string;
+  deliveryType: string;
+  times: { placed: string | null; accepted: string | null; packed: string | null; out: string | null; delivered: string | null; cancelled: string | null };
+}) {
+  const at: Record<(typeof STEP_KEYS)[number], string | null> = { placed: o.times.placed, confirmed: o.times.accepted, packed: o.times.packed, out_for_delivery: o.times.out, delivered: o.times.delivered };
+  const reached = STEP_KEYS.indexOf(o.status as (typeof STEP_KEYS)[number]);
+  const label = (k: (typeof STEP_KEYS)[number]) => (k === "out_for_delivery" && o.deliveryType === "visit" ? STEP_TEXT.with_team : STEP_TEXT[k]);
+  if (o.status === "cancelled") {
+    const done = STEP_KEYS.filter((k) => k === "placed" || at[k]);
+    return [
+      ...done.map((k) => ({ key: k, label: label(k), at: at[k], done: true, current: false })),
+      { key: "cancelled" as const, label: STEP_TEXT.cancelled, at: o.times.cancelled, done: true, current: true },
+    ];
+  }
+  return STEP_KEYS.map((k, i) => ({ key: k, label: label(k), at: at[k], done: i <= reached || Boolean(at[k]), current: k === o.status }));
+}
+
 /** The payment's status when the order is placed, delivered or cancelled */
 export const paymentOnPlace = (method: string) => (method === "online" ? "paid" : "due");
 export const paymentOnDeliver = (current: string) => (current === "due" ? "collected" : current);

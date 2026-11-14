@@ -4381,8 +4381,11 @@
       "eventKinds": {
         "moved": "Delivery moved",
         "driver": "Driver changed",
-        "note": "Note"
+        "note": "Note",
+        "picked_up": "Picked up"
       },
+      "deliveryPhotos": "Photos when delivered",
+      "deliveryPhoto": "Delivery photo {n}",
       "actors": {
         "customer": "customer",
         "system": "automatic",
