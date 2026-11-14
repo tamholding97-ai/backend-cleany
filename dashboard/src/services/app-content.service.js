@@ -14,3 +14,16 @@ export const appContentService = {
   search: (query) => apiFetch("/api/v1/search-settings", { query }),
   saveSearch: (body) => apiFetch("/api/v1/search-settings", { method: "PUT", body }),
 };
+
+// Website -> Website content (dashboard-api/src/modules/website): the draft, Publish, earlier publishes, partner logos.
+export const websiteService = {
+  // -> { defaults: { sections, texts: [{ key, section, en, ar }], services, contact, social, partners }, draft, draftChanges, draftSavedAt, draftSavedBy, published, unpublished }
+  get: () => apiFetch("/api/v1/website-content"),
+  save: (changes) => apiFetch("/api/v1/website-content", { method: "PUT", body: { changes } }),
+  publish: (note) => apiFetch("/api/v1/website-content/publish", { method: "POST", body: { note } }),
+  discard: () => apiFetch("/api/v1/website-content/discard", { method: "POST" }),
+  history: () => apiFetch("/api/v1/website-content/history"),
+  restore: (id) => apiFetch(`/api/v1/website-content/history/${id}/restore`, { method: "POST" }),
+  // -> { id }: then upload the picture (attachments, ownerType website_logo, purpose logo)
+  createLogo: (name) => apiFetch("/api/v1/website-logos", { method: "POST", body: { name } }),
+};

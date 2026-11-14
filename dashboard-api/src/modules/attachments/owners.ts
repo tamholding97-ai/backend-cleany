@@ -30,4 +30,6 @@ export const OWNERS: Record<string, OwnerRule> = {
   app_update: { table: "app_updates", folder: "app", permission: "appContent.manage", purposes: { photo: { single: true } } },
   // Cleany Shop -> Products & stock: a product's picture
   shop_product: { table: "shop_products", folder: "shop", permission: "shop.manage", purposes: { photo: { single: true } } },
+  // Website -> Website content: a partner logo shown on cleany.qa
+  website_logo: { table: "website_logos", folder: "website", permission: "website.manage", purposes: { logo: { single: true } } },
 };

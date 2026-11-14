@@ -271,11 +271,15 @@ the company pages.
 9. **Website:** the design in English and Arabic, the booking form at /book, the partner application, the
    content editor (draft → Publish), inquiries and company profile downloads, visitors without cookies.
    Part 1 done (14 November): the approved design (prototype/website: its stylesheet, pictures and texts in
-   `website/src/content/site-content.js`, the water background, sliders, reveals) on every page; every "Book"
+   `packages/rules/src/website-content.json`, the water background, sliders, reveals) on every page; every "Book"
    opens `/book` on its catalogue service; `/book` (six steps on the App API: catalogue, estimate, free times,
    booking request) and `/book/track` (the private link: status, quotations, decisions); Privacy and Terms show
-   the texts published in the dashboard (Legal pages). The App API's catalogue now lists the areas. Next: the
-   content editor, inquiries and leads, visitors, and the TikTok Pixel after cookie consent.
+   the texts published in the dashboard (Legal pages). The App API's catalogue now lists the areas.
+   Part 2 done (14 November): Website -> Website content in the dashboard: every text in English and Arabic (by
+   section, with search), the services' titles and descriptions, the contact details, the social links and the
+   partner logos (uploaded), as a draft; Publish puts it on cleany.qa within a minute (App API
+   GET /website/content); earlier versions can be brought back. Next: inquiries and leads, visitors, and the TikTok
+   Pixel after cookie consent.
 10. **Reports:** bookings, revenue, payments, order fees, payouts, companies.
 11. **Go live:** the VPS, domains and HTTPS, email, an SMS gateway, a card gateway, Firebase, Google Maps, the
     import of real records, and the apps connected to the App API and the Companies API.

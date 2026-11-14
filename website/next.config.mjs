@@ -13,6 +13,8 @@ const SECURITY_HEADERS = [
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // The website's content and its defaults are shared with the dashboard (packages/rules)
+  transpilePackages: ["@cleany/rules"],
   async headers() {
     return [{ source: "/:path*", headers: SECURITY_HEADERS }];
   },

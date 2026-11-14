@@ -381,6 +381,7 @@ export const openApiSpec = {
       description: "Registration, sign-in, tokens and passwords",
     },
     { name: "Profile", description: "The signed-in member" },
+    { name: "Website", description: "What cleany.qa reads: the content published in the dashboard" },
     { name: "Search", description: "One search box for the service categories, services, partner companies and shop products, in English or Arabic; recent searches (the customer's, or a guest's by X-Device-Id), popular and trending searches, recently viewed, and companies near you." },
     { name: "Cleany Shop", description: "The catalogue, the cart (a guest's by X-Device-Id joins the customer's at sign-in), delivery times, checkout and the customer's orders. Prices and stock are the server's." },
     { name: "Addresses", description: "The customer's saved addresses (the booking form's step 3 can use one: `addressId`)" },
@@ -2989,6 +2990,22 @@ export const openApiSpec = {
             { ...profileExample, legalPending: [] },
           ),
           401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/website/content": {
+      get: {
+        tags: ["Website"],
+        summary: "The website's published content (cleany.qa)",
+        description:
+          "What the team published in the dashboard (Website -> Website content), only what differs from the approved design: " +
+          "`texts` (en, ar: key -> text), `services` (service key -> en/ar title, text), and `contact`, `social`, `partners` (null: the design's). " +
+          "The website lays it over its own content. No sign-in needed; works in maintenance mode too. Nothing published yet: empty changes, `publishedAt` null.",
+        responses: {
+          200: ok("The published changes", { type: "object" }, {
+            changes: { texts: { en: { hero_l1: "Cleaner homes" }, ar: {} }, services: { c1: { en: { title: "Deep cleaning" } } }, contact: { phone: "+974 3133 3973", whatsapp: "97431333973", email: "info@cleany.qa" }, social: null, partners: null },
+            publishedAt: "2026-11-14T10:00:00.000Z",
+          }),
         },
       },
     },

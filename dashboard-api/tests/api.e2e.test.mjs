@@ -710,4 +710,50 @@ describe("lists: pages, sorting and filters; search in the app", () => {
     expectError(await call("GET", "/api/v1/search-settings?days=5", { token }), 400, "VALIDATION_ERROR");
     data(await call("PUT", "/api/v1/search-settings", { token, body: { popular: before.popular } }));
   });
+
+  test("website content: a draft, Publish, the website reads it, an earlier version back", async () => {
+    const before = data(await call("GET", "/api/v1/website-content", { token }));
+    assert.ok(before.defaults.texts.length > 100 && before.defaults.sections.includes("hero"));
+    const hero = before.defaults.texts.find((x) => x.key === "hero_l1");
+    const changes = {
+      ...before.draft,
+      texts: { en: { ...before.draft.texts.en, hero_l1: "E2E headline", tagline: before.defaults.texts.find((x) => x.key === "tagline").en }, ar: before.draft.texts.ar },
+      contact: { phone: "+974 3133 3973", whatsapp: "+974 3133 3973", email: "info@cleany.qa" },
+    };
+    const saved = data(await call("PUT", "/api/v1/website-content", { token, body: { changes } }));
+    assert.equal(saved.draft.texts.en.hero_l1, "E2E headline");
+    assert.equal(saved.draft.texts.en.tagline, undefined, "a text the same as the design's isn't kept");
+    assert.equal(saved.draft.contact.whatsapp, "97431333973");
+    assert.equal(saved.unpublished, true);
+    expectError(await call("PUT", "/api/v1/website-content", { token, body: { changes: { ...changes, contact: { ...changes.contact, email: "nope" } } } }), 400, "BAD_EMAIL");
+
+    const live = data(await call("POST", "/api/v1/website-content/publish", { token, body: { note: "E2E" } }));
+    assert.equal(live.unpublished, false);
+    assert.equal(live.published.note, "E2E");
+    expectError(await call("POST", "/api/v1/website-content/publish", { token, body: {} }), 400, "NOTHING_TO_PUBLISH");
+    const history = data(await call("GET", "/api/v1/website-content/history", { token }));
+    assert.equal(history.items[0].live, true);
+    assert.equal(history.items[0].id, live.published.id);
+
+    // The App API (what cleany.qa reads)
+    const APP_API_URL = process.env.APP_API_URL;
+    if (APP_API_URL) {
+      await new Promise((r) => setTimeout(r, 1100));
+      const site = await (await fetch(`${APP_API_URL.replace(/\/$/, "")}/api/v1/website/content`)).json();
+      assert.equal(site.data.changes.texts.en.hero_l1, "E2E headline");
+    }
+
+    // A logo for a partner
+    const logo = data(await call("POST", "/api/v1/website-logos", { token, body: { name: "E2E partner" } }), 201);
+    assert.match(logo.id, /^[0-9a-f-]{36}$/);
+
+    // Back as it was: the earlier version (or the design) published again
+    const prev = history.items[1];
+    if (prev) data(await call("POST", `/api/v1/website-content/history/${prev.id}/restore`, { token }));
+    else data(await call("PUT", "/api/v1/website-content", { token, body: { changes: { texts: { en: {}, ar: {} }, services: {} } } }));
+    const back = data(await call("POST", "/api/v1/website-content/publish", { token, body: { note: "E2E undo" } }));
+    assert.equal(back.draft.texts.en.hero_l1, before.published?.changes.texts.en.hero_l1);
+    assert.ok(hero.en);
+    expectError(await call("POST", "/api/v1/website-content/history/0/restore", { token }), 400, "PUBLISH_NOT_FOUND");
+  });
 });

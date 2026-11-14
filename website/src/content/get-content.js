@@ -1,10 +1,20 @@
+import { applyWebsiteChanges, readWebsiteChanges } from "@cleany/rules/website-content";
+import { APP_API_URL } from "@/lib/app-api";
 import { DEFAULT_CONTENT } from "./site-content";
 
-// The website's content as published from the dashboard (Website content), over the defaults in site-content.js.
-// Part 2 of the Website section reads the published version from the Dashboard API; until then, the defaults.
+// The website's content as published from the dashboard (Website -> Website content), laid over the design's
+// (site-content.js). Read from the App API and kept a minute, so a publish shows within a minute; when the App API
+// can't be reached, the last content read, or the design's.
 
 export async function getContent() {
-  return DEFAULT_CONTENT;
+  try {
+    const res = await fetch(APP_API_URL + "/api/v1/website/content", { next: { revalidate: 60, tags: ["website-content"] } });
+    const body = await res.json();
+    if (!body?.success) return DEFAULT_CONTENT;
+    return applyWebsiteChanges(readWebsiteChanges(body.data?.changes), DEFAULT_CONTENT);
+  } catch {
+    return DEFAULT_CONTENT;
+  }
 }
 
 /** The texts in one language; a text missing in Arabic falls back to English */
