@@ -1647,6 +1647,7 @@ export const openApiSpec = {
           "never on materials. No sign-in needed; cached for a short time (CACHE_SECONDS).",
         responses: {
           200: ok("The catalog", { type: "object" }, {
+            areas: [{ key: "al_sadd", name: "Al Sadd" }, { key: "lusail", name: "Lusail" }],
             categories: [
               {
                 key: "residential_cleaning",

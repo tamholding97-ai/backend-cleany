@@ -270,6 +270,12 @@ the company pages.
    (the card gateway) and the driver's live position on a map (Google Maps); the arrival is estimated until then.
 9. **Website:** the design in English and Arabic, the booking form at /book, the partner application, the
    content editor (draft → Publish), inquiries and company profile downloads, visitors without cookies.
+   Part 1 done (14 November): the approved design (prototype/website: its stylesheet, pictures and texts in
+   `website/src/content/site-content.js`, the water background, sliders, reveals) on every page; every "Book"
+   opens `/book` on its catalogue service; `/book` (six steps on the App API: catalogue, estimate, free times,
+   booking request) and `/book/track` (the private link: status, quotations, decisions); Privacy and Terms show
+   the texts published in the dashboard (Legal pages). The App API's catalogue now lists the areas. Next: the
+   content editor, inquiries and leads, visitors, and the TikTok Pixel after cookie consent.
 10. **Reports:** bookings, revenue, payments, order fees, payouts, companies.
 11. **Go live:** the VPS, domains and HTTPS, email, an SMS gateway, a card gateway, Firebase, Google Maps, the
     import of real records, and the apps connected to the App API and the Companies API.

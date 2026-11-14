@@ -80,17 +80,20 @@ const CATEGORY_SELECT = `
   WHERE c.is_active`;
 
 async function loadCatalog(locale: Locale) {
-  const [categories, { booking, discounts }, closed] = await Promise.all([
+  const [categories, { booking, discounts }, closed, areas] = await Promise.all([
     queryRows<CategoryRow>(`${CATEGORY_SELECT} GROUP BY c.id ORDER BY c.sort_order, c.key`),
     settings(),
     queryRows<{ day: string; name_en: string; name_ar: string }>(
       `SELECT to_char(day, 'YYYY-MM-DD') AS day, name_en, name_ar FROM service_closed_days WHERE day >= $1::date ORDER BY day LIMIT 60`,
       [todayInQatar()],
     ),
+    queryRows<{ key: string; name_en: string; name_ar: string }>(`SELECT key, name_en, name_ar FROM service_areas WHERE is_active ORDER BY sort_order, name_en`),
   ]);
   const photos = await picturesFor("service_category", categories.map((c) => c.id));
   return {
     categories: categories.map((c) => presentCategory(c, photos.get(c.id)?.photo ?? null, locale)),
+    /** The areas Cleany serves (an address's `area`) */
+    areas: areas.map((a) => ({ key: a.key, name: pick(a.name_en, a.name_ar, locale) })),
     /** What the booking form needs (the same for every category) */
     booking: {
       /** Service hours per day (sat … fri): [from, to], or null when closed that day */

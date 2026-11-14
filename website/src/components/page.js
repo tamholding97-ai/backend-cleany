@@ -4,8 +4,8 @@ import { cn } from "@/lib/cn";
 export function PageHero({ title, intro }) {
   return (
     <section className="bg-brand-soft/60 border-line border-b">
-      <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-20">
-        <h1 className="text-ink text-4xl font-extrabold tracking-tight sm:text-5xl">{title}</h1>
+      <div className="mx-auto max-w-6xl px-4 pb-14 sm:px-6 sm:pb-20" style={{ paddingTop: "calc(var(--hdr) + 48px)" }}>
+        <h1 className="h2">{title}</h1>
         {intro && <p className="text-muted mt-4 max-w-2xl text-lg">{intro}</p>}
       </div>
     </section>

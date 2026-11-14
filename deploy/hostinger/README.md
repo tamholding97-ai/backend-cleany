@@ -74,7 +74,7 @@ Fill them in (`nano dashboard-api/.env.production`, etc.):
 | | `GOOGLE_CLIENT_IDS`, `APPLE_CLIENT_IDS` | the app's Google / Apple sign-in client ids (empty: that sign-in is off) |
 | | `SMTP_*`, `MAIL_FROM` | as in development. **Required for email sign-up**: the codes are emailed |
 | | `TWO_FACTOR_ENCRYPTION_KEY` | a **different** `openssl rand -hex 32` (members' two-step verification) |
-| | `CORS_ORIGINS` | only when the app has a web version: `https://app.cleany.qa` |
+| | `CORS_ORIGINS` | `https://cleany.qa,https://www.cleany.qa` (the website's booking form at /book and following a booking call the App API from the browser) |
 | | `SMS_PROVIDER=twilio`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_MESSAGING_SERVICE_SID` (or `TWILIO_FROM`) | SMS codes through Twilio (or the Qatar provider chosen in the Customer app section); until set, SMS codes aren't sent: the app gets "code sent" and the code is in `pm2 logs cleany-mobile-api` (temporary) |
 | | `SMS_FIXED_CODE=123456` | **Temporary, until an SMS gateway is connected** (only while `SMS_PROVIDER` is empty): every code by phone is this one and no SMS is sent. Anyone who knows it can sign in with any number: remove it at go-live |
 | | `DASHBOARD_URL` | `https://admin.cleany.qa` (the company's email about each new order links to its order page) |
@@ -85,7 +85,7 @@ Fill them in (`nano dashboard-api/.env.production`, etc.):
 | `partner-api/.env.production` (the Companies API) | `JWT_SECRET` | a **third, different** `openssl rand -base64 48` |
 | | `SMTP_*`, `MAIL_FROM` | **required**: companies' sign-up codes and password links are emailed |
 | | `DASHBOARD_URL` | `https://admin.cleany.qa` (links in the emails open its company pages) |
-| | `CORS_ORIGINS` | `https://admin.cleany.qa` |
+| | `CORS_ORIGINS` | `https://admin.cleany.qa,https://cleany.qa,https://www.cleany.qa` (the dashboard, and the website's partner application) |
 | | `MAIL_CATCHER_URL` | empty (only for the tests) |
 | | `API_DOCS` | `off` unless you want Swagger public |
 | | `MEDIA_BASE_URL` | the same `https://api.cleany.qa/media` |
