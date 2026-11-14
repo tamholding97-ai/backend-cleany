@@ -4,8 +4,8 @@ For the developers of the **Cleany customer app** and the **Cleany Partner app**
 that helps them. Read this file first, then `REQUESTS.md` (the answer to your list "What the Cleany apps need from the
 backend", item by item). For every field, type and error code, the live Swagger is the source of truth.
 
-Last updated **14 November 2026** (step 1 of your requests, and step 2's first part: the quotation flow). Each later
-step adds a "What changed" section here (section 8).
+Last updated **14 November 2026** (step 1 of your requests, and step 2's first two parts: the quotation flow and the
+end of a job). Each later step adds a "What changed" section here (section 8).
 
 > **For Claude:** treat this guide and the Swagger JSON as the contract. Fetch `…/api/openapi.json` of each API when
 > you need a field's exact name or type, branch on `code` (never on `message`), and keep every status name in one
@@ -270,10 +270,13 @@ the whole address. `isDefault: true` makes it the default (the earlier one stops
 4. `GET /orders/{id}/candidates` → who is free and trained; `POST /orders/{id}/assign { staffIds }` (exactly the
    team size) → `assigned`.
 5. The team: `POST /orders/{id}/start` (**straight from `assigned`**: On the way and Arrived are optional),
-   `/checklist { done: [line ids] }`, `/finish` (→ `completed`), `/payment { method: cash, amount }`.
-6. `POST /orders/{id}/unable { reason }` before it starts; `POST /orders/{id}/cancellation { decision: accept ·
-   decline, note? }` for the customer's cancellation request.
-7. `GET /orders/{id}/files/{fileId}`: the customer's photos and videos (with the admin's token).
+   `/checklist { done: [line ids] }`, `/finish` (→ `completed`; up to 4 photos, section 5.4), `/payment { method:
+   cash, amount }` (section 5.4).
+6. `POST /orders/{id}/unable { reason? }` before it starts (your "Reject"): the reason is optional and the customer
+   sees it; `POST /orders/{id}/cancellation { decision: accept · decline, note? }` for the customer's cancellation
+   request.
+7. `GET /orders/{id}/files/{fileId}`: any of the order's files (the customer's, the inspection's, the finished
+   work's) with the admin's token.
 
 Notices: `GET /notices`, `POST /notices/read-all`; push: `POST /devices/register { fcmToken }` (with `X-Device-Id`
 and `X-Platform`).
@@ -323,6 +326,21 @@ received → (admin) POST /orders/{id}/site-visit { start, staffId } → visit_s
   accepting answers `QUOTE_EXPIRED` and the company can send a new one (it replaces the old).
 - Requests made before 14 November may still be in `visit_approval` (the customer approves the visit:
   `POST /bookings/{id}/visit/approve`) or `visit_approved` (the admin books the visit). New ones never are.
+
+### 5.4 The end of a job: photos and the cash collected
+
+- **Photos when finishing:** `POST /staff/jobs/{id}/finish` (or the admin's `POST /orders/{id}/finish`) with no
+  body, or as `multipart/form-data` with `photos` (0–4 pictures, JPG, PNG or WebP, 10 MB each; iPhone photos as
+  JPEG). They come back in `finishPhotos` (each with its `url`) on the job, the order and the customer's booking.
+  Errors: `TOO_MANY_PHOTOS`, `FILE_TOO_LARGE`, `FILE_NOT_ALLOWED`.
+- **The cash collected:** `POST /staff/jobs/{id}/payment { method: cash, amount }` keeps any amount as taken
+  (prefill it with `order.money.balance`). The order's `money` then has `collected` and `balance` (total −
+  collected):
+  - the total or more → `paymentStatus: collected`, `balance` 0 or below;
+  - less → `paymentStatus: outstanding`, `balance` = what's still owed: show "collected X of Y". `can.collect`
+    stays true to collect the rest later the same way, and the customer's booking shows it in `due { amount,
+    reason: outstanding }`.
+  - Once all is collected, another payment answers `ALREADY_PAID`.
 
 ## 6. Statuses and tabs
 
@@ -414,10 +432,24 @@ App API:
 
 - `GET /bookings/{id}`: `siteVisit.photos` (the inspection's); `quotes.initial` stays null on new requests.
 
+### Step 2, part 2: the end of a job (14 November)
+
+Companies API:
+
+- `POST /staff/jobs/{id}/finish` and `POST /orders/{id}/finish` take up to 4 `photos` (multipart; no body still
+  works). New `finishPhotos` on the job and the order.
+- `POST …/payment`: any amount is kept; less than the total leaves `paymentStatus: outstanding` and the rest to
+  collect later. New `money.collected` and `money.balance`; `can.collect` stays open while something is owed.
+- `POST /orders/{id}/unable`: `reason` is optional (send `{}`).
+
+App API:
+
+- `GET /bookings/{id}`: `finishPhotos`, `booking.money.collected` and `balance`; `due` also after a partial
+  collection; `booking.cancelReason` when the company gave a reason for `unable`.
+
 ## 9. What comes next
 
-**Step 2, the rest of the Partner app:** up to 4 photos when finishing; "my jobs" with Active / Past; the cash collected kept against the total when it differs ("collected X of Y", and `due` for the customer);
-an optional reason when unable, shown to the customer; the customer's time of day (`timeWindow { key, from, to }`)
+**Step 2, the rest of the Partner app:** "my jobs" with Active / Past; the customer's time of day (`timeWindow { key, from, to }`)
 and the free times when accepting and booking a site visit; totals for Home; the notices' kinds and their `data` for
 both roles; `startOpensAt`.
 

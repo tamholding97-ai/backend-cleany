@@ -421,7 +421,7 @@ async function bookingOwner(req: NextRequest) {
 async function customerView(id: string, who: Awaited<ReturnType<typeof bookingOwner>>) {
   const b = await customerBooking(db, id, who);
   const url = <T extends { id: string }>(f: T) => ({ ...f, url: `/api/v1/bookings/${b.booking.id}/files/${f.id}` });
-  return { ...b, files: b.files.map(url), siteVisit: b.siteVisit ? { ...b.siteVisit, photos: b.siteVisit.photos.map(url) } : null };
+  return { ...b, files: b.files.map(url), finishPhotos: b.finishPhotos.map(url), siteVisit: b.siteVisit ? { ...b.siteVisit, photos: b.siteVisit.photos.map(url) } : null };
 }
 
 // GET /api/v1/bookings/:id -> { booking, company, lines, team, quotes: { initial, final }, siteVisit, cancellation, files, due,

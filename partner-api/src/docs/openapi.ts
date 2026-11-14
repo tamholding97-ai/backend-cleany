@@ -25,6 +25,8 @@ interface RouteDoc {
   status?: 200 | 201;
   /** The answer is a file (a customer's photo or video), not JSON */
   file?: true;
+  /** The body may be left out (e.g. finishing without photos) */
+  optionalBody?: true;
   errors?: [string, string][];
 }
 
@@ -63,13 +65,15 @@ const ORDER_EXAMPLE = {
     cancelledAt: null,
     rescheduled: 0,
     termsVersion: 3,
-    money: { subtotal: 480, discountKind: null, discount: 0, vat: 24, total: 504, paymentMethod: "cash", paymentStatus: "due", feePct: 15, fee: 75.6 },
+    money: { subtotal: 480, discountKind: null, discount: 0, vat: 24, total: 504, paymentMethod: "cash", paymentStatus: "due", collected: 0, balance: 504, feePct: 15, fee: 75.6 },
     createdAt: "…",
   },
   quotes: { initial: null, final: null },
   cancellation: null,
   siteVisit: null,
   files: [{ id: "…", kind: "image", name: "kitchen.webp", mimeType: "image/webp", sizeBytes: 184220, width: 1600, height: 1200, createdAt: "…", url: "/api/v1/orders/…/files/…" }],
+  /** The team's photos of the finished work (after POST /finish with photos) */
+  finishPhotos: [],
   lines: [{ id: "…", typeKey: "deep_home", nameEn: "Deep cleaning", nameAr: "التنظيف العميق", hours: 4, rate: 60, amount: 480, done: false }],
   team: [{ id: "…", name: "Maria Santos", nameAr: "ماريا سانتوس", phone: "+97455121001", jobTitle: "Team leader" }],
   payments: [],
@@ -86,6 +90,7 @@ const JOB_EXAMPLE = {
   quotes: ORDER_EXAMPLE.quotes,
   siteVisit: null,
   files: [{ ...ORDER_EXAMPLE.files[0], url: "/api/v1/staff/jobs/…/files/…" }],
+  finishPhotos: [],
   lines: ORDER_EXAMPLE.lines,
   team: ORDER_EXAMPLE.team,
   payments: [],
@@ -989,22 +994,34 @@ const ROUTES: RouteDoc[] = [
   { method: "post", path: "/api/v1/orders/{id}/arrived", tag: "Orders", access: "signedIn", summary: "The team arrived (after On the way)" },
   { method: "post", path: "/api/v1/orders/{id}/start", tag: "Orders", access: "signedIn", summary: "Start the visit (assigned → in progress; the customer is told). Straight from assigned too: On the way and Arrived are optional (Start records the arrival)" },
   { method: "post", path: "/api/v1/orders/{id}/checklist", tag: "Orders", access: "signedIn", summary: "The checklist: the visit's services done so far (booking line ids)", body: { done: ["…"] } },
-  { method: "post", path: "/api/v1/orders/{id}/finish", tag: "Orders", access: "signedIn", summary: "Finish the visit (in progress → completed; the customer is asked to rate it)" },
+  {
+    method: "post",
+    path: "/api/v1/orders/{id}/finish",
+    tag: "Orders",
+    access: "signedIn",
+    summary: "Finish the visit (in progress → completed; the customer is asked to rate it), with up to 4 photos of the work",
+    description: "No body, or multipart/form-data with `photos` (0–4 pictures, JPG, PNG or WebP, 10 MB each; kept as WebP). The photos come back in `finishPhotos` (each with its `url`), for the company, its team member and the customer.",
+    multipart: { photos: "0–4 pictures of the finished work (optional)" },
+    optionalBody: true,
+    errors: [["TOO_MANY_PHOTOS", "More than 4"], ["FILE_TOO_LARGE", "A photo over 10 MB"], ["FILE_NOT_ALLOWED", "Not a JPG, PNG or WebP picture (send iPhone photos as JPEG)"]],
+  },
   {
     method: "post",
     path: "/api/v1/orders/{id}/payment",
     tag: "Orders",
     access: "signedIn",
-    summary: "The payment taken by the team on site (cash or card), once the visit has started",
-    body: { method: "cash", amount: 135.9 },
-    errors: [["ALREADY_PAID", "Already recorded"], ["PAID_ONLINE", "Paid online"]],
+    summary: "The payment taken by the team on site (cash or card), once the visit has started: \"collected X of Y\" when it differs from the total",
+    description: "Any amount is kept as taken: less than the total, the rest stays owed (`money.paymentStatus: outstanding`, `money.collected` and `money.balance` = what's still owed; the customer's booking shows it in `due`) and is collected later the same way; the total or more: `collected`. `amount` > 0.",
+    body: { method: "cash", amount: 135.9, note: "The customer paid the rest by card later." },
+    errors: [["ALREADY_PAID", "All of it is recorded already"], ["PAID_ONLINE", "Paid online"]],
   },
   {
     method: "post",
     path: "/api/v1/orders/{id}/unable",
     tag: "Orders",
     access: "signedIn",
-    summary: "Unable to do it (before it starts): the customer is told, anything paid is refunded, the order fee goes back to the category's wallet",
+    summary: "Unable to do it, or reject it (before it starts): the customer is told, anything paid is refunded, the order fee goes back to the category's wallet",
+    description: "`reason` is optional (500 characters; send `{}` without one) and shown to the customer (`booking.cancelReason`).",
     body: { reason: "No team available that week." },
   },
   // ---------------------------------------------------------------- a request priced by quotation
@@ -1076,8 +1093,8 @@ const ROUTES: RouteDoc[] = [
   {"method":"post","path":"/api/v1/staff/jobs/{id}/arrived","tag":"Team app: employees","access":"staff","summary":"Arrived"},
   {"method":"post","path":"/api/v1/staff/jobs/{id}/start","tag":"Team app: employees","access":"staff","summary":"Start the work: straight from assigned too (On the way and Arrived are optional; it records the arrival)"},
   {"method":"post","path":"/api/v1/staff/jobs/{id}/checklist","tag":"Team app: employees","access":"staff","summary":"Tick the services done","body":{"done":["line id"]}},
-  {"method":"post","path":"/api/v1/staff/jobs/{id}/finish","tag":"Team app: employees","access":"staff","summary":"Finish the work"},
-  {"method":"post","path":"/api/v1/staff/jobs/{id}/payment","tag":"Team app: employees","access":"staff","summary":"Payment collected on site","body":{"method":"cash","amount":135.9}},
+  {"method":"post","path":"/api/v1/staff/jobs/{id}/finish","tag":"Team app: employees","access":"staff","summary":"Finish the work, with up to 4 photos of it (optional)","description":"No body, or multipart/form-data with `photos` (0–4 pictures, JPG, PNG or WebP, 10 MB each). The job's `finishPhotos` then has them, each with its `url`; the company and the customer see them too.","multipart":{"photos":"0–4 pictures of the finished work (optional)"},"optionalBody":true,"errors":[["TOO_MANY_PHOTOS","More than 4"],["FILE_TOO_LARGE","A photo over 10 MB"],["FILE_NOT_ALLOWED","Not a JPG, PNG or WebP picture (send iPhone photos as JPEG)"]]},
+  {"method":"post","path":"/api/v1/staff/jobs/{id}/payment","tag":"Team app: employees","access":"staff","summary":"Payment collected on site: the amount taken, even when it differs from the total","description":"Any amount is kept as taken: less than the total, the rest stays owed (`money.paymentStatus: outstanding`, `money.collected` and `money.balance` = what's still owed; the customer's booking shows it in `due`) and is collected later the same way; the total or more: `collected`. `amount` > 0.","body":{"method":"cash","amount":135.9},"errors":[["ALREADY_PAID","All of it is recorded already"],["PAID_ONLINE","Paid online"]]},
   {"method":"post","path":"/api/v1/staff/jobs/{id}/inspection","tag":"Team app: employees","access":"staff","summary":"The site visit's inspection, by its technician: the issue found, notes, up to 4 photos (visit_scheduled → inspected)","description":"JSON, or multipart/form-data with the same fields and `photos` (0–4 pictures, JPG, PNG or WebP, 10 MB each). Answers the job: `siteVisit.photos`, and `can.sendFinal` for the quotation.","body":{"issue":"Blocked drain line","findings":"Tray cracked"},"multipart":{"issue":"What was found (1000 characters)","findings":"Notes (4000 characters)","photos":"0–4 pictures"},"example":VISIT_JOB_EXAMPLE,"errors":[["WRONG_STEP","Not booked, or already recorded"],["TOO_MANY_PHOTOS","More than 4"],["FILE_TOO_LARGE","A photo over 10 MB"],["FILE_NOT_ALLOWED","Not a JPG, PNG or WebP picture (send iPhone photos as JPEG)"]]},
   {"method":"post","path":"/api/v1/staff/jobs/{id}/final-quote","tag":"Team app: employees","access":"staff","summary":"The final quotation, by the technician who did the site visit (inspected → quote_sent; sent again, it replaces the earlier one)","description":"The work line by line, materials and parts (qty × price), labour, the time it takes. The server adds VAT (`quoteRules.vatRate`, percent) and the total; valid `quoteRules.validDays` (3). The customer accepts or declines it in the app; accepted, the company books the work like any order. Same body as POST /orders/{id}/final-quote.","body":{"issue":"Blocked drain line, cracked drain tray","work":["Clear the drain line","Replace the drain tray"],"materials":[{"name":"Drain tray","qty":1,"price":85}],"labour":180,"duration":{"value":3,"unit":"hours"},"note":"Parts in stock."},"example":VISIT_JOB_EXAMPLE,"errors":[["WRONG_STEP","Before the inspection, or the customer already answered"],["QUOTE_EMPTY","Adds up to nothing"],["ORDER_NOT_FOUND","Not the member's site visit"]]},
   {"method":"post","path":"/api/v1/staff/jobs/{id}/issue","tag":"Team app: employees","access":"staff","summary":"Report an issue to the office (the order's timeline and the company's bell)","body":{"note":"The customer isn't home"},"example":{"ok":true}},
@@ -1114,7 +1131,7 @@ function operation(r: RouteDoc) {
     ...(r.body || r.multipart
       ? {
           requestBody: {
-            required: true,
+            required: !r.optionalBody,
             content: {
               ...(r.body ? { "application/json": { schema: fromExample(r.body), example: r.body } } : {}),
               ...(r.multipart

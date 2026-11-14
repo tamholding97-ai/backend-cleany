@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { bookingFileFor, fileResponse, type BookingFile } from "@cleany/server/booking-files";
+import { bookingFileFor, fileResponse, readStepForm, type BookingFile } from "@cleany/server/booking-files";
 import { getPrivate, putPrivate } from "@/lib/storage";
 import { canSignIn } from "@cleany/rules/partners";
 import type { PartnerStatus } from "@cleany/rules/statuses";
@@ -226,6 +226,8 @@ async function myJob(staff: StaffUser, bookingId: string) {
     quoteRules: o.quoteRules,
     /** The customer's photos and videos sent with the request */
     files: o.files.map(url),
+    /** The team's photos of the finished work */
+    finishPhotos: o.finishPhotos.map(url),
     lines: o.lines,
     team: o.team,
     payments: o.payments,
@@ -261,12 +263,22 @@ const step = (needs: "work" | "visit", fn: (q: Queryable, staff: StaffUser, id: 
 // GET /api/v1/staff/jobs/:id -> { order, role, quotes, siteVisit, lines, team, payments, can } (ORDER_NOT_FOUND when it isn't theirs)
 export const jobRoute = staffRoute<{ id: string }>(async ({ params, staff }) => ok(await myJob(staff, params.id)));
 
-// POST /api/v1/staff/jobs/:id/on-the-way · /arrived · /start · /finish -> the job
-const move = (m: "onTheWay" | "arrive" | "start" | "finish") => step("work", (q, s, id) => moveOrder(q, s.companyId, id, actorOf(s), m));
+// POST /api/v1/staff/jobs/:id/on-the-way · /arrived · /start -> the job
+const move = (m: "onTheWay" | "arrive" | "start") => step("work", (q, s, id) => moveOrder(q, s.companyId, id, actorOf(s), m));
 export const onTheWayRoute = move("onTheWay");
 export const arriveRoute = move("arrive");
 export const startRoute = move("start");
-export const finishRoute = move("finish");
+
+// POST /api/v1/staff/jobs/:id/finish (no body, or multipart/form-data with up to 4 `photos` of the work) -> the job
+export const finishRoute = staffRoute<{ id: string }>(async ({ req, params, staff }) => {
+  const form = await readStepForm(req);
+  await withTransaction(async (q) => {
+    const part = await myPart(q, staff, params.id);
+    if (!part.assigned) throw notMine();
+    await moveOrder(q, staff.companyId, params.id, actorOf(staff), "finish", form?.photos.length ? { files: form.photos, putPrivate } : null);
+  });
+  return ok(await myJob(staff, params.id));
+});
 
 // POST /api/v1/staff/jobs/:id/checklist { done: [line ids] } -> the job
 export const checklistRoute = step("work", (q, s, id, body) => checklistOrder(q, s.companyId, id, actorOf(s), body as z.infer<typeof checklistBody>), checklistBody);

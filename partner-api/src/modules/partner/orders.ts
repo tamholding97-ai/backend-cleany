@@ -44,7 +44,7 @@ const actor = (user: AuthUser): OrderActor => ({ type: "company_user", id: user.
 async function view(companyId: string, id: string) {
   const o = await loadOrder(db, companyId, id);
   const url = (f: BookingFile) => ({ ...f, url: `/api/v1/orders/${o.order.id}/files/${f.id}` });
-  return { ...o, files: o.files.map(url), siteVisit: o.siteVisit ? { ...o.siteVisit, photos: o.siteVisit.photos.map(url) } : null };
+  return { ...o, files: o.files.map(url), finishPhotos: o.finishPhotos.map(url), siteVisit: o.siteVisit ? { ...o.siteVisit, photos: o.siteVisit.photos.map(url) } : null };
 }
 
 /**
@@ -102,7 +102,12 @@ const moveRoute = (move: "onTheWay" | "arrive" | "start" | "finish") =>
 export const onTheWayRoute = moveRoute("onTheWay");
 export const arriveRoute = moveRoute("arrive");
 export const startRoute = moveRoute("start");
-export const finishRoute = moveRoute("finish");
+
+// POST /api/v1/orders/:id/finish (no body, or multipart/form-data with up to 4 `photos` of the work) -> the order (completed)
+export const finishRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const form = await readStepForm(req);
+  return run(user, params.id, (q) => moveOrder(q, user.companyId, params.id, actor(user), "finish", form?.photos.length ? { files: form.photos, putPrivate } : null));
+});
 
 // POST /api/v1/orders/:id/checklist { done: [line ids] } -> the order
 export const checklistRoute = route<{ id: string }>(async ({ req, params, user }) => {

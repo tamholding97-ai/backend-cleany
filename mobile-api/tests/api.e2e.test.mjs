@@ -1255,3 +1255,93 @@ describe("[step1] the booking's answers, address details, photos and videos, and
     data(await company("DELETE", `/api/v1/team/${staffId}/login`, { token: sidra }));
   });
 });
+
+// ---------------------------------------------------------------- the apps' requests, step 2: the end of a job
+
+describe("[step2b] the end of a job: photos when finishing, cash against the total, unable with or without a reason", () => {
+  const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
+  // A Thursday: the other tests book Sundays to Wednesdays
+  const day = nextDay(4, 9);
+  let sidra, token, id, staffId, staff, total;
+  const O = () => `/api/v1/orders/${id}`;
+  const J = () => `/api/v1/staff/jobs/${id}`;
+  const book = async (window) =>
+    data(
+      await call("POST", "/api/v1/bookings", {
+        token,
+        body: {
+          companyId: SIDRA,
+          category: "residential_cleaning",
+          types: ["res_regular"],
+          rooms: 1,
+          bathrooms: 1,
+          workers: 1,
+          schedule: { type: "scheduled", date: day, window },
+          contact: { name: "End Of Job", phone: "+974 5555 0120" },
+          address: { area: "al_sadd", street: "Street 12" },
+          payment: "cash",
+        },
+      }),
+      201,
+    );
+
+  test("[step2b] the member starts and finishes with two photos; everyone sees them", async () => {
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "End Of Job", phone, password: PASSWORD, acceptedLegal: legal } }));
+    token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    const b = await book("morning");
+    id = b.id;
+    total = b.total;
+    sidra = await companyLogin("ops@sidra.qa");
+    data(await company("POST", `${O()}/accept`, { token: sidra, body: { start: `${day}T09:00:00+03:00` } }));
+    const c = data(await company("GET", `${O()}/candidates`, { token: sidra }));
+    const free = c.members.filter((m) => m.free).map((m) => m.id);
+    data(await company("POST", `${O()}/assign`, { token: sidra, body: { staffIds: free.slice(0, c.needed) } }));
+    staffId = free[0];
+    const on = data(await company("POST", `/api/v1/team/${staffId}/login`, { token: sidra, body: {} }));
+    staff = data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: on.employeeId, password: on.password } })).accessToken;
+    data(await company("POST", `${J()}/start`, { token: staff }));
+    const form = new FormData();
+    for (const n of ["kitchen", "bathroom"]) form.append("photos", new Blob([png(900, 600)], { type: "image/png" }), `${n}.png`);
+    const res = await fetch(`${PARTNER_API_URL}${J()}/finish`, { method: "POST", headers: { Authorization: `Bearer ${staff}` }, body: form });
+    const job = data({ status: res.status, body: await res.json() });
+    assert.deepEqual([job.order.status, job.finishPhotos.length], ["completed", 2]);
+    assert.ok(job.finishPhotos.every((f) => f.url === `${J()}/files/${f.id}` && f.mimeType === "image/webp"));
+    assert.equal((await fileAt(PARTNER_API_URL, job.finishPhotos[0].url, staff)).type, "image/webp");
+    const order = data(await company("GET", O(), { token: sidra }));
+    assert.deepEqual(order.finishPhotos.map((f) => f.url), order.finishPhotos.map((f) => `${O()}/files/${f.id}`));
+    const mine = data(await call("GET", `/api/v1/bookings/${id}`, { token }));
+    assert.equal(mine.finishPhotos.length, 2);
+    assert.deepEqual([(await fileAt(API_URL, mine.finishPhotos[1].url, token)).status], [200]);
+    assert.deepEqual(mine.files, [], "the team's photos aren't the customer's files");
+  });
+
+  test("[step2b] less cash than the total: kept as taken, the rest owed (collected X of Y), then collected", async () => {
+    const part = Math.round((total - 20) * 100) / 100;
+    let job = data(await company("POST", `${J()}/payment`, { token: staff, body: { method: "cash", amount: part } }));
+    assert.deepEqual([job.order.money.paymentStatus, job.order.money.collected, job.order.money.balance, job.can.collect], ["outstanding", part, 20, true]);
+    let mine = data(await call("GET", `/api/v1/bookings/${id}`, { token }));
+    assert.deepEqual(mine.due, { amount: 20, reason: "outstanding", expiresAt: null });
+    assert.deepEqual([mine.booking.money.collected, mine.booking.money.balance], [part, 20]);
+    const events = data(await company("GET", O(), { token: sidra })).events;
+    assert.ok(events.some((e) => e.kind === "payment.collected" && e.data.difference === -20), "the difference is in the timeline");
+    job = data(await company("POST", `${J()}/payment`, { token: staff, body: { method: "cash", amount: 20 } }));
+    assert.deepEqual([job.order.money.paymentStatus, job.order.money.balance, job.can.collect], ["collected", 0, false]);
+    mine = data(await call("GET", `/api/v1/bookings/${id}`, { token }));
+    assert.equal(mine.due, null);
+    expectError(await company("POST", `${J()}/payment`, { token: staff, body: { method: "cash", amount: 5 } }), 400, "ALREADY_PAID");
+    data(await company("DELETE", `/api/v1/team/${staffId}/login`, { token: sidra }));
+  });
+
+  test("[step2b] unable: without a reason, or with one the customer sees", async () => {
+    const a = await book("afternoon");
+    const b = await book("evening");
+    assert.equal(data(await company("POST", `/api/v1/orders/${a.id}/unable`, { token: sidra, body: {} })).order.status, "unable");
+    assert.equal(data(await call("GET", `/api/v1/bookings/${a.id}`, { token })).booking.cancelReason, null);
+    data(await company("POST", `/api/v1/orders/${b.id}/unable`, { token: sidra, body: { reason: "No team that evening, sorry." } }));
+    const seen = data(await call("GET", `/api/v1/bookings/${b.id}`, { token }));
+    assert.equal(seen.booking.cancelReason, "No team that evening, sorry.");
+    assert.ok(seen.events.some((e) => e.status === "unable" && e.note === "No team that evening, sorry."));
+  });
+});

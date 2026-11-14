@@ -3712,7 +3712,8 @@
       "quote_sent": "Waiting for the customer to accept the final quotation (3 days).",
       "quote_accepted": "The customer accepted: book the work, from the day after the visit.",
       "quote_declined": "The customer declined: the request is closed.",
-      "receivedQuote": "Book the free site visit with a technician who is free then: the customer is told the day, the time and who comes."
+      "receivedQuote": "Book the free site visit with a technician who is free then: the customer is told the day, the time and who comes.",
+      "completedOwed": "Done. {amount} is still to collect: record it when the team takes it."
     },
     "step": {
       "accept": "Accept the order",
@@ -3889,7 +3890,12 @@
     "photoN": "Photo {n}",
     "videoN": "Video {n}",
     "floor": "Floor",
-    "inspectionPhotos": "The inspection's photos"
+    "inspectionPhotos": "The inspection's photos",
+    "finishPhotos": "Photos after the work",
+    "collected": "Collected",
+    "collectedOf": "{collected} of {total}",
+    "stillOwed": "Still owed",
+    "reasonOptional": "Reason (optional, the customer sees it)"
   },
   "bookings": {
     "title": "Bookings",

@@ -282,7 +282,7 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
   ]);
   // A quoted request's quotations (the live ones, and the earlier replaced) and its site visit; the customer's photos and
   // videos, and the inspection's photos
-  const [files, inspectionPhotos] = await Promise.all([listBookingFiles(q, o.id), listBookingFiles(q, o.id, "inspection_photo")]);
+  const [files, inspectionPhotos, finishPhotos] = await Promise.all([listBookingFiles(q, o.id), listBookingFiles(q, o.id, "inspection_photo"), listBookingFiles(q, o.id, "finish_photo")]);
   const [quotes, visits] = await Promise.all([
     q.query<QuoteRow>(`SELECT ${QUOTE_COLUMNS} FROM booking_quotes WHERE booking_id = $1 ORDER BY sent_at DESC`, [o.id]),
     q.query<{ id: string; start_at: Date; end_at: Date; status: string; staff_id: string | null; staff: string | null; findings: string | null; issue: string | null; inspected_at: Date | null }>(
@@ -302,7 +302,8 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
   const cancelPending = cancel?.status === "pending";
   // The checklist: the visit's services, each ticked when done
   const ticked = new Set((events.rows.find((e) => e.kind === "checklist")?.data?.done as string[] | undefined) ?? []);
-  const collected = payments.rows.some((p) => p.kind === "charge" && p.status === "succeeded");
+  // What the team collected so far, against the total (less: the rest is still owed)
+  const collected = Math.round(payments.rows.filter((p) => p.kind === "charge" && p.status === "succeeded").reduce((n, p) => n + Number(p.amount), 0) * 100) / 100;
   const can = Object.fromEntries((Object.keys(ORDER_MOVES) as OrderMove[]).map((m) => [m, canOrder(m, o.status)])) as Record<OrderMove, boolean>;
   // A quoted request: its own steps, then the work once the final quotation is accepted
   if (o.pricing === "quote") can.accept = o.status === "quote_accepted";
@@ -312,7 +313,7 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
   can.onTheWay = can.onTheWay && team.rows.length > 0 && !o.on_the_way_at;
   can.arrive = can.arrive && Boolean(o.on_the_way_at) && !o.arrived_at;
   can.start = can.start && team.rows.length > 0;
-  can.collect = can.collect && !collected && ["cash", "card_on_site", null].includes(o.payment_method as string | null) && o.payment_status === "due";
+  can.collect = can.collect && ["cash", "card_on_site", null].includes(o.payment_method as string | null) && (o.payment_status === "due" || o.payment_status === "outstanding");
   return {
     order: {
       id: o.id,
@@ -364,6 +365,10 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
         total: num(o.total),
         paymentMethod: o.payment_method,
         paymentStatus: o.payment_status,
+        /** Collected on site so far (cash or card); with `total`: "collected X of Y" */
+        collected,
+        /** total − collected: what's still owed (above 0), or collected beyond the total (below 0); null without a total */
+        balance: o.total === null ? null : Math.round((Number(o.total) - collected) * 100) / 100,
         feePct: num(o.fee_pct),
         fee: num(o.fee_amount),
       },
@@ -397,6 +402,8 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
     quoteRules: o.pricing === "quote" ? { vatRate: await vatRateOf(q), validDays: FINAL_QUOTE_DAYS, visitMinutes: SITE_VISIT_MINUTES } : null,
     /** The customer's photos and videos (each API adds the address to fetch one) */
     files,
+    /** The team's photos of the finished work */
+    finishPhotos,
     lines: lines.rows.map((l) => ({ id: l.id, typeKey: l.type_key, nameEn: l.name_en, nameAr: l.name_ar, hours: num(l.hours), rate: num(l.rate), amount: num(l.amount), done: ticked.has(l.id) })),
     team: team.rows.map((s) => ({ id: s.id, name: s.name, nameAr: s.name_ar, phone: s.phone, jobTitle: s.job_title })),
     payments: payments.rows.map((p) => ({ id: p.id, kind: p.kind, method: p.method, amount: Number(p.amount), status: p.status, createdAt: iso(p.created_at) })),
@@ -519,7 +526,10 @@ export async function assignOrder(q: Queryable, companyId: string, id: string, a
 }
 
 /** On the way, arrived, start, finish */
-export async function moveOrder(q: Queryable, companyId: string, id: string, actor: OrderActor, move: "onTheWay" | "arrive" | "start" | "finish") {
+/** Photos taken at a step, and where the calling API keeps private files */
+export type StepPhotos = { files: { name: string; body: Buffer }[]; putPrivate: (key: string, body: Buffer) => Promise<unknown> } | null;
+
+export async function moveOrder(q: Queryable, companyId: string, id: string, actor: OrderActor, move: "onTheWay" | "arrive" | "start" | "finish", photos: StepPhotos = null) {
   return step(q, companyId, id, move, async (o) => {
     const team = (await q.query(`SELECT 1 FROM booking_assignments WHERE booking_id = $1 AND removed_at IS NULL LIMIT 1`, [o.id])).rows.length;
     if (!team && move !== "finish") throw new AppError("NO_TEAM", "Assign the team first");
@@ -537,8 +547,10 @@ export async function moveOrder(q: Queryable, companyId: string, id: string, act
       await addEvent(q, o.id, actor, "status", { status: "in_progress" });
       await notifyCustomer(q, o, "visit_started");
     } else {
+      // Finishing: up to 4 photos of the work done (optional)
+      if (photos?.files.length) await addJobPhotos(q, o.id, "finish_photo", photos.files, photos.putPrivate);
       await setStatus(q, o.id, "completed", "completed_at = now()");
-      await addEvent(q, o.id, actor, "status", { status: "completed" });
+      await addEvent(q, o.id, actor, "status", { status: "completed", data: photos?.files.length ? { photos: photos.files.length } : {} });
       await notifyCustomer(q, o, "visit_completed");
     }
   });
@@ -561,29 +573,42 @@ export const collectBody = z.object({
   note: z.string().trim().max(500).optional(),
 });
 
-/** Cash or card taken by the team on site */
+/** What the team collected so far (successful cash and card charges) */
+async function collectedOf(q: Queryable, bookingId: string) {
+  return Number((await q.query<{ n: string }>(`SELECT COALESCE(sum(amount), 0) AS n FROM booking_payments WHERE booking_id = $1 AND kind = 'charge' AND status = 'succeeded'`, [bookingId])).rows[0].n);
+}
+
+/**
+ * Cash or card taken by the team on site. Any amount is kept as taken (decided 14 November): less than the total, the
+ * rest stays owed (payment `outstanding`: the order shows "collected X of Y", the customer's booking `due`) and can be
+ * collected later the same way; the total or more, it's `collected`.
+ */
 export async function collectPayment(q: Queryable, companyId: string, id: string, actor: OrderActor, body: z.infer<typeof collectBody>) {
   return step(q, companyId, id, "collect", async (o) => {
-    if (o.payment_status !== "due") throw new AppError("ALREADY_PAID", "The payment is already recorded");
+    if (o.payment_status !== "due" && o.payment_status !== "outstanding") throw new AppError("ALREADY_PAID", "The payment is already recorded");
     if (o.payment_method === "online" || o.payment_method === "pay_link") throw new AppError("PAID_ONLINE", "This booking is paid online");
     await q.query(
       `INSERT INTO booking_payments (booking_id, kind, method, amount, status, recorded_by_type, recorded_by, note) VALUES ($1, 'charge', $2, $3, 'succeeded', $4, $5, $6)`,
       [o.id, body.method, body.amount, actor.type, actor.id, body.note || null],
     );
-    await q.query(`UPDATE bookings SET payment_status = 'collected', payment_method = $2 WHERE id = $1`, [o.id, body.method]);
-    await addEvent(q, o.id, actor, "payment.collected", { data: { method: body.method, amount: body.amount } });
+    const total = Number(o.total ?? 0);
+    const collected = await collectedOf(q, o.id);
+    const short = Math.round((total - collected) * 100) / 100;
+    await q.query(`UPDATE bookings SET payment_status = $2, payment_method = $3 WHERE id = $1`, [o.id, short > 0 ? "outstanding" : "collected", body.method]);
+    await addEvent(q, o.id, actor, "payment.collected", { data: { method: body.method, amount: body.amount, collected, total, ...(short !== 0 ? { difference: -short } : {}) } });
   });
 }
 
-export const unableBody = z.object({ reason: z.string().trim().min(1, "Say why").max(500) });
+/** Why it can't be done: optional (decided 14 November), shown to the customer */
+export const unableBody = z.object({ reason: z.preprocess((v) => (v === "" ? undefined : v), z.string().trim().max(500).optional()) });
 
-/** Unable to do it: the customer is told, the order fee goes back to the wallet */
+/** Unable to do it: the customer is told (with the reason, when given), the order fee goes back to the wallet */
 export async function unableOrder(q: Queryable, companyId: string, id: string, actor: OrderActor, body: z.infer<typeof unableBody>) {
   return step(q, companyId, id, "unable", async (o) => {
     await q.query(`UPDATE booking_assignments SET removed_at = now() WHERE booking_id = $1 AND removed_at IS NULL`, [o.id]);
-    await setStatus(q, o.id, "unable", "cancel_reason = $3, payment_status = CASE WHEN payment_status = 'due' THEN 'void' ELSE payment_status END", [body.reason]);
+    await setStatus(q, o.id, "unable", "cancel_reason = $3, payment_status = CASE WHEN payment_status = 'due' THEN 'void' ELSE payment_status END", [body.reason || null]);
     await refundOrderFee(q, o.id);
-    await addEvent(q, o.id, actor, "status", { status: "unable", note: body.reason });
+    await addEvent(q, o.id, actor, "status", { status: "unable", note: body.reason || null });
     await notifyCustomer(q, o, "booking_unable");
   });
 }
@@ -874,9 +899,9 @@ export async function customerBooking(q: Queryable, bookingId: string, who: { me
   const completedAt = d.order.completedAt ? Date.parse(d.order.completedAt) : null;
   // What the customer still owes: a visit done and not paid, or a late cancellation's fee (paid in cash for now;
   // online with the card gateway)
-  const paid = d.payments.filter((p) => p.kind === "charge" && p.status === "succeeded").reduce((n, p) => n + p.amount, 0);
+  const paid = d.order.money.collected;
   const owed =
-    d.order.money.paymentStatus === "due" && d.order.status === "completed" && (d.order.money.total ?? 0) > paid
+    (d.order.money.paymentStatus === "due" || d.order.money.paymentStatus === "outstanding") && d.order.status === "completed" && (d.order.money.total ?? 0) > paid
       ? { amount: Math.round(((d.order.money.total ?? 0) - paid) * 100) / 100, reason: "outstanding" as const }
       : d.order.money.paymentStatus === "due" && d.order.status === "cancelled" && (d.cancellation?.fee ?? 0) > 0
         ? { amount: d.cancellation!.fee, reason: "late_fee" as const }
@@ -897,6 +922,8 @@ export async function customerBooking(q: Queryable, bookingId: string, who: { me
     cancellation: d.cancellation ? { id: d.cancellation.id, reason: d.cancellation.reason, note: d.cancellation.note, fee: d.cancellation.fee, feePct: d.cancellation.feePct, status: d.cancellation.status, createdAt: d.cancellation.createdAt, decidedAt: d.cancellation.decidedAt } : null,
     /** The photos and videos sent with the request (`url` added by the API) */
     files: d.files,
+    /** The team's photos of the finished work (`url` added by the API) */
+    finishPhotos: d.finishPhotos,
     /** What the customer still owes, or null (expiresAt: a payment link's, with the card gateway) */
     due: owed ? { ...owed, expiresAt: null } : null,
     /** Until when the visit can be rated (REVIEW_DAYS after it ended), or null */

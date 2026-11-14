@@ -186,6 +186,7 @@ async function loadBooking(id: string) {
   return {
     ...o,
     files: o.files.map(url),
+    finishPhotos: o.finishPhotos.map(url),
     siteVisit: o.siteVisit ? { ...o.siteVisit, photos: o.siteVisit.photos.map(url) } : null,
     company: { id: c.company_id, cleany: c.kind === "cleany", nameEn: c.name_en, nameAr: c.name_ar, ref: c.ref },
   };

@@ -253,6 +253,17 @@ function Loaded({ data, list, admin }) {
             </section>
           )}
 
+          {data.finishPhotos?.length > 0 && (
+            <section className={section}>
+              {heading(t("finishPhotos"), <span className="text-muted text-[13px]">{data.finishPhotos.length}</span>)}
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {data.finishPhotos.map((f, i) => (
+                  <CustomerFile key={f.id} file={f} admin={admin} label={t("photoN", { n: i + 1 })} />
+                ))}
+              </div>
+            </section>
+          )}
+
           {o.pricing === "quote" && <QuoteCards data={data} admin={admin} />}
 
           <section className={section}>
@@ -320,6 +331,14 @@ function Loaded({ data, list, admin }) {
               <Row label={t("payment")}>
                 {o.money.paymentMethod ? t(`method.${o.money.paymentMethod}`) : "—"} · {t(`paymentStatus.${o.money.paymentStatus}`)}
               </Row>
+              {o.money.collected > 0 && o.money.total !== null && o.money.collected !== o.money.total && (
+                <Row label={t("collected")}>{t("collectedOf", { collected: money(o.money.collected), total: money(o.money.total) })}</Row>
+              )}
+              {o.money.balance > 0 && o.money.collected > 0 && (
+                <Row label={<span className="text-danger">{t("stillOwed")}</span>}>
+                  <span className="text-danger font-semibold">{money(o.money.balance)}</span>
+                </Row>
+              )}
               {o.money.fee !== null && <Row label={t("fee", { pct: o.money.feePct })}>−{money(o.money.fee)}</Row>}
             </dl>
           </section>
@@ -390,7 +409,10 @@ function NextStep({ data }) {
       {data.cancellation && data.cancellation.status !== "pending" && o.status !== "cancelled" && (
         <p className="text-muted mt-2 text-[12.5px]">{t(`cancel.was.${data.cancellation.status}`)}</p>
       )}
-      {(() => { const k = o.status === "completed" && o.money.paymentStatus !== "due" ? "completedPaid" : o.status === "received" && o.pricing === "quote" ? "receivedQuote" : o.status; return t.has(`hint.${k}`) ? <p className="text-ink mt-1.5 text-[13.5px]">{t(`hint.${k}`)}</p> : null; })()}
+      {(() => {
+        const k = o.status === "completed" && o.money.paymentStatus === "outstanding" ? "completedOwed" : o.status === "completed" && o.money.paymentStatus !== "due" ? "completedPaid" : o.status === "received" && o.pricing === "quote" ? "receivedQuote" : o.status;
+        return t.has(`hint.${k}`) ? <p className="text-ink mt-1.5 text-[13.5px]">{t(`hint.${k}`, { amount: formatMoney(o.money.balance ?? 0, locale) })}</p> : null;
+      })()}
 
       {data.team.length > 0 && (
         <div className="mt-3">
@@ -560,7 +582,8 @@ function CollectDialog({ order: o, onClose, run }) {
   const t = useTranslations("orders");
   const tc = useTranslations("common");
   const [method, setMethod] = useState(o.money.paymentMethod === "card_on_site" ? "card_on_site" : "cash");
-  const [amount, setAmount] = useState(String(o.money.total ?? ""));
+  // What's still owed (the rest after a partial collection), else the total
+  const [amount, setAmount] = useState(String(o.money.balance > 0 ? o.money.balance : (o.money.total ?? "")));
   const [saving, setSaving] = useState(false);
   const submit = async (e) => {
     e.preventDefault();
@@ -605,10 +628,9 @@ function UnableDialog({ onClose, run }) {
   const [saving, setSaving] = useState(false);
   const submit = async (e) => {
     e.preventDefault();
-    if (!reason.trim()) return;
     setSaving(true);
     try {
-      await run("unable", { reason: reason.trim() }, "unable");
+      await run("unable", reason.trim() ? { reason: reason.trim() } : {}, "unable");
       onClose();
     } catch {
       setSaving(false);
@@ -617,14 +639,14 @@ function UnableDialog({ onClose, run }) {
   return (
     <Dialog open onClose={onClose} title={t("unableTitle")} description={t("unableText")} closeLabel={tc("close")}>
       <form onSubmit={submit} noValidate className="flex flex-col gap-4">
-        <Field label={t("reason")} htmlFor="un-reason">
+        <Field label={t("reasonOptional")} htmlFor="un-reason">
           <textarea id="un-reason" rows={3} maxLength={500} className={cn(controlClass, "h-auto min-h-20 py-2")} value={reason} onChange={(e) => setReason(e.target.value)} dir="auto" />
         </Field>
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>
             {tc("cancel")}
           </Button>
-          <Button type="submit" variant="danger" disabled={!reason.trim()} loading={saving}>
+          <Button type="submit" variant="danger" loading={saving}>
             {t("step.unable")}
           </Button>
         </div>

@@ -7,8 +7,9 @@ import { datedKey } from "./storage";
 
 // The photos and videos a customer sends with a booking request (step 5 of the booking form: up to 6 files, a picture
 // up to 10 MB, a video up to 40 MB, 100 MB in all: BOOKING_KIT.limits), and the team's photos of the job (the site
-// visit's inspection: up to 4). Kept private (the `attachments` table, owner_type 'booking', purpose 'customer_file'
-// or 'inspection_photo'): the customer sees them on the booking, the company on the order, its team member on the job,
+// visit's inspection, and when finishing the work: up to 4 each). Kept private (the `attachments` table, owner_type
+// 'booking', purpose 'customer_file', 'inspection_photo' or 'finish_photo'): the customer sees them on the booking, the
+// company on the order, its team member on the job,
 // Cleany's team in the dashboard. Pictures are cleaned and resized to WebP; videos are kept as sent.
 
 const MB = 1024 * 1024;
@@ -38,8 +39,8 @@ export function videoType(body: Buffer): string | null {
   return null;
 }
 
-/** What a booking's file is: the customer's (with the request) or the team's (the inspection) */
-export type BookingFilePurpose = "customer_file" | "inspection_photo";
+/** What a booking's file is: the customer's (with the request) or the team's (the inspection, the finished work) */
+export type BookingFilePurpose = "customer_file" | "inspection_photo" | "finish_photo";
 
 /** The booking's files of one kind (the customer's by default), in the order sent */
 export async function listBookingFiles(q: Queryable, bookingId: string, purpose: BookingFilePurpose = "customer_file"): Promise<BookingFile[]> {
@@ -145,11 +146,11 @@ export async function addBookingFiles(
 
 // ---------------------------------------------------------------- the team's photos of the job
 
-/** Up to 4 photos with the site visit's inspection, 10 MB each (pictures only) */
+/** Up to 4 photos with the site visit's inspection, and up to 4 when finishing the work, 10 MB each (pictures only) */
 export const JOB_PHOTO_LIMITS = { photos: 4, imageBytes: L.image_mb * MB };
 
 /**
- * The photos a team member takes at a step (the inspection): checked and saved; none is saved when one is refused.
+ * The photos a team member takes at a step (the inspection, finishing): checked and saved; none is saved when one is refused.
  * TOO_MANY_PHOTOS · FILE_TOO_LARGE · FILE_NOT_ALLOWED (not a JPG, PNG or WebP picture).
  */
 export async function addJobPhotos(

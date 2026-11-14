@@ -1935,9 +1935,12 @@ export const openApiSpec = {
           "requests made before 14 November). `can` says which of the customer's decisions are open. " +
           "`booking` has every answer (`answers`), the address (`address`: pin, building name, floor), the times (`startAt`, `endAt`, " +
           "`timeConfirmedAt`, `onTheWayAt`, `arrivedAt`, `startedAt`, `completedAt`, `cancelledAt`), `rescheduled` (how many times it was moved) " +
-          "and `money` (`subtotal`, `discountKind`, `discount`, `vat`, `total`, `paymentMethod`, `paymentStatus`); `lines` the services (hours, rate, " +
+          "and `money` (`subtotal`, `discountKind`, `discount`, `vat`, `total`, `paymentMethod`, `paymentStatus`, and what the team " +
+          "`collected`, with the `balance` still owed); `lines` the services (hours, rate, " +
           "amount, `done` on the checklist); `events` the timeline; `cancellation` the customer's cancellation request; `files` the photos and " +
-          "videos sent with it; `due` what's still owed (`outstanding` after the visit, or a late cancellation's `late_fee`), else null; " +
+          "videos sent with it; `finishPhotos` the team's photos of the finished work; `due` what's still owed (`outstanding` after the visit, " +
+          "also when the team collected less than the total, or a late cancellation's `late_fee`), else null; `booking.cancelReason`: the " +
+          "company's reason when it couldn't do it (`unable`), when it gave one; " +
           "`reviewUntil` until when it can be rated.",
         parameters: [
           { name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } },
@@ -1952,6 +1955,7 @@ export const openApiSpec = {
             team: [{ name: "Rahul Nair", nameAr: "راهول ناير", jobTitle: "Technician" }],
             cancellation: null,
             files: [{ id: "…", kind: "image", name: "leak.webp", mimeType: "image/webp", sizeBytes: 184220, width: 1600, height: 1200, createdAt: "…", url: "/api/v1/bookings/…/files/…" }],
+            finishPhotos: [],
             due: null,
             reviewUntil: null,
             events: [{ kind: "status", status: "received", note: null, createdAt: "…" }],
