@@ -6,6 +6,8 @@ import type { Locale } from "@/config/constants";
 type Text = { en: string; ar: string };
 
 const ERRORS: Record<string, Text> = {
+  INVALID_PERIOD: { en: "The start is after the end", ar: "تاريخ البداية بعد تاريخ النهاية" },
+  PERIOD_TOO_LONG: { en: "Choose 400 days or fewer", ar: "اختر 400 يوم أو أقل" },
   VALIDATION_ERROR: { en: "Some information is missing or invalid.", ar: "بعض المعلومات ناقصة أو غير صالحة." },
   INVALID_REQUEST: { en: "The request couldn't be read.", ar: "تعذّرت قراءة الطلب." },
   ROUTE_NOT_FOUND: { en: "This address doesn't exist.", ar: "هذا العنوان غير موجود." },

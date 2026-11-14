@@ -319,6 +319,10 @@ the company pages.
    banner, and the TikTok Pixel only after Accept (events: a booking sent, a partner application, a message, a
    profile download). Left: the Privacy policy text (Legal pages) should mention the pixel and the visit counting.
 10. **Reports:** bookings, revenue, payments, order fees, payouts, companies.
+    Done (14 November): Reports in the dashboard (reports.view) and each company's own Reports: a period (this
+    month, last month, 30 or 90 days, this year, chosen dates) against the one before; bookings, completion, revenue
+    (Cleany's own and the partners'), payments by method and what's owed, order fees net of refunds, deposits and
+    payouts; by day or month; by category, status, source and area; cancellations; each company; Cleany Shop; CSV.
 11. **Go live:** the VPS, domains and HTTPS, email, an SMS gateway, a card gateway, Firebase, Google Maps, the
     import of real records, and the apps connected to the App API and the Companies API.
 

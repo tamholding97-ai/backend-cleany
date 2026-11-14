@@ -793,4 +793,24 @@ describe("lists: pages, sorting and filters; search in the app", () => {
     assert.ok(typeof v.totals.visitors === "number" && Array.isArray(v.pages));
     expectError(await call("GET", "/api/v1/visitors?days=5", { token }), 400, "VALIDATION_ERROR");
   });
+
+  test("reports: the period against the one before, by day or by month, one company, CSV, refused periods", async () => {
+    const r = data(await call("GET", "/api/v1/reports?from=2026-01-01&to=2026-01-31", { token }));
+    assert.deepEqual([r.period.days, r.period.step, r.period.previous.from, r.period.previous.to, r.timeline.length], [31, "day", "2025-12-01", "2025-12-31", 31]);
+    for (const k of ["bookings", "revenue", "payments", "orderFees", "wallets"]) assert.ok(r.current[k] && r.previous[k], k);
+    assert.ok(Array.isArray(r.companies) && r.shop && Array.isArray(r.bookings.byCategory));
+    const year = data(await call("GET", "/api/v1/reports?from=2025-12-01&to=2026-11-30", { token }));
+    assert.equal(year.period.step, "month");
+    assert.equal(year.timeline.length, 12);
+    const now = data(await call("GET", "/api/v1/reports", { token }));
+    assert.equal(now.period.from.slice(8), "01");
+    const one = now.companies[0];
+    const mine = data(await call("GET", `/api/v1/reports?companyId=${one.id}`, { token }));
+    assert.deepEqual([mine.companies, mine.scope.companyId, mine.current.bookings.received], [null, one.id, one.received]);
+    const csv = await fetch(`${API_URL}/api/v1/reports?format=csv&table=companies`, { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(csv.status, 200);
+    assert.ok((await csv.text()).includes("Company,Kind,Account,Received"));
+    expectError(await call("GET", "/api/v1/reports?from=2026-02-01&to=2026-01-01", { token }), 400, "INVALID_PERIOD");
+    expectError(await call("GET", "/api/v1/reports?from=2024-01-01&to=2026-01-01", { token }), 400, "PERIOD_TOO_LONG");
+  });
 });

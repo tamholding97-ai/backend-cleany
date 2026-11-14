@@ -204,6 +204,8 @@
     "weakPassword": "Use a stronger password (see the checklist)."
   },
   "errors": {
+    "INVALID_PERIOD": "The start is after the end",
+    "PERIOD_TOO_LONG": "Choose 400 days or fewer",
     "LEAD_NOT_FOUND": "This lead doesn't exist",
     "PROFILE_NOT_AVAILABLE": "The company profile isn't available",
     "BAD_PHONE": "Check the phone number",
@@ -4822,5 +4824,132 @@
     },
     "nothing": "Nothing yet.",
     "howCounted": "No cookies: each visit is counted from a code made of the connection, the browser and the day, which can't identify anyone or follow them to the next day. Crawlers and the office connections aren't counted. Campaign links: add ?utm_source=instagram&utm_campaign=summer to a link to cleany.qa."
+  },
+  "reports": {
+    "title": "Reports",
+    "description": "Bookings, revenue, payments, order fees and wallets for every company, and Cleany Shop, against the period before.",
+    "companyTitle": "Reports",
+    "companyDescription": "Your bookings, revenue, payments, order fees and wallet, against the period before.",
+    "loadFailed": "The report couldn't be loaded",
+    "period": "Period",
+    "preset": {
+      "thisMonth": "This month",
+      "lastMonth": "Last month",
+      "last30": "Last 30 days",
+      "last90": "Last 90 days",
+      "thisYear": "This year",
+      "custom": "Choose dates"
+    },
+    "from": "From",
+    "to": "To",
+    "company": "Company",
+    "allCompanies": "Every company",
+    "category": "Category",
+    "allCategories": "Every category",
+    "comparedWith": "Compared with {from} – {to}",
+    "vsBefore": "vs before",
+    "new": "New",
+    "k": {
+      "received": "Bookings received",
+      "completed": "Completed",
+      "revenue": "Revenue (completed jobs)",
+      "fees": "Order fees (Cleany's income)",
+      "feesPaid": "Order fees paid to Cleany",
+      "collected": "Payments collected",
+      "cancelled": "Cancelled or unable",
+      "deposits": "Wallet deposits",
+      "payouts": "Payouts"
+    },
+    "customers": "{count, plural, one {# customer} other {# customers}}",
+    "rate": "{rate}% done of those decided",
+    "average": "{amount} a job",
+    "feesRefunded": "{amount} refunded",
+    "refunds": "{amount} refunded",
+    "unable": "{count} unable",
+    "orderPayments": "online payments in: {amount}",
+    "overTime": "By {step}",
+    "step": {
+      "day": "day",
+      "month": "month"
+    },
+    "measure": "Measure",
+    "m": {
+      "revenue": "Revenue",
+      "received": "Received",
+      "completed": "Completed",
+      "fees": "Order fees"
+    },
+    "timelineAria": "The chosen measure over the period",
+    "max": "Highest",
+    "revenueSplit": "Revenue: Cleany's own team and the partners",
+    "split": {
+      "cleany": "Cleany's own team",
+      "partners": "Partner companies"
+    },
+    "byCategory": "By category",
+    "byStatus": "Bookings by status now",
+    "status": {
+      "received": "Received",
+      "reviewing": "Reviewing",
+      "visit_approval": "Visit to approve",
+      "visit_approved": "Visit approved",
+      "visit_scheduled": "Visit booked",
+      "inspected": "Inspected",
+      "quote_sent": "Quotation sent",
+      "quote_accepted": "Quotation accepted",
+      "quote_declined": "Quotation declined",
+      "confirmed": "Confirmed",
+      "assigned": "Team assigned",
+      "in_progress": "In progress",
+      "completed": "Completed",
+      "cancelled": "Cancelled",
+      "unable": "Unable to do"
+    },
+    "payments": "Payments by method",
+    "method": "Method",
+    "count": "Payments",
+    "amount": "Amount",
+    "pm": {
+      "cash": "Cash",
+      "card_on_site": "Card on site",
+      "pay_link": "Payment link",
+      "online": "Online"
+    },
+    "outstanding": "{count, plural, one {# completed job} other {# completed jobs}} not paid yet: {amount}",
+    "noOutstanding": "Every completed job is paid.",
+    "bySource": "Where bookings came from",
+    "source": {
+      "app": "Customer app",
+      "website": "Website",
+      "dashboard": "Dashboard",
+      "team_app": "Team app"
+    },
+    "byArea": "Top areas",
+    "noArea": "No area",
+    "cancellations": "Cancellation requests",
+    "cr": {
+      "pending": "Waiting",
+      "accepted": "Accepted",
+      "declined": "Declined",
+      "lapsed": "Not answered in time"
+    },
+    "noCancellations": "No cancellation requests.",
+    "cancelFees": "Late cancellation fees: {amount}",
+    "shop": "Cleany Shop",
+    "shopK": {
+      "placed": "Orders placed",
+      "delivered": "Delivered",
+      "sales": "Sales"
+    },
+    "topProducts": "Best sellers (delivered)",
+    "shopNote": "{cancelled} cancelled · delivery fees {fees}",
+    "companies": "Companies",
+    "lost": "Cancelled / unable",
+    "rating": "Rating",
+    "balance": "Wallet now",
+    "own": "Cleany's own",
+    "nothing": "Nothing in this period.",
+    "how": "Bookings received count requests made in the period; revenue counts jobs completed in it (VAT included); payments and wallet movements count what went through in it. Qatar time. Choose a company to see its own numbers.",
+    "howCompany": "Bookings received count requests made in the period; revenue counts jobs completed in it; order fees are what your category wallets paid Cleany, less refunds. Qatar time."
   }
 }
