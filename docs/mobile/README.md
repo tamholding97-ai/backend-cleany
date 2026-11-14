@@ -16,7 +16,7 @@ what the customer sees). Each later step adds a "What changed" section here (sec
 ## Contents
 
 1. The two APIs
-2. Every request: headers, answers, errors, tokens
+2. Every request: headers, answers, errors, tokens, photos
 3. Signing in (customer, company admin, employee)
 4. The customer app: booking and after
 5. The Partner app: the admin and the employee
@@ -95,6 +95,14 @@ their examples.
   Days are `YYYY-MM-DD` in Qatar time.
 - Money is in QAR, numbers with up to 2 decimals. `vatRate` is a **percent** (`5` = 5 %); it is `0` today.
 - Ids are UUIDs; references look like `CLN-40001` (bookings).
+
+### Photos you send
+
+- On the live server one request can carry up to **12 MB** in all (`POST /bookings/{id}/files` up to 110 MB).
+  Over that, the server's front door answers HTTP **413** before the API sees it (not JSON). So shrink photos
+  before sending (about 2000 px on the long side, JPEG quality 80: usually under 1 MB each); then 4 photos fit
+  easily, although each one may be up to 10 MB.
+- iPhone photos: send them as JPEG (HEIC photos coded in HEVC answer `MEDIA_NOT_ALLOWED`).
 
 ## 3. Signing in
 
@@ -833,6 +841,7 @@ App API (section 4.12): `GET /payments` adds the shop's payments and each row's 
 shop adds the categories' tiles, `stock.count`, `usedByTeam`, the rows' `summary`, the order's `payment` details,
 `history`, `mapUrl`, the items' `category`, the visit option's `endAt` and `address`; cancelling needs no body.
 Dashboard: a shop category's icon, colour and photo; a product's "Used by our team".
+The guide: section 2 "Photos you send" (the live server takes up to 12 MB per request, so shrink photos first).
 
 ## 9. What comes next
 
