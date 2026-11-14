@@ -21,7 +21,7 @@ import {
 } from "@cleany/rules/orders";
 import { readBooking, type WindowKey } from "@cleany/rules/settings";
 import type { BookingStatus } from "@cleany/rules/statuses";
-import { addDays, availableMembers, dayWindows, qatarDay, qatarTime } from "@cleany/rules/team";
+import { addDays, availableMembers, dayKey, dayWindows, openHours, qatarDay, qatarTime } from "@cleany/rules/team";
 import type { Queryable } from "./db";
 import { AppError } from "./errors";
 import { availabilityInputs } from "./team";
@@ -109,6 +109,17 @@ const ORDER_SELECT = `
     LEFT JOIN service_areas ar ON ar.key = b.area_key`;
 
 const num = (v: string | null) => (v === null ? null : Number(v));
+
+/** Booking form & rates: hours, times of day, VAT… */
+async function bookingSettings(q: Queryable) {
+  return readBooking((await q.query<{ value: unknown }>(`SELECT value FROM platform_settings WHERE key = 'booking'`)).rows[0]?.value ?? null);
+}
+
+/** The customer's time of day with its hours ("afternoon", 12:00–16:00), or null (immediate, or none) */
+const windowOf = (settings: ReturnType<typeof readBooking>, key: string | null) => {
+  const w = key ? settings.windows.find((x) => x.k === key) : null;
+  return w ? { key: w.k, from: w.from, to: w.to } : null;
+};
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
 async function lockOrder(q: Queryable, companyId: string, id: string) {
@@ -253,8 +264,13 @@ export async function listOrders(q: Queryable, companyId: string, query: z.infer
     oldest: "b.created_at",
     total: "b.total DESC NULLS LAST",
   }[query.sort];
-  const [counted, page] = await Promise.all([
-    q.query<{ tab: OrderTab; n: string }>(`SELECT ${ORDER_TAB_SQL} AS tab, count(*) AS n FROM bookings b WHERE ${where} GROUP BY 1`, values),
+  const [counted, page, settings] = await Promise.all([
+    q.query<{ tab: OrderTab; n: string; completed: string; to_assign: string }>(
+      `SELECT ${ORDER_TAB_SQL} AS tab, count(*) AS n, count(*) FILTER (WHERE b.status = 'completed') AS completed,
+              count(*) FILTER (WHERE b.status = 'confirmed') AS to_assign
+         FROM bookings b WHERE ${where} GROUP BY 1`,
+      values,
+    ),
     q.query<OrderRow & { team: string[]; cancel_pending: boolean }>(
       `${ORDER_SELECT.replace(
         "b.payment_method, b.payment_status",
@@ -266,11 +282,20 @@ export async function listOrders(q: Queryable, companyId: string, query: z.infer
         ORDER BY ${order}, b.created_at DESC LIMIT $7 OFFSET $8`,
       [...values, query.tab, query.pageSize, (query.page - 1) * query.pageSize],
     ),
+    bookingSettings(q),
   ]);
   const counts = Object.fromEntries(ORDER_TABS.map((t) => [t, Number(counted.rows.find((c) => c.tab === t)?.n ?? 0)])) as Record<OrderTab, number>;
+  const sum = (k: "n" | "completed" | "to_assign") => counted.rows.reduce((n, r) => n + Number(r[k]), 0);
   const list = page.rows;
   return {
-    counts,
+    counts: {
+      ...counts,
+      /** Home's totals: every order, the completed ones, and those waiting for the company (the New tab and the
+       *  accepted ones still without a team) */
+      total: sum("n"),
+      completed: sum("completed"),
+      waiting: counts.new + sum("to_assign"),
+    },
     total: counts[query.tab],
     page: query.page,
     pageSize: query.pageSize,
@@ -285,6 +310,8 @@ export async function listOrders(q: Queryable, companyId: string, query: z.infer
       area: r.area_en ? { nameEn: r.area_en, nameAr: r.area_ar } : null,
       preferredDate: r.preferred_date,
       timeWindow: r.time_window,
+      /** The customer's time of day with its hours */
+      window: windowOf(settings, r.time_window),
       immediate: r.booking_type === "immediate",
       startAt: iso(r.start_at),
       endAt: iso(r.end_at),
@@ -325,7 +352,12 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
   ]);
   // A quoted request's quotations (the live ones, and the earlier replaced) and its site visit; the customer's photos and
   // videos, and the inspection's photos
-  const [files, inspectionPhotos, finishPhotos] = await Promise.all([listBookingFiles(q, o.id), listBookingFiles(q, o.id, "inspection_photo"), listBookingFiles(q, o.id, "finish_photo")]);
+  const [files, inspectionPhotos, finishPhotos, settings] = await Promise.all([
+    listBookingFiles(q, o.id),
+    listBookingFiles(q, o.id, "inspection_photo"),
+    listBookingFiles(q, o.id, "finish_photo"),
+    bookingSettings(q),
+  ]);
   const [quotes, visits] = await Promise.all([
     q.query<QuoteRow>(`SELECT ${QUOTE_COLUMNS} FROM booking_quotes WHERE booking_id = $1 ORDER BY sent_at DESC`, [o.id]),
     q.query<{ id: string; start_at: Date; end_at: Date; status: string; staff_id: string | null; staff: string | null; findings: string | null; issue: string | null; inspected_at: Date | null }>(
@@ -383,6 +415,8 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
       immediate: o.booking_type === "immediate",
       preferredDate: o.preferred_date,
       timeWindow: o.time_window,
+      /** The customer's time of day with its hours: { key, from, to } */
+      window: windowOf(settings, o.time_window),
       altDate: o.alt_date,
       startAt: iso(o.start_at),
       endAt: iso(o.end_at),
@@ -444,7 +478,7 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
         }
       : null,
     /** A quoted request: what the final quotation adds and how long it lasts (the quotation screen's preview) */
-    quoteRules: o.pricing === "quote" ? { vatRate: await vatRateOf(q), validDays: FINAL_QUOTE_DAYS, visitMinutes: SITE_VISIT_MINUTES } : null,
+    quoteRules: o.pricing === "quote" ? { vatRate: settings.vatRate, validDays: FINAL_QUOTE_DAYS, visitMinutes: SITE_VISIT_MINUTES } : null,
     /** The customer's photos and videos (each API adds the address to fetch one) */
     files,
     /** The team's photos of the finished work */
@@ -517,6 +551,129 @@ export async function acceptOrder(q: Queryable, companyId: string, id: string, a
     await addEvent(q, o.id, actor, "status", { status: "confirmed", data: { start: start.toISOString(), end: end.toISOString() } });
     await notifyCustomer(q, o, "booking_confirmed", start);
   });
+}
+
+// ---------------------------------------------------------------- the times to offer (the Team app's pickers)
+
+export const slotsQuery = z.object({ day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "day: YYYY-MM-DD").optional() });
+
+const SLOT_MINUTES = 30;
+
+/** Every half hour from `from` until before `to`, on the Qatar day */
+const halfHours = (day: string, from: string, to: string) => {
+  const out: Date[] = [];
+  for (let t = qatarTime(day, from).getTime(); t < qatarTime(day, to).getTime(); t += SLOT_MINUTES * 60_000) out.push(new Date(t));
+  return out;
+};
+
+async function closedOn(q: Queryable, day: string) {
+  return (await q.query(`SELECT 1 FROM service_closed_days WHERE day = $1::date`, [day])).rows.length ? [day] : [];
+}
+
+/**
+ * The arrival times to offer when accepting: every half hour inside the customer's time of day on their day or
+ * alternative day (immediate: today and tomorrow, any time open; quoted work: from the day after the site visit, any
+ * time open), each `free` when a trained team is free for the whole visit then, else `reason`: past · closed ·
+ * outside_window · no_team (the shifts can't make the team then) · full (they're busy). POST /accept with a free one.
+ */
+export async function acceptSlots(q: Queryable, companyId: string, id: string, query: z.infer<typeof slotsQuery>) {
+  const o = (await q.query<OrderRow>(`${ORDER_SELECT} WHERE b.id = $1 AND b.company_id = $2`, [id, companyId])).rows[0];
+  if (!o) throw new AppError("ORDER_NOT_FOUND", "This order doesn't exist");
+  if (!canOrder("accept", o.status) || (o.pricing === "quote" && o.status !== "quote_accepted")) throw wrongStep();
+  const now = new Date();
+  const today = qatarDay(now);
+  const visitDay =
+    o.pricing === "quote"
+      ? (
+          await q.query<{ day: string }>(
+            `SELECT to_char((start_at AT TIME ZONE 'Asia/Qatar')::date + 1, 'YYYY-MM-DD') AS day FROM booking_site_visits
+              WHERE booking_id = $1 AND status = 'done' ORDER BY start_at DESC LIMIT 1`,
+            [o.id],
+          )
+        ).rows[0]?.day
+      : null;
+  const quotedFrom = o.pricing === "quote" ? (visitDay && visitDay > today ? visitDay : today) : null;
+  const days = quotedFrom
+    ? Array.from({ length: 14 }, (_, i) => addDays(quotedFrom, i))
+    : o.booking_type === "immediate"
+      ? [today, addDays(today, 1)]
+      : ([o.preferred_date, o.alt_date].filter(Boolean) as string[]);
+  const day = query.day ?? days.find((d) => d >= today) ?? days[0];
+  const [settings, workHours] = await Promise.all([bookingSettings(q), workHoursOf(q, companyId)]);
+  const window = quotedFrom || o.booking_type === "immediate" ? null : windowOf(settings, o.time_window);
+  const hours = Number(o.hours ?? 2);
+  const needed = o.workers ?? 1;
+  const open = day ? openHours(settings.hours[dayKey(day)], workHours, day) : null;
+  const from = window?.from ?? open?.[0];
+  const to = window?.to ?? open?.[1];
+  if (!day || !from || !to) return { days, day: day ?? null, window, hours, needed, slots: [] };
+  const closedDays = await closedOn(q, day);
+  const starts = halfHours(day, from, to);
+  const inputs = await availabilityInputs(q, companyId, new Date(starts[0].getTime() - 86_400_000), new Date(starts[starts.length - 1].getTime() + 2 * 86_400_000), o.id);
+  const types = (await q.query<{ type_key: string }>(`SELECT type_key FROM booking_lines WHERE booking_id = $1`, [o.id])).rows.map((r) => r.type_key);
+  const gap = 30 * 60_000;
+  const slots = starts.map((start) => {
+    const problem = arrivalProblem(start, {
+      window: o.time_window,
+      preferredDate: o.preferred_date,
+      altDate: o.alt_date,
+      immediate: o.booking_type === "immediate",
+      quotedFrom,
+      hours,
+      settings,
+      closedDays,
+      workHours,
+      now,
+    });
+    if (problem) return { start: start.toISOString(), free: false, reason: problem };
+    const end = new Date(start.getTime() + Math.round(hours * 60) * 60_000);
+    const held = inputs.holds.filter((h) => h.start.getTime() < end.getTime() + gap && h.end.getTime() > start.getTime() - gap).reduce((n, h) => n + h.workers, 0);
+    const free = availableMembers(inputs.members, inputs.busy, { start, end, types }).length >= needed + held;
+    const staffed = availableMembers(inputs.members, [], { start, end, types }).length >= needed;
+    return { start: start.toISOString(), free, reason: free ? null : staffed ? "full" : "no_team" };
+  });
+  return { days, day, window, hours, needed, slots };
+}
+
+/**
+ * The site visit's times to offer: every half hour inside the customer's time of day (any time open when immediate)
+ * on their day and alternative day (once those have passed: the next 7 days), each with how many technicians are
+ * trained for the request's services and free for the 45 minutes (`technicians`), `free` when one is, else `reason`:
+ * past · closed · no_team · full. GET /orders/{id}/visit-candidates?start= says who, then POST /site-visit.
+ */
+export async function visitSlots(q: Queryable, companyId: string, id: string, query: z.infer<typeof slotsQuery>) {
+  const o = (await q.query<OrderRow>(`${ORDER_SELECT} WHERE b.id = $1 AND b.company_id = $2`, [id, companyId])).rows[0];
+  if (!o) throw new AppError("ORDER_NOT_FOUND", "This order doesn't exist");
+  if (o.pricing !== "quote" || !canOrder("scheduleVisit", o.status)) throw wrongStep();
+  const now = new Date();
+  const today = qatarDay(now);
+  const asked = o.booking_type === "immediate" ? [today, addDays(today, 1)] : ([o.preferred_date, o.alt_date].filter((d) => d && d >= today) as string[]);
+  const days = asked.length ? asked : Array.from({ length: 7 }, (_, i) => addDays(today, i));
+  const day = query.day ?? days[0];
+  const [settings, workHours] = await Promise.all([bookingSettings(q), workHoursOf(q, companyId)]);
+  const window = o.booking_type === "immediate" ? null : windowOf(settings, o.time_window);
+  const open = openHours(settings.hours[dayKey(day)], workHours, day);
+  const from = window?.from ?? open?.[0];
+  const to = window?.to ?? open?.[1];
+  if (!from || !to) return { days, day, window, minutes: SITE_VISIT_MINUTES, slots: [] };
+  const closed = (await closedOn(q, day)).length > 0;
+  const starts = halfHours(day, from, to);
+  const inputs = await availabilityInputs(q, companyId, new Date(starts[0].getTime() - 86_400_000), new Date(starts[starts.length - 1].getTime() + 86_400_000), o.id);
+  const types = (await q.query<{ type_key: string }>(`SELECT type_key FROM booking_lines WHERE booking_id = $1`, [o.id])).rows.map((r) => r.type_key);
+  const slots = starts.map((start) => {
+    const end = new Date(start.getTime() + SITE_VISIT_MINUTES * 60_000);
+    const reasonOf = () => {
+      if (start.getTime() < now.getTime()) return "past";
+      if (closed || !open || start < qatarTime(day, open[0]) || end > qatarTime(day, open[1])) return "closed";
+      return null;
+    };
+    const why = reasonOf();
+    if (why) return { start: start.toISOString(), free: false, technicians: 0, reason: why };
+    const technicians = availableMembers(inputs.members, inputs.busy, { start, end, types }).length;
+    const staffed = availableMembers(inputs.members, [], { start, end, types }).length > 0;
+    return { start: start.toISOString(), free: technicians > 0, technicians, reason: technicians > 0 ? null : staffed ? "full" : "no_team" };
+  });
+  return { days, day, window, minutes: SITE_VISIT_MINUTES, slots };
 }
 
 /** Who can do it: trained for every service, on shift and free for the whole visit (this order's own team included) */
@@ -822,7 +979,7 @@ export const finalQuoteBody = z.object({
 
 /** VAT in percent (Booking form & rates) */
 async function vatRateOf(q: Queryable) {
-  return readBooking((await q.query<{ value: unknown }>(`SELECT value FROM platform_settings WHERE key = 'booking'`)).rows[0]?.value ?? null).vatRate;
+  return (await bookingSettings(q)).vatRate;
 }
 
 /** The final quotation, after the inspection (valid 3 days; a new one replaces it): inspected → quote_sent */

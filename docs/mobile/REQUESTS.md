@@ -164,11 +164,14 @@ first: it explains the APIs, the flows and what changed.
 | P8 | Done | `reason` optional (up to 500 characters; send `{}` without one), shown to the customer as `booking.cancelReason`. |
 | P9 | Done | Allowed: the amount is kept as taken; `money.collected` and `money.balance` give "collected X of Y"; less than the total leaves `paymentStatus: outstanding`, the rest can be collected later, and the customer's booking shows it in `due`. |
 | P18 | Step 3 | Decided (0.3). |
-| Order totals | Step 2 | `counts` per tab is there now; `total`, `completed` and `waiting` for Home: step 2. |
+| Order totals | Done | `GET /orders` → `counts { new, upcoming, active, past, total, completed, waiting }`; `waiting` = the New tab plus the accepted orders still without a team. |
 | P10 | Done | Section 1. |
 | P14 | Done | `quoteRules { vatRate (percent), validDays, visitMinutes }` on the job and the order. |
 | P17 | Done | `startOpensAt` on the order, the job and My jobs' rows: an hour before the arrival time (the API doesn't refuse an earlier start). |
-| P11, P12, P13, P16 | Step 2 | Time of day on orders, free times when accepting and for site visits, team load. |
+| P11 | Done | `window { key, from, to }` on the order rows and the order (`timeWindow` stays the key). |
+| P12 | Done | `GET /orders/{id}/slots?day=`: every half hour inside the customer's time of day, `free` or a `reason`; then `POST /accept`. |
+| P13 | Done | `GET /orders/{id}/visit-slots?day=` with the free `technicians` per time; the visit's length is `quoteRules.visitMinutes` (45). |
+| P16 | Done | `jobsToday` on each member of `GET /team`. |
 | P15 | Answer | README §6: `quote_accepted` and `inspected` are in **New** (the company has the next step), `visit_scheduled` and `quote_sent` in Current. |
 | P4 | Done | Section 1. |
 | P5 | Done | Every kind for admins and employees with its `data` (README §5.5); employees have their own bell (`GET /staff/notices`) and push registration (`POST /staff/devices/register`). Push itself waits for Firebase (B1). |

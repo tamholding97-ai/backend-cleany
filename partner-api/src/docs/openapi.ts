@@ -50,6 +50,7 @@ const ORDER_EXAMPLE = {
     immediate: false,
     preferredDate: "2026-11-16",
     timeWindow: "afternoon",
+    window: { key: "afternoon", from: "12:00", to: "16:00" },
     altDate: null,
     startAt: "2026-11-16T10:00:00.000Z",
     endAt: "2026-11-16T14:00:00.000Z",
@@ -882,8 +883,9 @@ const ROUTES: RouteDoc[] = [
     tag: "Team & schedule",
     access: "signedIn",
     summary: "The company's team (not the removed), the services they can be trained for (its categories'; Cleany's: all), and the services it sells that nobody active is trained for",
+    description: "Each member's `jobsToday`: their jobs and site visits today (Qatar), done or still to come.",
     example: {
-      members: [{ id: "…", name: "Maria Santos", nameAr: "ماريا سانتوس", phone: "+97455121001", jobTitle: "Team leader", skills: ["res_regular", "deep_home"], shift: { days: ["sat", "sun", "mon", "tue", "wed", "thu"], from: "08:00", to: "17:00", hours: { thu: { from: "08:00", to: "13:00" } }, dates: { "2026-11-20": { from: "14:00", to: "19:00" } } }, daysOff: ["2026-12-01"], status: "active", notes: "" }],
+      members: [{ id: "…", name: "Maria Santos", nameAr: "ماريا سانتوس", phone: "+97455121001", jobTitle: "Team leader", skills: ["res_regular", "deep_home"], shift: { days: ["sat", "sun", "mon", "tue", "wed", "thu"], from: "08:00", to: "17:00", hours: { thu: { from: "08:00", to: "13:00" } }, dates: { "2026-11-20": { from: "14:00", to: "19:00" } } }, daysOff: ["2026-12-01"], status: "active", notes: "", jobsToday: 2 }],
       services: [{ key: "res_regular", categoryKey: "residential_cleaning", nameEn: "Regular home cleaning", nameAr: "…", categoryEn: "Residential Cleaning", categoryAr: "…" }],
       days: ["sat", "sun", "mon", "tue", "wed", "thu", "fri"],
       uncovered: [{ key: "deep_upholstery", nameEn: "Sofas, carpets and mattresses" }],
@@ -953,9 +955,16 @@ const ROUTES: RouteDoc[] = [
     access: "signedIn",
     summary: "The company's orders in a tab, a page at a time (`tab`: new · upcoming · active · past), and each tab's count",
     description:
-      "New: to accept (and cancellation requests). Upcoming: accepted, still to come. Active: assigned today, or in progress. Past: done, cancelled or unable (all of them). Query: `q` (reference, name or phone), `category`, `from` and `to` (the visit's day), `sort`: visit (soonest first; Past latest first; the default) · newest · oldest · total, `page`, `pageSize` (50, up to 100).",
+      "New: to accept (and cancellation requests). Upcoming: accepted, still to come. Active: assigned today, or in progress. Past: done, cancelled or unable (all of them). `counts` also has Home's totals: `total` (every order), `completed` and `waiting` (waiting for the company: the New tab and the accepted ones still without a team). Each row's `window`: the customer's time of day with its hours. Query: `q` (reference, name or phone), `category`, `from` and `to` (the visit's day), `sort`: visit (soonest first; Past latest first; the default) · newest · oldest · total, `page`, `pageSize` (50, up to 100).",
     query: ["tab", "q", "category", "from", "to", "sort", "page", "pageSize"],
-    example: { counts: { new: 1, upcoming: 0, active: 0, past: 1 }, total: 1, page: 1, pageSize: 50, pages: 1, orders: [{ id: "…", ref: "CLN-40002", status: "received", category: { key: "deep_cleaning", nameEn: "Deep Cleaning" }, customer: "Fatima Al-Kaabi", preferredDate: "2026-11-16", timeWindow: "afternoon", startAt: null, workers: 2, hours: 4, total: 504, team: [] }] },
+    example: {
+      counts: { new: 1, upcoming: 0, active: 0, past: 1, total: 2, completed: 1, waiting: 1 },
+      total: 1,
+      page: 1,
+      pageSize: 50,
+      pages: 1,
+      orders: [{ id: "…", ref: "CLN-40002", status: "received", category: { key: "deep_cleaning", nameEn: "Deep Cleaning" }, customer: "Fatima Al-Kaabi", preferredDate: "2026-11-16", timeWindow: "afternoon", window: { key: "afternoon", from: "12:00", to: "16:00" }, startAt: null, workers: 2, hours: 4, total: 504, team: [] }],
+    },
   },
   {
     method: "get",
@@ -972,6 +981,30 @@ const ROUTES: RouteDoc[] = [
     errors: [["ORDER_NOT_FOUND", "Not this company's"]],
   },
   { method: "get", path: "/api/v1/orders/{id}/files/{fileId}", tag: "Orders", access: "signedIn", summary: "One of the order's files: the customer's photos or videos, or the inspection's photos", description: FILE_TEXT, file: true, errors: [["ORDER_NOT_FOUND", "Not this company's"], ["FILE_NOT_FOUND", "Not this order's"]] },
+  {
+    method: "get",
+    path: "/api/v1/orders/{id}/slots",
+    tag: "Orders",
+    access: "signedIn",
+    summary: "The arrival times to offer when accepting: every half hour inside the customer's time of day, each free when a trained team is free for the whole visit",
+    description:
+      "`days`: the days it can be accepted on (the customer's day and alternative day; immediate: today and tomorrow; quoted work: the 14 days from the day after the site visit, any time open). Query `day` (YYYY-MM-DD; default the first of them). Each slot: `start`, `free`, else `reason`: `past` · `closed` · `outside_window` · `no_team` (the shifts can't make the team then) · `full` (they're busy). `hours`: the visit's length; `needed`: the team size. Then POST /accept with a free `start`.",
+    query: ["day"],
+    example: { days: ["2026-11-16", "2026-11-17"], day: "2026-11-16", window: { key: "afternoon", from: "12:00", to: "16:00" }, hours: 4, needed: 2, slots: [{ start: "2026-11-16T09:00:00.000Z", free: true, reason: null }, { start: "2026-11-16T09:30:00.000Z", free: false, reason: "full" }] },
+    errors: [["ORDER_NOT_FOUND", "Not this company's"], ["WRONG_STEP", "Not waiting to be accepted (a quoted request: once its quotation is accepted)"]],
+  },
+  {
+    method: "get",
+    path: "/api/v1/orders/{id}/visit-slots",
+    tag: "Orders",
+    access: "signedIn",
+    summary: "The site visit's times to offer: every half hour inside the customer's time of day, with how many trained technicians are free for the 45 minutes",
+    description:
+      "A request priced by quotation whose visit can be booked or moved. `days`: the customer's day and alternative day (once passed: the next 7 days; immediate: today and tomorrow). Query `day` (YYYY-MM-DD). Each slot: `start`, `free`, `technicians` (how many are free), else `reason`: `past` · `closed` · `no_team` · `full`. Then GET /visit-candidates?start= for who, and POST /site-visit.",
+    query: ["day"],
+    example: { days: ["2026-11-15"], day: "2026-11-15", window: { key: "morning", from: "08:00", to: "12:00" }, minutes: 45, slots: [{ start: "2026-11-15T05:00:00.000Z", free: true, technicians: 1, reason: null }] },
+    errors: [["ORDER_NOT_FOUND", "Not this company's"], ["WRONG_STEP", "Not a quoted request whose visit can be booked now"]],
+  },
   { method: "get", path: "/api/v1/orders/{id}/candidates", tag: "Orders", access: "signedIn", summary: "Who can do it: every active member, `free` when trained for every service and free for the whole visit, else `reason` (busy, not_trained)", example: { needed: 2, members: [{ id: "…", name: "Joy Mendoza", free: true, reason: null }] } },
   {
     method: "post",

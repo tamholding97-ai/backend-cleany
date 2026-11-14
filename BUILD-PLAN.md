@@ -340,7 +340,10 @@ the company pages.
    arrival time, shown by the app, not enforced); the employees' own notices (migration `016_staff_notices`: a job
    given or taken off, moved or cancelled, a site visit, the customer's answer to their quotation) with
    `GET /staff/notices` and push registration (`POST /staff/devices/register`; push itself with Firebase); every
-   notice kind and its `data` documented for both roles. Next: the admin's helpers (time of day, free times, totals).
+   notice kind and its `data` documented for both roles.
+   Part 4 done (14 November), and with it step 2: the customer's time of day with its hours (`window`) on orders;
+   the times to offer when accepting (`GET /orders/{id}/slots`) and for the site visit (`/visit-slots`, with the
+   free technicians); Home's totals (`counts.total`, `completed`, `waiting`); each member's `jobsToday`.
 3. **Cleany Shop in the Team app:** shop orders for Cleany's company: accept or reject, assign a driver,
    picked up, on the way, delivered with photos and the payment.
 4. **The customer app's other requests (P2, then P3):** sessions, areas with their outlines, the booking form

@@ -1417,3 +1417,82 @@ describe("[step2c] the employee's My jobs and notices", () => {
     for (const s of [first, second]) data(await company("DELETE", `/api/v1/team/${s}/login`, { token: sidra }));
   });
 });
+
+describe("[step2d] the admin's helpers: the times to offer, the time of day's hours, Home's totals, jobs today", () => {
+  const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
+  // A Saturday further ahead than the other tests' days
+  const day = nextDay(6, 9);
+  let sidra, cleany, id, quoted;
+
+  test("[step2d] accepting: the half hours of the customer's morning, free ones first offered, then accepted", async () => {
+    const b = data(
+      await call("POST", "/api/v1/bookings", {
+        body: {
+          companyId: SIDRA,
+          category: "residential_cleaning",
+          types: ["res_regular"],
+          rooms: 1,
+          workers: 1,
+          schedule: { type: "scheduled", date: day, window: "morning" },
+          contact: { name: "Helpers", phone: "+974 5555 0140" },
+          address: { area: "al_sadd", street: "Street 40" },
+        },
+      }),
+      201,
+    );
+    id = b.id;
+    sidra = await companyLogin("ops@sidra.qa");
+    const s = data(await company("GET", `/api/v1/orders/${id}/slots`, { token: sidra }));
+    assert.deepEqual([s.days, s.day, s.window, s.needed], [[day], day, { key: "morning", from: "08:00", to: "12:00" }, 1]);
+    assert.equal(s.slots.length, 8, "08:00 to 11:30");
+    assert.equal(s.slots[0].start, `${day}T05:00:00.000Z`);
+    const free = s.slots.find((x) => x.free);
+    assert.ok(free, "a free time");
+    const other = data(await company("GET", `/api/v1/orders/${id}/slots?day=${nextDay(0, 9)}`, { token: sidra }));
+    assert.ok(other.slots.every((x) => !x.free && x.reason === "outside_window"), "not the customer's day");
+    expectError(await company("GET", `/api/v1/orders/${id}/slots?day=soon`, { token: sidra }), 200, "VALIDATION_ERROR");
+    const order = data(await company("POST", `/api/v1/orders/${id}/accept`, { token: sidra, body: { start: free.start } }));
+    assert.deepEqual([order.order.status, order.order.window], ["confirmed", { key: "morning", from: "08:00", to: "12:00" }]);
+    expectError(await company("GET", `/api/v1/orders/${id}/slots`, { token: sidra }), 200, "WRONG_STEP");
+  });
+
+  test("[step2d] Home's totals and each row's time of day; the team's jobs today", async () => {
+    const list = data(await company("GET", "/api/v1/orders?tab=upcoming", { token: sidra }));
+    const c = list.counts;
+    assert.equal(c.total, c.new + c.upcoming + c.active + c.past);
+    assert.ok(c.waiting >= 1, "this one waits for a team");
+    assert.ok(typeof c.completed === "number");
+    assert.deepEqual(list.orders.find((o) => o.id === id)?.window, { key: "morning", from: "08:00", to: "12:00" });
+    const team = data(await company("GET", "/api/v1/team", { token: sidra }));
+    assert.ok(team.members.length > 0 && team.members.every((m) => Number.isInteger(m.jobsToday)));
+  });
+
+  test("[step2d] a site visit's times: the customer's afternoon, with the technicians free", async () => {
+    // A Sunday: Cleany's AC technician works Sunday to Friday afternoons
+    const visitDay = nextDay(0, 9);
+    const b = data(
+      await call("POST", "/api/v1/bookings", {
+        body: {
+          category: "ac_maintenance",
+          types: ["ac_repair"],
+          wantsQuote: true,
+          schedule: { type: "scheduled", date: visitDay, window: "afternoon" },
+          contact: { name: "Helpers AC", phone: "+974 5555 0141" },
+          address: { area: "west_bay" },
+        },
+      }),
+      201,
+    );
+    quoted = b.id;
+    cleany = await companyLogin("ops@cleany.qa");
+    expectError(await company("GET", `/api/v1/orders/${quoted}/slots`, { token: cleany }), 200, "WRONG_STEP");
+    const v = data(await company("GET", `/api/v1/orders/${quoted}/visit-slots`, { token: cleany }));
+    assert.deepEqual([v.day, v.window, v.minutes], [visitDay, { key: "afternoon", from: "12:00", to: "16:00" }, 45]);
+    const free = v.slots.find((x) => x.free);
+    assert.ok(free && free.technicians >= 1, "Rahul works afternoons");
+    const who = data(await company("GET", `/api/v1/orders/${quoted}/visit-candidates?start=${encodeURIComponent(free.start)}`, { token: cleany })).members.find((m) => m.free);
+    const booked = data(await company("POST", `/api/v1/orders/${quoted}/site-visit`, { token: cleany, body: { start: free.start, staffId: who.id } }));
+    assert.equal(booked.order.status, "visit_scheduled");
+    expectError(await company("GET", `/api/v1/orders/${id}/visit-slots`, { token: sidra }), 200, "WRONG_STEP", "not a quoted request");
+  });
+});

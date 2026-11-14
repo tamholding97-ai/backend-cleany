@@ -15,6 +15,9 @@ import {
   sendFinalQuote,
   siteVisitBody,
   visitCandidates,
+  acceptSlots,
+  visitSlots,
+  slotsQuery,
   collectPayment,
   listOrders,
   loadOrder,
@@ -157,3 +160,11 @@ export const cancellationRoute = route<{ id: string }>(async ({ req, params, use
   const body = await parseBody(req, cancelDecisionBody);
   return run(user, params.id, (q) => decideCancellation(q, user.companyId, params.id, actor(user), body));
 });
+
+// GET /api/v1/orders/:id/slots?day=YYYY-MM-DD -> { days, day, window, hours, needed, slots: [{ start, free, reason }] }
+//   (the arrival times to offer when accepting: POST /accept with a free one)
+export const slotsRoute = route<{ id: string }>(async ({ req, params, user }) => ok(await acceptSlots(db, user.companyId, params.id, parseQuery(req, slotsQuery))), { empty: null });
+
+// GET /api/v1/orders/:id/visit-slots?day=YYYY-MM-DD -> { days, day, window, minutes, slots: [{ start, free, technicians, reason }] }
+//   (the site visit's times to offer: then GET /visit-candidates?start= for who, and POST /site-visit)
+export const visitSlotsRoute = route<{ id: string }>(async ({ req, params, user }) => ok(await visitSlots(db, user.companyId, params.id, parseQuery(req, slotsQuery))), { empty: null });

@@ -4,8 +4,8 @@ For the developers of the **Cleany customer app** and the **Cleany Partner app**
 that helps them. Read this file first, then `REQUESTS.md` (the answer to your list "What the Cleany apps need from the
 backend", item by item). For every field, type and error code, the live Swagger is the source of truth.
 
-Last updated **14 November 2026** (step 1 of your requests, and step 2's first three parts: the quotation flow, the
-end of a job, My jobs and notifications). Each later step adds a "What changed" section here (section 8).
+Last updated **14 November 2026** (step 1 of your requests, and step 2: the quotation flow, the end of a job, My jobs
+and notifications, the admin's helpers). Each later step adds a "What changed" section here (section 8).
 
 > **For Claude:** treat this guide and the Swagger JSON as the contract. Fetch `…/api/openapi.json` of each API when
 > you need a field's exact name or type, branch on `code` (never on `message`), and keep every status name in one
@@ -261,14 +261,20 @@ the whole address. `isDefault: true` makes it the default (the earlier one stops
 ### 5.1 The admin: a normal service
 
 1. `GET /orders?tab=new|upcoming|active|past` (+ `q`, `category`, `from`, `to`, `sort`, `page`) → `orders[]` and
-   `counts` per tab. Your **New** = `new`; **Current** = `upcoming` + `active`; **History** = `past`.
+   `counts` per tab. Your **New** = `new`; **Current** = `upcoming` + `active`; **History** = `past`. For Home,
+   `counts` also has `total` (every order), `completed` and `waiting` (the New tab plus the accepted orders still
+   without a team: "N orders waiting for you"). Each row has `window { key, from, to }`: the customer's time of
+   day with its hours (also on the order).
 2. `GET /orders/{id}`: the order (customer, address, answers, files, services, money and the order fee, team,
    payments, timeline) and **`can`**: the steps open now, each a POST below. Every step answers the order as it is
    after it, so the screen just redraws.
-3. `POST /orders/{id}/accept { start }`: an exact arrival time inside the customer's time of day (`received` →
-   `confirmed`). Errors: `TIME_OUTSIDE_WINDOW`, `TIME_CLOSED`, `NO_TEAM_FREE`, `TIME_PAST`.
+3. **The times to offer:** `GET /orders/{id}/slots?day=` → `days` (the days it can be accepted on), `window`,
+   `hours`, `needed` and `slots[{ start, free, reason }]`: every half hour inside the customer's time of day, `free`
+   when a trained team is free for the whole visit, else `reason` (`past` · `closed` · `outside_window` · `no_team` ·
+   `full`). Then `POST /orders/{id}/accept { start }` with a free one (`received` → `confirmed`). Errors:
+   `TIME_OUTSIDE_WINDOW`, `TIME_CLOSED`, `NO_TEAM_FREE`, `TIME_PAST`.
 4. `GET /orders/{id}/candidates` → who is free and trained; `POST /orders/{id}/assign { staffIds }` (exactly the
-   team size) → `assigned`.
+   team size) → `assigned`. The team list (`GET /team`) has each member's `jobsToday`.
 5. The team: `POST /orders/{id}/start` (**straight from `assigned`**: On the way and Arrived are optional),
    `/checklist { done: [line ids] }`, `/finish` (→ `completed`; up to 4 photos, section 5.4), `/payment { method:
    cash, amount }` (section 5.4).
@@ -317,9 +323,11 @@ received → (admin) POST /orders/{id}/site-visit { start, staffId } → visit_s
          → (customer) POST /bookings/{id}/quote/decline → quote_declined (closed)
 ```
 
-- **Booking the visit (admin):** `GET /orders/{id}/visit-candidates?start=` → who is free and trained then (45
-  minutes: `quoteRules.visitMinutes`); `POST /orders/{id}/site-visit { start, staffId }`. Moving it: the same call
-  again. The technician sees it in `GET /staff/schedule` as a `site_visit` item.
+- **Booking the visit (admin):** `GET /orders/{id}/visit-slots?day=` → `days`, `window`, `minutes` (45) and
+  `slots[{ start, free, technicians, reason }]` (every half hour inside the customer's time of day, with how many
+  trained technicians are free); then `GET /orders/{id}/visit-candidates?start=` → who; then
+  `POST /orders/{id}/site-visit { start, staffId }`. Moving it: the same call again. The technician sees it in My
+  jobs and gets a `visit_assigned` notice.
 - **The inspection (employee):** `POST /staff/jobs/{id}/inspection` as JSON `{ issue, findings? }` or as
   `multipart/form-data` with the fields `issue`, `findings` and `photos` (0–4 pictures, JPG, PNG or WebP, 10 MB each;
   iPhone photos as JPEG). The photos come back in `siteVisit.photos` (each with its `url`), for the admin
@@ -490,10 +498,17 @@ Companies API:
 - `order.startOpensAt` on the order and the job (and on My jobs' rows).
 - The employee's notices (section 5.5) are created as things happen; the admin's notice kinds are listed there.
 
-## 9. What comes next
+### Step 2, part 4: the admin's helpers (14 November)
 
-**Step 2, the last part (the admin's helpers):** the customer's time of day on orders (`timeWindow { key, from, to }`),
-the free times when accepting and booking a site visit, totals for Home, each member's jobs today.
+Companies API:
+
+- New: **`GET /orders/{id}/slots`** (the arrival times to offer when accepting) and **`GET /orders/{id}/visit-slots`**
+  (the site visit's times, with the free technicians).
+- `GET /orders`: `counts.total`, `counts.completed`, `counts.waiting`; each row's `window { key, from, to }` (also
+  `order.window` on the order). `timeWindow` stays the key.
+- `GET /team`: each member's `jobsToday`.
+
+## 9. What comes next
 
 **Step 3, Cleany Shop in the Partner app:** shop orders for Cleany's own company (its drivers are Cleany team members
 with employee IDs): accept or reject, assign, picked up, on the way, delivered with photos and the payment.
