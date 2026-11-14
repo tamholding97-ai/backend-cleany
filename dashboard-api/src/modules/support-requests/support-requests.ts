@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SUPPORT_RESOLUTIONS, SUPPORT_STATUSES, SUPPORT_TYPES } from "@cleany/rules/support";
 import { privateFileHeaders } from "@cleany/server/files";
 import { audit } from "@/lib/audit";
 import { queryOne, queryRows, withTransaction } from "@/lib/db";
@@ -13,8 +14,8 @@ import { notifyMember } from "@/modules/notifications/notifications.service";
 // request open → in review → resolved. A customer writing again opens a resolved request again.
 
 const blank = (v: unknown) => (v === "" || v === null ? undefined : v);
-const STATUSES = ["open", "in_review", "resolved"] as const;
-const TYPES = ["booking", "team", "damage", "payment", "app", "account", "other"] as const;
+const STATUSES = SUPPORT_STATUSES;
+const TYPES = SUPPORT_TYPES;
 
 const listQuery = z.object({
   status: z.preprocess(blank, z.enum([...STATUSES, "all"]).default("open")),
@@ -34,6 +35,7 @@ interface Row {
   description: string;
   contact_phone: string | null;
   status: string;
+  resolution: string | null;
   member_id: string;
   member_name: string;
   member_email: string | null;
@@ -50,7 +52,7 @@ interface Row {
   resolved_at: Date | null;
 }
 
-const SELECT = `SELECT s.id, s.ref, s.type, s.description, s.contact_phone, s.status, s.member_id, m.name AS member_name, m.email AS member_email, m.phone AS member_phone,
+const SELECT = `SELECT s.id, s.ref, s.type, s.description, s.contact_phone, s.status, s.resolution, s.member_id, m.name AS member_name, m.email AS member_email, m.phone AS member_phone,
                        s.booking_id, b.ref AS booking_ref, s.company_id, COALESCE(NULLIF(co.name_en, ''), co.legal_name) AS company_en, co.name_ar AS company_ar,
                        (SELECT count(*)::int FROM attachments a WHERE a.owner_type = 'support_request' AND a.owner_id = s.id AND a.status = 'active') AS photos,
                        -- the customer wrote last (or nobody answered yet): waiting for the team
@@ -67,6 +69,8 @@ const present = (r: Row) => ({
   type: r.type,
   description: r.description,
   status: r.status,
+  /** What the team did about it: reclean · refund · partial_refund · credit · explained · no_action · other */
+  resolution: r.resolution,
   customer: { id: r.member_id, name: r.member_name, email: r.member_email, phone: r.member_phone, callBack: r.contact_phone },
   booking: r.booking_id ? { id: r.booking_id, ref: r.booking_ref } : null,
   company: r.company_id ? { id: r.company_id, nameEn: r.company_en, nameAr: r.company_ar } : null,
@@ -106,21 +110,32 @@ async function load(id: string) {
   const r = /^[0-9a-f-]{36}$/i.test(id) ? await queryOne<Row>(`${SELECT} WHERE s.id = $1`, [id]) : null;
   if (!r) throw new AppError("REQUEST_NOT_FOUND", "This request doesn't exist");
   const [events, photos] = await Promise.all([
-    queryRows<{ id: string; kind: string; actor_type: string; by: string | null; body: string | null; status: string | null; created_at: Date }>(
-      `SELECT e.id::text, e.kind, e.actor_type, CASE WHEN e.actor_type = 'admin' THEN u.name END AS by, e.body, e.status, e.created_at
+    queryRows<{ id: string; kind: string; actor_type: string; by: string | null; body: string | null; status: string | null; photos: string[]; created_at: Date }>(
+      `SELECT e.id::text, e.kind, e.actor_type, CASE WHEN e.actor_type = 'admin' THEN u.name END AS by, e.body, e.status, e.photos::text[] AS photos, e.created_at
          FROM support_request_events e LEFT JOIN users u ON u.id = e.actor_id AND e.actor_type = 'admin'
         WHERE e.request_id = $1 ORDER BY e.created_at, e.id`,
       [r.id],
     ),
-    queryRows<{ id: string; width: number | null; height: number | null }>(
-      `SELECT id, width, height FROM attachments WHERE owner_type = 'support_request' AND owner_id = $1 AND status = 'active' ORDER BY sort_order`,
+    queryRows<{ id: string; purpose: string; width: number | null; height: number | null }>(
+      `SELECT id, purpose, width, height FROM attachments WHERE owner_type = 'support_request' AND owner_id = $1 AND status = 'active' ORDER BY sort_order, created_at`,
       [r.id],
     ),
   ]);
+  const photo = (p: { id: string; width: number | null; height: number | null }) => ({ id: p.id, url: `/api/v1/support-requests/${r.id}/photos/${p.id}`, width: p.width, height: p.height });
   return {
     ...present(r),
-    photos: photos.map((p) => ({ id: p.id, url: `/api/v1/support-requests/${r.id}/photos/${p.id}`, width: p.width, height: p.height })),
-    events: events.map((e) => ({ id: e.id, kind: e.kind, from: e.actor_type, by: e.by, body: e.body, status: e.status, createdAt: e.created_at.toISOString() })),
+    /** The request's own photos (a reply's are on its message) */
+    photos: photos.filter((p) => p.purpose === "photo").map(photo),
+    events: events.map((e) => ({
+      id: e.id,
+      kind: e.kind,
+      from: e.actor_type,
+      by: e.by,
+      body: e.body,
+      status: e.status,
+      photos: e.photos.map((id) => photos.find((p) => p.id === id)).filter((p) => p !== undefined).map(photo),
+      createdAt: e.created_at.toISOString(),
+    })),
   };
 }
 
@@ -133,8 +148,10 @@ const actBody = z
     body: z.string().trim().max(2000).optional(),
     internal: z.boolean().default(false),
     status: z.enum(STATUSES).optional(),
+    /** What the team did about it (the customer sees it); null clears it */
+    resolution: z.enum(SUPPORT_RESOLUTIONS).nullable().optional(),
   })
-  .refine((b) => Boolean(b.body) || Boolean(b.status), { message: "Write a reply or a note, or change the status", path: ["body"] });
+  .refine((b) => Boolean(b.body) || Boolean(b.status) || b.resolution !== undefined, { message: "Write a reply or a note, or change the status", path: ["body"] });
 
 const TYPE_LABEL: Record<string, { en: string; ar: string }> = {
   open: { en: "open again", ar: "مفتوح مجددًا" },
@@ -154,6 +171,7 @@ export const actRoute = route<{ id: string }>(
         await q.query(`INSERT INTO support_request_events (request_id, kind, actor_type, actor_id, status) VALUES ($1, 'status', 'admin', $2, $3)`, [r.id, user.id, status]);
         await q.query(`UPDATE support_requests SET status = $2, resolved_at = CASE WHEN $2 = 'resolved' THEN now() ELSE NULL END WHERE id = $1`, [r.id, status]);
       }
+      if (b.resolution !== undefined) await q.query(`UPDATE support_requests SET resolution = $2 WHERE id = $1`, [r.id, b.resolution]);
       await q.query(`UPDATE support_requests SET last_activity_at = now() WHERE id = $1`, [r.id]);
     });
     // The customer hears of a reply or a new status (not of internal notes)
@@ -165,14 +183,14 @@ export const actRoute = route<{ id: string }>(
         titleAr: replied ? `رد على طلبك ${r.ref}` : `طلبك ${r.ref} ${s!.ar}`,
         bodyEn: replied ? b.body!.slice(0, 300) : "Open it in the app to see the details.",
         bodyAr: replied ? b.body!.slice(0, 300) : "افتحه في التطبيق لترى التفاصيل.",
-        data: { requestId: r.id, ref: r.ref },
+        data: { requestId: r.id, supportRequestId: r.id, ref: r.ref },
       });
     }
     await audit(req, user.id, {
       action: "support_request.update",
       entityType: "support_request",
       entityId: r.id,
-      summary: [r.ref, b.body ? (b.internal ? "note" : "reply") : null, status ? `→ ${status}` : null].filter(Boolean).join(" "),
+      summary: [r.ref, b.body ? (b.internal ? "note" : "reply") : null, status ? `→ ${status}` : null, b.resolution !== undefined ? `resolution: ${b.resolution ?? "none"}` : null].filter(Boolean).join(" "),
     });
     return ok(await load(r.id));
   },

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { appHomeProblem, POPUP_AHEAD, POPUP_EVERY, POPUP_WHEN, POPUP_WHO, readAppHome } from "@cleany/rules/app-home";
+import { appHomeProblem, POPUP_AHEAD, POPUP_EVERY, POPUP_MAX, POPUP_WHEN, POPUP_WHO, readAppHome } from "@cleany/rules/app-home";
 import { audit } from "@/lib/audit";
 import { queryOne, queryRows } from "@/lib/db";
 import { AppError } from "@/lib/errors";
@@ -38,6 +38,8 @@ const homeBody = z.object({
     who: z.enum(POPUP_WHO),
     everyDays: z.union([z.literal(POPUP_EVERY[0]), z.literal(POPUP_EVERY[1]), z.literal(POPUP_EVERY[2])]),
     aheadDays: z.union([z.literal(POPUP_AHEAD[0]), z.literal(POPUP_AHEAD[1]), z.literal(POPUP_AHEAD[2])]),
+    /** How many free times the pop-up shows (2, 3, 4 or 6; 4 when left out) */
+    max: z.coerce.number().refine((n) => (POPUP_MAX as readonly number[]).includes(n), "2, 3, 4 or 6").optional(),
   }),
   shop: z.object({ enabled: z.boolean(), homeBanner: z.boolean() }),
 });
@@ -83,13 +85,20 @@ interface UpdateRow {
   ends_at: Date | null;
   status: string;
   pinned: boolean;
+  button_en: string;
+  button_ar: string;
+  company_id: string | null;
+  company_en: string | null;
+  company_ar: string | null;
   created_by: string | null;
   created_at: Date;
   updated_at: Date;
 }
 
 const COLUMNS = `u.id, u.kind, u.title_en, u.title_ar, u.body_en, u.body_ar, u.link_kind, u.link_value, u.starts_at, u.ends_at, u.status, u.pinned,
+                 u.button_en, u.button_ar, u.company_id, co.name_en AS company_en, co.name_ar AS company_ar,
                  us.name AS created_by, u.created_at, u.updated_at`;
+const FROM = `app_updates u LEFT JOIN users us ON us.id = u.created_by LEFT JOIN companies co ON co.id = u.company_id`;
 
 /** Where it stands for customers: a draft, published to come, showing now, or ended */
 const stage = (r: UpdateRow, now = new Date()) =>
@@ -105,6 +114,11 @@ async function present(rows: UpdateRow[]) {
     bodyEn: r.body_en,
     bodyAr: r.body_ar,
     link: r.link_kind === "none" ? null : { kind: r.link_kind, value: r.link_value },
+    /** The button's words in the app (empty: the app's own, e.g. "Book now") */
+    buttonEn: r.button_en,
+    buttonAr: r.button_ar,
+    /** The company the offer is from (its "Book now" books with it) */
+    company: r.company_id ? { id: r.company_id, nameEn: r.company_en ?? "", nameAr: r.company_ar ?? "" } : null,
     startsAt: r.starts_at.toISOString(),
     endsAt: r.ends_at?.toISOString() ?? null,
     status: r.status,
@@ -141,7 +155,7 @@ export const listRoute = route(
     const where = `u.deleted_at IS NULL AND ($1::text IS NULL OR u.kind = $1) AND ($2::text IS NULL OR u.title_en ILIKE $2 OR u.title_ar ILIKE $2)`;
     const [rows, counts] = await Promise.all([
       queryRows<UpdateRow>(
-        `SELECT ${COLUMNS} FROM app_updates u LEFT JOIN users us ON us.id = u.created_by
+        `SELECT ${COLUMNS} FROM ${FROM}
           WHERE ${where} AND ${STAGE_SQL[q.stage]} ORDER BY u.pinned DESC, u.starts_at DESC, u.created_at DESC LIMIT $3 OFFSET $4`,
         [q.kind ?? null, like, q.pageSize, (q.page - 1) * q.pageSize],
       ),
@@ -163,11 +177,16 @@ const updateFields = {
   titleAr: text(120).default(""),
   bodyEn: text(2000).default(""),
   bodyAr: text(2000).default(""),
-  /** A category (its key), a company (its id) or a web address; null: no link */
+  /** A category's page or booking it ("book"; both: its key), a company (its id) or a web address; null: no link */
   link: z
-    .object({ kind: z.enum(["category", "company", "url"]), value: text(500).min(1) })
+    .object({ kind: z.enum(["category", "book", "company", "url"]), value: text(500).min(1) })
     .nullable()
     .default(null),
+  /** The button's words (empty: the app's own) */
+  buttonEn: text(30).default(""),
+  buttonAr: text(30).default(""),
+  /** The company the offer is from, for a category or "Book now" link */
+  companyId: z.string().uuid().nullable().default(null),
   startsAt: z.string().datetime({ offset: true }).optional(),
   endsAt: z.string().datetime({ offset: true }).nullable().optional(),
   status: z.enum(["draft", "published"]).default("draft"),
@@ -178,14 +197,15 @@ const patchBody = z.object(updateFields).partial();
 
 async function checkLink(link: { kind: string; value: string } | null | undefined) {
   if (!link) return;
-  if (link.kind === "category" && !(await queryOne(`SELECT 1 FROM service_categories WHERE key = $1`, [link.value]))) throw new AppError("LINK_NOT_FOUND", "This category doesn't exist");
+  if ((link.kind === "category" || link.kind === "book") && !(await queryOne(`SELECT 1 FROM service_categories WHERE key = $1`, [link.value])))
+    throw new AppError("LINK_NOT_FOUND", "This category doesn't exist");
   if (link.kind === "company" && !(/^[0-9a-f-]{36}$/i.test(link.value) && (await queryOne(`SELECT 1 FROM companies WHERE id = $1 AND deleted_at IS NULL`, [link.value]))))
     throw new AppError("LINK_NOT_FOUND", "This company doesn't exist");
   if (link.kind === "url" && !/^https:\/\/[^\s]+$/i.test(link.value)) throw new AppError("LINK_NOT_FOUND", "Use a web address starting with https://");
 }
 
 async function one(id: string) {
-  const r = /^[0-9a-f-]{36}$/i.test(id) ? await queryOne<UpdateRow>(`SELECT ${COLUMNS} FROM app_updates u LEFT JOIN users us ON us.id = u.created_by WHERE u.id = $1 AND u.deleted_at IS NULL`, [id]) : null;
+  const r = /^[0-9a-f-]{36}$/i.test(id) ? await queryOne<UpdateRow>(`SELECT ${COLUMNS} FROM ${FROM} WHERE u.id = $1 AND u.deleted_at IS NULL`, [id]) : null;
   if (!r) throw new AppError("UPDATE_NOT_FOUND", "This item doesn't exist");
   return (await present([r]))[0];
 }
@@ -193,16 +213,24 @@ async function one(id: string) {
 // GET /api/v1/app-updates/:id -> the item
 export const detailRoute = route<{ id: string }>(async ({ params }) => ok(await one(params.id)), { permission: "appContent.manage" });
 
-// POST /api/v1/app-updates { kind, titleEn, titleAr?, bodyEn?, bodyAr?, link?, startsAt?, endsAt?, status?, pinned? } -> 201 the item
+/** The company an offer is from: one that's still there, for a category or "Book now" link only */
+async function checkCompany(companyId: string | null | undefined, link: { kind: string } | null | undefined) {
+  if (!companyId) return;
+  if (link?.kind !== "category" && link?.kind !== "book") throw new AppError("VALIDATION_ERROR", "Choose the company with a category or Book now link");
+  if (!(await queryOne(`SELECT 1 FROM companies WHERE id = $1 AND deleted_at IS NULL`, [companyId]))) throw new AppError("LINK_NOT_FOUND", "This company doesn't exist");
+}
+
+// POST /api/v1/app-updates { kind, titleEn, titleAr?, bodyEn?, bodyAr?, link?, buttonEn?, buttonAr?, companyId?, startsAt?, endsAt?, status?, pinned? } -> 201 the item
 export const createRoute = route(
   async ({ req, user }) => {
     const b = await parseBody(req, createBody);
     await checkLink(b.link);
+    await checkCompany(b.companyId, b.link);
     if (b.endsAt && Date.parse(b.endsAt) <= Date.parse(b.startsAt ?? new Date().toISOString())) throw new AppError("BAD_DATES", "The end must be after the start");
     const row = await queryOne<{ id: string }>(
-      `INSERT INTO app_updates (kind, title_en, title_ar, body_en, body_ar, link_kind, link_value, starts_at, ends_at, status, pinned, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8::timestamptz, now()), $9, $10, $11, $12) RETURNING id`,
-      [b.kind, b.titleEn, b.titleAr, b.bodyEn, b.bodyAr, b.link?.kind ?? "none", b.link?.value ?? null, b.startsAt ?? null, b.endsAt ?? null, b.status, b.pinned, user.id],
+      `INSERT INTO app_updates (kind, title_en, title_ar, body_en, body_ar, link_kind, link_value, starts_at, ends_at, status, pinned, created_by, button_en, button_ar, company_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8::timestamptz, now()), $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
+      [b.kind, b.titleEn, b.titleAr, b.bodyEn, b.bodyAr, b.link?.kind ?? "none", b.link?.value ?? null, b.startsAt ?? null, b.endsAt ?? null, b.status, b.pinned, user.id, b.buttonEn, b.buttonAr, b.companyId],
     );
     await audit(req, user.id, { action: "app_update.create", entityType: "app_update", entityId: row!.id, summary: `${b.kind}: ${b.titleEn} (${b.status})` });
     return created(await one(row!.id));
@@ -216,6 +244,11 @@ export const updateRoute = route<{ id: string }>(
     const b = await parseBody(req, patchBody);
     const cur = await one(params.id);
     if (b.link !== undefined) await checkLink(b.link);
+    // A company stays with a category or Book now link only
+    const link = b.link === undefined ? cur.link : b.link;
+    const companyId = b.companyId === undefined ? (cur.company?.id ?? null) : b.companyId;
+    if (b.companyId !== undefined) await checkCompany(b.companyId, link);
+    const keepCompany = link?.kind === "category" || link?.kind === "book" ? companyId : null;
     const starts = b.startsAt ?? cur.startsAt;
     const ends = b.endsAt === undefined ? cur.endsAt : b.endsAt;
     if (ends && Date.parse(ends) <= Date.parse(starts)) throw new AppError("BAD_DATES", "The end must be after the start");
@@ -229,6 +262,9 @@ export const updateRoute = route<{ id: string }>(
       ["ends_at", b.endsAt],
       ["status", b.status],
       ["pinned", b.pinned],
+      ["button_en", b.buttonEn],
+      ["button_ar", b.buttonAr],
+      ["company_id", keepCompany !== (cur.company?.id ?? null) ? keepCompany : undefined],
     ];
     if (b.link !== undefined) cols.push(["link_kind", b.link?.kind ?? "none"], ["link_value", b.link?.value ?? null]);
     const set = cols.filter(([, v]) => v !== undefined);

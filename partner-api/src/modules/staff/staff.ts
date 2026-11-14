@@ -1,16 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { bookingFileFor, fileResponse, readStepForm, type BookingFile } from "@cleany/server/booking-files";
+import { getPrivate, putPrivate } from "@/lib/storage";
 import { canSignIn } from "@cleany/rules/partners";
+import { deliverySteps } from "@cleany/rules/shop";
 import type { PartnerStatus } from "@cleany/rules/statuses";
 import {
   checklistBody,
   checklistOrder,
   collectBody,
   collectPayment,
-  inspectionBody,
+  finalQuoteBody,
   loadOrder,
   moveOrder,
   recordInspection,
+  sendFinalQuote,
   type OrderActor,
 } from "@cleany/server/orders";
 import { scheduleQuery, teamSchedule } from "@cleany/server/team";
@@ -25,6 +29,7 @@ import { ok } from "@/lib/response";
 import type { StaffUser } from "@/middleware/auth.middleware";
 import { parseBody, parseQuery, publicRoute, staffRoute, type PublicContext } from "@/middleware/route";
 import { hashToken, newToken } from "@/modules/auth/auth.repository";
+import { inspectionInput } from "@/modules/partner/orders";
 
 // The Team app's employee sign-in: a team member signs in with the employee ID the company's owner or manager
 // turned on for them (Team → a member → Team app sign-in) and the password set there. They see their own schedule
@@ -210,23 +215,39 @@ async function myJob(staff: StaffUser, bookingId: string) {
   const { fee: _fee, feePct: _feePct, ...money } = o.order.money;
   const { email: _email, ...customer } = o.order.customer;
   const work = part.assigned;
+  const url = (f: BookingFile) => ({ ...f, url: `/api/v1/staff/jobs/${o.order.id}/files/${f.id}` });
   return {
     order: { ...o.order, money, customer },
     /** What the member does: the work, or the site visit before a quotation */
     role: work ? "work" : "site_visit",
     quotes: o.quotes,
-    siteVisit: o.siteVisit,
+    /** The site visit, with the inspection's photos */
+    siteVisit: o.siteVisit ? { ...o.siteVisit, photos: o.siteVisit.photos.map(url) } : null,
+    /** A quoted request: VAT and how long the final quotation lasts, for the quotation's preview */
+    quoteRules: o.quoteRules,
+    /** The customer's photos and videos sent with the request */
+    files: o.files.map(url),
+    /** The team's photos of the finished work */
+    finishPhotos: o.finishPhotos.map(url),
+    /**
+     * Cleany Shop orders coming with this visit: the team brings them and hands them over (GET /staff/deliveries/{id}
+     * and its steps); `can` once Cleany's company accepted them
+     */
+    shopOrders: work ? o.shopOrders.map((s) => ({ ...s, can: deliverySteps({ status: s.status, deliveryType: "visit", pickedUp: s.pickedUp }) })) : [],
     lines: o.lines,
     team: o.team,
     payments: o.payments,
     can: {
+      // On the way and arrived are optional: Start works straight from "assigned" (it records the arrival too)
       onTheWay: work && o.can.onTheWay,
       arrive: work && o.can.arrive,
-      start: work && o.can.start && Boolean(o.order.arrivedAt),
+      start: work && o.can.start,
       checklist: work && o.order.status === "in_progress",
       finish: work && o.can.finish,
       collect: work && o.can.collect,
+      // The site visit's technician: the inspection, then the final quotation (sent again to replace it)
       inspect: part.visit && o.can.inspect,
+      sendFinal: part.visit && o.can.sendFinal,
     },
   };
 }
@@ -248,12 +269,22 @@ const step = (needs: "work" | "visit", fn: (q: Queryable, staff: StaffUser, id: 
 // GET /api/v1/staff/jobs/:id -> { order, role, quotes, siteVisit, lines, team, payments, can } (ORDER_NOT_FOUND when it isn't theirs)
 export const jobRoute = staffRoute<{ id: string }>(async ({ params, staff }) => ok(await myJob(staff, params.id)));
 
-// POST /api/v1/staff/jobs/:id/on-the-way · /arrived · /start · /finish -> the job
-const move = (m: "onTheWay" | "arrive" | "start" | "finish") => step("work", (q, s, id) => moveOrder(q, s.companyId, id, actorOf(s), m));
+// POST /api/v1/staff/jobs/:id/on-the-way · /arrived · /start -> the job
+const move = (m: "onTheWay" | "arrive" | "start") => step("work", (q, s, id) => moveOrder(q, s.companyId, id, actorOf(s), m));
 export const onTheWayRoute = move("onTheWay");
 export const arriveRoute = move("arrive");
 export const startRoute = move("start");
-export const finishRoute = move("finish");
+
+// POST /api/v1/staff/jobs/:id/finish (no body, or multipart/form-data with up to 4 `photos` of the work) -> the job
+export const finishRoute = staffRoute<{ id: string }>(async ({ req, params, staff }) => {
+  const form = await readStepForm(req);
+  await withTransaction(async (q) => {
+    const part = await myPart(q, staff, params.id);
+    if (!part.assigned) throw notMine();
+    await moveOrder(q, staff.companyId, params.id, actorOf(staff), "finish", form?.photos.length ? { files: form.photos, putPrivate } : null);
+  });
+  return ok(await myJob(staff, params.id));
+});
 
 // POST /api/v1/staff/jobs/:id/checklist { done: [line ids] } -> the job
 export const checklistRoute = step("work", (q, s, id, body) => checklistOrder(q, s.companyId, id, actorOf(s), body as z.infer<typeof checklistBody>), checklistBody);
@@ -261,8 +292,21 @@ export const checklistRoute = step("work", (q, s, id, body) => checklistOrder(q,
 // POST /api/v1/staff/jobs/:id/payment { method: cash | card_on_site, amount, note? } -> the job (collected)
 export const paymentRoute = step("work", (q, s, id, body) => collectPayment(q, s.companyId, id, actorOf(s), body as z.infer<typeof collectBody>), collectBody);
 
-// POST /api/v1/staff/jobs/:id/inspection { issue, findings? } -> the job (the site visit's inspection)
-export const inspectionRoute = step("visit", (q, s, id, body) => recordInspection(q, s.companyId, id, actorOf(s), body as z.infer<typeof inspectionBody>), inspectionBody);
+// POST /api/v1/staff/jobs/:id/inspection { issue, findings? } (JSON, or multipart with up to 4 `photos`) -> the job
+// (the site visit's inspection, by its technician)
+export const inspectionRoute = staffRoute<{ id: string }>(async ({ req, params, staff }) => {
+  const { body, photos } = await inspectionInput(req);
+  await withTransaction(async (q) => {
+    const part = await myPart(q, staff, params.id);
+    if (!part.visit) throw notMine();
+    await recordInspection(q, staff.companyId, params.id, actorOf(staff), body, { files: photos, putPrivate });
+  });
+  return ok(await myJob(staff, params.id));
+});
+
+// POST /api/v1/staff/jobs/:id/final-quote { issue, work, materials, labour, duration, note? } -> the job (the
+// technician who did the site visit; the customer accepts or declines it)
+export const finalQuoteRoute = step("visit", (q, s, id, body) => sendFinalQuote(q, s.companyId, id, actorOf(s), body as z.infer<typeof finalQuoteBody>), finalQuoteBody);
 
 const issueBody = z.object({ note: z.string().trim().min(3).max(1000) });
 
@@ -289,4 +333,14 @@ export const issueRoute = staffRoute<{ id: string }>(async ({ req, params, staff
     ]);
   });
   return ok({ ok: true });
+});
+
+// GET /api/v1/staff/jobs/:id/files/:fileId -> the customer's photo (WebP) or video, on one of the member's jobs
+export const fileRoute = staffRoute<{ id: string; fileId: string }>(async ({ params, staff }) => {
+  const part = await myPart(db, staff, params.id);
+  if (!part.assigned && !part.visit) throw notMine();
+  const file = await bookingFileFor(db, params.id, params.fileId);
+  const body = await getPrivate(file.storage_key);
+  if (!body) throw new AppError("FILE_NOT_FOUND", "This file doesn't exist");
+  return fileResponse(file, body);
 });

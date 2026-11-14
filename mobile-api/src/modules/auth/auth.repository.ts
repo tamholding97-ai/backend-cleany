@@ -7,6 +7,30 @@ const CREDENTIALS = `SELECT id, name, email, phone, status, password_hash, must_
 
 // ---------------------------------------------------------------- members
 
+/**
+ * The member of an access token and whether its sign-in is still on (its session family has a live refresh token):
+ * signed out on that device, or everywhere, ends it at once. `sessionId` null: ended.
+ */
+export async function findSignedInMember(id: string, family: string) {
+  const row = await queryOne<{ id: string; name: string; email: string | null; status: MemberStatus; must_change_password: boolean; session_id: string | null }>(
+    `SELECT m.id, m.name, m.email, m.status, m.must_change_password,
+            (SELECT s.id FROM member_sessions s WHERE s.family_id = $2 AND s.member_id = m.id AND s.revoked_at IS NULL AND s.expires_at > now()
+              ORDER BY s.created_at DESC LIMIT 1) AS session_id
+       FROM members m WHERE m.id = $1`,
+    [id, family],
+  );
+  return row && { id: row.id, name: row.name, email: row.email, status: row.status, mustChangePassword: row.must_change_password, sessionId: row.session_id };
+}
+
+/** When the device was last seen (at most once a minute), and its app version if it changed */
+export async function touchSession(sessionId: string, client: { platform: string | null; appVersion: string | null; model: string | null }) {
+  await db.query(
+    `UPDATE member_sessions SET last_seen_at = now(), platform = COALESCE($2, platform), app_version = COALESCE($3, app_version), device_model = COALESCE($4, device_model)
+      WHERE id = $1 AND (last_seen_at IS NULL OR last_seen_at < now() - interval '1 minute' OR app_version IS DISTINCT FROM COALESCE($3, app_version))`,
+    [sessionId, client.platform, client.appVersion, client.model],
+  );
+}
+
 export async function findAuthMemberById(id: string) {
   const row = await queryOne<{ id: string; name: string; email: string | null; status: MemberStatus; must_change_password: boolean }>(
     `SELECT id, name, email, status, must_change_password FROM members WHERE id = $1`,
@@ -111,7 +135,7 @@ export async function markContactVerified(memberId: string, channel: "email" | "
 export interface OtpRow {
   id: string;
   member_id: string | null;
-  payload: { name?: string; passwordHash?: string; acceptedLegal?: { terms?: number; privacy?: number } };
+  payload: { name?: string; passwordHash?: string; acceptedLegal?: { terms?: number; privacy?: number }; email?: string; link?: string };
   /** null once the code was used or locked out (erased: it can't be used again) */
   code_hash: string | null;
   attempts: number;
@@ -190,7 +214,8 @@ export async function countFailedOtp(id: string, maxTries: number, q: Queryable)
 
 /** Used: the code (and any sign-up details kept with it) is erased, so it works only once. */
 export async function markOtpVerified(id: string, q: Queryable) {
-  await q.query(`UPDATE member_otps SET verified_at = now(), code_hash = NULL, payload = '{}' WHERE id = $1`, [id]);
+  // The email confirmation keeps its button's hash (nothing else in it), so a later click still says "confirmed"
+  await q.query(`UPDATE member_otps SET verified_at = now(), code_hash = NULL, payload = CASE WHEN purpose = 'confirm_email' THEN payload ELSE '{}' END WHERE id = $1`, [id]);
 }
 
 /** Forgot password step 2: the code was right; the new password may be set in the next 10 minutes. */
@@ -273,14 +298,36 @@ export async function insertSignIn(
 // ---------------------------------------------------------------- sessions (refresh tokens)
 
 export async function insertSession(
-  input: { memberId: string; familyId: string; tokenHash: string; deviceName?: string | null; deviceId?: string | null; days: number },
+  input: {
+    memberId: string;
+    familyId: string;
+    tokenHash: string;
+    deviceName?: string | null;
+    deviceId?: string | null;
+    platform?: string | null;
+    appVersion?: string | null;
+    model?: string | null;
+    lastSeenAt?: Date | null;
+    days: number;
+  },
   q: Queryable = db,
 ) {
   const row = await queryOne<{ id: string; expires_at: Date }>(
-    `INSERT INTO member_sessions (member_id, family_id, token_hash, device_name, device_id, expires_at)
-     VALUES ($1, $2, $3, $4, $5, now() + make_interval(days => $6))
+    `INSERT INTO member_sessions (member_id, family_id, token_hash, device_name, device_id, platform, app_version, device_model, last_seen_at, expires_at)
+     VALUES ($1, $2, $3, $4, $5, $7, $8, $9, COALESCE($10, now()), now() + make_interval(days => $6))
      RETURNING id, expires_at`,
-    [input.memberId, input.familyId, input.tokenHash, input.deviceName ?? null, input.deviceId ?? null, input.days],
+    [
+      input.memberId,
+      input.familyId,
+      input.tokenHash,
+      input.deviceName ?? null,
+      input.deviceId ?? null,
+      input.days,
+      input.platform ?? null,
+      input.appVersion ?? null,
+      input.model ?? null,
+      input.lastSeenAt ?? null,
+    ],
     q,
   );
   return row!;
@@ -293,11 +340,15 @@ export function lockSessionByHash(tokenHash: string, q: Queryable) {
     family_id: string;
     device_name: string | null;
     device_id: string | null;
+    platform: string | null;
+    app_version: string | null;
+    device_model: string | null;
+    last_seen_at: Date | null;
     expired: boolean;
     revoked_at: Date | null;
     revoked_reason: string | null;
   }>(
-    `SELECT id, member_id, family_id, device_name, device_id, expires_at <= now() AS expired, revoked_at, revoked_reason
+    `SELECT id, member_id, family_id, device_name, device_id, platform, app_version, device_model, last_seen_at, expires_at <= now() AS expired, revoked_at, revoked_reason
      FROM member_sessions WHERE token_hash = $1 FOR UPDATE`,
     [tokenHash],
     q,

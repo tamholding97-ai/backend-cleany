@@ -1,7 +1,12 @@
 // OpenAPI 3 description of the Mobile API, served at /api/openapi.json and shown by Swagger UI at
 // /api/docs. Keep it in step with the routes in src/app/api/v1 and the modules they call.
 
+import { CUSTOMER_NOTICE_KINDS } from "@cleany/rules/notices";
 import { APP_NAME } from "@/config/brand";
+import { fromExample, fromZod, isBareObject } from "@cleany/server/openapi-schema";
+import { bookingBody } from "@/modules/bookings/bookings";
+import { estimateInput } from "@/modules/catalog/catalog";
+import { createBody as addressBody, updateBody as addressPatch } from "@/modules/addresses/addresses";
 
 const errorExample = (code: string, message: string) => ({
   success: false,
@@ -51,6 +56,15 @@ const ok = (description: string, schema: object, example?: object) => ({
     },
   },
 });
+
+// A shop order's timeline for the customer (GET /shop/orders… `steps`), on its way
+const SHOP_STEPS_EXAMPLE = [
+  { key: "placed", label: "Order placed", at: "…", done: true, current: false },
+  { key: "confirmed", label: "Accepted", at: "…", done: true, current: false },
+  { key: "packed", label: "Packed", at: "…", done: true, current: false },
+  { key: "out_for_delivery", label: "On the way", at: "…", done: true, current: true },
+  { key: "delivered", label: "Delivered", at: null, done: false, current: false },
+];
 
 const jsonBody = (schema: object, example: object) => ({
   required: true,
@@ -207,6 +221,7 @@ const profileExample = {
   twoFactorEnabled: false,
   lastLoginAt: "2026-09-24T10:15:00.000Z",
   createdAt: "2026-09-24T10:14:00.000Z",
+  photo: { url: "/api/v1/profile/photo?v=…", updatedAt: "2026-11-14T10:00:00.000Z" },
 };
 
 const tokensExample = {
@@ -239,23 +254,27 @@ const deviceExample = {
 
 const inboxExample = {
   id: "0f3c2a1b-7e6d-4c5b-8a9f-1e2d3c4b5a60",
-  kind: "admin_message",
-  title: "Welcome!",
-  body: "Thanks for joining. Here's what's new this week.",
-  data: { screen: "notifications" },
+  kind: "team_on_the_way",
+  group: "bookings",
+  title: "Your team is on the way",
+  body: "Sparkle Co.'s team is on the way for CL-1042.",
+  data: { bookingId: "6a1f…", ref: "CL-1042", screen: "booking" },
   read: false,
   createdAt: "2026-09-24T12:00:00.000Z",
 };
 
+/** Every kind of the customer's notifications, by the bell's group, with the data keys each carries */
+const NOTICE_KINDS_TEXT = Object.entries(CUSTOMER_NOTICE_KINDS)
+  .map(([group, list]) => `**${group}**: ${list.map((k) => `${k.kind}`).join(", ")} (data: ${[...new Set(list.flatMap((k) => k.data))].join(", ")})`)
+  .join(". ");
+
 const switchesExample = {
   items: [
-    {
-      key: "announcements",
-      title: "Announcements",
-      description: "News and updates from the team.",
-      enabled: true,
-    },
+    { key: "bookings", group: "bookings", icon: "calendar", title: "Bookings", description: "Your bookings: confirmed, the team on its way, done, quotations.", enabled: true, locked: true, channels: { push: true, email: null } },
+    { key: "shop", group: "shop", icon: "bag", title: "Cleany Shop orders", description: "Your shop orders: accepted, on the way, delivered.", enabled: true, locked: true, channels: { push: true, email: true } },
+    { key: "announcements", group: "offers", icon: "megaphone", title: "Announcements", description: "News and updates from the team.", enabled: true, locked: false, channels: { push: false, email: null } },
   ],
+  channels: ["push", "email"],
 };
 const SWITCHES = {
   type: "object",
@@ -266,12 +285,23 @@ const SWITCHES = {
         type: "object",
         properties: {
           key: { type: "string", example: "announcements" },
+          group: { type: "string", enum: ["bookings", "shop", "support", "offers", "account"] },
+          icon: { type: "string", example: "megaphone", description: "calendar · bag · chat · shield · megaphone · bell" },
           title: { type: "string" },
           description: { type: "string" },
           enabled: { type: "boolean" },
+          locked: { type: "boolean", description: "Always on: no switch to turn it off (its channels can be chosen)" },
+          channels: {
+            type: "object",
+            properties: {
+              push: { type: "boolean" },
+              email: { type: "boolean", nullable: true, description: "null: this type isn't emailed (no switch)" },
+            },
+          },
         },
       },
     },
+    channels: { type: "array", items: { type: "string" }, description: "The channels there are: push, email (SMS isn't used for notices)" },
   },
 };
 
@@ -282,7 +312,28 @@ const legalExample = {
   body: "Welcome to our app…\n\nBy creating an account you agree to…",
   requiresAcceptance: true,
   publishedAt: "2026-10-01T09:00:00.000Z",
+  changes: "We now explain how long we keep booking photos.",
+  url: "https://cleany.qa/en/terms",
 };
+
+/** A support request as the list and the detail show it */
+const supportRequestExample = {
+  id: "6c1f…",
+  ref: "SR-1001",
+  type: "quality",
+  description: "The bathroom wasn't cleaned.",
+  contactPhone: "+97455551234",
+  status: "resolved",
+  resolution: { key: "reclean", name: "Free re-clean" },
+  booking: { id: "…", ref: "CL-1042", startAt: "2026-11-20T06:00:00.000Z", preferredDate: "2026-11-20", serviceName: "Regular cleaning" },
+  hasReply: true,
+  lastMessage: { from: "cleany", body: "We'll send the team again on Sunday.", createdAt: "…" },
+  createdAt: "…",
+  updatedAt: "…",
+  lastActivityAt: "…",
+  resolvedAt: "…",
+};
+const supportPhotoExample = { id: "…", url: "/api/v1/support-requests/…/photos/…?exp=1795000000&sig=…", thumbUrl: "/api/v1/support-requests/…/photos/…?size=small&exp=1795000000&sig=…", width: 1600, height: 1200 };
 
 export const openApiSpec = {
   openapi: "3.0.3",
@@ -304,16 +355,20 @@ export const openApiSpec = {
       "**Language:** send `Accept-Language: en` or `ar`. Everything comes back in that language: error",
       "`message`s, legal pages, help, notifications, and display labels (`statusLabel`, `sourceLabel`).",
       "",
-      "**Email or mobile number:** members sign up and sign in with an email **or** a mobile number. Every auth body takes",
+      "**Email or mobile number:** members sign in with an email **or** a mobile number. Every auth body takes",
       "exactly one of `email` / `phone` (`EMAIL_OR_PHONE_REQUIRED` otherwise); codes go to whichever was used.",
+      "Sign-up is the one exception: the app's sign-up sends **both** (the code goes to the mobile number by SMS; the",
+      "email is confirmed afterwards by a button or a code in one email, valid 24 hours, without blocking anything).",
       "",
-      "- **Sign up:** `POST /auth/register` (name, email or phone, password) sends a 6-digit code →",
-      "  `POST /auth/register/verify` with the code creates the account and signs in.",
+      "- **Sign up:** `POST /auth/register` (name, mobile number and / or email, password) sends a 6-digit code →",
+      "  `POST /auth/register/verify` with the code creates the account and signs in. The email's confirmation:",
+      "  `POST /profile/email/verify { code }` or the email's button; again: `POST /profile/email/resend`.",
       "- **Sign in with a password:** `POST /auth/login`.",
       "- **Sign in with a code:** `POST /auth/otp/send` → `POST /auth/otp/verify`.",
       "- **Forgot password:** `POST /auth/forgot-password` → `POST /auth/reset-password`.",
       "",
-      "Codes are valid **1 minute**, allow 5 wrong tries (the 5th erases the code), work once, and can be re-sent after",
+      "Codes are valid **1 minute** (after a forgot-password code is checked, the new password can be set for 10 minutes;",
+      "the email confirmation's code: 24 hours), allow 5 wrong tries (the 5th erases the code), work once, and can be re-sent after",
       "`resendAfterSeconds` (60) by calling the",
       "same send endpoint again (the new code replaces the old one); at most 5 per hour. Calling again sooner (a double",
       "tap) sends nothing and answers the same, with `resendAfterSeconds` = the seconds left: show a countdown.",
@@ -423,6 +478,12 @@ export const openApiSpec = {
         bearerFormat: "JWT",
         description: "The `accessToken` from sign-in or refresh",
       },
+      bookingToken: {
+        type: "apiKey",
+        in: "header",
+        name: "X-Booking-Token",
+        description: "Without an account (the website): the `trackingToken` POST /bookings answered, for that booking only (or `?token=`)",
+      },
     },
     parameters: {
       XAppVersion: {
@@ -467,10 +528,10 @@ export const openApiSpec = {
           id: { type: "string", format: "uuid" },
           kind: {
             type: "string",
-            example: "admin_message",
-            description:
-              "What it's about: admin_message (sent from the dashboard), or a kind the project adds",
+            example: "team_on_the_way",
+            description: `What it's about. ${NOTICE_KINDS_TEXT}. The account's own notices are in bookings.`,
           },
+          group: { type: "string", enum: ["bookings", "offers", "support", "shop"], description: "The bell's filter" },
           title: {
             type: "string",
             description: "In the request's language (Accept-Language)",
@@ -480,7 +541,9 @@ export const openApiSpec = {
             type: "object",
             additionalProperties: { type: "string" },
             description:
-              'For the app, e.g. `{ "screen": "notifications" }`; the same keys arrive in the push payload with `notificationId` and `kind`',
+              "What to open: `screen` (booking · shop_order · support_request · update · none) with its id: `bookingId`, `shopOrderId`, " +
+              "`supportRequestId` or `updateId`, and `ref` (the booking's or order's reference). The push carries the same keys, with " +
+              "`notificationId`, `kind` and `group`.",
           },
           read: { type: "boolean" },
           createdAt: { type: "string", format: "date-time" },
@@ -656,6 +719,12 @@ export const openApiSpec = {
           },
           lastLoginAt: { type: "string", format: "date-time", nullable: true },
           createdAt: { type: "string", format: "date-time" },
+          photo: {
+            type: "object",
+            nullable: true,
+            description: "The profile photo (POST /profile/photo): load `url` with the member's token; it changes with each new photo",
+            properties: { url: { type: "string" }, updatedAt: { type: "string", format: "date-time" } },
+          },
           legalPending: {
             type: "array",
             description:
@@ -690,6 +759,8 @@ export const openApiSpec = {
               "Members who accepted an older version are asked again",
           },
           publishedAt: { type: "string", format: "date-time" },
+          changes: { type: "string", nullable: true, description: "What changed in this version (null: not written)" },
+          url: { type: "string", description: "The same page on the website (the stores' privacy policy link)" },
         },
       },
     },
@@ -700,9 +771,11 @@ export const openApiSpec = {
         tags: ["Auth"],
         summary: "Sign up, step 1: send a code",
         description:
-          "Name, an email **or** a mobile number and a password (and `acceptedLegal` when the sign-up screen shows the Terms / Privacy). " +
-          "Sends a 6-digit code to that email / number; **no account exists yet**. Next: `/auth/register/verify`. " +
-          "To resend, call this again after `resendAfterSeconds`. The email / number must not belong to another member.",
+          "Name, a mobile number, an email, **or both**, and a password (and `acceptedLegal` when the sign-up screen shows the Terms / Privacy). " +
+          "Sends a 6-digit code to the mobile number (to the email when there's no number); **no account exists yet**. Next: `/auth/register/verify`. " +
+          "**With both** (the app's sign-up): the code goes by SMS; the email is kept and confirmed afterwards (see `/auth/register/verify`). " +
+          "To resend, call this again after `resendAfterSeconds`. Neither the email nor the number may belong to another member. " +
+          "Codes last 1 minute (`expiresInSeconds`); the email confirmation's code and button last 24 hours.",
         requestBody: jsonBody(
           {
             type: "object",
@@ -723,7 +796,8 @@ export const openApiSpec = {
           },
           {
             name: "Mona Saeed",
-            phone: "+1 555 123 4567",
+            phone: "+974 5512 3456",
+            email: "mona@example.com",
             password: "Secret123!",
             acceptedLegal: { terms: 3, privacy: 2 },
           },
@@ -759,7 +833,10 @@ export const openApiSpec = {
         summary: "Sign up, step 2: the code",
         description:
           "Creates the member **active** right away (no admin approval), records the accepted Terms / Privacy, marks the email / " +
-          "number as verified and signs them in.",
+          "number the code went to as verified and signs them in. Signed up with a mobile number **and** an email: the email is saved " +
+          "unconfirmed (`member.emailVerified: false`) and one email is sent to it with a **Confirm my email** button (GET /auth/confirm-email) " +
+          "and the same as a 6-digit code (POST /profile/email/verify `{ code }`), both valid 24 hours; Profile → Send email again: POST " +
+          "/profile/email/resend. Booking never waits for the email. Send the mobile number with the code (the email may be sent too).",
         requestBody: jsonBody(
           {
             type: "object",
@@ -1545,7 +1622,8 @@ export const openApiSpec = {
         summary: "Is this app version supported?",
         description:
           "Call at app start (no sign-in). Uses `X-Platform` and `X-App-Version`. `updateRequired`: block the app and open `storeUrl`. " +
-          "`updateAvailable`: suggest the update. This endpoint answers even for versions below the minimum.",
+          "`updateAvailable`: suggest the update. This endpoint answers even for versions below the minimum, and during maintenance: " +
+          "`maintenance.on` → show the maintenance screen with `message` (the team's, in the app's language) and `until` (when it should end, or null); every other call answers MAINTENANCE meanwhile.",
         responses: {
           200: ok(
             "Version status",
@@ -1571,6 +1649,10 @@ export const openApiSpec = {
                   description:
                     "A note from the team with the update (what's new / why), in the app's language; show it in the update dialog when there is one",
                 },
+                maintenance: {
+                  type: "object",
+                  properties: { on: { type: "boolean" }, message: { type: "string", nullable: true }, until: { type: "string", format: "date-time", nullable: true } },
+                },
               },
             },
             {
@@ -1583,6 +1665,7 @@ export const openApiSpec = {
               updateAvailable: true,
               storeUrl: "https://play.google.com/store/apps/details?id=…",
               message: "A faster app and a new look.",
+              maintenance: { on: false, message: null, until: null },
             },
           ),
         },
@@ -1640,12 +1723,22 @@ export const openApiSpec = {
     "/api/v1/catalog": {
       get: {
         tags: ["Services"],
-        summary: "The categories for Home, and what the booking form needs",
+        summary: "The categories for Home, Home's featured services, and what the booking form needs",
         description:
-          "The categories Cleany's team switched on, in order, in the app's language. `providers`: how many companies customers can book " +
-          "in it now (Cleany included); `lowest`: the lowest hourly and starting prices shown in it, for \"From QAR 35 an hour\". " +
-          "`booking`: service hours, times of day, closed days, how many services fit one visit. `discounts`: one per visit, the largest, " +
-          "never on materials. No sign-in needed; cached for a short time (CACHE_SECONDS).",
+          "The categories Cleany's team switched on, in order, in the app's language (`nameEn` / `nameAr`: both names; `keywords`: " +
+          "search words in both languages; `tips`: the booking form's \"Good to know\"). `providers`: how many companies customers " +
+          "can book in it now (Cleany included); `lowest`: the lowest hourly and starting prices shown in it. `include=types,providers`: " +
+          "each category also has its `types` and `providers` as on GET /catalog/{key} (one call at start instead of one per " +
+          "category). `families`: the families' names. `featured`: Home's featured services (open the category's form with that " +
+          "service). `booking`: service hours, times of day (with `name`), closed days, how many services fit one visit, `estimate` " +
+          "(the rounding and the Auto team table: [up to worker-hours, team]) and `policy` (moving at least 24 h before, cancelling " +
+          "free until 24 h before then 50 %, the 45-minute site visit, a quotation's 3 days, the note shown after booking). " +
+          "`discounts`: one per visit, the largest, never on materials; the first booking's `categories` and, signed in, " +
+          "`eligible`. No sign-in needed; cached for a short time (CACHE_SECONDS).",
+        parameters: [
+          { name: "include", in: "query", required: false, schema: { type: "string" }, example: "types,providers", description: "types, providers: each category with them" },
+        ],
+        security: [{}, { bearerAuth: [] }],
         responses: {
           200: ok("The catalog", { type: "object" }, {
             areas: [{ key: "al_sadd", name: "Al Sadd" }, { key: "lusail", name: "Lusail" }],
@@ -1662,11 +1755,17 @@ export const openApiSpec = {
                 pricing: "estimate",
                 providers: 3,
                 lowest: { hourly: 35, from: null },
+                nameEn: "Residential Cleaning",
+                nameAr: "تنظيف المنازل",
+                tips: ["Clear the floors before the team arrives."],
+                keywords: ["home", "maid", "منزل", "خادمة"],
               },
             ],
+            families: [{ key: "cleaning", name: "Cleaning" }, { key: "maintenance", name: "Maintenance" }],
+            featured: [{ category: "residential_cleaning", type: "res_regular", name: "Regular home cleaning", summary: "Weekly or one-off", icon: "broom", pricing: "estimate", photo: null }],
             booking: {
               hours: { sat: ["08:00", "20:00"], fri: ["13:00", "20:00"] },
-              windows: [{ k: "morning", from: "08:00", to: "12:00" }],
+              windows: [{ k: "morning", from: "08:00", to: "12:00", name: "Morning" }],
               leadMinutes: 120,
               daysAhead: 30,
               closedDays: [{ day: "2026-12-18", name: "National Day" }],
@@ -1674,8 +1773,10 @@ export const openApiSpec = {
               maxTypeHours: 8,
               maxVisitHours: 10,
               vatRate: 0,
+              estimate: { roundTo: 0.5, autoWorkers: [[4, 1], [10, 2], [18, 3], [28, 4], [9999, 5]], maxWorkers: 5, materialsPerHour: 10 },
+              policy: { rescheduleMinHours: 24, freeCancelHours: 24, lateCancelFeePct: 50, siteVisitMinutes: 45, quoteValidDays: 3, confirmationNote: "The company confirms within 2 hours." },
             },
-            discounts: { firstBooking: { pct: 15 }, morning: { pct: 10, days: ["sun", "mon", "tue", "wed"], window: "morning" } },
+            discounts: { firstBooking: { pct: 15, categories: ["residential_cleaning", "deep_cleaning"], eligible: true }, morning: { pct: 10, days: ["sun", "mon", "tue", "wed"], window: "morning" } },
           }),
         },
       },
@@ -1687,15 +1788,40 @@ export const openApiSpec = {
         description:
           "`types`: the booking form's services. `providers`: Cleany first, then the partner companies showing in the category (approved " +
           "services, switched on, and money in the company's wallet for the category), each with its own services and prices: hourly " +
-          "(per worker-hour), fixed (the visit), from (a starting price; a quotation follows) or quote.",
-        parameters: [{ name: "category", in: "path", required: true, schema: { type: "string" }, example: "residential_cleaning" }],
+          "(per worker-hour), fixed (the visit), from (a starting price; a quotation follows) or quote. Each type: `summary`, `photo`, " +
+          "`included` / `excluded`, `teamSize` (null: from the hours), `audience` (home · business · both), `defaultHours` (null: the " +
+          "minimum), `featured`, and `estimate` (worker-hours = base + rooms × room + bathrooms × bath, or size ÷ sqm, at least " +
+          "minHours; null for a quoted service). Each provider's company has `logo` and `areas`. Opening it adds the category to " +
+          "\"recently viewed\"; `record=false` doesn't (loading it in the background).",
+        parameters: [
+          { name: "category", in: "path", required: true, schema: { type: "string" }, example: "residential_cleaning" },
+          { name: "record", in: "query", required: false, schema: { type: "boolean", default: true } },
+        ],
         responses: {
           200: ok("The category", { type: "object" }, {
             category: { key: "residential_cleaning", name: "Residential Cleaning", pricing: "estimate", providers: 3, lowest: { hourly: 35, from: null } },
-            types: [{ key: "res_regular", name: "Regular home cleaning", description: "", icon: "broom", pricing: "estimate", minHours: 2 }],
+            types: [
+              {
+                key: "res_regular",
+                name: "Regular home cleaning",
+                description: "",
+                summary: "Weekly or one-off",
+                icon: "broom",
+                photo: null,
+                pricing: "estimate",
+                minHours: 2,
+                defaultHours: 2,
+                included: ["Dusting", "Floors", "Kitchen surfaces"],
+                excluded: ["Inside the oven"],
+                teamSize: null,
+                audience: { key: "home", name: "Homes" },
+                featured: true,
+                estimate: { minHours: 2, base: 1, room: 0.75, bath: 0.5, sqm: 45 },
+              },
+            ],
             providers: [
               {
-                company: { id: "…", kind: "cleany", name: "Cleany", tagline: "", color: null },
+                company: { id: "…", kind: "cleany", name: "Cleany", tagline: "", color: null, logo: null, areas: [{ key: "al_sadd", name: "Al Sadd" }] },
                 materialsPerHour: 10,
                 services: [{ id: "…", typeKey: "res_regular", name: "Regular home cleaning", description: "", priceType: "hourly", price: 40, minHours: 2, photo: null }],
               },
@@ -1711,15 +1837,18 @@ export const openApiSpec = {
         summary: "The partner companies customers can book now",
         description:
           "Active partners (their profile published by Cleany) with an active account and at least one service showing (approved, " +
-          "switched on, and money in the company's wallet for its category), oldest partners first. `category`: only the companies " +
-          "with a service in it. What customers read is the published profile (a change waiting for Cleany isn't shown). Ratings, " +
-          "reviews and completed jobs come with Orders and Reviews. No sign-in needed; cached for a short time (CACHE_SECONDS). " +
-          "A page of the list: `items`, with `total`, `page`, `pageSize` and `pages`.",
+          "switched on, and money in the company's wallet for its category): premium, then featured listings first, then the " +
+          "partners longest with Cleany. `category`: only the companies with a service in it. What customers read is the published " +
+          "profile (a change waiting for Cleany isn't shown). Each row: `about`, `website`, `materialsPerHour`, `rating` (published " +
+          "reviews' average; null: none), `reviewsCount`, `jobsDone`, `responseMinutes` (how fast it usually answers a new request; " +
+          "null under 3 requests), `badges`, `languages`, `listing` (standard · featured · premium), `featured`, `promo` (null: none), " +
+          "`coverPosition`. No sign-in needed; cached for a short time (CACHE_SECONDS). A page of the list: `items`, with `total`, " +
+          "`page`, `pageSize` and `pages`.",
         parameters: [
           { name: "category", in: "query", required: false, schema: { type: "string" }, example: "residential_cleaning" },
           { name: "area", in: "query", required: false, schema: { type: "string" }, example: "the_pearl", description: "Only companies working in this area" },
           { name: "q", in: "query", required: false, schema: { type: "string" }, description: "A part of the name" },
-          { name: "sort", in: "query", required: false, schema: { type: "string", enum: ["featured", "name", "price", "newest"], default: "featured" }, description: "featured: partners longest with Cleany first · price: the lowest price first" },
+          { name: "sort", in: "query", required: false, schema: { type: "string", enum: ["featured", "name", "price", "newest"], default: "featured" }, description: "featured: premium and featured listings, then partners longest with Cleany · price: the lowest price first" },
           ...PAGING,
         ],
         responses: {
@@ -1731,11 +1860,25 @@ export const openApiSpec = {
             items: [
               {
                 id: "5a1d0000-0000-4000-8000-000000000001",
+                kind: "partner",
                 name: "Sidra Cleaning Services",
                 tagline: "Homes and offices, spotless every week",
                 color: "#3E7C6B",
                 logo: { small: "…-small.webp", medium: "…", large: "…", width: 512, height: 512 },
                 cover: null,
+                coverPosition: "50% 40%",
+                about: "…",
+                website: "https://sidra.qa",
+                materialsPerHour: 12,
+                rating: 4.8,
+                reviewsCount: 37,
+                jobsDone: 412,
+                responseMinutes: 18,
+                badges: [{ key: "verified", icon: "shield-check", name: "Verified by Cleany" }],
+                languages: [{ key: "en", name: "English" }, { key: "ar", name: "Arabic" }],
+                listing: "featured",
+                featured: true,
+                promo: "15% off deep cleaning this month",
                 categories: [{ key: "residential_cleaning", name: "Residential Cleaning" }],
                 services: 3,
                 lowest: { hourly: 37, from: null },
@@ -1752,14 +1895,46 @@ export const openApiSpec = {
     "/api/v1/companies/{id}": {
       get: {
         tags: ["Services"],
-        summary: "A partner company's page: its profile and the services customers can book",
+        summary: "A company's page (a partner's, or Cleany's own): its profile and the services customers can book",
         description:
-          "The list's fields with `about` and `website`, the company's price for cleaning materials, and its services by category " +
-          "(hourly, fixed, from or quote, as in /catalog/{category}). Book one with POST /estimate and the company's id.",
-        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+          "The list's fields (`kind`: cleany · partner), the company's price for cleaning materials, and its services by category " +
+          "(hourly, fixed, from or quote, as in /catalog/{category}). Book one with POST /estimate and the company's id. Opening it " +
+          "adds it to \"recently viewed\"; `record=false` doesn't (loading it in the background).",
+        parameters: [
+          { name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } },
+          { name: "record", in: "query", required: false, schema: { type: "boolean", default: true } },
+        ],
         responses: {
           200: ok("The company", { type: "object" }, {
-            company: { id: "…", name: "Sidra Cleaning Services", tagline: "…", about: "…", website: "https://sidra.qa", color: "#3E7C6B", logo: null, cover: null, categories: [], services: 3, lowest: { hourly: 37, from: null }, areas: [], hours: {}, emergency: null, partnerSince: "…" },
+            company: {
+              id: "5a1d0000-0000-4000-8000-000000000001",
+              kind: "partner",
+              name: "Sidra Cleaning Services",
+              tagline: "Homes and offices, spotless every week",
+              color: "#3E7C6B",
+              logo: { small: "…-small.webp", medium: "…", large: "…", width: 512, height: 512 },
+              cover: null,
+              coverPosition: "50% 40%",
+              about: "…",
+              website: "https://sidra.qa",
+              materialsPerHour: 12,
+              rating: 4.8,
+              reviewsCount: 37,
+              jobsDone: 412,
+              responseMinutes: 18,
+              badges: [{ key: "verified", icon: "shield-check", name: "Verified by Cleany" }],
+              languages: [{ key: "en", name: "English" }, { key: "ar", name: "Arabic" }],
+              listing: "featured",
+              featured: true,
+              promo: "15% off deep cleaning this month",
+              categories: [{ key: "residential_cleaning", name: "Residential Cleaning" }],
+              services: 3,
+              lowest: { hourly: 37, from: null },
+              areas: [{ key: "al_sadd", name: "Al Sadd" }],
+              hours: { days: "sat_thu", daysLabel: "Saturday to Thursday", from: "08:00", to: "20:00" },
+              emergency: { key: "limited", label: "Yes, at set hours" },
+              partnerSince: "2026-09-05T08:00:00.000Z",
+            },
             materialsPerHour: 12,
             categories: [
               {
@@ -1774,6 +1949,34 @@ export const openApiSpec = {
         },
       },
     },
+    "/api/v1/booking/form": {
+      get: {
+        tags: ["Bookings"],
+        summary: "The booking form: its steps, each family's questions, the labels, options and limits (no sign-in)",
+        description:
+          "The same kit as the website's form and the server's checks, in the app's language. `form[family][step]` lists the questions: " +
+          "`{ key, required, when }`; a `when` is asked (and required) only when that condition holds (`conditions`: scheduled, " +
+          "business, home, size: which answer turns it on). `common`: the customer, location and review steps every booking has. " +
+          "`fields`: each question's `name`, `placeholder`, `hint`, `unit`. `options`: every list (`{ key, name, subtitle? }`). " +
+          "`limits`: files, sizes in MB, characters. `text`: the estimate's and the confirmation's sentences ({h}, {n}, {rate} filled in " +
+          "by the app). A category asks its family's questions, so a new category needs no app update. The categories and their " +
+          "services: GET /catalog.",
+        responses: {
+          200: ok("The form", { type: "object" }, {
+            version: 2,
+            steps: [{ key: "customer", name: "Customer details", subtitle: "Who the booking is for" }],
+            families: [{ key: "cleaning", name: "Cleaning", pricing: "estimate" }],
+            form: { cleaning: { property: [{ key: "property_type", required: true, when: null }, { key: "rooms", required: true, when: "home" }] } },
+            common: { customer: [{ key: "company", required: true, when: "business" }] },
+            conditions: { home: { field: "property_type", in: ["apartment", "villa"] }, scheduled: { field: "booking_type", in: ["scheduled"] } },
+            fields: { size: { name: "Property size", unit: "m²", placeholder: "e.g. 150", hint: "Required for offices and commercial places" } },
+            options: { booking_type: [{ key: "immediate", name: "Immediate", subtitle: "The first available team" }] },
+            limits: { files: 6, image_mb: 10, video_mb: 40, total_mb: 100, description: 2000, instructions: 1000 },
+            text: { confirm_note: { name: "Cleany confirms the exact arrival time within your preferred time of day." } },
+          }),
+        },
+      },
+    },
     "/api/v1/availability": {
       get: {
         tags: ["Bookings"],
@@ -1781,23 +1984,48 @@ export const openApiSpec = {
         description:
           "Public. For each day from `from` (today when left out, up to the booking window), the morning, afternoon and evening, each `ok` when a team " +
           "trained for every service in `types` is on shift and free for the whole visit (`hours`, `teamSize`; 30 minutes of travel between jobs), " +
-          "inside Cleany's service hours, the company's working hours and outside closed days, at least the lead time ahead; else `reason`: past, " +
-          "closed or full. Requests waiting to be accepted and confirmed visits without a team count too. `next`: the next four free ones.",
+          "inside Cleany's service hours, the company's working hours and outside closed days, at least the lead time ahead; else `reason`: " +
+          "`past` (over, or less than the lead time away: today's answers change as the day goes on), `closed` (Cleany or the company is closed then), " +
+          "`no_team` (not enough people trained for these services work then, even with no other visits) or `full` (they're busy with other " +
+          "visits, or the visit doesn't fit). " +
+          "Requests waiting to be accepted and confirmed visits without a team count too. `next`: the next four free ones. " +
+          "**The visit:** send the form's answers (`rooms`, `bathrooms`, `size`, `workers`, `typeHours`) and the server works out its " +
+          "hours and team as POST /estimate does (`need` says what it used); or `hours` and `teamSize` (`workers` is the same as " +
+          "teamSize). Without them: 2 hours, 1 person. Without `types`: any member counts (no skill check). **The area:** `area` or " +
+          "`addressId` (signed in) answers AREA_NOT_SERVED at once for a company that doesn't work there. A time of day with the " +
+          "quiet-morning discount has `promo { kind: \"morning\", pct }`.",
         parameters: [
           { name: "company", in: "query", schema: { type: "string", format: "uuid" }, description: "The company (Cleany when left out)" },
           { name: "types", in: "query", schema: { type: "string" }, example: "res_regular,deep_home", description: "service_types keys, comma-separated" },
-          { name: "hours", in: "query", schema: { type: "number", default: 2 } },
-          { name: "teamSize", in: "query", schema: { type: "integer", default: 1 } },
+          { name: "rooms", in: "query", schema: { type: "integer" } },
+          { name: "bathrooms", in: "query", schema: { type: "integer" } },
+          { name: "size", in: "query", schema: { type: "number" }, description: "m²" },
+          { name: "workers", in: "query", schema: { type: "string" }, example: "auto", description: "\"auto\" or 1–5" },
+          { name: "typeHours", in: "query", schema: { type: "string" }, example: "res_regular:3,deep_home:2", description: "The hours the customer chose per service (1–8)" },
+          { name: "hours", in: "query", schema: { type: "number", default: 2 }, description: "Without the form's answers" },
+          { name: "teamSize", in: "query", schema: { type: "integer", default: 1 }, description: "Without the form's answers" },
+          { name: "area", in: "query", schema: { type: "string" }, example: "al_sadd" },
+          { name: "addressId", in: "query", schema: { type: "string", format: "uuid" }, description: "One of the customer's saved addresses (signed in)" },
           { name: "from", in: "query", schema: { type: "string", format: "date" } },
           { name: "days", in: "query", schema: { type: "integer", default: 7, maximum: 31 } },
         ],
         responses: {
           200: ok("Day by day, and the next free ones", { type: "object" }, {
             companyId: "5a1d0000-0000-4000-8000-000000000001",
-            days: [{ day: "2026-11-15", windows: [{ k: "morning", from: "08:00", to: "12:00", ok: true, reason: null, start: "2026-11-15T05:00:00.000Z" }] }],
+            need: { hours: 3, teamSize: 2 },
+            days: [{ day: "2026-11-15", windows: [{ k: "morning", from: "08:00", to: "12:00", ok: true, reason: null, start: "2026-11-15T05:00:00.000Z", promo: { kind: "morning", pct: 10 } }] }],
             next: [{ day: "2026-11-15", k: "morning", start: "2026-11-15T05:00:00.000Z" }],
           }),
-          400: errors(400, [VALIDATION, TOO_MANY, ["COMPANY_NOT_FOUND", "No such company taking bookings"], ["SERVICE_NOT_FOUND", "One of `types` isn't in the catalogue"]]),
+          400: errors(400, [
+            VALIDATION,
+            TOO_MANY,
+            ["COMPANY_NOT_FOUND", "No such company taking bookings"],
+            ["SERVICE_NOT_FOUND", "One of `types` isn't in the catalogue"],
+            ["AREA_NOT_SERVED", "The company doesn't work in the customer's area"],
+            ["AREA_NOT_FOUND", "Not one of the areas Cleany serves"],
+            ["ADDRESS_NOT_FOUND", "Not one of the customer's addresses"],
+            ["SERVICE_NOT_OFFERED", "With the form's answers: the company doesn't offer one of these services"],
+          ]),
         },
       },
     },
@@ -1805,13 +2033,20 @@ export const openApiSpec = {
       post: {
         tags: ["Bookings"],
         summary: "Send a booking request (the six-step booking form)",
+        // Signed in (the app) or not (the website)
+        security: [{}, { bearerAuth: [] }],
         description:
           "Signed in or not (the website). The estimate's fields, plus `schedule` (immediate, or a date, a time of day and an optional alternative day), " +
           "`contact`, `address` (an area Cleany and the company serve; signed in, `addressId` instead: a saved address), `instructions` and `payment` (cash or card to the team; online comes with the card " +
           "gateway). Priced here like POST /estimate, and checked against the free times of day (Immediate takes the earliest free today or tomorrow). " +
           "The company accepts it at an exact arrival time in its company dashboard. A partner's order fee is taken from the category's wallet now. " +
-          "Without an account the answer has `trackingToken` (the website's private link). The same `idempotencyKey` from a signed-in customer makes one booking.",
-        requestBody: jsonBody({ type: "object", required: ["category", "types", "schedule", "contact", "address"] }, {
+          "Without an account the answer has `trackingToken` (the website's private link). The same `idempotencyKey` from a signed-in customer makes one booking. " +
+          "**The form's other answers** go at the top level, as the booking kit's form asks them per family (each checked when sent, kept on " +
+          "the booking's `answers` and shown to the company): `propertyType`, `frequency` (kept: repeat visits aren't created yet), `equipment`, " +
+          "`description`, `started`, `urgency`, `problemLocation`, `requiredServices`, `contract`, `facilityType`, `totalArea`, `floors`, " +
+          "`facilityUnits`, `units`; plus `taxNumber` (a business's) and `termsVersion` (the Terms accepted on the last step). The address keeps " +
+          "the map pin (`lat`/`lng`), `buildingName`, `floor` and `propertyType` (a saved address's too). Photos and videos: POST /bookings/{id}/files right after.",
+        requestBody: jsonBody(fromZod(bookingBody), {
           companyId: "5a1d0000-0000-4000-8000-000000000001",
           category: "deep_cleaning",
           types: ["deep_home"],
@@ -1821,9 +2056,13 @@ export const openApiSpec = {
           materials: "company",
           schedule: { type: "scheduled", date: "2026-11-16", window: "afternoon", altDate: "2026-11-17" },
           contact: { type: "individual", name: "Fatima Al-Kaabi", phone: "+974 3344 5566", email: "fatima@example.qa" },
-          address: { area: "the_pearl", zone: "66", street: "Porto Arabia", building: "Tower 9", unit: "Apt 1204", mapLink: "", notes: "Call on arrival." },
+          address: { area: "the_pearl", zone: "66", street: "Porto Arabia", building: "9", buildingName: "Tower 9", unit: "1204", floor: "12", lat: 25.3701, lng: 51.5513, propertyType: "apartment", mapLink: "", notes: "Call on arrival." },
           instructions: "Please focus on the kitchen.",
-          payment: "card_on_site",
+          propertyType: "apartment",
+          frequency: "once",
+          equipment: "cleany",
+          termsVersion: 3,
+          payment: "cash",
           idempotencyKey: "5f0c…",
         }),
         responses: {
@@ -1856,7 +2095,37 @@ export const openApiSpec = {
           ...PAGING,
         ],
         responses: {
-          200: ok("Bookings", { type: "object" }, { total: 1, page: 1, pageSize: 20, pages: 1, items: [{ id: "…", ref: "CLN-40002", status: "confirmed", pricing: "estimate", categoryKey: "deep_cleaning", preferredDate: "2026-11-16", timeWindow: "afternoon", startAt: "2026-11-16T10:00:00.000Z", total: 504, company: "Sidra Cleaning Services" }] }),
+          200: ok("Bookings, and each tab's count (`counts`)", { type: "object" }, {
+            total: 1,
+            page: 1,
+            pageSize: 20,
+            pages: 1,
+            counts: { upcoming: 3, active: 1, past: 4 },
+            items: [
+              {
+                id: "…",
+                ref: "CLN-40002",
+                status: "confirmed",
+                pricing: "estimate",
+                categoryKey: "deep_cleaning",
+                preferredDate: "2026-11-16",
+                timeWindow: "afternoon",
+                startAt: "2026-11-16T10:00:00.000Z",
+                endAt: "2026-11-16T14:00:00.000Z",
+                arrivedAt: null,
+                completedAt: null,
+                total: 504,
+                company: { id: "5a1d0000-0000-4000-8000-000000000001", kind: "partner", nameEn: "Sidra Cleaning Services", nameAr: "سدرة لخدمات التنظيف" },
+                companyName: "Sidra Cleaning Services",
+                services: [{ typeKey: "deep_home", nameEn: "Deep cleaning", nameAr: "التنظيف العميق" }],
+                hours: 4,
+                workers: 2,
+                address: { area: { key: "the_pearl", nameEn: "The Pearl", nameAr: "اللؤلؤة" }, zone: "66", street: "Porto Arabia", building: "9" },
+                reviewed: false,
+                cancelRequest: null,
+              },
+            ],
+          }),
           401: errors(401, TOKEN_ERRORS),
         },
       },
@@ -1867,7 +2136,22 @@ export const openApiSpec = {
         summary: "One booking, as its customer sees it: where it stands, the services, the price, the team, the quotations, the site visit, the timeline, and the decisions open now",
         description:
           "The signed-in customer's booking, or the one the website's private link opens: its token as `X-Booking-Token` (or `?token=`). " +
-          "`quotes.initial` / `quotes.final` are null until sent; `can` says which of the customer's decisions are open.",
+          "A request priced by quotation: the company books the free site visit (`siteVisit`: day, technician, then the inspection's " +
+          "`issue`, `findings` and `photos`), then sends the final quotation (`quotes.final`, null until sent; `quotes.initial`: only on " +
+          "requests made before 14 November). `can` says which of the customer's decisions are open. " +
+          "`booking` has every answer (`answers`), the address (`address`: pin, building name, floor), the times (`startAt`, `endAt`, " +
+          "`timeConfirmedAt`, `onTheWayAt`, `arrivedAt`, `startedAt`, `completedAt`, `cancelledAt`), `rescheduled` (how many times it was moved) " +
+          "and `money` (`subtotal`, `discountKind`, `discount`, `vat`, `total`, `paymentMethod`, `paymentStatus`, and what the team " +
+          "`collected`, with the `balance` still owed); `lines` the services (hours, rate, " +
+          "amount, `done`, and the checklist's `state`: done · skipped · todo, with `skipReason`); `events` the timeline; `cancellation` the " +
+          "customer's cancellation request (`free`: no fee; `refund`: what goes back of what's been paid); `team[] { id, name, nameAr, " +
+          "jobTitle }` (no personal phones or photos); `quotes.final.basis`: site_visit (priced after the site visit) or review (priced " +
+          "from the request), `declineReasonKey` and each material's `nameAr`; `review { id, rating, tags, comment, status, reply, " +
+          "createdAt }`; `files` the photos and " +
+          "videos sent with it; `finishPhotos` the team's photos of the finished work; `due` what's still owed (`outstanding` after the visit, " +
+          "also when the team collected less than the total, or a late cancellation's `late_fee`), else null; `booking.cancelReason`: the " +
+          "company's reason when it couldn't do it (`unable`), when it gave one; " +
+          "`reviewUntil` until when it can be rated.",
         parameters: [
           { name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } },
           { name: "X-Booking-Token", in: "header", required: false, schema: { type: "string" }, description: "Without an account: the token POST /bookings answered" },
@@ -1875,19 +2159,64 @@ export const openApiSpec = {
         responses: {
           200: ok("The booking", { type: "object" }, {
             booking: { id: "…", ref: "CLN-40004", status: "quote_sent", pricing: "quote" },
-            quotes: { initial: { amount: 250, min: 150, max: 400, status: "approved" }, final: { amount: 290, work: ["Clear the drain line"], materials: [{ name: "Drain tray", qty: 1, price: 85, amount: 85 }], labour: 180, duration: { value: 3, unit: "hours" }, validUntil: "…", expired: false, status: "sent" } },
-            siteVisit: { start: "…", end: "…", status: "done", technician: "Rahul Nair", issue: "Blocked drain line" },
-            can: { approveVisit: false, declineVisit: false, acceptFinal: true, declineFinal: true },
+            quotes: { initial: null, final: { amount: 290, issue: "Blocked drain line", work: ["Clear the drain line"], materials: [{ name: "Drain tray", nameAr: "صينية التصريف", qty: 1, price: 85, amount: 85 }], labour: 180, duration: { value: 3, unit: "hours" }, validUntil: "…", expired: false, status: "sent", sentAt: "…", declineReason: null, declineReasonKey: null, basis: "site_visit" } },
+            siteVisit: { start: "…", end: "…", status: "done", technician: "Rahul Nair", issue: "Blocked drain line", findings: "The drain tray is cracked.", photos: [{ id: "…", kind: "image", name: "tray.webp", mimeType: "image/webp", sizeBytes: 120400, width: 1600, height: 1200, createdAt: "…", url: "/api/v1/bookings/…/files/…" }] },
+            company: { id: "…", kind: "cleany", nameEn: "Cleany", nameAr: "كليني" },
+            team: [{ id: "…", name: "Rahul Nair", nameAr: "راهول ناير", jobTitle: "Technician" }],
+            lines: [{ id: "…", typeKey: "pl_block", nameEn: "Blocked drains", nameAr: "انسداد المجاري", hours: 3, rate: null, amount: null, done: false, state: "skipped", skipReason: "No access to the roof." }],
+            cancellation: null,
+            files: [{ id: "…", kind: "image", name: "leak.webp", mimeType: "image/webp", sizeBytes: 184220, width: 1600, height: 1200, createdAt: "…", url: "/api/v1/bookings/…/files/…" }],
+            finishPhotos: [],
+            due: null,
+            reviewUntil: null,
+            events: [{ kind: "status", status: "received", note: null, createdAt: "…" }],
+            can: { approveVisit: false, declineVisit: false, acceptFinal: true, declineFinal: true, review: false, receipt: false },
+            review: null,
           }),
           400: errors(400, [["BOOKING_NOT_FOUND", "Not yours, or no such booking"]]),
           401: errors(401, TOKEN_ERRORS),
         },
       },
     },
+    "/api/v1/bookings/{id}/files": {
+      post: {
+        tags: ["Bookings"],
+        summary: "Add the request's photos and videos (step 5 of the booking form), right after POST /bookings",
+        description:
+          "multipart/form-data, field `files` (one or more). Up to **6** per booking in all; a photo up to **10 MB** (JPG, PNG or WebP: kept as " +
+          "WebP; send iPhone HEIC photos as JPEG), a video up to **40 MB** (MP4, MOV, WebM), **100 MB** in all. The type is read from the file itself, not its name. Until the work " +
+          "starts. The company, its team member and Cleany's team see them with the order. Same owner rules as GET /bookings/{id}.",
+        requestBody: { required: true, content: { "multipart/form-data": { schema: { type: "object", required: ["files"], properties: { files: { type: "array", items: { type: "string", format: "binary" } } } } } } },
+        responses: {
+          201: ok("The booking's files now", { type: "object" }, { files: [{ id: "…", kind: "video", name: "leak.mp4", mimeType: "video/mp4", sizeBytes: 8240000, width: null, height: null, createdAt: "…", url: "/api/v1/bookings/…/files/…" }] }),
+          400: errors(400, [
+            ["BOOKING_NOT_FOUND", "Not yours, or no such booking"],
+            ["FILES_CLOSED", "The work has started (or the booking is closed)"],
+            ["TOO_MANY_FILES", "More than 6 in all"],
+            ["FILE_TOO_LARGE", "A photo over 10 MB"],
+            ["VIDEO_TOO_LARGE", "A video over 40 MB"],
+            ["FILES_TOO_LARGE", "Over 100 MB in all"],
+            ["MEDIA_NOT_ALLOWED", "Not a photo (JPG, PNG, WebP) or a video (MP4, MOV, WebM): iPhone HEIC photos too"],
+            VALIDATION,
+            TOO_MANY,
+          ]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/bookings/{id}/files/{fileId}": {
+      get: {
+        tags: ["Bookings"],
+        summary: "One of the booking's photos (image/webp) or videos (video/mp4, video/quicktime, video/webm): the file itself",
+        description: "Same owner rules as GET /bookings/{id}. Errors answer JSON (FILE_NOT_FOUND, BOOKING_NOT_FOUND).",
+        parameters: [{ name: "fileId", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+        responses: { 200: { description: "The file", content: { "image/webp": { schema: { type: "string", format: "binary" } }, "video/mp4": { schema: { type: "string", format: "binary" } } } } },
+      },
+    },
     "/api/v1/bookings/{id}/visit/approve": {
       post: {
         tags: ["Bookings"],
-        summary: "Approve the free site visit (after the initial quotation): the company schedules it",
+        summary: "Approve the free site visit: only a request made before 14 November that waits in `visit_approval` (new requests go straight to the visit)",
         requestBody: jsonBody({ type: "object" }, {}),
         responses: { 200: ok("The booking", { type: "object" }, { booking: { status: "visit_approved" } }), 400: errors(400, [["WRONG_STEP", "Not waiting for this"], ["BOOKING_NOT_FOUND", "Not yours"]]) },
       },
@@ -1895,9 +2224,13 @@ export const openApiSpec = {
     "/api/v1/bookings/{id}/visit/decline": {
       post: {
         tags: ["Bookings"],
-        summary: "Decline the site visit: the request closes",
-        requestBody: jsonBody({ type: "object" }, { reason: "Too expensive." }),
-        responses: { 200: ok("The booking", { type: "object" }, { booking: { status: "quote_declined" } }), 400: errors(400, [["WRONG_STEP", "Not waiting for this"]]) },
+        summary: "Decline the site visit: the request closes (only a request made before 14 November, in `visit_approval`)",
+        description: "The booking's status becomes `quote_declined` (the closed state of a quoted request, whichever step was declined); its event is `visit.declined`. `reasonKey`: one of GET /app/config → values.declineReasons.",
+        requestBody: jsonBody(
+          { type: "object", properties: { reason: { type: "string", maxLength: 500 }, reasonKey: { type: "string", enum: ["price", "time", "other_co", "not_needed", "other"] } } },
+          { reason: "Too expensive.", reasonKey: "price" },
+        ),
+        responses: { 200: ok("The booking", { type: "object" }, { booking: { status: "quote_declined" } }), 400: errors(400, [["WRONG_STEP", "Not waiting for this"], ["BOOKING_NOT_FOUND", "Not yours"], VALIDATION]) },
       },
     },
     "/api/v1/bookings/{id}/quote/accept": {
@@ -1912,8 +2245,12 @@ export const openApiSpec = {
       post: {
         tags: ["Bookings"],
         summary: "Decline the final quotation: the request closes",
-        requestBody: jsonBody({ type: "object" }, { reason: "I'll wait." }),
-        responses: { 200: ok("The booking", { type: "object" }, { booking: { status: "quote_declined" } }), 400: errors(400, [["WRONG_STEP", "Not waiting for this"]]) },
+        description: "`reasonKey`: price · time · other_co · not_needed · other (names: GET /app/config → values.declineReasons); it comes back on `quotes.final.declineReasonKey`, with `declineReason` (the words).",
+        requestBody: jsonBody(
+          { type: "object", properties: { reason: { type: "string", maxLength: 500 }, reasonKey: { type: "string", enum: ["price", "time", "other_co", "not_needed", "other"] } } },
+          { reason: "I'll wait.", reasonKey: "time" },
+        ),
+        responses: { 200: ok("The booking", { type: "object" }, { booking: { status: "quote_declined" } }), 400: errors(400, [["WRONG_STEP", "Not waiting for this"], ["BOOKING_NOT_FOUND", "Not yours"], VALIDATION]) },
       },
     },
     "/api/v1/bookings/{id}/policy": {
@@ -1922,11 +2259,14 @@ export const openApiSpec = {
         summary: "What the customer can do now: move the visit (until when) and ask to cancel it (with the fee)",
         description:
           "Moving: until 24 hours before the visit, while it isn't on the way and no cancellation request waits. Cancelling (a partner's booking " +
-          "only; Cleany's own visits are moved instead): free until 24 hours before, then 50 % of the total. Same owner rules as GET /bookings/{id}.",
+          "only; Cleany's own visits are moved instead): free until 24 hours before, then 50 % of the total. Same owner rules as GET /bookings/{id}. " +
+          "`reschedule.minHours` (24), `cancel.freeCancelHours` (24), `cancel.lateFeePct` (50), `cancel.paid` (paid so far), `cancel.refund` " +
+          "(what would go back: paid less the fee) and `reasons` (the cancellation's reasons, to send as `reason`).",
         responses: {
           200: ok("The policy", { type: "object" }, {
-            reschedule: { allowed: true, reason: null, until: "2026-11-14T05:00:00.000Z" },
-            cancel: { allowed: true, reason: null, feePct: 0, fee: 0, freeUntil: "2026-11-14T05:00:00.000Z" },
+            reschedule: { allowed: true, reason: null, until: "2026-11-14T05:00:00.000Z", minHours: 24 },
+            cancel: { allowed: true, reason: null, feePct: 0, fee: 0, freeUntil: "2026-11-14T05:00:00.000Z", freeCancelHours: 24, lateFeePct: 50, paid: 0, refund: 0 },
+            reasons: [{ key: "plans", name: "My plans changed" }, { key: "mistake", name: "Booked by mistake" }, { key: "time", name: "The time doesn't suit me" }, { key: "price", name: "The price" }, { key: "other", name: "Something else" }],
           }),
           400: errors(400, [["BOOKING_NOT_FOUND", "Not this customer's booking"]]),
         },
@@ -2060,7 +2400,9 @@ export const openApiSpec = {
       get: {
         tags: ["Cleany Shop"],
         summary: "The catalogue: the categories, the products (or a category's, or a search in English or Arabic), the delivery money; `open` false hides the Shop",
-        description: "No sign-in. Stock: `in` · `low` (`left`: Only 3 left) · `out`.",
+        description:
+          "No sign-in. Stock: `in` · `low` (`left`: Only 3 left) · `out`, with `count` (how many there are). `usedByTeam`: \"Used by our team\". " +
+          "Products have no ratings. Each category: `nameEn` / `nameAr`, `icon`, `tint`, `photo` (set in the dashboard → Shop → Products → Categories) and `order`.",
         parameters: [
           { name: "category", in: "query", schema: { type: "string" } },
           { name: "q", in: "query", schema: { type: "string" } },
@@ -2072,7 +2414,7 @@ export const openApiSpec = {
           { name: "page", in: "query", schema: {type: "integer",default: 1} },
           { name: "pageSize", in: "query", schema: {type: "integer",default: 50,maximum: 100} },
         ],
-        responses: { 200: ok("The catalogue", { type: "object" }, { open: true, categories: [{ key: "kitchen_care", name: "Kitchen Care", description: "Degreasers and dish care.", products: 3 }], products: [{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3 }, bestSeller: true, photo: { small: "…", medium: "…", large: "…" } }], total: 1, page: 1, pageSize: 50, pages: 1, settings: { fee: 10, freeOver: 150, freeAll: false, maxPerProduct: 10 } }) },
+        responses: { 200: ok("The catalogue", { type: "object" }, { open: true, categories: [{ key: "kitchen_care", name: "Kitchen Care", nameEn: "Kitchen Care", nameAr: "العناية بالمطبخ", description: "Degreasers and dish care.", icon: "utensils", tint: "#b38446", photo: null, order: 30, products: 3 }], products: [{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }], total: 1, page: 1, pageSize: 50, pages: 1, settings: { fee: 10, freeOver: 150, freeAll: false, maxPerProduct: 10 } }) },
       },
     },
     "/api/v1/shop/products/{id}": {
@@ -2080,29 +2422,32 @@ export const openApiSpec = {
         tags: ["Cleany Shop"],
         summary: "A product with its description and how to use, and `related` (You may also like)",
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
-        responses: { 200: ok("The product", { type: "object" }, { ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3 }, bestSeller: true, photo: { small: "…", medium: "…", large: "…" } }, description: "For hobs, hoods and greasy pans.", howToUse: "Spray, leave 2 minutes, wipe off.", related: [] }) },
+        description: "PRODUCT_NOT_FOUND: no such product, or it's switched off (GET: HTTP 200 with success false).",
+        responses: { 200: ok("The product", { type: "object" }, { ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }, description: "For hobs, hoods and greasy pans.", howToUse: "Spray, leave 2 minutes, wipe off.", related: [] }) },
       },
     },
     "/api/v1/shop/cart": {
       get: {
         tags: ["Cleany Shop"],
         summary: "The cart with its totals (the fee for a chosen day and time; `toFree`: how much more for free delivery)",
-        description: "Signed in, or a guest with X-Device-Id. Signing in with the same X-Device-Id joins the guest's cart to the customer's.",
-        responses: { 200: ok("The cart", { type: "object" }, { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3 }, bestSeller: true, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114 }) },
+        description: "Signed in, or a guest with X-Device-Id (without either: CART_NEEDS_DEVICE). Signing in with the same X-Device-Id joins the guest's cart to the customer's.",
+        responses: { 200: ok("The cart", { type: "object" }, { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114 }) },
       },
       post: {
         tags: ["Cleany Shop"],
         summary: "Set a product's quantity in the cart (0 takes it out)",
         description: "Signed in, or a guest with X-Device-Id.",
         requestBody: jsonBody({ type: "object", required: ["productId", "qty"] }, { productId: "…", qty: 2 }),
-        responses: { 200: ok("The cart", { type: "object" }, { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3 }, bestSeller: true, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114 }), 400: errors(400, [["OUT_OF_STOCK", "data: { left }"], ["MAX_QTY", "data: { max }"], ["PRODUCT_NOT_FOUND", "Not available"], ["SHOP_CLOSED", "The Shop is off"], ["CART_NEEDS_DEVICE", "No X-Device-Id and not signed in"]]) },
+        responses: { 200: ok("The cart", { type: "object" }, { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114 }), 400: errors(400, [["OUT_OF_STOCK", "data: { left }"], ["MAX_QTY", "data: { max }"], ["PRODUCT_NOT_FOUND", "Not available"], ["SHOP_CLOSED", "The Shop is off"], ["CART_NEEDS_DEVICE", "No X-Device-Id and not signed in"]]) },
       },
     },
     "/api/v1/shop/delivery": {
       get: {
         tags: ["Cleany Shop"],
         summary: "Delivery times: today and the next 6 days (10 AM–2 PM · 2–6 PM · 6–9 PM; Fridays from 2 PM; each closes 2 hours before), the free in 2-3 days window, and (signed in) the next visit by Cleany's team that can bring it",
-        description: "`why` when shut: friday · closed · past · full.",
+        description:
+          "`why` when a slot is shut: friday (Fridays open from 2 PM) · closed (the shop's day off or the window is switched off) · past (over, or less than 2 hours away) · full (no place left). " +
+          "`visit` (signed in): Cleany's own next visit that can bring it: `bookingId`, `ref`, `startAt`, `endAt` and its `address`.",
         responses: { 200: ok("The times", { type: "object" }, { days: [{ day: "2026-11-13", slots: [{ id: "w10", from: "10:00", to: "14:00", open: false, why: "friday" }, { id: "w14", from: "14:00", to: "18:00", open: true, why: null }] }], standard: { day: "2026-11-14", slot: "w10", from: "10:00", to: "14:00" }, visit: { bookingId: "…", ref: "CLN-40012", startAt: "…" } }) },
       },
     },
@@ -2110,27 +2455,36 @@ export const openApiSpec = {
       post: {
         tags: ["Cleany Shop"],
         summary: "The cart's totals with a delivery: `window` (QAR 10 under QAR 150) · `standard` (free in 2-3 days) · `visit` (free)",
-        description: "Signed in, or a guest with X-Device-Id.",
+        description: "Signed in, or a guest with X-Device-Id. Errors: CART_NEEDS_DEVICE (neither), VALIDATION_ERROR (an unknown delivery type), SHOP_CLOSED.",
         requestBody: jsonBody({ type: "object" }, { delivery: { type: "standard" } }),
-        responses: { 200: ok("The cart", { type: "object" }, { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3 }, bestSeller: true, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114 }) },
+        responses: { 200: ok("The cart", { type: "object" }, { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114 }) },
       },
     },
     "/api/v1/shop/orders": {
       get: {
         tags: ["Cleany Shop"],
-        summary: "The customer's orders, newest first; `active=true`: the ones on their way (Bookings → Upcoming), soonest first",
+        summary: "The customer's orders, newest first; `tab=active`: the ones on their way (Bookings → Upcoming), soonest first; `tab=past`: the order history (delivered or cancelled)",
+        description:
+          "`status`: `placed` (waiting for Cleany to accept it) → `confirmed` (accepted: being prepared) → `packed` → `out_for_delivery` → `delivered`, or `cancelled` (by the customer until it's packed, " +
+          "or by Cleany: the reason is in the notification). `can.cancel` while it's placed or confirmed; `can.receipt` once it's delivered or paid online. `counts { active, past }` for the tabs' badges " +
+          "(`active=true` still works: the same as `tab=active`). `steps`: the timeline (placed → accepted → packed → on the way, \"With your team\" for an order coming with a visit → delivered; " +
+          "a cancelled order ends with `cancelled`), each with its time, `done` and the `current` one. `delivery.window`: the delivery time's hours. `driver` while it's on its way: a Cleany team " +
+          "member by name only (`phone` and `plate` null). `times.pickedUp`: when the driver picked it up. `summary { items: [{ productId, name, qty }] (the first three), more }`: " +
+          "what's in it, for the row. `payment { method, status, amount, paidAt, refundedAt, cardBrand, cardLast4, txn, receiptNo }`: method cash · card_on_delivery · online; " +
+          "status due · collected (paid on delivery) · paid (online) · refunded · void (cancelled before paying); the card and transaction come with the card gateway. `mapUrl`: the " +
+          "delivery address on a map (null without a pin).",
         security: [{ bearerAuth: [] }],
-        parameters: [{ name: "active", in: "query", schema: { type: "boolean" } }, { name: "status", in: "query", schema: {type: "string",enum: ["confirmed","packed","out_for_delivery","delivered","cancelled"]} }, { name: "page", in: "query", schema: { type: "integer" } }, { name: "pageSize", in: "query", schema: { type: "integer" } }],
-        responses: { 200: ok("A page of orders", { type: "object" }, { items: [{ id: "…", ref: "CS-2026-0141", status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Rashid", phone: "+974 5550 1201", plate: "123456" }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, times: { placed: "…", packed: "…", out: "…", delivered: null, cancelled: null }, can: { cancel: false, buyAgain: false } }], total: 1, page: 1, pageSize: 20, pages: 1 }) },
+        parameters: [{ name: "tab", in: "query", schema: { type: "string", enum: ["active", "past"] } }, { name: "active", in: "query", schema: { type: "boolean" } }, { name: "status", in: "query", schema: {type: "string",enum: ["placed","confirmed","packed","out_for_delivery","delivered","cancelled"]} }, { name: "page", in: "query", schema: { type: "integer" } }, { name: "pageSize", in: "query", schema: { type: "integer" } }],
+        responses: { 200: ok("A page of orders", { type: "object" }, { items: [{ id: "…", ref: "CS-2026-0141", status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false } }], total: 1, page: 1, pageSize: 20, pages: 1, counts: { active: 1, past: 4 } }) },
       },
       post: {
         tags: ["Cleany Shop"],
         summary: "Place the order from the cart (prices and stock checked again; the stock is kept for it)",
-        description: "Header `Idempotency-Key`: the same key returns the first order. `delivery`: { type: window, day, slot } · { type: standard } · { type: visit, bookingId }. `addressId` for window and standard. `payMethod`: card_on_delivery · cash (online comes with the card gateway). `expectTotal`: the total the app showed.",
+        description: "Header `Idempotency-Key`: the same key returns the first order. `delivery`: { type: window, day, slot } · { type: standard } · { type: visit, bookingId }. `addressId` for window and standard. `payMethod`: card_on_delivery · cash (online comes with the card gateway). `expectTotal`: the total the app showed. The new order is `placed`: it waits for Cleany to accept it (the customer is told: `shop_accepted`), and the customer can cancel it until it's packed.",
         security: [{ bearerAuth: [] }],
         requestBody: jsonBody({ type: "object", required: ["delivery", "payMethod"] }, { delivery: { type: "window", day: "2026-11-21", slot: "w14" }, addressId: "…", payMethod: "cash", expectTotal: 46 }),
         responses: {
-          201: ok("The order", { type: "object" }, { id: "…", ref: "CS-2026-0141", status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Rashid", phone: "+974 5550 1201", plate: "123456" }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, times: { placed: "…", packed: "…", out: "…", delivered: null, cancelled: null }, can: { cancel: false, buyAgain: false } }),
+          201: ok("The order", { type: "object" }, { id: "…", ref: "CS-2026-0141", status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false } }),
           400: errors(400, [["CART_EMPTY", "Nothing in the cart"], ["OUT_OF_STOCK", "data: { items: [{ id, left }] }"], ["WINDOW_CLOSED", "That time isn't open"], ["NO_DELIVERY_TIME", "Nothing free in two weeks"], ["VISIT_UNAVAILABLE", "Not a visit that can bring it"], ["ADDRESS_REQUIRED", "No addressId"], ["AREA_NOT_FOUND", "An area Cleany doesn't serve"], ["PRICE_CHANGED", "data: { total, subtotal, fee }"], ["ONLINE_PAYMENT_OFF", "Online payment isn't on yet"], ["SHOP_CLOSED", "The Shop is off"]]),
         },
       },
@@ -2138,26 +2492,67 @@ export const openApiSpec = {
     "/api/v1/shop/orders/{id}": {
       get: {
         tags: ["Cleany Shop"],
-        summary: "One order with its items (name, size and price at the time)",
+        summary: "One order with its items (name, size, price at the time and the product's shop `category`) and the photos taken when it was delivered (`deliveryPhotos`: load each `url` with the customer's token)",
+        description:
+          "The list's fields, with `items` and `history[] { kind, status, at, by }`: kind status (the new `status`) · payment (collected) · picked_up · moved (its visit was cancelled, so it " +
+          "goes out in a delivery window) · driver (given to a driver); by you · cleany · driver · system. SHOP_ORDER_NOT_FOUND: not this customer's.",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
-        responses: { 200: ok("The order", { type: "object" }, { ...{ id: "…", ref: "CS-2026-0141", status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Rashid", phone: "+974 5550 1201", plate: "123456" }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, times: { placed: "…", packed: "…", out: "…", delivered: null, cancelled: null }, can: { cancel: false, buyAgain: false } }, items: [{ productId: "…", name: "All-Purpose Degreaser", size: "750 ml", price: 18, qty: 2, total: 36, photo: null }] }) },
+        responses: { 200: ok("The order", { type: "object" }, { ...{ id: "…", ref: "CS-2026-0141", status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false } }, items: [{ productId: "…", name: "All-Purpose Degreaser", size: "750 ml", price: 18, qty: 2, total: 36, photo: null }], deliveryPhotos: [] }) },
       },
     },
     "/api/v1/shop/orders/{id}/track": {
       get: {
         tags: ["Cleany Shop"],
         summary: "Where the order is: waiting (`leaves`) · driving (`eta`, `etaMin`, `progress`, the driver) · visit · delivered (`at`) · cancelled; ask again every few seconds while driving",
-        description: "The arrival is estimated until the drivers' live location is connected (Google Maps).",
+        description: "The arrival is estimated (there's no live position of the driver); `mapUrl`: the delivery address on a map (null without a pin).",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
-        responses: { 200: ok("The tracking", { type: "object" }, { status: "out_for_delivery", tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, driver: { name: "Rashid", phone: "+974 5550 1201", plate: "123456" } }) },
+        responses: { 200: ok("The tracking", { type: "object" }, { status: "out_for_delivery", tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, driver: { name: "Ana Reyes", phone: null, plate: null }, steps: SHOP_STEPS_EXAMPLE, mapUrl: "https://www.google.com/maps?q=25.2854,51.531" }) },
+      },
+    },
+    "/api/v1/shop/orders/{id}/receipt": {
+      get: {
+        tags: ["Cleany Shop"],
+        summary: "The order's receipt once it's delivered or paid online (`can.receipt`); ?format=html: the printable page in English and Arabic",
+        description:
+          "Both languages in the JSON (`nameEn` / `nameAr`). `paid` and `due`: what was paid (online, or collected on delivery) and what is still owed. `htmlUrl`: the printable page " +
+          "as a signed link (7 days, no token needed: open it in a browser or share it).",
+        security: [{ bearerAuth: [] }, {}],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }, { name: "format", in: "query", schema: { type: "string", enum: ["html"] } }],
+        responses: {
+          200: ok("The receipt", { type: "object" }, {
+            number: "CS-2026-0141",
+            issuedAt: "…",
+            seller: { nameEn: "Cleany", nameAr: "كليني", crNumber: null },
+            customer: { name: "Aisha", phone: "+974 5555 0101" },
+            address: { street: "Al Sadd St", area: { key: "al_sadd", nameEn: "Al Sadd", nameAr: "السد" } },
+            delivery: { type: "window", day: "2026-11-21", label: { en: "Sat 21 Nov, 2 PM–6 PM", ar: "…" }, deliveredAt: "…" },
+            items: [{ nameEn: "All-Purpose Degreaser", nameAr: "منظف متعدد الاستخدامات", sizeEn: "750 ml", sizeAr: "750 مل", price: 18, qty: 2, total: 36 }],
+            money: { subtotal: 36, fee: 10, total: 46, currency: "QAR" },
+            payment: { method: "cash", status: "collected" },
+            paid: 46,
+            due: 0,
+            htmlUrl: "/api/v1/shop/orders/…/receipt?format=html&exp=1795000000&sig=…",
+          }),
+          400: errors(400, [["SHOP_RECEIPT_NOT_READY", "Not delivered or paid yet"], ["SHOP_ORDER_NOT_FOUND", "Not this customer's"]]),
+        },
+      },
+    },
+    "/api/v1/shop/orders/{id}/files/{fileId}": {
+      get: {
+        tags: ["Cleany Shop"],
+        summary: "A photo taken when the order was delivered (image/webp, private: load it with the customer's token)",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }, { name: "fileId", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+        responses: { 200: { description: "The photo", content: { "image/webp": { schema: { type: "string", format: "binary" } } } }, 400: errors(400, [["SHOP_ORDER_NOT_FOUND", "Not this customer's"], ["FILE_NOT_FOUND", "Not this order's"]]) },
       },
     },
     "/api/v1/shop/orders/{id}/cancel": {
       post: {
         tags: ["Cleany Shop"],
         summary: "Cancel the order until it's packed (the stock back; an online payment refunded)",
+        description: "`reason` is optional (up to 500 characters).",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
         requestBody: jsonBody({ type: "object" }, { reason: "Changed my mind" }),
@@ -2168,9 +2563,10 @@ export const openApiSpec = {
       post: {
         tags: ["Cleany Shop"],
         summary: "Buy again: the order's products back in the cart (what's in stock, up to the per-product limit)",
+        description: "`added` and `skipped` are product ids; skipped: out of stock or no longer sold. SHOP_ORDER_NOT_FOUND: not this customer's.",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
-        responses: { 200: ok("Added and skipped, and the cart", { type: "object" }, { added: ["…"], skipped: [], cart: { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3 }, bestSeller: true, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114 } }) },
+        responses: { 200: ok("Added and skipped, and the cart", { type: "object" }, { added: ["…"], skipped: [], cart: { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114 } }) },
       },
     },
     "/api/v1/addresses": {
@@ -2184,8 +2580,9 @@ export const openApiSpec = {
         tags: ["Addresses"],
         summary: "Save an address (the first one becomes the default; up to 20)",
         security: [{ bearerAuth: [] }],
-        requestBody: jsonBody({ type: "object", required: ["area"] }, { label: "Home", area: "al_sadd", zone: "38", street: "Al Sadd St", building: "12", buildingName: "Tower B", unit: "Flat 1204", mapUrl: "https://maps.app.goo.gl/abc", lat: 25.2854, lng: 51.531, accessNotes: "Gate code 2580", isDefault: true }),
-        responses: { 201: ok("The address", { type: "object" }, { id: "…", isDefault: true }), 400: errors(400, [["AREA_NOT_SERVED", "An area Cleany doesn't serve"], ["TOO_MANY_ADDRESSES", "Already 20"]]) },
+        description: "`kind` (home · work · other) is the icon beside the free-text `label`; `propertyType` the booking kit's (apartment · villa · office · commercial · other); the pin is `lat`/`lng`. Answers the whole address. `isDefault: true` makes it the default (the earlier one stops being it).",
+        requestBody: jsonBody(fromZod(addressBody), { label: "Home", kind: "home", propertyType: "apartment", area: "al_sadd", zone: "38", street: "Al Sadd St", building: "12", buildingName: "Tower B", unit: "Flat 1204", floor: "12", lat: 25.2854, lng: 51.531, accessNotes: "Gate code 2580", isDefault: true }),
+        responses: { 201: ok("The address", { type: "object" }, { id: "…", label: "Home", kind: "home", propertyType: "apartment", area: { key: "al_sadd", name: "Al Sadd" }, zone: "38", street: "Al Sadd St", building: "12", buildingName: "Tower B", unit: "Flat 1204", floor: "12", mapUrl: null, lat: 25.2854, lng: 51.531, accessNotes: "Gate code 2580", isDefault: true, createdAt: "…" }), 400: errors(400, [["AREA_NOT_SERVED", "An area Cleany doesn't serve"], ["TOO_MANY_ADDRESSES", "Already 20"], VALIDATION]) },
       },
     },
     "/api/v1/addresses/{id}": {
@@ -2193,8 +2590,8 @@ export const openApiSpec = {
         tags: ["Addresses"],
         summary: "Change an address (any of the fields); isDefault: true makes it the default",
         security: [{ bearerAuth: [] }],
-        requestBody: jsonBody({ type: "object" }, { label: "Office", isDefault: true }),
-        responses: { 200: ok("The address", { type: "object" }, { id: "…", label: "Office", isDefault: true }), 400: errors(400, [["ADDRESS_NOT_FOUND", "Not this customer's"]]) },
+        requestBody: jsonBody(fromZod(addressPatch), { label: "Office", kind: "work", floor: "22", isDefault: true }),
+        responses: { 200: ok("The whole address", { type: "object" }, { id: "…", label: "Office", kind: "work", propertyType: "office", area: { key: "al_sadd", name: "Al Sadd" }, zone: "38", street: "Al Sadd St", building: "12", buildingName: "Tower B", unit: "Office 2204", floor: "22", mapUrl: null, lat: 25.2854, lng: 51.531, accessNotes: "", isDefault: true, createdAt: "…" }), 400: errors(400, [["ADDRESS_NOT_FOUND", "Not this customer's"], VALIDATION]) },
       },
       delete: {
         tags: ["Addresses"],
@@ -2207,10 +2604,15 @@ export const openApiSpec = {
       post: {
         tags: ["Bookings"],
         summary: "Rate a completed visit (1–5, tags, a comment): once, within 30 days",
-        description: "Signed in, or the private link's `X-Booking-Token`. A comment with a link waits for Cleany's moderation; the others are published at once. The booking answers with `review`, and `can.review` says when rating is open.",
-        requestBody: jsonBody({ type: "object", required: ["rating"] }, { rating: 5, tags: ["On time", "Thorough"], comment: "Great team, very careful." }),
+        description:
+          "Signed in, or the private link's `X-Booking-Token`. `tags`: the tags' keys (punctual, thorough, friendly, respectful, value, " +
+          "missed, late: GET /app/config → values.reviewTags), up to 6; `comment` up to 1000 characters. A comment with a link waits " +
+          "for Cleany's moderation; the others are published at once. The booking answers with `review { id, rating, tags, comment, " +
+          "status (published · pending_moderation · hidden), reply, createdAt }`; `can.review` and `reviewUntil` (30 days after the " +
+          "visit) say when rating is open.",
+        requestBody: jsonBody({ type: "object", required: ["rating"] }, { rating: 5, tags: ["punctual", "thorough"], comment: "Great team, very careful." }),
         responses: {
-          200: ok("The booking", { type: "object" }, { review: { rating: 5, tags: ["On time"], comment: "Great team", status: "published" }, can: { review: false } }),
+          200: ok("The booking", { type: "object" }, { review: { id: "…", rating: 5, tags: ["punctual", "thorough"], comment: "Great team", status: "published", reply: null, createdAt: "…" }, can: { review: false } }),
           400: errors(400, [["ALREADY_REVIEWED", "Rated already"], ["CANNOT_REVIEW", "Not completed, or more than 30 days ago"]]),
         },
       },
@@ -2219,19 +2621,26 @@ export const openApiSpec = {
       get: {
         tags: ["Bookings"],
         summary: "The booking's receipt (a completed visit, or anything paid); ?format=html: the printable page in English and Arabic",
-        description: "Signed in, or the private link's `X-Booking-Token` (or `?token=`, for opening the page in a browser).",
+        description:
+          "Signed in, or the private link's `X-Booking-Token` (or `?token=`). `htmlUrl`: the printable page as a signed link (7 days, no token: open it in a browser or share it). " +
+          "`company.address`, `phone` (and `vatNumber`: none while Qatar has no VAT); `visit.end`; each payment's `collectedBy` (the team member, else \"company\"), `card` and `txn` " +
+          "(with the card gateway); `refunds[]`.",
         parameters: [{ name: "format", in: "query", schema: { type: "string", enum: ["html"] } }],
+        security: [{ bearerAuth: [] }, {}],
         responses: {
           200: ok("The receipt", { type: "object" }, {
             number: "CLN-40012",
             issuedAt: "2026-11-15T11:02:00.000Z",
-            company: { nameEn: "Sidra Cleaning", nameAr: "سدرة", crNumber: "123456" },
+            company: { nameEn: "Sidra Cleaning", nameAr: "سدرة", crNumber: "123456", address: "Al Sadd St, Doha", phone: "+974 4400 1234", vatNumber: null },
             customer: { name: "Aisha", phone: "+97455550101", business: null, vatNumber: null },
             lines: [{ nameEn: "Regular cleaning", nameAr: "تنظيف دوري", hours: 3, amount: 135 }],
             money: { subtotal: 135, discount: 0, vat: 0, total: 135, currency: "QAR" },
-            payments: [{ kind: "charge", method: "cash", amount: 135, at: "…" }],
+            visit: { start: "…", end: "…", completedAt: "…" },
+            payments: [{ id: "…", kind: "charge", method: "cash", amount: 135, at: "…", collectedBy: "Ana Reyes", card: null, txn: null }],
+            refunds: [],
             paid: 135,
             due: 0,
+            htmlUrl: "/api/v1/bookings/…/receipt?format=html&exp=1795000000&sig=…",
           }),
           400: errors(400, [["NO_RECEIPT_YET", "Not completed or paid yet"], ["BOOKING_NOT_FOUND", "Not this customer's"]]),
         },
@@ -2240,32 +2649,45 @@ export const openApiSpec = {
     "/api/v1/payments": {
       get: {
         tags: ["Bookings"],
-        summary: "The customer's payments, newest first (each with its booking, for its receipt)",
+        summary: "The customer's payments, newest first: the bookings' and the Cleany Shop orders' (each with what it was for, and its receipt)",
+        description:
+          "`source`: booking · shop. `kind`: charge · refund · cancellation_fee. `status`: pending · succeeded · failed · cancelled. `booking.paymentStatus`: due · collected · outstanding · " +
+          "paid · refund_pending · refunded · partially_refunded · void. `collectedBy`: the team member who took it (else \"company\", or \"driver\" for a shop order). `hasReceipt` / " +
+          "`receiptNo`: open it with GET /bookings/{id}/receipt or /shop/orders/{id}/receipt. `card` and `txn` come with the card gateway.",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "page", in: "query", schema: { type: "integer", minimum: 1, default: 1 } }, { name: "pageSize", in: "query", schema: { type: "integer", minimum: 1, maximum: 50, default: 20 } }],
-        responses: { 200: ok("A page of payments", { type: "object" }, { items: [{ id: "…", bookingId: "…", ref: "CLN-40012", kind: "charge", method: "cash", amount: 135, status: "succeeded", createdAt: "…" }], total: 1, page: 1, pageSize: 20, pages: 1 }) },
+        responses: { 200: ok("A page of payments", { type: "object" }, { items: [{ id: "…", source: "booking", bookingId: "…", shopOrderId: null, ref: "CLN-40012", kind: "charge", method: "cash", amount: 135, status: "succeeded", createdAt: "…", paidAt: "…", collectedAt: "…", collectedBy: "Ana Reyes", card: null, txn: null, hasReceipt: true, receiptNo: "CLN-40012", booking: { status: "completed", paymentStatus: "collected", startAt: "…", company: { id: "…", kind: "partner", name: "Sidra Cleaning Services" }, services: ["Regular home cleaning"] }, shopOrder: null }], total: 1, page: 1, pageSize: 20, pages: 1 }) },
       },
     },
     "/api/v1/companies/{id}/reviews": {
       get: {
         tags: ["Services"],
         summary: "A company's published reviews with its average rating and how the stars spread (no sign-in); `total` counts the filtered ones",
+        description: "`tags` are the review tags' keys (punctual, thorough…; their names: GET /app/config → values.reviewTags). Cleany's own company works too.",
         parameters: [{ name: "sort", in: "query", schema: {type: "string",enum: ["newest","highest","lowest"],default: "newest"} }, { name: "rating", in: "query", schema: {type: "integer",minimum: 1,maximum: 5} }, { name: "page", in: "query", schema: { type: "integer", minimum: 1, default: 1 } }, { name: "pageSize", in: "query", schema: { type: "integer", minimum: 1, maximum: 50, default: 20 } }],
-        responses: { 200: ok("A page of reviews", { type: "object" }, { average: 4.8, count: 37, spread: { 5: 31, 4: 5, 3: 1, 2: 0, 1: 0 }, items: [{ rating: 5, tags: ["On time"], comment: "Great team", reply: null, name: "Aisha", createdAt: "…" }], total: 37, page: 1, pageSize: 20, pages: 2 }) },
+        responses: { 200: ok("A page of reviews", { type: "object" }, { average: 4.8, count: 37, spread: { 5: 31, 4: 5, 3: 1, 2: 0, 1: 0 }, items: [{ id: "…", rating: 5, tags: ["punctual", "thorough"], comment: "Great team", reply: null, name: "Aisha", createdAt: "…" }], total: 37, page: 1, pageSize: 20, pages: 2 }) },
       },
     },
     "/api/v1/support-requests": {
       get: {
         tags: ["Help & Support"],
         summary: "The customer's support requests, latest activity first (hasReply: Cleany replied since they last wrote)",
+        description:
+          "Each row: `type`, `status` (open · in_review · resolved), `resolution` ({ key, name }, null until set), `booking` " +
+          "({ id, ref, startAt: the confirmed time or null, preferredDate, serviceName }), `lastMessage` ({ from: you · cleany, " +
+          "body, createdAt }), `createdAt`, `updatedAt` (the latest message or status). The names of the types, statuses and " +
+          "resolutions: GET /support.",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "status", in: "query", schema: { type: "string", enum: ["open", "in_review", "resolved"] } }, { name: "page", in: "query", schema: { type: "integer", default: 1 } }, { name: "pageSize", in: "query", schema: { type: "integer", default: 20, maximum: 50 } }],
-        responses: { 200: ok("A page of requests", { type: "object" }, { items: [{ id: "…", ref: "SR-1001", type: "damage", status: "in_review", booking: null, hasReply: true }], total: 1, page: 1, pageSize: 20, pages: 1 }) },
+        responses: { 200: ok("A page of requests", { type: "object" }, { items: [supportRequestExample], total: 1, page: 1, pageSize: 20, pages: 1 }) },
       },
       post: {
         tags: ["Help & Support"],
         summary: "Send a support request: type, what happened, optionally a booking of theirs, a phone to call back (the account's by default) and up to 4 photos",
-        description: "multipart/form-data with the fields and `photos` (up to 4 files, 10 MB each; cleaned of metadata, resized, kept private), or JSON without photos. Types: booking · team · damage · payment · app · account · other.",
+        description:
+          "multipart/form-data with the fields and `photos` (up to 4 files, 10 MB each; cleaned of metadata, resized, kept private), " +
+          "or JSON without photos. Types: booking · team · late · quality · damage · payment · app · account · other (names and " +
+          "icons: GET /support → requestTypes). `description` 5 to 2000 characters.",
         security: [{ bearerAuth: [] }],
         requestBody: {
           required: true,
@@ -2274,49 +2696,106 @@ export const openApiSpec = {
             "application/json": { schema: { type: "object" }, example: { type: "booking", description: "The team arrived late.", bookingId: "…" } },
           },
         },
-        responses: { 201: ok("The request", { type: "object" }, { id: "…", ref: "SR-1001", status: "open", photos: [{ id: "…", url: "/api/v1/support-requests/…/photos/…" }], messages: [] }), 400: errors(400, [["BOOKING_NOT_FOUND", "Not this customer's booking"], ["TOO_MANY_PHOTOS", "More than 4"], ["FILE_TOO_LARGE", "Over 10 MB"], ["FILE_NOT_ALLOWED", "Not a photo"]]) },
+        responses: { 201: ok("The request", { type: "object" }, { ...supportRequestExample, status: "open", resolution: null, photos: [supportPhotoExample], messages: [] }), 400: errors(400, [["BOOKING_NOT_FOUND", "Not this customer's booking"], ["TOO_MANY_PHOTOS", "More than 4"], ["FILE_TOO_LARGE", "Over 10 MB"], ["FILE_NOT_ALLOWED", "Not a photo"], VALIDATION]) },
       },
     },
     "/api/v1/support-requests/{id}": {
       get: {
         tags: ["Help & Support"],
         summary: "One request: its photos and the conversation with Cleany (status changes included)",
+        description:
+          "The row's fields with `photos[] { id, url, thumbUrl, width, height }` and `messages[]`, oldest first: " +
+          "`{ id, kind: message, from: you · cleany, agent (the team member's first name; null for you), body, photos, createdAt }` " +
+          "or `{ kind: status, from, status (the new one), body: null, photos: [] }`. The photo links are signed: they open " +
+          "without the token for a day (fetch the request again for fresh ones); `thumbUrl` is a 400 px copy.",
         security: [{ bearerAuth: [] }],
-        responses: { 200: ok("The request", { type: "object" }, { ref: "SR-1001", status: "in_review", messages: [{ kind: "message", from: "cleany", body: "We have asked the team.", createdAt: "…" }] }), 400: errors(400, [["REQUEST_NOT_FOUND", "Not this customer's"]]) },
+        responses: {
+          200: ok("The request", { type: "object" }, {
+            ...supportRequestExample,
+            photos: [supportPhotoExample],
+            messages: [
+              { id: "41", kind: "message", from: "you", agent: null, body: "Here's the bathroom.", status: null, photos: [supportPhotoExample], createdAt: "…" },
+              { id: "42", kind: "message", from: "cleany", agent: "Sara", body: "We'll send the team again on Sunday.", status: null, photos: [], createdAt: "…" },
+              { id: "43", kind: "status", from: "cleany", agent: "Sara", body: null, status: "resolved", photos: [], createdAt: "…" },
+            ],
+          }),
+          400: errors(400, [["REQUEST_NOT_FOUND", "Not this customer's"]]),
+        },
       },
     },
     "/api/v1/support-requests/{id}/messages": {
       post: {
         tags: ["Help & Support"],
-        summary: "Add to a request (a resolved one opens again)",
+        summary: "Add to a request, with photos (a resolved one opens again)",
+        description:
+          "JSON `{ body }` or multipart/form-data with `body` and `photos` (up to 4 files, 10 MB each; up to 20 photos on one " +
+          "request). Words (up to 2000 characters) or at least one photo. Answers the request as GET does.",
         security: [{ bearerAuth: [] }],
-        requestBody: jsonBody({ type: "object", required: ["body"] }, { body: "It is about 10 cm long." }),
-        responses: { 200: ok("The request", { type: "object" }, { status: "open" }), 400: errors(400, [["REQUEST_NOT_FOUND", "Not this customer's"]]) },
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": { schema: { type: "object", properties: { body: { type: "string", maxLength: 2000 } } }, example: { body: "It is about 10 cm long." } },
+            "multipart/form-data": { schema: { type: "object", properties: { body: { type: "string" }, photos: { type: "array", items: { type: "string", format: "binary" } } } } },
+          },
+        },
+        responses: {
+          200: ok("The request", { type: "object" }, { ...supportRequestExample, status: "open" }),
+          400: errors(400, [["REQUEST_NOT_FOUND", "Not this customer's"], ["TOO_MANY_PHOTOS", "More than 4 on a reply, or 20 on the request"], ["FILE_TOO_LARGE", "Over 10 MB"], ["FILE_NOT_ALLOWED", "Not a photo"], VALIDATION]),
+        },
       },
     },
     "/api/v1/support-requests/{id}/photos/{photoId}": {
       get: {
         tags: ["Help & Support"],
         summary: "A photo of the customer's request (WebP)",
-        security: [{ bearerAuth: [] }],
+        description: "Open the signed `url` / `thumbUrl` from the request as it is (no token), or this path with the token. `?size=small`: the 400 px copy.",
+        parameters: [{ name: "size", in: "query", schema: { type: "string", enum: ["small"] } }],
+        security: [{ bearerAuth: [] }, {}],
         responses: { 200: { description: "The photo", content: { "image/webp": {} } }, 400: errors(400, [["FILE_NOT_FOUND", "No such photo"]]) },
       },
     },
     "/api/v1/app/config": {
       get: {
         tags: ["App"],
-        summary: "What the dashboard sets for the app's Home: the categories in order (visible or not), the next free times pop-up's rules, the Shop switches",
-        description: "No sign-in. `nextAvailable.when`: open (when the app opens) · browse (back on Home after looking at a service); `who`: all · no_upcoming; at most once every `everyDays`; free times looked for `aheadDays` ahead (GET /api/v1/availability).",
-        responses: { 200: ok("The config", { type: "object" }, { categories: [{ key: "residential_cleaning", visible: true }], nextAvailable: { enabled: true, when: "open", who: "no_upcoming", everyDays: 1, aheadDays: 3 }, shop: { enabled: true, homeBanner: true } }) },
+        summary: "What the app reads at start: the Home's categories in order (visible or not), the next free times pop-up's rules, the Shop switches, a new visitor's defaults and every list of values with its names",
+        description:
+          "No sign-in. `nextAvailable.when`: open (when the app opens) · browse (back on Home after looking at a service); `who`: all · no_upcoming; at most once every `everyDays`; free times looked for `aheadDays` ahead (GET /api/v1/availability); `max`: how many times to show. " +
+          "`options`: the allowed values of those settings. `defaults`: a new visitor's category (the first shown on Home) and its first service type. `values`: every list the app shows, each item `{ key, name }` in the request's language (`Accept-Language`) with its extras: " +
+          "`families` (+ `pricing`: estimate · quote), `windows` (the times of day, + `from`, `to` as set in the dashboard), `propertyTypes`, `customerTypes`, `frequencies`, `addressKinds`, `paymentMethods` (+ `available`: false until the card gateway), " +
+          "`cancelReasons` (a cancellation request's `reason`), `declineReasons` (a quotation decline's `reasonKey`), `reviewTags` (+ `positive`; a review's `tags` are these keys).",
+        responses: {
+          200: ok("The config", { type: "object" }, {
+            categories: [{ key: "residential_cleaning", visible: true }],
+            nextAvailable: { enabled: true, when: "open", who: "no_upcoming", everyDays: 1, aheadDays: 3, max: 4 },
+            shop: { enabled: true, homeBanner: true },
+            defaults: { category: "residential_cleaning", type: "res_regular" },
+            options: { when: ["open", "browse"], who: ["all", "no_upcoming"], everyDays: [1, 3, 7], aheadDays: [3, 7, 14], max: [2, 3, 4, 6] },
+            values: {
+              families: [{ key: "cleaning", pricing: "estimate", name: "Cleaning" }],
+              windows: [{ key: "morning", from: "08:00", to: "12:00", name: "Morning" }],
+              propertyTypes: [{ key: "apartment", name: "Apartment" }],
+              customerTypes: [{ key: "individual", name: "Individual" }],
+              frequencies: [{ key: "once", name: "One-time" }],
+              addressKinds: [{ key: "home", name: "Home" }],
+              paymentMethods: [{ key: "cash", available: true, name: "Cash" }],
+              cancelReasons: [{ key: "plans", name: "My plans changed" }],
+              declineReasons: [{ key: "price", name: "Too expensive" }],
+              reviewTags: [{ key: "punctual", positive: true, name: "On time" }],
+            },
+          }),
+        },
       },
     },
     "/api/v1/updates": {
       get: {
         tags: ["App"],
         summary: "Offers & news (behind the bell): what shows now, pinned first, in the app's language; signed in: `unseen` and each item's `isNew`",
-        description: "No sign-in needed (a guest gets `unseen: null`). `link`: category (open its page: the key) · company (its page: the id) · url (a web page).",
+        description:
+          "No sign-in needed (a guest gets `unseen: null`). `link`: category (open its page: the key) · book (\"Book now\": book that " +
+          "category, the key) · company (its page: the id) · url (a web page). `button`: the button's words (null: the app's own). " +
+          "`companyId`: the company the offer is from (a category or book link: with that company). `pinned`: shown first.",
         parameters: [{ name: "kind", in: "query", schema: { type: "string", enum: ["offer", "news", "tip"] } }, { name: "page", in: "query", schema: { type: "integer", default: 1 } }, { name: "pageSize", in: "query", schema: { type: "integer", default: 20, maximum: 50 } }],
-        responses: { 200: ok("A page of items", { type: "object" }, { unseen: 2, items: [{ id: "…", kind: "offer", title: "10% off deep cleaning", body: "This week only.", photo: { small: "…", medium: "…", large: "…" }, link: { kind: "category", value: "residential_cleaning" }, startsAt: "…", endsAt: "…", isNew: true }], total: 1, page: 1, pageSize: 20, pages: 1 }) },
+        responses: { 200: ok("A page of items", { type: "object" }, { unseen: 2, items: [{ id: "…", kind: "offer", title: "10% off deep cleaning", body: "This week only.", photo: { small: "…", medium: "…", large: "…" }, link: { kind: "book", value: "residential_cleaning" }, button: "Book now", companyId: "…", pinned: true, startsAt: "…", endsAt: "…", isNew: true }], total: 1, page: 1, pageSize: 20, pages: 1 }) },
       },
     },
     "/api/v1/updates/seen": {
@@ -2333,11 +2812,12 @@ export const openApiSpec = {
         summary: "The price of a visit with one company",
         description:
           "Always calculated here (the dashboard's preview uses the same calculator). Cleany's prices when `companyId` is left out. " +
+          "With `area` or `addressId` (signed in), a company that doesn't work there answers AREA_NOT_SERVED. " +
           "`pricing: quote` when the visit is priced by quotation instead, with `quote` saying why: family (not cleaning), type (a service " +
           "priced by quotation), mixed (some of each), big (longer than the longest visit), or the customer asked (`wantsQuote`). One " +
           "discount, the largest: the first booking (signed-in customers with no booking yet), the morning time of day on its days. " +
           "Sign-in optional: send the token to get the first-booking discount (a bad or old token answers 401).",
-        requestBody: jsonBody({ type: "object", required: ["category", "types"] }, {
+        requestBody: jsonBody(fromZod(estimateInput), {
           companyId: "5a1d0000-0000-4000-8000-000000000001",
           category: "residential_cleaning",
           types: ["res_regular"],
@@ -2384,8 +2864,12 @@ export const openApiSpec = {
         summary: "Help & Support and Contact Support",
         description:
           "Everything on the Help & Support screen, managed in the dashboard, in the app's language (`Accept-Language`). " +
-          "`faqs`: the questions in order; tap one to show its `answer`. `contact`: the Contact Support screen: `title`, `text`, " +
-          'the `email` for "Write an Email" (mailto:) and "Copy address", and the "For a faster reply" `tips`. No sign-in needed.',
+          "`faqs`: the questions in order with their `category`; tap one to show its `answer`; `faqCategories`: the tabs (only " +
+          "those with questions). `contact`: the Contact Support screen: `title`, `text`, the `email` for \"Write an Email\" " +
+          "(mailto:) and \"Copy address\", `phone`, `whatsapp`, `address` and `hours` (null: not offered) and the \"For a " +
+          "faster reply\" `tips`. For a support request: `requestTypes` ({ key, name, icon, aboutBooking: offer to choose the " +
+          "booking }), `statuses`, `resolutions` and `limits` (characters of a description, a reply and feedback; photos per " +
+          "request and per reply; MB per photo). No sign-in needed.",
         responses: {
           200: ok(
             "Help & Support",
@@ -2398,11 +2882,13 @@ export const openApiSpec = {
                     type: "object",
                     properties: {
                       id: { type: "string", format: "uuid" },
+                      category: { type: "string", enum: ["bookings", "payments", "account", "shop", "partners", "general"] },
                       question: { type: "string" },
                       answer: { type: "string" },
                     },
                   },
                 },
+                faqCategories: { type: "array", items: { type: "object", properties: { key: { type: "string" }, name: { type: "string" }, icon: { type: "string" } } } },
                 contact: {
                   type: "object",
                   nullable: true,
@@ -2410,28 +2896,46 @@ export const openApiSpec = {
                     title: { type: "string" },
                     text: { type: "string" },
                     email: { type: "string" },
+                    phone: { type: "string", nullable: true },
+                    whatsapp: { type: "string", nullable: true },
+                    address: { type: "string", nullable: true },
+                    hours: { type: "string", nullable: true },
                     tips: { type: "array", items: { type: "string" } },
                   },
                 },
+                requestTypes: { type: "array", items: { type: "object", properties: { key: { type: "string" }, name: { type: "string" }, icon: { type: "string" }, aboutBooking: { type: "boolean" } } } },
+                statuses: { type: "array", items: { type: "object", properties: { key: { type: "string" }, name: { type: "string" } } } },
+                resolutions: { type: "array", items: { type: "object", properties: { key: { type: "string" }, name: { type: "string" } } } },
+                limits: { type: "object" },
               },
             },
             {
               faqs: [
                 {
                   id: "0b6f3c5e-1d2a-4f7b-9c8e-2a1b3c4d5e6f",
+                  category: "account",
                   question: "How do I change my password?",
                   answer: "Open Profile → Security → Change password.",
                 },
               ],
+              faqCategories: [{ key: "account", name: "Account", icon: "user" }],
               contact: {
                 title: "We're here to help",
                 text: "Questions about the app or your account? Write to us and we'll get back to you by email.",
                 email: "support@cleany.qa",
+                phone: "+974 4000 0000",
+                whatsapp: "+974 5000 0000",
+                address: "West Bay, Doha",
+                hours: "Saturday to Thursday, 8 am to 8 pm",
                 tips: [
                   "Write from the email on your account.",
                   "Tell us what happened and on which screen.",
                 ],
               },
+              requestTypes: [{ key: "late", name: "Late arrival", icon: "clock", aboutBooking: true }],
+              statuses: [{ key: "open", name: "Open" }, { key: "in_review", name: "In review" }, { key: "resolved", name: "Resolved" }],
+              resolutions: [{ key: "reclean", name: "Free re-clean" }],
+              limits: { description: { min: 5, max: 2000 }, reply: { min: 1, max: 2000 }, feedback: { min: 10, max: 1000 }, photos: 4, replyPhotos: 4, photoMb: 10 },
             },
           ),
         },
@@ -2442,9 +2946,10 @@ export const openApiSpec = {
         tags: ["Notifications"],
         summary: "Notification settings (the switches)",
         description:
-          "The switches of the app's Notifications settings: the types the super admin has on that members may turn off (e.g. " +
-          "Announcements), in the member's language. Types members can't turn off (Account) " +
-          "and types the super admin switched off aren't listed. `enabled` is the member's choice, else the type's default.",
+          "Every type the super admin has on, in the member's language, with its group and icon. Bookings, Cleany Shop orders, " +
+          "Support and Account are always on (`locked`: no switch); the others (Announcements…) have one: `enabled` is the member's " +
+          "choice, else the type's default. `channels`: push, and email for the types that send an email copy (`email` null: not " +
+          "emailed). The bell always has them all. SMS isn't used for notices.",
         security: [{ bearerAuth: [] }],
         responses: {
           200: ok("The switches", SWITCHES, switchesExample),
@@ -2453,28 +2958,28 @@ export const openApiSpec = {
       },
       patch: {
         tags: ["Notifications"],
-        summary: "Turn one notification type on or off",
+        summary: "Turn a notification type on or off, or choose its channels",
         description:
-          "Saves the member's switch for one type; answers the whole list.",
+          "Saves the member's switches for one type (`enabled`, `channels.push`, `channels.email`; send any of them); answers the " +
+          "whole list. An always-on type can't be turned off (NOTIFICATION_TYPE_LOCKED); its channels can be chosen.",
         security: [{ bearerAuth: [] }],
         requestBody: jsonBody(
           {
             type: "object",
-            required: ["key", "enabled"],
+            required: ["key"],
             properties: {
               key: { type: "string" },
               enabled: { type: "boolean" },
+              channels: { type: "object", properties: { push: { type: "boolean" }, email: { type: "boolean" } } },
             },
           },
-          { key: "announcements", enabled: false },
+          { key: "announcements", channels: { push: false } },
         ),
         responses: {
           200: ok("The switches", SWITCHES, switchesExample),
           400: errors(400, [
-            [
-              "NOTIFICATION_TYPE_NOT_FOUND",
-              "Not a switch members have (unknown, always sent, or switched off)",
-            ],
+            ["NOTIFICATION_TYPE_NOT_FOUND", "Not a type members have (unknown, or switched off by the super admin)"],
+            ["NOTIFICATION_TYPE_LOCKED", "Always on: can't be turned off"],
             VALIDATION,
           ]),
           401: errors(401, TOKEN_ERRORS),
@@ -2640,6 +3145,103 @@ export const openApiSpec = {
         },
       },
     },
+    "/api/v1/sessions": {
+      get: {
+        tags: ["Profile"],
+        summary: "The member's signed-in devices: each sign-in still on, this one first",
+        description:
+          "`id`: the sign-in (stays the same across token refreshes). `deviceName`: the name sent at sign-in; `platform`, `appVersion` and `model` (send `X-Device-Model`, e.g. \"iPhone 15\", " +
+          "with the other headers) from its requests; `signedInAt`, `lastSeenAt` (at most a minute behind); `current`: this device.",
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: ok("The devices", { type: "object" }, { items: [{ id: "…", deviceName: "Mariam's iPhone", platform: "ios", model: "iPhone 15", appVersion: "1.4.0", signedInAt: "…", lastSeenAt: "…", current: true }] }),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/sessions/{id}": {
+      delete: {
+        tags: ["Profile"],
+        summary: "Sign one device out: its tokens stop at once (SESSION_ENDED there) and so do its push notifications; this device's own id signs this one out",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+        responses: {
+          200: ok("The devices still signed in", { type: "object" }, { items: [{ id: "…", deviceName: "Mariam's iPhone", platform: "ios", model: "iPhone 15", appVersion: "1.4.0", signedInAt: "…", lastSeenAt: "…", current: true }] }),
+          400: errors(400, [["SESSION_NOT_FOUND", "Not one of the member's signed-in devices"]]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/sessions/sign-out-others": {
+      post: {
+        tags: ["Profile"],
+        summary: "Sign out every other device (this one stays signed in)",
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: ok("This device, and how many were signed out", { type: "object" }, { items: [{ id: "…", deviceName: "Mariam's iPhone", platform: "ios", model: "iPhone 15", appVersion: "1.4.0", signedInAt: "…", lastSeenAt: "…", current: true }], signedOut: 2 }),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/profile/photo": {
+      get: {
+        tags: ["Profile"],
+        summary: "The member's profile photo (image/webp, 512 × 512; private: load it with the token). The profile's `photo.url` adds `?v=` so a new photo isn't cached",
+        security: [{ bearerAuth: [] }],
+        responses: { 200: { description: "The photo", content: { "image/webp": { schema: { type: "string", format: "binary" } } } }, 401: errors(401, TOKEN_ERRORS) },
+      },
+      post: {
+        tags: ["Profile"],
+        summary: "Add or replace the profile photo: turned the right way up, cropped square to its middle, kept as WebP",
+        description: "multipart/form-data, field `photo`: a JPG, PNG or WebP up to 10 MB (send iPhone HEIC photos as JPEG). Answers the profile, with `photo { url, updatedAt }`.",
+        security: [{ bearerAuth: [] }],
+        requestBody: { required: true, content: { "multipart/form-data": { schema: { type: "object", required: ["photo"], properties: { photo: { type: "string", format: "binary" } } } } } },
+        responses: {
+          200: ok("The profile", { type: "object" }, { id: "…", name: "Mariam Al Thani", photo: { url: "/api/v1/profile/photo?v=…", updatedAt: "…" } }),
+          400: errors(400, [["FILE_REQUIRED", "No `photo`"], ["FILE_TOO_LARGE", "Over 10 MB"], ["FILE_NOT_ALLOWED", "Not a picture we can read"]]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+      delete: {
+        tags: ["Profile"],
+        summary: "Remove the profile photo (answers the profile, `photo: null`)",
+        security: [{ bearerAuth: [] }],
+        responses: { 200: ok("The profile", { type: "object" }, { id: "…", name: "Mariam Al Thani", photo: null }), 401: errors(401, TOKEN_ERRORS) },
+      },
+    },
+    "/api/v1/areas": {
+      get: {
+        tags: ["Catalog"],
+        summary: "The areas Cleany serves, for the map: names, the Qatar zones each covers, its outline (GeoJSON) with its box and middle",
+        description:
+          "No sign-in. `boundary`: a GeoJSON Polygon or MultiPolygon in [longitude, latitude], or null while Cleany's team hasn't set it (dashboard → Areas & hours); `bounds` " +
+          "`{ south, west, north, east }` and `center { lat, lng }` from it. `zones`: Qatar's zone numbers in the area (an address's `zone`).",
+        responses: {
+          200: ok("The areas", { type: "object" }, {
+            items: [
+              {
+                key: "al_sadd",
+                name: "Al Sadd",
+                nameEn: "Al Sadd",
+                nameAr: "السد",
+                zones: [38, 39],
+                boundary: { type: "Polygon", coordinates: [[[51.48, 25.27], [51.51, 25.27], [51.51, 25.3], [51.48, 25.3], [51.48, 25.27]]] },
+                bounds: { south: 25.27, west: 51.48, north: 25.3, east: 51.51 },
+                center: { lat: 25.285, lng: 51.495 },
+              },
+            ],
+          }),
+        },
+      },
+    },
+    "/api/v1/areas/lookup": {
+      get: {
+        tags: ["Catalog"],
+        summary: "Which area a pin is in: the area whose outline holds it, or null (outside them all, or no outlines set yet)",
+        parameters: [{ name: "lat", in: "query", required: true, schema: { type: "number" } }, { name: "lng", in: "query", required: true, schema: { type: "number" } }],
+        responses: { 200: ok("The area", { type: "object" }, { area: { key: "al_sadd", name: "Al Sadd", nameEn: "Al Sadd", nameAr: "السد" } }) },
+      },
+    },
     "/api/v1/devices": {
       get: {
         tags: ["Devices"],
@@ -2663,7 +3265,8 @@ export const openApiSpec = {
         summary: "The member's inbox",
         description:
           "Newest first, in the request's language. Every push notification is also saved here, so the app can show it later even if " +
-          "the push was missed. `unreadCount` is for the badge.",
+          "the push was missed. `unreadCount` is for the badge, `unreadByGroup` for the filters' dots. `group`: bookings · offers " +
+          "(Cleany's messages; `messages` works too) · support · shop.",
         security: [{ bearerAuth: [] }],
         parameters: [
           {
@@ -2681,7 +3284,7 @@ export const openApiSpec = {
             in: "query",
             schema: { type: "boolean", default: false },
           },
-          { name: "group", in: "query", description: "The bell's filter", schema: { type: "string", enum: ["bookings", "shop", "support", "messages"] } },
+          { name: "group", in: "query", description: "The bell's filter (`messages` is the same as offers)", schema: { type: "string", enum: ["bookings", "offers", "support", "shop", "messages"] } },
         ],
         responses: {
           200: ok(
@@ -2695,16 +3298,20 @@ export const openApiSpec = {
                 },
                 total: { type: "integer" },
                 unreadCount: { type: "integer" },
+                unreadByGroup: { type: "object", properties: { bookings: { type: "integer" }, offers: { type: "integer" }, support: { type: "integer" }, shop: { type: "integer" } } },
                 page: { type: "integer" },
                 pageSize: { type: "integer" },
+                pages: { type: "integer" },
               },
             },
             {
               items: [inboxExample],
               total: 1,
               unreadCount: 1,
+              unreadByGroup: { bookings: 1, offers: 0, support: 0, shop: 0 },
               page: 1,
               pageSize: 20,
+              pages: 1,
             },
           ),
           400: errors(400, [VALIDATION]),
@@ -2853,14 +3460,16 @@ export const openApiSpec = {
     "/api/v1/profile/email/verify": {
       post: {
         tags: ["Profile"],
-        summary: "Confirm the new email with its code",
+        summary: "Confirm an email with its code: a new one (email + code), or the one given at sign-up (the code only)",
         description:
-          "The code sent to it; when right, it's saved on the account (verified) and the profile is returned.",
+          "`{ email, code }`: the code sent to a NEW email (POST /profile/email, valid 1 minute); when right, it's saved on the account (verified). " +
+          "`{ code }`: the code in the confirmation email sent after signing up with a mobile number and an email (valid 24 hours; the email's " +
+          "button does the same). Answers the profile (`emailVerified: true`).",
         security: [{ bearerAuth: [] }],
         requestBody: jsonBody(
           {
             type: "object",
-            required: ["email", "code"],
+            required: ["code"],
             properties: {
               email: { type: "string" },
               code: { type: "string", pattern: "^\\d{6}$" },
@@ -2877,10 +3486,36 @@ export const openApiSpec = {
           400: errors(400, [
             ["OTP_INVALID", "Wrong code (5 wrong tries erase it)"],
             ["OTP_EXPIRED", "The code's minute is up: request a new one"],
+            ["NO_EMAIL", "`{ code }` only: there's no email on the account"],
+            ["EMAIL_ALREADY_CONFIRMED", "`{ code }` only: it's confirmed already"],
             VALIDATION,
           ]),
           401: errors(401, TOKEN_ERRORS),
         },
+      },
+    },
+    "/api/v1/profile/email/resend": {
+      post: {
+        tags: ["Profile"],
+        summary: "Send the email confirmation again (Profile → Send email again)",
+        description:
+          "For the account's email that isn't confirmed yet (signed up with a mobile number and an email): a new email with the button and a " +
+          "new code (24 hours; the earlier ones stop working). Asked again within a minute, nothing is sent and `resendAfterSeconds` says how long to wait.",
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: ok("Sent", { type: "object" }, { emailSent: true, destination: "mo***@example.com", expiresInSeconds: 86400, resendAfterSeconds: 60 }),
+          400: errors(400, [["NO_EMAIL", "There's no email on the account: add one with POST /profile/email"], ["EMAIL_ALREADY_CONFIRMED", "It's confirmed already"], ["OTP_DELIVERY_FAILED", "The email couldn't be sent: try again"], TOO_MANY]),
+          401: errors(401, TOKEN_ERRORS),
+        },
+      },
+    },
+    "/api/v1/auth/confirm-email": {
+      get: {
+        tags: ["Auth"],
+        summary: "The confirmation email's button: confirms the email and shows a page (HTML, English and Arabic)",
+        description: "Opened in a browser, not called by the app. 200: confirmed (a second click says so too); 400: expired (send it again from the app) or not valid.",
+        parameters: [{ name: "token", in: "query", required: true, schema: { type: "string" } }],
+        responses: { 200: { description: "An HTML page: the email is confirmed", content: { "text/html": { schema: { type: "string" } } } }, 400: { description: "An HTML page: the link expired or isn't valid", content: { "text/html": { schema: { type: "string" } } } } },
       },
     },
     "/api/v1/profile": {
@@ -3014,7 +3649,8 @@ export const openApiSpec = {
         tags: ["Legal"],
         summary: "The Terms of use or the Privacy policy",
         description:
-          "The latest version, in the app's language. No sign-in needed; works in maintenance mode too.",
+          "The latest version, in the app's language, with `changes` (what changed in it; null when not written) and `url` " +
+          "(the same page on the website: use it as the stores' privacy policy link). No sign-in needed; works in maintenance mode too.",
         parameters: [
           {
             name: "kind",
@@ -3043,7 +3679,8 @@ export const openApiSpec = {
         tags: ["Legal"],
         summary: "What the member still has to accept",
         description:
-          "The same as the profile's `legalPending`. Empty: nothing to do. Otherwise show each document and accept it.",
+          "The same as the profile's `legalPending`. Empty: nothing to do. Otherwise show each one's `title` and `changes` (what " +
+          "changed; null when not written), open the document (GET /legal/{kind} or `url`) and accept it.",
         security: [{ bearerAuth: [] }],
         responses: {
           200: ok(
@@ -3058,12 +3695,15 @@ export const openApiSpec = {
                     properties: {
                       kind: { type: "string" },
                       version: { type: "integer" },
+                      title: { type: "string" },
+                      changes: { type: "string", nullable: true },
+                      url: { type: "string" },
                     },
                   },
                 },
               },
             },
-            { pending: [{ kind: "terms", version: 3 }] },
+            { pending: [{ kind: "terms", version: 3, title: "Terms of use", changes: "We now explain how long we keep booking photos.", url: "https://cleany.qa/en/terms" }] },
           ),
           401: errors(401, TOKEN_ERRORS),
         },
@@ -3145,11 +3785,50 @@ type Operation = { parameters?: object[]; responses: Record<string, Response> };
 
 /** The [code, message] pairs an errors() response lists. */
 const codesOf = (response?: Response): [string, string][] =>
-  Object.values(response?.content?.["application/json"].examples ?? {}).map(
+  Object.values(response?.content?.["application/json"]?.examples ?? {}).map(
     ({ value }) => [value.code, value.message],
   );
 
+// The booking routes take the signed-in customer's token or the website's private link (X-Booking-Token)
 for (const [path, operations] of Object.entries(openApiSpec.paths)) {
+  if (!path.startsWith("/api/v1/bookings/{id}")) continue;
+  for (const operation of Object.values(operations) as { security?: object[] }[]) operation.security = [{ bearerAuth: [] }, { bookingToken: [] }];
+}
+
+// Every {name} in a path is declared as a path parameter (the ones an entry doesn't list itself)
+for (const [path, operations] of Object.entries(openApiSpec.paths)) {
+  const names = [...path.matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
+  for (const operation of Object.values(operations) as { parameters?: { name?: string; in?: string }[] }[]) {
+    const have = new Set((operation.parameters ?? []).filter((p) => p.in === "path").map((p) => p.name));
+    const missing = names.filter((n) => !have.has(n)).map((name) => ({ name, in: "path", required: true, schema: { type: "string" } }));
+    if (missing.length) operation.parameters = [...missing, ...(operation.parameters ?? [])];
+  }
+}
+
+// Bodies and answers described by an example only get their fields' types from it (the request bodies checked with
+// zod have their full schema above)
+type Content = { schema?: { properties?: { data?: unknown } } & Record<string, unknown>; example?: unknown };
+for (const operations of Object.values(openApiSpec.paths)) {
+  for (const operation of Object.values(operations) as { requestBody?: { content?: Record<string, Content> }; responses?: Record<string, { content?: Record<string, Content> }> }[]) {
+    const body = operation.requestBody?.content?.["application/json"];
+    if (body?.schema && isBareObject(body.schema) && body.example && typeof body.example === "object") {
+      const required = (body.schema as { required?: string[] }).required;
+      body.schema = { ...fromExample(body.example), ...(required ? { required } : {}) };
+    }
+    for (const code of ["200", "201"]) {
+      const content = operation.responses?.[code]?.content?.["application/json"];
+      const data = content?.schema?.properties?.data;
+      const example = (content?.example as { data?: unknown } | undefined)?.data;
+      if (content?.schema?.properties && isBareObject(data) && example !== undefined) content.schema.properties.data = fromExample(example);
+    }
+  }
+}
+
+/** Opened in a browser (an email's button), not called by the app: no app headers, no version check, an HTML page */
+const IN_BROWSER = new Set(["/api/v1/auth/confirm-email"]);
+
+for (const [path, operations] of Object.entries(openApiSpec.paths)) {
+  if (IN_BROWSER.has(path)) continue;
   for (const [method, operation] of Object.entries(operations) as [
     string,
     Operation,

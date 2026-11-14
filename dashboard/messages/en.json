@@ -260,6 +260,8 @@
     "JOB_RUNNING": "This job is running right now. Try again in a moment.",
     "LEGAL_NOT_FOUND": "This version doesn't exist.",
     "NOTIFICATION_TYPE_INACTIVE": "This notification type is turned off.",
+    "NOTIFICATION_TYPE_ALWAYS_ON": "Booking, shop and support notifications are always sent.",
+    "NOTIFICATION_TYPE_NOT_SENDABLE": "Messages can't be sent as this type.",
     "NOTIFICATION_TYPE_NOT_FOUND": "This notification type doesn't exist.",
     "NOT_FOUND": "Not found.",
     "SECTION_NOT_FOUND": "This section doesn't exist.",
@@ -794,14 +796,16 @@
         "partial": "Partly sent",
         "failed": "Failed",
         "no_device": "No device",
-        "not_configured": "Push not set up"
+        "not_configured": "Push not set up",
+        "off": "Turned off by the member"
       },
       "emailStatus": {
         "sent": "Sent",
         "failed": "Failed",
         "no_email": "No email",
         "not_configured": "Email not set up",
-        "skipped": "Not sent"
+        "skipped": "Not sent",
+        "off": "Turned off by the member"
       },
       "unreadShort": "Not read",
       "success": "Signed in",
@@ -1072,7 +1076,17 @@
       "deleteTitle": "Delete this question?",
       "deleteText": "It disappears from the app (it's kept in the database).",
       "delete": "Delete",
-      "deleted": "Question deleted"
+      "deleted": "Question deleted",
+      "category": "Category",
+      "categoryHint": "The app's tab for this question.",
+      "categories": {
+        "bookings": "Bookings",
+        "payments": "Payments",
+        "account": "Account",
+        "shop": "Cleany Shop",
+        "partners": "Companies",
+        "general": "General"
+      }
     },
     "contact": {
       "title": "Contact Support screen",
@@ -1090,7 +1104,15 @@
       "removeTip": "Remove tip {n}",
       "emailInvalid": "Enter a valid email",
       "titleRequired": "Write the title in both languages",
-      "saved": "Contact Support saved"
+      "saved": "Contact Support saved",
+      "phone": "Phone",
+      "phoneHint": "Empty: the app shows no Call button.",
+      "whatsapp": "WhatsApp",
+      "addressEn": "Address (English)",
+      "addressAr": "Address (Arabic)",
+      "hoursEn": "Opening hours (English)",
+      "hoursAr": "Opening hours (Arabic)",
+      "hoursHint": "For example: Saturday to Thursday, 8 am to 8 pm."
     }
   },
   "confirm": {
@@ -1428,7 +1450,10 @@
       "acceptAgain": "Accept again"
     },
     "yes": "Yes",
-    "no": "No"
+    "no": "No",
+    "changesEn": "What changed (English)",
+    "changesAr": "What changed (Arabic)",
+    "changesHint": "A few lines shown in the app when members are asked to accept again."
   },
   "comingSoonDetails": {
     "bookings": "Every booking and request from the app and the website, for Cleany and every partner: the arrival time, the team, the initial quotation, the site visit, the inspection and the final quotation, the job's steps, payments, rescheduling, cancelling and refunds.",
@@ -2392,7 +2417,13 @@
       "banner": "Category page",
       "namesRequired": "Enter the name in English and in Arabic.",
       "tintInvalid": "Enter the colour like #b38446.",
-      "saved": "Category saved."
+      "saved": "Category saved.",
+      "tipsEn": "Good to know (English)",
+      "tipsAr": "Good to know (Arabic)",
+      "tipsHint": "The booking form's tips: one per line, up to 8.",
+      "keywordsEn": "Search words (English)",
+      "keywordsAr": "Search words (Arabic)",
+      "keywordsHint": "Other names customers type, separated by commas."
     },
     "type": {
       "addTitle": "Add a service to {category}",
@@ -2423,7 +2454,28 @@
       "namesRequired": "Enter the name in English and in Arabic.",
       "numbersInvalid": "Enter the hours as numbers.",
       "added": "Service added to the catalogue.",
-      "saved": "Service saved."
+      "saved": "Service saved.",
+      "inApp": "In the app",
+      "photo": "Photo",
+      "photoHint": "The service's own photo; empty: the category's.",
+      "summaryEn": "One line (English)",
+      "summaryAr": "One line (Arabic)",
+      "audience": "Who it's for",
+      "audiences": {
+        "home": "Homes",
+        "business": "Businesses",
+        "both": "Homes and businesses"
+      },
+      "teamSize": "Usual team",
+      "teamAuto": "From the hours",
+      "defaultHours": "Starting hours",
+      "defaultHoursHint": "The form starts here; empty: the minimum.",
+      "includedEn": "What's included (English)",
+      "includedAr": "What's included (Arabic)",
+      "excludedEn": "Not included (English)",
+      "excludedAr": "Not included (Arabic)",
+      "listHint": "One item per line.",
+      "isFeatured": "On Home's featured services"
     },
     "cleany": {
       "title": "Cleany's services",
@@ -2468,7 +2520,9 @@
         "maxVisitHours": "The longest visit (hours)",
         "vatRate": "VAT (%)",
         "materialsPerHour": "A new company's materials price (QAR)",
-        "roundTo": "Hours are rounded up to"
+        "roundTo": "Hours are rounded up to",
+        "confirmationNoteEn": "Note after booking (English)",
+        "confirmationNoteAr": "Note after booking (Arabic)"
       },
       "hints": {
         "maxTypes": "Of one category.",
@@ -2476,7 +2530,8 @@
         "maxVisitHours": "Longer visits get a quotation.",
         "vatRate": "0 while Qatar has no VAT.",
         "materialsPerHour": "Per worker-hour; each company changes its own.",
-        "roundTo": "After dividing by the team."
+        "roundTo": "After dividing by the team.",
+        "confirmationNote": "The app shows it once a booking is sent, e.g. \"The company confirms within 2 hours.\" Empty: none."
       },
       "round": {
         "0_25": "Quarter hours",
@@ -2595,6 +2650,11 @@
       "editTitle": "Rename the area",
       "nameEn": "Name (English)",
       "nameAr": "Name (Arabic)",
+      "zones": "Zones",
+      "zonesHint": "Qatar's zone numbers in this area, separated by commas (e.g. 38, 39).",
+      "outline": "Map outline (GeoJSON)",
+      "outlineHint": "Paste the area's outline: a GeoJSON Polygon or MultiPolygon in [longitude, latitude]. The app draws it and finds the area from a pin. Empty removes it.",
+      "outlineSet": "Map outline",
       "namesRequired": "Enter the name in English and in Arabic.",
       "areaAdded": "Area added.",
       "areaSaved": "Area saved.",
@@ -3291,6 +3351,49 @@
         "cr": "Digits only, with the branch after a slash (123456/1).",
         "qid": "The QID has 11 digits."
       }
+    },
+    "listing": {
+      "title": "In the app",
+      "description": "How this company shows in the customer app: badges, languages, listing and its card's promotion line.",
+      "badges": "Badges",
+      "badgeNames": {
+        "verified": "Verified by Cleany",
+        "top_rated": "Top rated",
+        "insured": "Insured",
+        "eco": "Eco-friendly products",
+        "fast_response": "Quick to respond",
+        "women_team": "Women's teams"
+      },
+      "languages": "Languages its team speaks",
+      "languageNames": {
+        "en": "English",
+        "ar": "Arabic",
+        "hi": "Hindi",
+        "ur": "Urdu",
+        "ml": "Malayalam",
+        "tl": "Filipino",
+        "ne": "Nepali",
+        "bn": "Bengali",
+        "si": "Sinhala",
+        "fr": "French",
+        "sw": "Swahili",
+        "am": "Amharic"
+      },
+      "level": "Listing",
+      "levelHint": "Featured and premium show first.",
+      "levels": {
+        "standard": "Standard",
+        "featured": "Featured",
+        "premium": "Premium"
+      },
+      "promoEn": "Promotion line (English)",
+      "promoAr": "Promotion line (Arabic)",
+      "promoHint": "Up to 80 characters; empty: none.",
+      "cover": "Cover photo",
+      "coverHint": "The point kept in view when the app crops it.",
+      "across": "Across",
+      "down": "Down",
+      "saved": "Saved"
     }
   },
   "partnerKit": {
@@ -3711,12 +3814,14 @@
       "completedPaid": "Done and paid.",
       "unable": "The customer was told; the order fee went back to your wallet.",
       "visit_approval": "Waiting for the customer to approve the free site visit.",
-      "visit_approved": "The customer approved the visit: schedule it with a free technician.",
+      "visit_approved": "The customer approved the visit: book it with a free technician.",
       "visit_scheduled": "After the visit, record what was found.",
       "inspected": "Send the final quotation.",
       "quote_sent": "Waiting for the customer to accept the final quotation (3 days).",
       "quote_accepted": "The customer accepted: book the work, from the day after the visit.",
-      "quote_declined": "The customer declined: the request is closed."
+      "quote_declined": "The customer declined: the request is closed.",
+      "receivedQuote": "Book the free site visit with a technician who is free then: the customer is told the day, the time and who comes.",
+      "completedOwed": "Done. {amount} is still to collect: record it when the team takes it."
     },
     "step": {
       "accept": "Accept the order",
@@ -3728,8 +3833,7 @@
       "finish": "Finish the visit",
       "collect": "Payment collected",
       "unable": "Unable to do it",
-      "sendInitial": "Send the initial quotation",
-      "scheduleVisit": "Schedule the site visit",
+      "scheduleVisit": "Book the site visit",
       "moveVisit": "Move the site visit",
       "inspect": "Record the inspection",
       "sendFinal": "Send the final quotation",
@@ -3745,7 +3849,6 @@
       "finish": "The visit is done.",
       "collect": "The payment is recorded.",
       "unable": "The customer is told; the order fee is back in your wallet.",
-      "sendInitial": "Sent: the customer approves the site visit.",
       "scheduleVisit": "The site visit is scheduled; the customer is told.",
       "inspect": "The inspection is recorded.",
       "sendFinal": "Sent: the customer has 3 days to accept it.",
@@ -3886,7 +3989,21 @@
         "declined": "You declined the customer's cancellation request.",
         "lapsed": "The cancellation request wasn't answered before the visit: it closed."
       }
-    }
+    },
+    "details": "Details",
+    "equipment": "Equipment",
+    "equipmentCompany": "The team brings it",
+    "equipmentCustomer": "The customer has it",
+    "files": "Photos and videos from the customer",
+    "photoN": "Photo {n}",
+    "videoN": "Video {n}",
+    "floor": "Floor",
+    "inspectionPhotos": "The inspection's photos",
+    "finishPhotos": "Photos after the work",
+    "collected": "Collected",
+    "collectedOf": "{collected} of {total}",
+    "stillOwed": "Still owed",
+    "reasonOptional": "Reason (optional, the customer sees it)"
   },
   "bookings": {
     "title": "Bookings",
@@ -4025,6 +4142,8 @@
     "types": {
       "booking": "A booking",
       "team": "The team",
+      "late": "Late arrival",
+      "quality": "Cleaning quality",
       "damage": "Damage",
       "payment": "Payment",
       "app": "The app",
@@ -4062,7 +4181,20 @@
     "replySent": "Reply sent: the customer is told",
     "noteSaved": "Note saved",
     "statusSaved": "Status changed: the customer is told",
-    "about": "About"
+    "about": "About",
+    "resolution": "Resolution",
+    "noResolution": "Not chosen yet",
+    "resolutionHint": "What the team did about it: the customer sees it.",
+    "resolutionSaved": "Resolution saved",
+    "resolutions": {
+      "reclean": "Free re-clean",
+      "refund": "Refunded",
+      "partial_refund": "Partly refunded",
+      "credit": "Credit for a next booking",
+      "explained": "Answered",
+      "no_action": "No action needed",
+      "other": "Other"
+    }
   },
   "walletHistory": {
     "type": "Type",
@@ -4135,6 +4267,7 @@
       "all": "Everyone"
     },
     "every": "At most once every",
+    "max": "Times shown",
     "ahead": "Looks ahead",
     "days": "{count, plural, one {# day} other {# days}}",
     "shop": "Cleany Shop",
@@ -4164,6 +4297,7 @@
     "linkKinds": {
       "none": "No link",
       "category": "A category",
+      "book": "Book now (a category)",
       "company": "A company",
       "url": "A web page"
     },
@@ -4199,7 +4333,13 @@
     "savePublished": "Save",
     "published": "Published",
     "savedDraft": "Saved as a draft",
-    "edit": "Edit"
+    "edit": "Edit",
+    "company": "From company",
+    "anyCompany": "Any company",
+    "companyHint": "\"Book now\" books with this company.",
+    "buttonEn": "Button (English)",
+    "buttonAr": "Button (Arabic)",
+    "buttonHint": "Empty: the app's own words."
   },
   "shop": {
     "products": {
@@ -4276,13 +4416,19 @@
       "saveStock": "Save stock",
       "stockSaved": "Stock saved: {count} now",
       "history": "Stock changes",
-      "noHistory": "No changes yet."
+      "noHistory": "No changes yet.",
+      "usedByTeam": "Used by our team",
+      "categoryPhoto": "Photo",
+      "categoryIcon": "Icon",
+      "categoryTint": "Colour",
+      "tintInvalid": "Use a colour like #80612f."
     },
     "orders": {
       "title": "Shop orders",
-      "description": "Orders by delivery day and time: pack them, send them with a driver and mark them delivered. Orders coming with a visit go with Cleany's team.",
+      "description": "Orders by delivery day and time: accept them, pack them, send them with a driver and mark them delivered. Cleany's company runs the same orders in the Team app, and orders coming with a visit go with Cleany's team.",
       "tabsLabel": "Orders",
       "tabs": {
+        "to_accept": "To accept",
         "to_pack": "To pack",
         "to_send": "To send",
         "out": "On the way",
@@ -4329,19 +4475,22 @@
         "void": "Nothing to pay"
       },
       "statuses": {
-        "confirmed": "Confirmed",
+        "placed": "Waiting to be accepted",
+        "confirmed": "Accepted",
         "packed": "Packed",
         "out_for_delivery": "On the way",
         "delivered": "Delivered",
         "cancelled": "Cancelled"
       },
       "next": {
+        "confirmed": "Accept order",
         "packed": "Mark packed",
         "out_for_delivery": "Send out",
         "with_team": "Given to the team",
         "delivered": "Mark delivered"
       },
       "done": {
+        "confirmed": "Order accepted",
         "packed": "Marked packed",
         "out_for_delivery": "On its way",
         "delivered": "Delivered"
@@ -4351,6 +4500,7 @@
       "map": "Open the map",
       "driver": "Driver",
       "chooseDriver": "Choose the driver",
+      "teamApp": "Team app",
       "collected": "Payment collected",
       "product": "Product",
       "qty": "Qty",
@@ -4367,11 +4517,16 @@
       "eventKinds": {
         "moved": "Delivery moved",
         "driver": "Driver changed",
-        "note": "Note"
+        "note": "Note",
+        "picked_up": "Picked up"
       },
+      "deliveryPhotos": "Photos when delivered",
+      "deliveryPhoto": "Delivery photo {n}",
       "actors": {
         "customer": "customer",
-        "system": "automatic"
+        "system": "automatic",
+        "company_user": "Team app",
+        "staff": "driver"
       }
     },
     "delivery": {

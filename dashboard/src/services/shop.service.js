@@ -1,4 +1,4 @@
-import { apiFetch } from "@/lib/api-client";
+import { apiBlob, apiFetch } from "@/lib/api-client";
 
 // Cleany Shop (the Dashboard API: dashboard-api/src/modules/shop): products & stock, delivery & drivers, shop orders.
 export const shopService = {
@@ -20,10 +20,12 @@ export const shopService = {
   saveDriver: ({ id, ...body }) => apiFetch(`/api/v1/shop/drivers/${id}`, { method: "PATCH", body }),
   removeDriver: (id) => apiFetch(`/api/v1/shop/drivers/${id}`, { method: "DELETE" }),
 
-  // { tab: to_pack | to_send | out | delivered | cancelled | all, day, slot, q, memberId, page, pageSize }
+  // { tab: to_accept | to_pack | to_send | out | delivered | cancelled | all, day, slot, q, memberId, page, pageSize }
   orders: (query) => apiFetch("/api/v1/shop/orders", { query }),
   order: (id) => apiFetch(`/api/v1/shop/orders/${id}`),
-  // { status: packed | out_for_delivery | delivered, driverId?, collected?, note? }
+  // { status: confirmed (accept) | packed | out_for_delivery | delivered, driverId?, collected?, note? }
   step: ({ id, ...body }) => apiFetch(`/api/v1/shop/orders/${id}/status`, { method: "POST", body }),
   cancel: ({ id, reason }) => apiFetch(`/api/v1/shop/orders/${id}/cancel`, { method: "POST", body: { reason } }),
+  // A photo taken when the order was delivered (its `url`), as a Blob
+  file: (url) => apiBlob(url),
 };

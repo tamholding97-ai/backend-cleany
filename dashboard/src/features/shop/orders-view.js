@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { AlertCircle, ShoppingBag } from "lucide-react";
@@ -23,12 +23,12 @@ import { cn } from "@/lib/cn";
 import { shopService } from "@/services/shop.service";
 
 // Cleany Shop -> Shop orders: by delivery day and time, the waiting ones soonest first. Each order moves on one step at
-// a time: packed → out for delivery (with a driver; an order coming with a visit goes with the team) → delivered (paid
-// on delivery: collected). Cancelling puts the stock back and refunds an online payment. The customer is told at each
-// step.
+// a time: accepted → packed → out for delivery (with a driver; an order coming with a visit goes with the team; one
+// given to a team member in the Team app goes with them) → delivered (paid on delivery: collected). Cancelling puts the
+// stock back and refunds an online payment. The customer is told at each step.
 
-const TABS = ["to_pack", "to_send", "out", "delivered", "cancelled", "all"];
-const STATUS_TONE = { confirmed: "brand", packed: "warning", out_for_delivery: "warning", delivered: "success", cancelled: "neutral" };
+const TABS = ["to_accept", "to_pack", "to_send", "out", "delivered", "cancelled", "all"];
+const STATUS_TONE = { placed: "warning", confirmed: "brand", packed: "warning", out_for_delivery: "warning", delivered: "success", cancelled: "neutral" };
 const pick = (locale, en, ar) => (locale === "ar" ? ar || en : en);
 
 export function ShopOrdersView() {
@@ -37,7 +37,7 @@ export function ShopOrdersView() {
   const locale = useLocale();
   const format = useFormatter();
   const errorMessage = useErrorMessage();
-  const [tab, setTab] = useState("to_pack");
+  const [tab, setTab] = useState("to_accept");
   const [day, setDay] = useState("");
   const [slot, setSlot] = useState("");
   const [q, setQ] = useState("");
@@ -147,7 +147,9 @@ function OrderDialog({ id, onClose }) {
   const errorMessage = useErrorMessage();
   const queryClient = useQueryClient();
   const { data: o, isPending, isError, error } = useQuery({ queryKey: ["shop", "order", id], queryFn: () => shopService.order(id) });
-  const drivers = useQuery({ queryKey: ["shop", "drivers"], queryFn: shopService.drivers, enabled: o?.next === "out_for_delivery" && o?.delivery.type !== "visit" });
+  // Sending it out needs a driver, unless it goes with a visit's team or with its team member (given in the Team app)
+  const needsDriver = o?.next === "out_for_delivery" && o?.delivery.type !== "visit" && !o?.staff;
+  const drivers = useQuery({ queryKey: ["shop", "drivers"], queryFn: shopService.drivers, enabled: needsDriver });
   const [driverId, setDriverId] = useState("");
   const [collected, setCollected] = useState(true);
   const [cancelling, setCancelling] = useState(false);
@@ -158,7 +160,7 @@ function OrderDialog({ id, onClose }) {
     toast.success(message);
   };
   const step = useMutation({
-    mutationFn: () => shopService.step({ id, status: o.next, driverId: o.next === "out_for_delivery" && o.delivery.type !== "visit" ? driverId : undefined, collected }),
+    mutationFn: () => shopService.step({ id, status: o.next, driverId: needsDriver ? driverId : undefined, collected }),
     onSuccess: (fresh) => after(fresh, t(`done.${fresh.status}`)),
     onError: (err) => toast.error(errorMessage(err)),
   });
@@ -215,6 +217,20 @@ function OrderDialog({ id, onClose }) {
                   {o.driver.plate && ` · ${o.driver.plate}`}
                 </p>
               )}
+              {o.staff && !o.driver && (
+                <p>
+                  {t("driver")}: {pick(locale, o.staff.name, o.staff.nameAr)}
+                  {o.staff.phone && (
+                    <>
+                      {" · "}
+                      <span dir="ltr" className="whitespace-nowrap">
+                        {o.staff.phone}
+                      </span>
+                    </>
+                  )}{" "}
+                  ({t("teamApp")})
+                </p>
+              )}
             </Info>
           </div>
 
@@ -254,9 +270,20 @@ function OrderDialog({ id, onClose }) {
           </Table>
           {o.notes && <p className="text-muted text-[13px]">{t("customerNote", { note: o.notes })}</p>}
 
+          {o.deliveryPhotos?.length > 0 && (
+            <div>
+              <h3 className="text-ink mb-2 text-[13px] font-semibold">{t("deliveryPhotos")}</h3>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {o.deliveryPhotos.map((f, i) => (
+                  <PrivatePhoto key={f.id} file={f} label={t("deliveryPhoto", { n: i + 1 })} />
+                ))}
+              </div>
+            </div>
+          )}
+
           {(o.next || o.canCancel) && !cancelling && (
             <div className="border-line bg-paper/50 flex flex-wrap items-end gap-3 rounded-xl border p-3">
-              {o.next === "out_for_delivery" && o.delivery.type !== "visit" && (
+              {needsDriver && (
                 <Field label={t("driver")} htmlFor="so-driver" className="min-w-52">
                   <Select id="so-driver" value={driverId} onChange={(e) => setDriverId(e.target.value)}>
                     <option value="">{t("chooseDriver")}</option>
@@ -278,7 +305,7 @@ function OrderDialog({ id, onClose }) {
                 </div>
               )}
               {o.next && (
-                <Button disabled={o.next === "out_for_delivery" && o.delivery.type !== "visit" && !driverId} loading={step.isPending} onClick={() => step.mutate()}>
+                <Button disabled={needsDriver && !driverId} loading={step.isPending} onClick={() => step.mutate()}>
                   {t(`next.${o.next === "out_for_delivery" && o.delivery.type === "visit" ? "with_team" : o.next}`)}
                 </Button>
               )}
@@ -313,7 +340,15 @@ function OrderDialog({ id, onClose }) {
                   <span className="text-muted w-28 shrink-0 tabular-nums">{when(e.at)}</span>
                   <span className="text-ink">
                     {e.kind === "status" ? t(`statuses.${e.status}`) : e.kind === "payment" ? t(`payStatus.${e.status}`) : t(`eventKinds.${e.kind}`)}
-                    {e.by.type === "admin" && e.by.name ? <span className="text-muted"> · {e.by.name}</span> : e.by.type !== "admin" ? <span className="text-muted"> · {t(`actors.${e.by.type}`)}</span> : null}
+                    {e.by.name ? (
+                      <span className="text-muted">
+                        {" "}
+                        · {e.by.name}
+                        {e.by.type !== "admin" && ` (${t(`actors.${e.by.type}`)})`}
+                      </span>
+                    ) : e.by.type !== "admin" ? (
+                      <span className="text-muted"> · {t(`actors.${e.by.type}`)}</span>
+                    ) : null}
                     {e.note && <span className="text-muted block">{e.note}</span>}
                   </span>
                 </li>
@@ -323,6 +358,38 @@ function OrderDialog({ id, onClose }) {
         </div>
       )}
     </Dialog>
+  );
+}
+
+/** A private photo (signed-in download), shown when loaded; opens full size */
+function PrivatePhoto({ file, label }) {
+  const [src, setSrc] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    let objectUrl = null;
+    shopService
+      .file(file.url)
+      .then((blob) => {
+        objectUrl = URL.createObjectURL(blob);
+        if (alive) setSrc(objectUrl);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [file.url]);
+  if (!src)
+    return (
+      <div className="bg-paper grid h-28 place-items-center rounded-xl">
+        <Spinner />
+      </div>
+    );
+  return (
+    <a href={src} target="_blank" rel="noreferrer" className="border-line block overflow-hidden rounded-xl border">
+      {/* eslint-disable-next-line @next/next/no-img-element -- a private photo from an object URL */}
+      <img src={src} alt={label} className="h-28 w-full object-cover" />
+    </a>
   );
 }
 

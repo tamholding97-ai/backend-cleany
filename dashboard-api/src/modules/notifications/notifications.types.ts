@@ -1,3 +1,5 @@
+import { noticeType } from "@cleany/rules/notices";
+
 /**
  * What a notification is about, e.g. "admin_message" (sent from the dashboard), "password_changed".
  * A project adds its own kinds; each belongs to a notification type (KIND_TYPE), which decides whether
@@ -8,11 +10,8 @@ export type NotificationKind = string;
 /** The notification types (notification_types): "account", "announcements", and the project's own */
 export type NotificationTypeKey = string;
 
-/** Which type each kind belongs to; kinds not listed are "account" (admin messages: the type chosen when sending) */
-export const KIND_TYPE: Record<string, NotificationTypeKey> = {
-  admin_message: "announcements",
-};
-export const typeOfKind = (kind: NotificationKind): NotificationTypeKey => KIND_TYPE[kind] ?? "account";
+/** Which type each kind belongs to: bookings, shop, support, announcements, else account (@cleany/rules/notices) */
+export const typeOfKind = (kind: NotificationKind): NotificationTypeKey => noticeType(kind);
 
 export interface NotificationTypeRow {
   key: NotificationTypeKey;

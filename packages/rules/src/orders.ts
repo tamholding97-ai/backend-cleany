@@ -6,20 +6,21 @@ import { addDays, dayKey, openHours, qatarDay, qatarTime, type WorkHours } from 
 // The order engine (BUILD-PLAN.md: Bookings), for a booking priced by estimate: the company that owns it (Cleany's
 // own company or a partner, in its company dashboard) accepts it at an exact arrival time inside the customer's time
 // of day, assigns a trained team, and runs the job: on the way, arrived, start, the checklist, finish, payment
-// collected. A request priced by quotation goes first through the initial quotation, the free site visit, the inspection and
-// the final quotation (the customer approves the visit and accepts the final one), then the same job.
+// collected. A request priced by quotation goes first through the free site visit (booked by the company straight
+// away: no initial quotation and no approval of the visit, decided 14 November 2026), the inspection and the final
+// quotation (sent by the technician who visited, or by the office; the customer accepts it), then the same job.
 
 /** The company's steps and the statuses each can be taken from (a step from any other answers WRONG_STEP) */
 export const ORDER_MOVES = {
   /** The exact arrival time, inside the time of day (or on the alternative date): received → confirmed; a quoted
    *  request once its final quotation is accepted (the work, from the day after the site visit) */
   accept: { from: ["received", "reviewing", "quote_accepted"], to: "confirmed" },
-  // A request priced by quotation: the company's steps…
-  sendInitial: { from: ["received", "reviewing"], to: "visit_approval" },
-  scheduleVisit: { from: ["visit_approved", "visit_scheduled"], to: "visit_scheduled" },
+  // A request priced by quotation: the company's steps (the site visit from "received"; visit_approved: a request
+  // from before 14 November whose visit the customer approved)…
+  scheduleVisit: { from: ["received", "reviewing", "visit_approved", "visit_scheduled"], to: "visit_scheduled" },
   inspect: { from: ["visit_scheduled"], to: "inspected" },
   sendFinal: { from: ["inspected", "quote_sent"], to: "quote_sent" },
-  // …and the customer's
+  // …and the customer's (approving the visit: only requests from before 14 November still wait in visit_approval)
   approveVisit: { from: ["visit_approval"], to: "visit_approved" },
   declineVisit: { from: ["visit_approval"], to: "quote_declined" },
   acceptFinal: { from: ["quote_sent"], to: "quote_accepted" },
@@ -119,12 +120,6 @@ export function customerNotice(kind: string, v: { ref: string; company: { en: st
       return { kind, title: { en: "Your visit has started", ar: "بدأت زيارتك" }, body: { en: `${v.ref}: the team has started.`, ar: `${v.ref}: بدأ الفريق العمل.` } };
     case "visit_completed":
       return { kind, title: { en: "Visit completed", ar: "اكتملت الزيارة" }, body: { en: `${v.ref}: done. How was it? Rate your visit in the app.`, ar: `${v.ref}: تمّت. كيف كانت؟ قيّم زيارتك في التطبيق.` } };
-    case "initial_quote":
-      return {
-        kind,
-        title: { en: "Your initial quotation is ready", ar: "عرض السعر المبدئي جاهز" },
-        body: { en: `${v.ref}: ${c.en} sent an initial quotation. Approve the free site visit to get the final price.`, ar: `${v.ref}: أرسلت ${c.ar} عرض سعر مبدئيًا. وافق على زيارة الموقع المجانية للحصول على السعر النهائي.` },
-      };
     case "visit_scheduled":
       return {
         kind,
@@ -159,6 +154,52 @@ export function customerNotice(kind: string, v: { ref: string; company: { en: st
       throw new Error(`No customer notice for ${kind}`);
   }
 }
+
+/** A team member's notice in the Team app (their bell; push with Firebase), with the booking's reference */
+export type StaffNoticeKind =
+  | "job_assigned"
+  | "job_removed"
+  | "job_moved"
+  | "job_cancelled"
+  | "visit_assigned"
+  | "visit_moved"
+  | "quote_accepted"
+  | "quote_declined"
+  | "delivery_assigned"
+  | "delivery_removed"
+  | "delivery_cancelled";
+
+export function staffNotice(kind: StaffNoticeKind, v: { ref: string; when?: { en: string; ar: string } }): CustomerNotice {
+  const at = { en: v.when ? `, ${v.when.en}` : "", ar: v.when ? `، ${v.when.ar}` : "" };
+  switch (kind) {
+    case "job_assigned":
+      return { kind, title: { en: "New job", ar: "مهمة جديدة" }, body: { en: `${v.ref}${at.en}: you're on the team.`, ar: `${v.ref}${at.ar}: أنت ضمن الفريق.` } };
+    case "job_removed":
+      return { kind, title: { en: "A job taken off your list", ar: "أُزيلت مهمة من قائمتك" }, body: { en: `${v.ref}: the office gave it to someone else.`, ar: `${v.ref}: أسندها المكتب إلى شخص آخر.` } };
+    case "job_moved":
+      return { kind, title: { en: "A job was moved", ar: "تغيّر موعد مهمة" }, body: { en: `${v.ref}: the customer moved it; the office sets the new time and the team.`, ar: `${v.ref}: غيّر العميل الموعد؛ يحدد المكتب الوقت الجديد والفريق.` } };
+    case "job_cancelled":
+      return { kind, title: { en: "A job was cancelled", ar: "أُلغيت مهمة" }, body: { en: `${v.ref}: it won't go ahead.`, ar: `${v.ref}: لن تُنفَّذ.` } };
+    case "visit_assigned":
+      return { kind, title: { en: "New site visit", ar: "زيارة موقع جديدة" }, body: { en: `${v.ref}${at.en}: inspect it and send the quotation.`, ar: `${v.ref}${at.ar}: عاين الموقع وأرسل عرض السعر.` } };
+    case "visit_moved":
+      return { kind, title: { en: "Site visit moved", ar: "تغيّر موعد زيارة الموقع" }, body: { en: `${v.ref}: now${at.en.replace(/^, /, " ")}.`, ar: `${v.ref}: الموعد الجديد${at.ar.replace(/^، /, " ")}.` } };
+    case "quote_accepted":
+      return { kind, title: { en: "Quotation accepted", ar: "قُبل عرض السعر" }, body: { en: `${v.ref}: the customer accepted your quotation; the office books the work.`, ar: `${v.ref}: قبل العميل عرض سعرك؛ يحجز المكتب موعد العمل.` } };
+    case "quote_declined":
+      return { kind, title: { en: "Quotation declined", ar: "رُفض عرض السعر" }, body: { en: `${v.ref}: the customer declined the quotation; the request is closed.`, ar: `${v.ref}: رفض العميل عرض السعر، وأُغلق الطلب.` } };
+    // Cleany Shop's deliveries (Cleany's own team)
+    case "delivery_assigned":
+      return { kind, title: { en: "New delivery", ar: "توصيل جديد" }, body: { en: `${v.ref}${at.en}: a Cleany Shop order to deliver.`, ar: `${v.ref}${at.ar}: طلب من متجر كليني لتوصيله.` } };
+    case "delivery_removed":
+      return { kind, title: { en: "A delivery taken off your list", ar: "أُزيل توصيل من قائمتك" }, body: { en: `${v.ref}: the office gave it to someone else.`, ar: `${v.ref}: أسنده المكتب إلى شخص آخر.` } };
+    case "delivery_cancelled":
+      return { kind, title: { en: "A delivery was cancelled", ar: "أُلغي توصيل" }, body: { en: `${v.ref}: it won't go out.`, ar: `${v.ref}: لن يُرسَل.` } };
+  }
+}
+
+/** The Team app shows Start from this long before the arrival time (the API doesn't refuse an earlier start) */
+export const START_OPENS_MINUTES = 60;
 
 /** "Sun 23 Nov, 09:30" in the reader's language (Qatar time) */
 export function formatArrival(at: Date, lang: Lang) {

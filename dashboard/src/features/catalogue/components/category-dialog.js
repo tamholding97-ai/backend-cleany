@@ -15,6 +15,17 @@ import { CategoryPhoto, ICON_KEYS, IconChip } from "../catalogue-ui";
 import { useRefreshCatalogue, useUpdateCategory } from "../hooks/use-catalogue";
 
 const textarea = cn(controlClass, "h-auto min-h-20 py-2 leading-relaxed");
+/** One per line (tips), or separated by commas (search words); blanks dropped */
+const lines = (text) =>
+  text
+    .split("\n")
+    .map((x) => x.trim())
+    .filter(Boolean);
+const words = (text) =>
+  text
+    .split(/[,،\n]/)
+    .map((x) => x.trim())
+    .filter(Boolean);
 const parsePosition = (p) => (p ?? "50% 50%").split(" ").map((v) => Number.parseInt(v, 10) || 0);
 
 /** A category as the app shows it: names, description, icon, colour, photo and how the photo is cropped */
@@ -35,6 +46,10 @@ export function CategoryDialog({ category, onClose }) {
     tint: category.tint,
     x: x0,
     y: y0,
+    tipsEn: (category.tipsEn ?? []).join("\n"),
+    tipsAr: (category.tipsAr ?? []).join("\n"),
+    keywordsEn: (category.keywordsEn ?? []).join(", "),
+    keywordsAr: (category.keywordsAr ?? []).join("، "),
   });
   const [photo, setPhoto] = useState({});
   const [error, setError] = useState(null);
@@ -57,6 +72,10 @@ export function CategoryDialog({ category, onClose }) {
         icon: v.icon,
         tint: v.tint.toLowerCase(),
         photoPosition: `${v.x}% ${v.y}%`,
+        tipsEn: lines(v.tipsEn),
+        tipsAr: lines(v.tipsAr),
+        keywordsEn: words(v.keywordsEn),
+        keywordsAr: words(v.keywordsAr),
       });
     } catch (err) {
       setSaving(false);
@@ -140,6 +159,21 @@ export function CategoryDialog({ category, onClose }) {
               </div>
             )}
           </div>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label={t("tipsEn")} htmlFor="cat-tips-en" hint={t("tipsHint")}>
+            <textarea id="cat-tips-en" dir="ltr" rows={3} className={textarea} value={v.tipsEn} onChange={set("tipsEn")} />
+          </Field>
+          <Field label={t("tipsAr")} htmlFor="cat-tips-ar">
+            <textarea id="cat-tips-ar" dir="rtl" lang="ar" rows={3} className={textarea} value={v.tipsAr} onChange={set("tipsAr")} />
+          </Field>
+          <Field label={t("keywordsEn")} htmlFor="cat-kw-en" hint={t("keywordsHint")}>
+            <Input id="cat-kw-en" dir="ltr" value={v.keywordsEn} onChange={set("keywordsEn")} />
+          </Field>
+          <Field label={t("keywordsAr")} htmlFor="cat-kw-ar">
+            <Input id="cat-kw-ar" dir="rtl" lang="ar" value={v.keywordsAr} onChange={set("keywordsAr")} />
+          </Field>
         </div>
 
         {error && (

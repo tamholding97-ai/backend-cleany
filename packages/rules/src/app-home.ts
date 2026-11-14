@@ -6,15 +6,24 @@ export const POPUP_WHEN = ["open", "browse"] as const;
 export const POPUP_WHO = ["all", "no_upcoming"] as const;
 export const POPUP_EVERY = [1, 3, 7] as const;
 export const POPUP_AHEAD = [3, 7, 14] as const;
+/** How many free times the pop-up shows */
+export const POPUP_MAX = [2, 3, 4, 6] as const;
 
 export interface AppHome {
   categories: Array<{ key: string; visible: boolean }>;
-  nextAvailable: { enabled: boolean; when: (typeof POPUP_WHEN)[number]; who: (typeof POPUP_WHO)[number]; everyDays: (typeof POPUP_EVERY)[number]; aheadDays: (typeof POPUP_AHEAD)[number] };
+  nextAvailable: {
+    enabled: boolean;
+    when: (typeof POPUP_WHEN)[number];
+    who: (typeof POPUP_WHO)[number];
+    everyDays: (typeof POPUP_EVERY)[number];
+    aheadDays: (typeof POPUP_AHEAD)[number];
+    max: (typeof POPUP_MAX)[number];
+  };
   shop: { enabled: boolean; homeBanner: boolean };
 }
 
 export const APP_HOME_DEFAULTS: Omit<AppHome, "categories"> = {
-  nextAvailable: { enabled: true, when: "open", who: "no_upcoming", everyDays: 1, aheadDays: 3 },
+  nextAvailable: { enabled: true, when: "open", who: "no_upcoming", everyDays: 1, aheadDays: 3, max: 4 },
   shop: { enabled: true, homeBanner: true },
 };
 
@@ -42,6 +51,7 @@ export function readAppHome(saved: unknown, categoryKeys: string[]): AppHome {
       who: oneOf(POPUP_WHO, n.who, d.who),
       everyDays: oneOf(POPUP_EVERY, n.everyDays, d.everyDays),
       aheadDays: oneOf(POPUP_AHEAD, n.aheadDays, d.aheadDays),
+      max: oneOf(POPUP_MAX, n.max, d.max),
     },
     shop: { enabled: v.shop?.enabled !== false, homeBanner: v.shop?.homeBanner !== false },
   };

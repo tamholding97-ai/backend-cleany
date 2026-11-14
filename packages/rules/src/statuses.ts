@@ -6,9 +6,10 @@
 
 /**
  * A booking (one visit). Priced by estimate: received → confirmed → assigned → in_progress → completed.
- * Priced by quotation (v1.8): received / reviewing → visit_approval (the initial quotation is sent) →
- * visit_approved → visit_scheduled → inspected → quote_sent (the final quotation) → quote_accepted →
- * confirmed → assigned → in_progress → completed; or quote_declined (also when the site visit is declined).
+ * Priced by quotation (decided 14 November 2026): received → visit_scheduled (the company books the free site visit)
+ * → inspected → quote_sent (the final quotation) → quote_accepted → confirmed → assigned → in_progress → completed;
+ * or quote_declined. visit_approval / visit_approved: the earlier initial quotation and the customer's approval of
+ * the visit, only on requests made before then.
  * Any time before it starts: cancelled (only after an accepted cancellation request, or by Cleany) or unable.
  */
 export const BOOKING_STATUSES = [
@@ -30,19 +31,16 @@ export const BOOKING_STATUSES = [
 ] as const;
 export type BookingStatus = (typeof BOOKING_STATUSES)[number];
 
-/** The eleven steps the app shows for a quoted request, and the statuses each one covers */
+/** The steps the apps show for a quoted request, and the statuses each one covers */
 export const QUOTED_STEPS: Array<{ n: number; statuses: BookingStatus[]; en: string; ar: string }> = [
-  { n: 1, statuses: ["received", "reviewing"], en: "Request submitted", ar: "تم إرسال الطلب" },
-  { n: 2, statuses: [], en: "Initial quotation received", ar: "استلام عرض السعر المبدئي" },
-  { n: 3, statuses: ["visit_approval"], en: "Awaiting site visit approval", ar: "بانتظار الموافقة على زيارة الموقع" },
-  { n: 4, statuses: ["visit_approved", "visit_scheduled"], en: "Site visit scheduled", ar: "جدولة زيارة الموقع" },
-  { n: 5, statuses: ["inspected"], en: "Site inspection completed", ar: "اكتمال المعاينة" },
-  { n: 6, statuses: [], en: "Final quotation received", ar: "استلام عرض السعر النهائي" },
-  { n: 7, statuses: ["quote_sent"], en: "Awaiting your approval", ar: "بانتظار موافقتك" },
-  { n: 8, statuses: ["quote_accepted", "quote_declined"], en: "Quotation accepted / declined", ar: "قبول العرض أو رفضه" },
-  { n: 9, statuses: ["confirmed", "assigned"], en: "Service confirmed", ar: "تأكيد الخدمة" },
-  { n: 10, statuses: ["in_progress"], en: "Service in progress", ar: "الخدمة قيد التنفيذ" },
-  { n: 11, statuses: ["completed"], en: "Service completed", ar: "اكتمال الخدمة" },
+  { n: 1, statuses: ["received", "reviewing", "visit_approval", "visit_approved"], en: "Request submitted", ar: "تم إرسال الطلب" },
+  { n: 2, statuses: ["visit_scheduled"], en: "Site visit scheduled", ar: "جدولة زيارة الموقع" },
+  { n: 3, statuses: ["inspected"], en: "Site inspection completed", ar: "اكتمال المعاينة" },
+  { n: 4, statuses: ["quote_sent"], en: "Quotation waiting for your approval", ar: "عرض السعر بانتظار موافقتك" },
+  { n: 5, statuses: ["quote_accepted", "quote_declined"], en: "Quotation accepted / declined", ar: "قبول العرض أو رفضه" },
+  { n: 6, statuses: ["confirmed", "assigned"], en: "Service confirmed", ar: "تأكيد الخدمة" },
+  { n: 7, statuses: ["in_progress"], en: "Service in progress", ar: "الخدمة قيد التنفيذ" },
+  { n: 8, statuses: ["completed"], en: "Service completed", ar: "اكتمال الخدمة" },
 ];
 
 /** Bookings tabs (Upcoming · Active · Past), by status; "assigned" today counts as Active */

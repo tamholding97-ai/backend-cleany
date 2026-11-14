@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
-import { Input, controlClass } from "@/components/ui/input";
+import { Input, Select, controlClass } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { PointsField } from "@/components/ui/points-field";
 import { DragHandle, useRowDrag } from "@/components/ui/row-drag";
@@ -28,6 +28,7 @@ import {
   useUpdateArticle,
 } from "../hooks/use-support";
 
+const FAQ_CATEGORIES = ["bookings", "payments", "account", "shop", "partners", "general"];
 const textarea = cn(controlClass, "h-auto min-h-24 py-2 leading-relaxed");
 
 /** The app's Help & Support: the questions members tap, and the Contact Support screen. */
@@ -101,7 +102,10 @@ function QuestionsPanel() {
             <li key={a.id} {...drag.rowProps(a.id)} className={cn("flex items-center gap-3 px-5 py-3", drag.rowProps(a.id).className)}>
               <DragHandle {...drag.handleProps(a.id)} label={t("questions.dragLabel", { question: a.question })} disabled={order.isPending} />
               <div className="min-w-0 flex-1">
-                <p className="text-ink font-medium">{a.question}</p>
+                <p className="text-ink font-medium">
+                  {a.question}
+                  <span className="text-muted ms-2 text-[12px] font-normal">{t(`questions.categories.${a.category}`)}</span>
+                </p>
                 <p className="text-muted truncate text-[13px]">{a.answerEn}</p>
               </div>
               {!a.isActive && <Badge tone="neutral">{t("questions.hidden")}</Badge>}
@@ -169,6 +173,7 @@ function QuestionDialog({ article, onClose }) {
     questionAr: article?.questionAr ?? "",
     answerEn: article?.answerEn ?? "",
     answerAr: article?.answerAr ?? "",
+    category: article?.category ?? "general",
     isActive: article?.isActive ?? true,
   });
   const [error, setError] = useState(null);
@@ -203,6 +208,15 @@ function QuestionDialog({ article, onClose }) {
             <textarea id="faq-a-ar" dir="rtl" lang="ar" rows={5} maxLength={4000} className={textarea} value={v.answerAr} onChange={set("answerAr")} />
           </Field>
         </div>
+        <Field label={t("questions.category")} htmlFor="faq-cat" hint={t("questions.categoryHint")}>
+          <Select id="faq-cat" className="max-w-xs" value={v.category} onChange={set("category")}>
+            {FAQ_CATEGORIES.map((k) => (
+              <option key={k} value={k}>
+                {t(`questions.categories.${k}`)}
+              </option>
+            ))}
+          </Select>
+        </Field>
         <label className="flex items-center gap-2.5 text-sm">
           <input type="checkbox" className="size-4 accent-[var(--color-brand)]" checked={v.isActive} onChange={(e) => setV((s) => ({ ...s, isActive: e.target.checked }))} />
           {t("questions.isActive")}
@@ -234,7 +248,22 @@ function ContactPanel() {
   const [v, setV] = useState(null);
   const [error, setError] = useState(null);
   useEffect(() => {
-    if (data) setV({ email: data.email, titleEn: data.titleEn, titleAr: data.titleAr, textEn: data.textEn, textAr: data.textAr, tipsEn: data.tipsEn, tipsAr: data.tipsAr });
+    if (data)
+      setV({
+        email: data.email,
+        titleEn: data.titleEn,
+        titleAr: data.titleAr,
+        textEn: data.textEn,
+        textAr: data.textAr,
+        tipsEn: data.tipsEn,
+        tipsAr: data.tipsAr,
+        phone: data.phone ?? "",
+        whatsapp: data.whatsapp ?? "",
+        addressEn: data.addressEn ?? "",
+        addressAr: data.addressAr ?? "",
+        hoursEn: data.hoursEn ?? "",
+        hoursAr: data.hoursAr ?? "",
+      });
   }, [data]);
   if (!v) {
     return (
@@ -282,6 +311,24 @@ function ContactPanel() {
           </Field>
           <PointsField label={t("contact.tipsEn")} value={v.tipsEn} onChange={(tipsEn) => setV((s) => ({ ...s, tipsEn }))} dir="ltr" {...tipProps} />
           <PointsField label={t("contact.tipsAr")} value={v.tipsAr} onChange={(tipsAr) => setV((s) => ({ ...s, tipsAr }))} dir="rtl" lang="ar" {...tipProps} />
+          <Field label={t("contact.phone")} htmlFor="support-phone" hint={t("contact.phoneHint")}>
+            <Input id="support-phone" type="tel" dir="ltr" maxLength={30} placeholder="+974 4000 0000" value={v.phone} onChange={set("phone")} />
+          </Field>
+          <Field label={t("contact.whatsapp")} htmlFor="support-whatsapp">
+            <Input id="support-whatsapp" type="tel" dir="ltr" maxLength={30} placeholder="+974 5000 0000" value={v.whatsapp} onChange={set("whatsapp")} />
+          </Field>
+          <Field label={t("contact.addressEn")} htmlFor="support-address-en">
+            <Input id="support-address-en" dir="ltr" maxLength={200} value={v.addressEn} onChange={set("addressEn")} />
+          </Field>
+          <Field label={t("contact.addressAr")} htmlFor="support-address-ar">
+            <Input id="support-address-ar" dir="rtl" lang="ar" maxLength={200} value={v.addressAr} onChange={set("addressAr")} />
+          </Field>
+          <Field label={t("contact.hoursEn")} htmlFor="support-hours-en" hint={t("contact.hoursHint")}>
+            <Input id="support-hours-en" dir="ltr" maxLength={200} value={v.hoursEn} onChange={set("hoursEn")} />
+          </Field>
+          <Field label={t("contact.hoursAr")} htmlFor="support-hours-ar">
+            <Input id="support-hours-ar" dir="rtl" lang="ar" maxLength={200} value={v.hoursAr} onChange={set("hoursAr")} />
+          </Field>
         </div>
         {error && (
           <p role="alert" className="text-danger text-sm">

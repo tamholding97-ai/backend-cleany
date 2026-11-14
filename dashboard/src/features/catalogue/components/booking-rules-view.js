@@ -66,6 +66,8 @@ function RulesPanel() {
       vatRate: fromField(v.vatRate),
       materialsPerHour: fromField(v.materialsPerHour),
       autoWorkers: v.autoWorkers.map((r) => r.map(fromField)),
+      confirmationNoteEn: (v.confirmationNoteEn ?? "").trim(),
+      confirmationNoteAr: (v.confirmationNoteAr ?? "").trim(),
     };
     if ([body.maxTypes, body.maxTypeHours, body.maxVisitHours, body.vatRate, body.materialsPerHour, ...body.autoWorkers.flat()].some((n) => n === null || Number.isNaN(n))) {
       return setError(t("numbersRequired"));
@@ -140,6 +142,14 @@ function RulesPanel() {
                 {t("addRow")}
               </Button>
             )}
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label={t("fields.confirmationNoteEn")} htmlFor="rule-note-en" hint={t("hints.confirmationNote")}>
+              <Input id="rule-note-en" dir="ltr" maxLength={300} value={v.confirmationNoteEn ?? ""} onChange={set("confirmationNoteEn")} />
+            </Field>
+            <Field label={t("fields.confirmationNoteAr")} htmlFor="rule-note-ar">
+              <Input id="rule-note-ar" dir="rtl" lang="ar" maxLength={300} value={v.confirmationNoteAr ?? ""} onChange={set("confirmationNoteAr")} />
+            </Field>
           </div>
         </fieldset>
         {error && (

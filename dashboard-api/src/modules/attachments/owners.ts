@@ -23,6 +23,7 @@ export const OWNERS: Record<string, OwnerRule> = {
   member: { table: "members", folder: "members", permission: "members.manage", purposes: { photo: { single: true } } },
   // Services & pricing: a category's photo (the app's Home tile and the category page)
   service_category: { table: "service_categories", folder: "catalogue", permission: "catalogue.manage", purposes: { photo: { single: true } } },
+  service_type: { table: "service_types", folder: "catalogue", permission: "catalogue.manage", purposes: { photo: { single: true } } },
   // A company's service: its photo on the company's page in the app (Cleany's, set by the team; a partner's
   // own photos come with its profile, and wait for the team like its new text)
   company_service: { table: "company_services", folder: "services", permission: "catalogue.manage", purposes: { photo: { single: true } } },
@@ -32,4 +33,5 @@ export const OWNERS: Record<string, OwnerRule> = {
   shop_product: { table: "shop_products", folder: "shop", permission: "shop.manage", purposes: { photo: { single: true } } },
   // Website -> Website content: a partner logo shown on cleany.qa
   website_logo: { table: "website_logos", folder: "website", permission: "website.manage", purposes: { logo: { single: true } } },
+  shop_category: { table: "shop_categories", folder: "shop", permission: "shop.manage", purposes: { photo: { single: true } } },
 };

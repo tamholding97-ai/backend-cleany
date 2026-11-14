@@ -55,7 +55,8 @@ async function findCategories(q: string, locale: Locale) {
   const hit = (key: string) =>
     [en, ar].some((list) => {
       const c = list.find((x) => x.key === key);
-      return !!c && (words(c.name).includes(q) || words(c.description).includes(q));
+      // Its names, description and search words (set in the dashboard: "maid", "مكيف"…)
+      return !!c && (words(c.name).includes(q) || words(c.description).includes(q) || c.keywords.some((k) => words(k).includes(q)));
     });
   return mine.filter((c) => hit(c.key)).sort((a, b) => score(a.name, q) - score(b.name, q));
 }

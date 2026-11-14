@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
-import { AlertCircle, Building2, Check, MapPin, Phone } from "lucide-react";
+import { AlertCircle, Building2, Check, MapPin, Phone, Video } from "lucide-react";
+import { BOOKING_KIT } from "@cleany/rules/kits";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Breadcrumbs } from "@/components/ui/breadcrumbs";
@@ -70,6 +71,105 @@ export function OrderPage({ id, admin = false }) {
   return <Loaded data={data} list={list} admin={admin} />;
 }
 
+// The form's answers shown on an order (BOOKING_KIT.fields gives each one's name, BOOKING_KIT.options its choices)
+const ANSWERS = [
+  ["propertyType", "property_type"],
+  ["size", "size"],
+  ["frequency", "frequency"],
+  ["equipment", null],
+  ["description", "description"],
+  ["started", "started"],
+  ["urgency", "urgency"],
+  ["problemLocation", "problem_location"],
+  ["units", "units"],
+  ["requiredServices", "required_services"],
+  ["contract", "contract"],
+  ["facilityType", "facility_type"],
+  ["totalArea", "total_area"],
+  ["floors", "floors"],
+  ["facilityUnits", "facility_units"],
+];
+
+/** An answer as words: a choice's name from the kit, a list joined, a number as it is */
+function answerText(locale, field, value) {
+  const choice = (v) => {
+    const o = BOOKING_KIT.options[field]?.find((x) => x.k === v);
+    return o ? pick(locale, o.en, o.ar) : String(v);
+  };
+  if (Array.isArray(value)) return value.map(choice).join(", ");
+  return BOOKING_KIT.options[field] ? choice(value) : String(value);
+}
+
+/** The details the customer gave beyond the price's (property, the problem, the facility…) */
+function Answers({ order }) {
+  const t = useTranslations("orders");
+  const locale = useLocale();
+  const a = order.answers ?? {};
+  // Only what was answered: an empty field, an empty list or a size of 0 (the form's default) says nothing
+  const given = (v) => v !== undefined && v !== null && v !== "" && v !== 0 && !(Array.isArray(v) && !v.length);
+  const rows = ANSWERS.filter(([key]) => given(a[key])).map(([key, field]) => {
+    const label = field ? pick(locale, BOOKING_KIT.fields[field]?.en ?? key, BOOKING_KIT.fields[field]?.ar) : t("equipment");
+    const value = key === "equipment" ? t(a[key] === "customer" ? "equipmentCustomer" : "equipmentCompany") : answerText(locale, field, a[key]);
+    return { key, label, value: key === "size" || key === "totalArea" ? `${value} m²` : value };
+  });
+  if (!rows.length) return null;
+  return (
+    <section className={section}>
+      {heading(t("details"))}
+      <dl className="divide-line divide-y">
+        {rows.map((r) =>
+          r.key === "description" ? (
+            <div key={r.key} className="py-1.5 text-[13.5px]">
+              <dt className="text-muted">{r.label}</dt>
+              <dd dir="auto" className="text-ink mt-0.5 whitespace-pre-line">
+                {r.value}
+              </dd>
+            </div>
+          ) : (
+            <Row key={r.key} label={r.label}>
+              {r.value}
+            </Row>
+          ),
+        )}
+      </dl>
+    </section>
+  );
+}
+
+/** A private photo or video: fetched with the sign-in, shown from an object URL (`small`: a thumbnail) */
+function CustomerFile({ file, admin, label, small = false }) {
+  const [src, setSrc] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    let objectUrl = null;
+    (admin ? bookingsService.file(file.url) : ordersService.file(file.url))
+      .then((blob) => {
+        objectUrl = URL.createObjectURL(blob);
+        if (alive) setSrc(objectUrl);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [file.url, admin]);
+  const height = small ? "h-14" : "h-28";
+  if (!src)
+    return (
+      <div className={cn("bg-paper grid place-items-center rounded-xl", height)}>
+        <Spinner />
+      </div>
+    );
+  return file.kind === "video" ? (
+    <video src={src} controls preload="metadata" className={cn("border-line w-full rounded-xl border bg-black object-cover", height)} aria-label={label} />
+  ) : (
+    <a href={src} target="_blank" rel="noreferrer" className="border-line block overflow-hidden rounded-xl border">
+      {/* eslint-disable-next-line @next/next/no-img-element -- a private photo from an object URL */}
+      <img src={src} alt={label} className={cn("w-full object-cover", height)} />
+    </a>
+  );
+}
+
 function Loaded({ data, list, admin }) {
   const t = useTranslations("orders");
   const tc = useTranslations("common");
@@ -79,7 +179,19 @@ function Loaded({ data, list, admin }) {
   const o = data.order;
   const money = (v) => formatMoney(v ?? 0, locale);
   const a = o.address ?? {};
-  const address = [a.building && `${t("building")} ${a.building}`, a.unit, a.street, a.zone && `${t("zone")} ${a.zone}`].filter(Boolean).join(", ");
+  const address = [
+    a.buildingName,
+    a.building && `${t("building")} ${a.building}`,
+    a.floor && `${t("floor")} ${a.floor}`,
+    a.unit,
+    a.street,
+    a.zone && `${t("zone")} ${a.zone}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  // The map: the pin when there is one, else the link the customer pasted
+  const mapHref = a.lat != null && a.lng != null ? `https://www.google.com/maps?q=${a.lat},${a.lng}` : a.mapLink;
+  const files = data.files ?? [];
 
   return (
     <>
@@ -125,7 +237,34 @@ function Loaded({ data, list, admin }) {
             </dl>
           </section>
 
-          {o.pricing === "quote" && <QuoteCards data={data} />}
+          <Answers order={o} />
+
+          {files.length > 0 && (
+            <section className={section}>
+              {heading(t("files"), <span className="text-muted text-[13px]">{files.length}</span>)}
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {files.map((f, i) => (
+                  <div key={f.id} className="relative">
+                    <CustomerFile file={f} admin={admin} label={t(f.kind === "video" ? "videoN" : "photoN", { n: i + 1 })} />
+                    {f.kind === "video" && <Video className="pointer-events-none absolute start-2 top-2 size-4 text-white drop-shadow" aria-hidden />}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {data.finishPhotos?.length > 0 && (
+            <section className={section}>
+              {heading(t("finishPhotos"), <span className="text-muted text-[13px]">{data.finishPhotos.length}</span>)}
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {data.finishPhotos.map((f, i) => (
+                  <CustomerFile key={f.id} file={f} admin={admin} label={t("photoN", { n: i + 1 })} />
+                ))}
+              </div>
+            </section>
+          )}
+
+          {o.pricing === "quote" && <QuoteCards data={data} admin={admin} />}
 
           <section className={section}>
             {heading(t("customer"))}
@@ -142,8 +281,8 @@ function Loaded({ data, list, admin }) {
                 <MapPin className="text-muted mt-0.5 size-4 shrink-0" aria-hidden />
                 <span>
                   {[o.area && pick(locale, o.area.nameEn, o.area.nameAr), address].filter(Boolean).join(" · ") || "—"}
-                  {a.mapLink && (
-                    <a href={a.mapLink} target="_blank" rel="noreferrer" className="text-brand ms-2 hover:underline">
+                  {mapHref && (
+                    <a href={mapHref} target="_blank" rel="noreferrer" className="text-brand ms-2 hover:underline">
                       {t("map")}
                     </a>
                   )}
@@ -192,6 +331,14 @@ function Loaded({ data, list, admin }) {
               <Row label={t("payment")}>
                 {o.money.paymentMethod ? t(`method.${o.money.paymentMethod}`) : "—"} · {t(`paymentStatus.${o.money.paymentStatus}`)}
               </Row>
+              {o.money.collected > 0 && o.money.total !== null && o.money.collected !== o.money.total && (
+                <Row label={t("collected")}>{t("collectedOf", { collected: money(o.money.collected), total: money(o.money.total) })}</Row>
+              )}
+              {o.money.balance > 0 && o.money.collected > 0 && (
+                <Row label={<span className="text-danger">{t("stillOwed")}</span>}>
+                  <span className="text-danger font-semibold">{money(o.money.balance)}</span>
+                </Row>
+              )}
               {o.money.fee !== null && <Row label={t("fee", { pct: o.money.feePct })}>−{money(o.money.fee)}</Row>}
             </dl>
           </section>
@@ -230,15 +377,15 @@ function NextStep({ data }) {
   const [ticks, setTicks] = useState(() => data.lines.filter((l) => l.done).map((l) => l.id));
 
   const buttons = [];
-  if (can.sendInitial) buttons.push(<Button key="initial" onClick={() => setDialog("initial")}>{t("step.sendInitial")}</Button>);
-  if (can.scheduleVisit) buttons.push(<Button key="visit" variant={o.status === "visit_approved" ? "primary" : "secondary"} onClick={() => setDialog("visit")}>{t(o.status === "visit_scheduled" ? "step.moveVisit" : "step.scheduleVisit")}</Button>);
+  if (can.scheduleVisit) buttons.push(<Button key="visit" variant={o.status === "visit_scheduled" ? "secondary" : "primary"} onClick={() => setDialog("visit")}>{t(o.status === "visit_scheduled" ? "step.moveVisit" : "step.scheduleVisit")}</Button>);
   if (can.inspect) buttons.push(<Button key="inspect" onClick={() => setDialog("inspect")}>{t("step.inspect")}</Button>);
   if (can.sendFinal) buttons.push(<Button key="final" variant={o.status === "inspected" ? "primary" : "secondary"} onClick={() => setDialog("final")}>{t(o.status === "quote_sent" ? "step.resendFinal" : "step.sendFinal")}</Button>);
   if (can.accept) buttons.push(<Button key="accept" onClick={() => setDialog("accept")}>{t(o.pricing === "quote" ? "step.bookWork" : "step.accept")}</Button>);
   if (can.assign && !o.onTheWayAt) buttons.push(<Button key="assign" variant={o.status === "confirmed" ? "primary" : "secondary"} onClick={() => setDialog("assign")}>{t(o.status === "confirmed" ? "step.assign" : "step.changeTeam")}</Button>);
   if (can.onTheWay) buttons.push(<Button key="otw" onClick={quick("on-the-way", "onTheWay")} loading={step.isPending}>{t("step.onTheWay")}</Button>);
   if (can.arrive) buttons.push(<Button key="arr" onClick={quick("arrived", "arrive")} loading={step.isPending}>{t("step.arrive")}</Button>);
-  if (can.start && o.arrivedAt) buttons.push(<Button key="start" onClick={quick("start", "start")} loading={step.isPending}>{t("step.start")}</Button>);
+  // Start straight from assigned: On the way and Arrived are optional
+  if (can.start) buttons.push(<Button key="start" variant={o.arrivedAt ? "primary" : "secondary"} onClick={quick("start", "start")} loading={step.isPending}>{t("step.start")}</Button>);
   if (can.finish) buttons.push(<Button key="finish" onClick={quick("finish", "finish")} loading={step.isPending}>{t("step.finish")}</Button>);
   if (can.collect) buttons.push(<Button key="collect" variant={o.status === "completed" ? "primary" : "secondary"} onClick={() => setDialog("collect")}>{t("step.collect")}</Button>);
 
@@ -262,7 +409,10 @@ function NextStep({ data }) {
       {data.cancellation && data.cancellation.status !== "pending" && o.status !== "cancelled" && (
         <p className="text-muted mt-2 text-[12.5px]">{t(`cancel.was.${data.cancellation.status}`)}</p>
       )}
-      {(() => { const k = o.status === "completed" && o.money.paymentStatus !== "due" ? "completedPaid" : o.status; return t.has(`hint.${k}`) ? <p className="text-ink mt-1.5 text-[13.5px]">{t(`hint.${k}`)}</p> : null; })()}
+      {(() => {
+        const k = o.status === "completed" && o.money.paymentStatus === "outstanding" ? "completedOwed" : o.status === "completed" && o.money.paymentStatus !== "due" ? "completedPaid" : o.status === "received" && o.pricing === "quote" ? "receivedQuote" : o.status;
+        return t.has(`hint.${k}`) ? <p className="text-ink mt-1.5 text-[13.5px]">{t(`hint.${k}`, { amount: formatMoney(o.money.balance ?? 0, locale) })}</p> : null;
+      })()}
 
       {data.team.length > 0 && (
         <div className="mt-3">
@@ -302,7 +452,6 @@ function NextStep({ data }) {
       )}
 
       {dialog === "accept" && <AcceptDialog order={o} visit={data.siteVisit} onClose={() => setDialog(null)} run={run} />}
-      {dialog === "initial" && <InitialQuoteDialog onClose={() => setDialog(null)} run={run} />}
       {dialog === "visit" && <SiteVisitDialog order={o} current={data.siteVisit} onClose={() => setDialog(null)} run={run} />}
       {dialog === "inspect" && <InspectionDialog onClose={() => setDialog(null)} run={run} />}
       {dialog === "final" && <FinalQuoteDialog onClose={() => setDialog(null)} run={run} />}
@@ -433,7 +582,8 @@ function CollectDialog({ order: o, onClose, run }) {
   const t = useTranslations("orders");
   const tc = useTranslations("common");
   const [method, setMethod] = useState(o.money.paymentMethod === "card_on_site" ? "card_on_site" : "cash");
-  const [amount, setAmount] = useState(String(o.money.total ?? ""));
+  // What's still owed (the rest after a partial collection), else the total
+  const [amount, setAmount] = useState(String(o.money.balance > 0 ? o.money.balance : (o.money.total ?? "")));
   const [saving, setSaving] = useState(false);
   const submit = async (e) => {
     e.preventDefault();
@@ -478,10 +628,9 @@ function UnableDialog({ onClose, run }) {
   const [saving, setSaving] = useState(false);
   const submit = async (e) => {
     e.preventDefault();
-    if (!reason.trim()) return;
     setSaving(true);
     try {
-      await run("unable", { reason: reason.trim() }, "unable");
+      await run("unable", reason.trim() ? { reason: reason.trim() } : {}, "unable");
       onClose();
     } catch {
       setSaving(false);
@@ -490,14 +639,14 @@ function UnableDialog({ onClose, run }) {
   return (
     <Dialog open onClose={onClose} title={t("unableTitle")} description={t("unableText")} closeLabel={tc("close")}>
       <form onSubmit={submit} noValidate className="flex flex-col gap-4">
-        <Field label={t("reason")} htmlFor="un-reason">
+        <Field label={t("reasonOptional")} htmlFor="un-reason">
           <textarea id="un-reason" rows={3} maxLength={500} className={cn(controlClass, "h-auto min-h-20 py-2")} value={reason} onChange={(e) => setReason(e.target.value)} dir="auto" />
         </Field>
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>
             {tc("cancel")}
           </Button>
-          <Button type="submit" variant="danger" disabled={!reason.trim()} loading={saving}>
+          <Button type="submit" variant="danger" loading={saving}>
             {t("step.unable")}
           </Button>
         </div>
@@ -623,8 +772,8 @@ function CleanySide({ data }) {
 
 // ---------------------------------------------------------------- a request priced by quotation
 
-/** The initial quotation, the site visit and the final quotation, as the company sent and recorded them */
-function QuoteCards({ data }) {
+/** The site visit (with the inspection's photos) and the final quotation; the initial quotation on requests from before 14 November */
+function QuoteCards({ data, admin }) {
   const t = useTranslations("orders");
   const locale = useLocale();
   const format = useFormatter();
@@ -636,33 +785,36 @@ function QuoteCards({ data }) {
   return (
     <section className={section}>
       {heading(t("quotation"))}
-      <div className="grid gap-3 md:grid-cols-3">
-        <div className="bg-paper/60 rounded-xl p-3.5">
-          <p className="text-muted text-[12px] font-semibold tracking-wide uppercase">{t("initialQuote")}</p>
-          {initial ? (
-            <>
-              <p className="text-ink mt-1 text-lg font-semibold">{money(initial.amount)}</p>
-              {initial.min !== null && initial.max !== null && <p className="text-muted text-[12.5px]">{t("range", { min: money(initial.min), max: money(initial.max) })}</p>}
-              {initial.note && <p className="text-ink/80 mt-1 text-[13px]">{initial.note}</p>}
-              <Badge className="mt-2" tone={tone(initial.status)}>
-                {t(`quoteStatus.${initial.status}`)}
-              </Badge>
-            </>
-          ) : (
-            <p className="text-muted mt-1 text-[13px]">{t("notYet")}</p>
-          )}
-        </div>
+      <div className={cn("grid gap-3", initial ? "md:grid-cols-3" : "md:grid-cols-2")}>
+        {initial && (
+          <div className="bg-paper/60 rounded-xl p-3.5">
+            <p className="text-muted text-[12px] font-semibold tracking-wide uppercase">{t("initialQuote")}</p>
+            <p className="text-ink mt-1 text-lg font-semibold">{money(initial.amount)}</p>
+            {initial.min !== null && initial.max !== null && <p className="text-muted text-[12.5px]">{t("range", { min: money(initial.min), max: money(initial.max) })}</p>}
+            {initial.note && <p className="text-ink/80 mt-1 text-[13px]">{initial.note}</p>}
+            <Badge className="mt-2" tone={tone(initial.status)}>
+              {t(`quoteStatus.${initial.status}`)}
+            </Badge>
+          </div>
+        )}
         <div className="bg-paper/60 rounded-xl p-3.5">
           <p className="text-muted text-[12px] font-semibold tracking-wide uppercase">{t("siteVisit")}</p>
           {v ? (
             <>
               <p className="text-ink mt-1 text-[14px] font-semibold">{when(v.start)}</p>
               <p className="text-muted text-[12.5px]">{v.staff ?? "—"}</p>
-              {v.issue && <p className="text-ink/80 mt-1 text-[13px]">{v.issue}</p>}
-              {v.findings && <p className="text-muted text-[12.5px]">{v.findings}</p>}
+              {v.issue && <p className="text-ink/80 mt-1 text-[13px]" dir="auto">{v.issue}</p>}
+              {v.findings && <p className="text-muted text-[12.5px]" dir="auto">{v.findings}</p>}
               <Badge className="mt-2" tone={v.status === "done" ? "success" : "brand"}>
                 {t(`visitStatus.${v.status}`)}
               </Badge>
+              {v.photos?.length > 0 && (
+                <div className="mt-2.5 grid grid-cols-4 gap-1.5" aria-label={t("inspectionPhotos")}>
+                  {v.photos.map((f, i) => (
+                    <CustomerFile key={f.id} file={f} admin={admin} label={t("photoN", { n: i + 1 })} small />
+                  ))}
+                </div>
+              )}
             </>
           ) : (
             <p className="text-muted mt-1 text-[13px]">{t("notYet")}</p>
@@ -744,40 +896,6 @@ function useSubmit(run, onClose) {
     }
   };
   return [saving, submit];
-}
-
-function InitialQuoteDialog({ onClose, run }) {
-  const t = useTranslations("orders");
-  const [v, setV] = useState({ amount: "", min: "", max: "", note: "" });
-  const [saving, submit] = useSubmit(run, onClose);
-  const set = (k) => (e) => setV((x) => ({ ...x, [k]: e.target.value }));
-  const n = (x) => (x === "" ? undefined : Number(x));
-  return (
-    <FormDialog
-      title={t("initialTitle")}
-      description={t("initialText")}
-      onClose={onClose}
-      saving={saving}
-      submitLabel={t("step.sendInitial")}
-      disabled={!(Number(v.amount) > 0)}
-      onSubmit={submit("initial-quote", () => ({ amount: Number(v.amount), min: n(v.min), max: n(v.max), note: v.note.trim() || undefined }), "sendInitial")}
-    >
-      <div className="grid grid-cols-3 gap-3">
-        <Field label={t("estimate")} htmlFor="iq-amount">
-          <Input id="iq-amount" inputMode="decimal" dir="ltr" value={v.amount} onChange={set("amount")} />
-        </Field>
-        <Field label={t("from")} htmlFor="iq-min">
-          <Input id="iq-min" inputMode="decimal" dir="ltr" value={v.min} onChange={set("min")} />
-        </Field>
-        <Field label={t("to")} htmlFor="iq-max">
-          <Input id="iq-max" inputMode="decimal" dir="ltr" value={v.max} onChange={set("max")} />
-        </Field>
-      </div>
-      <Field label={t("noteToCustomer")} htmlFor="iq-note">
-        <textarea id="iq-note" rows={3} maxLength={2000} className={cn(controlClass, "h-auto min-h-20 py-2")} value={v.note} onChange={set("note")} dir="auto" />
-      </Field>
-    </FormDialog>
-  );
 }
 
 function SiteVisitDialog({ order: o, current, onClose, run }) {

@@ -1,6 +1,9 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { SERVICE_JOINS, SERVICE_SHOWS } from "@cleany/rules/catalog";
+import { AUDIENCE_NAMES } from "@cleany/rules/listing";
+import { CANCEL_FEE_PCT, CANCEL_FREE_HOURS, FINAL_QUOTE_DAYS, RESCHEDULE_HOURS, SITE_VISIT_MINUTES } from "@cleany/rules/orders";
+import { appValues } from "@cleany/rules/values";
 import { priceVisit, type CompanyPrice, type PriceType, type TimeModel } from "@cleany/rules/pricing";
 import { WINDOW_KEYS, estimateRules, readBooking, readDiscounts } from "@cleany/rules/settings";
 import type { Locale } from "@/config/constants";
@@ -12,7 +15,8 @@ import { hitRateLimit } from "@/lib/rate-limit";
 import { ok } from "@/lib/response";
 import { noteViewed } from "@/lib/viewed";
 import { authenticate } from "@/middleware/auth.middleware";
-import { parseBody, publicRoute } from "@/middleware/route";
+import { parseBody, parseQuery, publicRoute } from "@/middleware/route";
+import { checkArea } from "@/modules/availability/area";
 
 // Services for customers (the app's Home, a category's page and the booking form's price; the website's booking
 // form uses the same): the categories Cleany's team switched on, and in each one who customers can book: Cleany
@@ -48,12 +52,19 @@ interface CategoryRow {
   providers: number;
   lowest_hourly: string | null;
   lowest_from: string | null;
+  tips_en: string[];
+  tips_ar: string[];
+  keywords_en: string[];
+  keywords_ar: string[];
 }
 
 const presentCategory = (c: CategoryRow, photo: Picture | null, locale: Locale) => ({
   key: c.key,
   family: c.family,
   name: pick(c.name_en, c.name_ar, locale),
+  /** Both names (search matches either) */
+  nameEn: c.name_en,
+  nameAr: c.name_ar || c.name_en,
   description: pick(c.description_en, c.description_ar, locale),
   icon: c.icon,
   /** The tile's colour */
@@ -67,10 +78,15 @@ const presentCategory = (c: CategoryRow, photo: Picture | null, locale: Locale) 
   providers: c.providers,
   /** "From QAR 35 an hour": the lowest hourly price and the lowest starting price shown in it */
   lowest: { hourly: n(c.lowest_hourly), from: n(c.lowest_from) },
+  /** The booking form's "Good to know" */
+  tips: locale === "ar" && c.tips_ar.length ? c.tips_ar : c.tips_en,
+  /** Search words and other names for it, both languages */
+  keywords: [...new Set([...c.keywords_en, ...c.keywords_ar])],
 });
 
 const CATEGORY_SELECT = `
   SELECT c.id, c.key, c.family, c.name_en, c.name_ar, c.description_en, c.description_ar, c.icon, c.tint, c.photo_position, c.pricing,
+         c.tips_en, c.tips_ar, c.keywords_en, c.keywords_ar,
          count(DISTINCT s.company_id)::int AS providers,
          min(s.price) FILTER (WHERE s.price_type = 'hourly') AS lowest_hourly,
          min(s.price) FILTER (WHERE s.price_type = 'from') AS lowest_from
@@ -80,7 +96,7 @@ const CATEGORY_SELECT = `
   WHERE c.is_active`;
 
 async function loadCatalog(locale: Locale) {
-  const [categories, { booking, discounts }, closed, areas] = await Promise.all([
+  const [categories, { booking, discounts }, closed, areas, featured] = await Promise.all([
     queryRows<CategoryRow>(`${CATEGORY_SELECT} GROUP BY c.id ORDER BY c.sort_order, c.key`),
     settings(),
     queryRows<{ day: string; name_en: string; name_ar: string }>(
@@ -88,18 +104,39 @@ async function loadCatalog(locale: Locale) {
       [todayInQatar()],
     ),
     queryRows<{ key: string; name_en: string; name_ar: string }>(`SELECT key, name_en, name_ar FROM service_areas WHERE is_active ORDER BY sort_order, name_en`),
+    // Home's featured services: switched on, in a category that's on
+    queryRows<{ id: string; key: string; name_en: string; name_ar: string; summary_en: string; summary_ar: string; icon: string; pricing: string; category_id: string; category_key: string }>(
+      `SELECT t.id, t.key, t.name_en, t.name_ar, t.summary_en, t.summary_ar, t.icon, t.pricing, c.id AS category_id, c.key AS category_key
+         FROM service_types t JOIN service_categories c ON c.id = t.category_id
+        WHERE t.is_featured AND t.is_active AND c.is_active ORDER BY c.sort_order, t.sort_order`,
+    ),
   ]);
-  const photos = await picturesFor("service_category", categories.map((c) => c.id));
+  const [photos, typePhotos] = await Promise.all([picturesFor("service_category", categories.map((c) => c.id)), picturesFor("service_type", featured.map((t) => t.id))]);
+  const values = appValues();
+  const label = (o: { en: string; ar: string }) => (locale === "ar" ? o.ar : o.en);
   return {
     categories: categories.map((c) => presentCategory(c, photos.get(c.id)?.photo ?? null, locale)),
+    /** The service families (a category's `family`), in order */
+    families: values.families.map((f) => ({ key: f.key, name: label(f) })),
+    /** Home's featured services: open the category's booking form with this service chosen */
+    featured: featured.map((t) => ({
+      category: t.category_key,
+      type: t.key,
+      name: pick(t.name_en, t.name_ar, locale),
+      summary: pick(t.summary_en, t.summary_ar, locale),
+      icon: t.icon,
+      pricing: t.pricing,
+      /** The service's own photo, else its category's */
+      photo: typePhotos.get(t.id)?.photo ?? photos.get(t.category_id)?.photo ?? null,
+    })),
     /** The areas Cleany serves (an address's `area`) */
     areas: areas.map((a) => ({ key: a.key, name: pick(a.name_en, a.name_ar, locale) })),
     /** What the booking form needs (the same for every category) */
     booking: {
       /** Service hours per day (sat … fri): [from, to], or null when closed that day */
       hours: booking.hours,
-      /** The times of day to choose from */
-      windows: booking.windows,
+      /** The times of day to choose from, with their names */
+      windows: booking.windows.map((w) => ({ ...w, name: label(values.windows.find((x) => x.key === w.k) ?? { en: w.k, ar: w.k }) })),
       /** The earliest booking is this many minutes from now; bookings up to this many days ahead */
       leadMinutes: booking.leadMinutes,
       daysAhead: booking.daysAhead,
@@ -110,23 +147,79 @@ async function loadCatalog(locale: Locale) {
       maxTypeHours: booking.maxTypeHours,
       maxVisitHours: booking.maxVisitHours,
       vatRate: booking.vatRate,
+      /** How the booking form estimates (each service's own numbers are on GET /catalog/{key} → types[].estimate) */
+      estimate: {
+        /** Total hours are rounded up to this */
+        roundTo: booking.roundTo,
+        /** [up to this many worker-hours, team size]: the team for "Auto" */
+        autoWorkers: booking.autoWorkers,
+        maxWorkers: 5,
+        /** Cleaning materials, per worker-hour, when the company brings them (each company's own: providers[].materialsPerHour) */
+        materialsPerHour: booking.materialsPerHour,
+      },
+      /** Moving and cancelling, the free site visit and the booking's confirmation */
+      policy: {
+        rescheduleMinHours: RESCHEDULE_HOURS,
+        freeCancelHours: CANCEL_FREE_HOURS,
+        lateCancelFeePct: CANCEL_FEE_PCT,
+        siteVisitMinutes: SITE_VISIT_MINUTES,
+        quoteValidDays: FINAL_QUOTE_DAYS,
+        /** Shown after booking (null: none) */
+        confirmationNote: pick(String(booking.other.confirmation_note_en ?? ""), String(booking.other.confirmation_note_ar ?? ""), locale) || null,
+      },
     },
     /** The discounts customers can get (one per visit, the largest; never on materials) */
     discounts: {
-      firstBooking: discounts.firstBooking.enabled ? { pct: discounts.firstBooking.pct } : null,
+      /** A customer's first booking, on the services priced in the booking form (`categories`); eligible: signed in only */
+      firstBooking: discounts.firstBooking.enabled
+        ? { pct: discounts.firstBooking.pct, categories: categories.filter((c) => c.pricing === "estimate").map((c) => c.key), eligible: null as boolean | null }
+        : null,
       morning: discounts.morning.enabled && discounts.morning.days.length ? { pct: discounts.morning.pct, days: discounts.morning.days, window: discounts.morning.window } : null,
     },
   };
 }
 
-// GET /api/v1/catalog (no sign-in) -> { categories: [{ key, name, …, photo, providers, lowest }], booking: { hours, windows, closedDays, … }, discounts }
-export const catalogRoute = publicRoute(async ({ locale }) => ok(await cached(`catalog:${locale}`, ttl(), () => loadCatalog(locale))), {
-  empty: { categories: [], booking: null, discounts: null },
+const catalogQuery = z.object({
+  /** types, providers (comma-separated): each category with its services and companies, as GET /catalog/{key} */
+  include: z.preprocess((v) => (typeof v === "string" ? v.split(",").map((x) => x.trim()).filter(Boolean) : []), z.array(z.enum(["types", "providers"])).default([])),
 });
+
+/** Signed in: whether the first-booking discount is still theirs (no booking yet, other than cancelled ones) */
+async function firstBookingEligible(req: NextRequest) {
+  const member = await memberIfSignedIn(req);
+  if (!member) return null;
+  return !(await queryOne<{ found: boolean }>(`SELECT EXISTS (SELECT 1 FROM bookings WHERE member_id = $1 AND status NOT IN ('cancelled', 'unable')) AS found`, [member.id]))?.found;
+}
+
+// GET /api/v1/catalog?include=types,providers (no sign-in; signed in: discounts.firstBooking.eligible)
+//   -> { categories: [{ key, name, …, photo, providers, lowest, tips, keywords (+ types, providers) }], families, featured,
+//        booking: { hours, windows, closedDays, …, estimate, policy }, discounts }
+export const catalogRoute = publicRoute(
+  async ({ req, locale }) => {
+    const q = parseQuery(req, catalogQuery);
+    const catalog = await cached(`catalog:${locale}`, ttl(), () => loadCatalog(locale));
+    const eligible = catalog.discounts.firstBooking ? await firstBookingEligible(req) : null;
+    const categories = q.include.length
+      ? await Promise.all(
+          catalog.categories.map(async (c) => {
+            const one = await cached(`catalog:${locale}:${c.key}`, ttl(), () => loadCategory(c.key, locale));
+            return { ...c, ...(q.include.includes("types") ? { types: one.types } : {}), ...(q.include.includes("providers") ? { providers: one.providers } : {}) };
+          }),
+        )
+      : catalog.categories;
+    return ok({
+      ...catalog,
+      categories,
+      discounts: { ...catalog.discounts, firstBooking: catalog.discounts.firstBooking ? { ...catalog.discounts.firstBooking, eligible } : null },
+    });
+  },
+  { empty: { categories: [], families: [], featured: [], booking: null, discounts: null } },
+);
 
 // ---------------------------------------------------------------- one category: its services and who offers them
 
 interface TypeRow {
+  id: string;
   key: string;
   name_en: string;
   name_ar: string;
@@ -135,6 +228,20 @@ interface TypeRow {
   icon: string;
   pricing: "estimate" | "quote";
   min_hours: string | null;
+  base_hours: string | null;
+  room_hours: string | null;
+  bath_hours: string | null;
+  sqm_per_hour: string | null;
+  summary_en: string;
+  summary_ar: string;
+  included_en: string[];
+  included_ar: string[];
+  excluded_en: string[];
+  excluded_ar: string[];
+  team_size: number | null;
+  audience: string;
+  default_hours: string | null;
+  is_featured: boolean;
 }
 
 interface ProviderServiceRow {
@@ -147,6 +254,7 @@ interface ProviderServiceRow {
   tagline_ar: string;
   color: string | null;
   materials_per_hour: string;
+  areas: string[];
   type_key: string;
   name_en: string;
   name_ar: string;
@@ -162,13 +270,15 @@ async function loadCategory(key: string, locale: Locale) {
   if (!category) throw new AppError("CATEGORY_NOT_FOUND", "This category isn't available");
   const [types, services, photos] = await Promise.all([
     queryRows<TypeRow>(
-      `SELECT t.key, t.name_en, t.name_ar, t.description_en, t.description_ar, t.icon, t.pricing, t.min_hours
+      `SELECT t.id, t.key, t.name_en, t.name_ar, t.description_en, t.description_ar, t.icon, t.pricing, t.min_hours, t.base_hours, t.room_hours,
+              t.bath_hours, t.sqm_per_hour, t.summary_en, t.summary_ar, t.included_en, t.included_ar, t.excluded_en, t.excluded_ar,
+              t.team_size, t.audience, t.default_hours, t.is_featured
        FROM service_types t WHERE t.category_id = $1 AND t.is_active ORDER BY t.sort_order, t.key`,
       [category.id],
     ),
     queryRows<ProviderServiceRow>(
       `SELECT s.id, s.company_id, co.kind AS company_kind, co.name_en AS company_name_en, co.name_ar AS company_name_ar,
-              co.tagline_en, co.tagline_ar, co.color, co.materials_per_hour,
+              co.tagline_en, co.tagline_ar, co.color, co.materials_per_hour, co.areas,
               s.type_key, s.name_en, s.name_ar, s.description_en, s.description_ar, s.price_type, s.price, s.min_hours
        FROM company_services s ${SERVICE_JOINS}
        WHERE s.category_key = $1 AND ${SERVICE_SHOWS}
@@ -177,7 +287,12 @@ async function loadCategory(key: string, locale: Locale) {
     ),
     picturesFor("service_category", [category.id]),
   ]);
-  const servicePhotos = await picturesFor("company_service", services.map((s) => s.id));
+  const [servicePhotos, typePhotos, logos, areaNames] = await Promise.all([
+    picturesFor("company_service", services.map((s) => s.id)),
+    picturesFor("service_type", types.map((t) => t.id)),
+    picturesFor("company", [...new Set(services.map((s) => s.company_id))]),
+    queryRows<{ key: string; name_en: string; name_ar: string }>(`SELECT key, name_en, name_ar FROM service_areas WHERE is_active ORDER BY sort_order, name_en`),
+  ]);
   const providers = new Map<string, { company: Record<string, unknown>; materialsPerHour: number; services: unknown[] }>();
   for (const s of services) {
     if (!providers.has(s.company_id)) {
@@ -189,6 +304,9 @@ async function loadCategory(key: string, locale: Locale) {
           name: pick(s.company_name_en, s.company_name_ar, locale),
           tagline: pick(s.tagline_en, s.tagline_ar, locale),
           color: s.color,
+          logo: logos.get(s.company_id)?.logo ?? null,
+          /** The areas it works in */
+          areas: areaNames.filter((a) => s.areas.includes(a.key)).map((a) => ({ key: a.key, name: pick(a.name_en, a.name_ar, locale) })),
         },
         /** The company's price for cleaning materials, per worker-hour (when it brings them) */
         materialsPerHour: Number(s.materials_per_hour),
@@ -211,24 +329,49 @@ async function loadCategory(key: string, locale: Locale) {
   return {
     category: presentCategory(category, photos.get(category.id)?.photo ?? null, locale),
     /** The booking form's services (up to booking.maxTypes in one visit) */
-    types: types.map((t) => ({
-      key: t.key,
-      name: pick(t.name_en, t.name_ar, locale),
-      description: pick(t.description_en, t.description_ar, locale),
-      icon: t.icon,
-      pricing: t.pricing,
-      minHours: n(t.min_hours),
-    })),
+    types: types.map((t) => {
+      const list = (en: string[], ar: string[]) => (locale === "ar" && ar.length ? ar : en);
+      const audience = AUDIENCE_NAMES.find((a) => a.key === t.audience);
+      return {
+        key: t.key,
+        name: pick(t.name_en, t.name_ar, locale),
+        description: pick(t.description_en, t.description_ar, locale),
+        /** One line for the service's card */
+        summary: pick(t.summary_en, t.summary_ar, locale),
+        icon: t.icon,
+        photo: typePhotos.get(t.id)?.photo ?? null,
+        /** estimate: priced in the booking form · quote: a quotation after a free inspection (a "quoted" tile) */
+        pricing: t.pricing,
+        minHours: n(t.min_hours),
+        /** The hours the form starts with (null: the minimum) */
+        defaultHours: n(t.default_hours),
+        /** What the visit covers, and what it doesn't */
+        included: list(t.included_en, t.included_ar),
+        excluded: list(t.excluded_en, t.excluded_ar),
+        /** The team it usually needs (null: from the hours, booking.estimate.autoWorkers) */
+        teamSize: t.team_size,
+        /** home · business · both */
+        audience: { key: t.audience, name: audience ? (locale === "ar" ? audience.ar : audience.en) : t.audience },
+        /** On Home's featured list */
+        featured: t.is_featured,
+        /** The booking form's estimate: worker-hours = base + rooms × room + bathrooms × bath, or size ÷ sqm; at least minHours (null: quoted) */
+        estimate:
+          t.pricing === "estimate" && t.min_hours !== null
+            ? { minHours: Number(t.min_hours), base: Number(t.base_hours ?? 0), room: Number(t.room_hours ?? 0), bath: Number(t.bath_hours ?? 0), sqm: Number(t.sqm_per_hour ?? 0) }
+            : null,
+      };
+    }),
     /** Cleany first, then the partner companies */
     providers: [...providers.values()],
   };
 }
 
-// GET /api/v1/catalog/:category (no sign-in) -> { category, types, providers: [{ company, materialsPerHour, services }] }
+// GET /api/v1/catalog/:category?record=false (no sign-in) -> { category, types, providers: [{ company, materialsPerHour, services }] }
+//   Opening it adds it to "recently viewed" unless record=false (loading it in the background)
 export const categoryRoute = publicRoute<{ category: string }>(
   async ({ req, params, locale, client }) => {
     const category = await cached(`catalog:${locale}:${params.category}`, ttl(), () => loadCategory(params.category, locale));
-    await noteViewed(req, client.deviceId, "category", params.category);
+    if (new URL(req.url).searchParams.get("record") !== "false") await noteViewed(req, client.deviceId, "category", params.category);
     return ok(category);
   },
   { empty: null },
@@ -253,6 +396,9 @@ const estimateBody = z.object({
   window: z.enum(WINDOW_KEYS).nullable().default(null),
   /** The customer asked for a quotation instead */
   wantsQuote: z.boolean().default(false),
+  /** The customer's area, or one of their saved addresses (signed in): a company that doesn't work there answers AREA_NOT_SERVED */
+  area: z.string().trim().max(60).optional(),
+  addressId: z.string().uuid().optional(),
 });
 
 /** The signed-in member, when the request carries a token (a bad or old token answers 401: refresh and try again) */
@@ -340,6 +486,14 @@ export const estimateRoute = publicRoute(async ({ req, ip, locale }) => {
   if (hitRateLimit(`estimate:${ip}`, 120, 60_000)) throw Errors.tooManyAttempts();
   const input = await parseBody(req, estimateBody);
   const member = await memberIfSignedIn(req);
+  if (input.area || input.addressId) {
+    const c = await queryOne<{ areas: string[] }>(
+      input.companyId ? `SELECT areas FROM companies WHERE id = $1 AND deleted_at IS NULL` : `SELECT areas FROM companies WHERE kind = 'cleany' AND deleted_at IS NULL LIMIT 1`,
+      input.companyId ? [input.companyId] : [],
+    );
+    if (!c) throw new AppError("COMPANY_NOT_FOUND", "This company isn't available");
+    await checkArea(req, c.areas, input.area, input.addressId);
+  }
   const { company, rows, result, firstBooking } = await estimateFor(input, member?.id ?? null);
   const names = new Map(rows.map((r) => [r.key, pick(r.name_en, r.name_ar, locale)]));
   return ok({

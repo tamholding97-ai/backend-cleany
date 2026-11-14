@@ -19,7 +19,7 @@ export interface MenuFile {
   url: string;
 }
 
-type OwnerType = "shop_product" | "app_update" | "category" | "offer" | "partner" | "branch" | "member" | "card_type" | "promotion" | "location" | "service_category" | "company_service" | "company";
+type OwnerType = "shop_product" | "app_update" | "category" | "offer" | "partner" | "branch" | "member" | "card_type" | "promotion" | "location" | "service_category" | "service_type" | "company_service" | "company" | "shop_category";
 
 const mediaUrl = (key: string) => `${env().MEDIA_BASE_URL.replace(/\/$/, "")}/${key}`;
 

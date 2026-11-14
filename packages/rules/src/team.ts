@@ -166,8 +166,11 @@ export interface WindowAnswer {
   to: string;
   /** A team can take it */
   ok: boolean;
-  /** Why not: the day or the time of day is over, the company is closed, or no team is free */
-  reason: "past" | "closed" | "full" | null;
+  /**
+   * Why not: the day or the time of day is over (past), the company or Cleany is closed then (closed), not enough
+   * people trained for these services work then, even with no other visits (no_team), or they're busy (full)
+   */
+  reason: "past" | "closed" | "full" | "no_team" | null;
   /** The earliest start a team is free for (ISO), when ok */
   start: string | null;
 }
@@ -216,15 +219,21 @@ export function dayWindows(input: DayInput): WindowAnswer[] {
     const step = STEP_MINUTES * 60_000;
     first = Math.ceil(first / step) * step;
     const lastEnd = qatarTime(day, hours[1]).getTime();
+    // Whether enough people trained for the services are on shift at some start, busy or not: if never, it's no_team
+    // (the shifts can't make the team then); if so, the team is busy with other visits (full)
+    let tried = false;
+    let staffed = false;
     for (let t = first; t < windowEnd; t += step) {
       const start = new Date(t);
       const end = new Date(t + length * 60_000);
       if (end.getTime() > lastEnd) break;
+      tried = true;
+      if (!staffed && availableMembers(input.members, [], { start, end, types: need.types }).length >= need.teamSize) staffed = true;
       const gap = TRAVEL_MINUTES * 60_000;
       const held = (input.holds ?? []).filter((h) => h.start.getTime() < end.getTime() + gap && h.end.getTime() > start.getTime() - gap).reduce((n, h) => n + h.workers, 0);
       if (availableMembers(input.members, input.busy, { start, end, types: need.types }).length >= need.teamSize + held) return answer(true, null, start);
     }
-    return answer(false, "full");
+    return answer(false, tried && !staffed ? "no_team" : "full");
   });
 }
 

@@ -200,6 +200,7 @@ function ProductDialog({ item, categories, onClose }) {
     howAr: item?.howAr ?? "",
     searchWords: item?.searchWords ?? "",
     bestSeller: item?.bestSeller ?? false,
+    usedByTeam: item?.usedByTeam ?? false,
     active: item?.active ?? true,
   }));
   const [photo, setPhoto] = useState({});
@@ -225,6 +226,7 @@ function ProductDialog({ item, categories, onClose }) {
         howAr: v.howAr.trim(),
         searchWords: v.searchWords.trim(),
         bestSeller: v.bestSeller,
+        usedByTeam: v.usedByTeam,
         active: v.active,
       };
       const saved = item ? await shopService.saveProduct({ id: item.id, ...body }) : await shopService.createProduct({ ...body, stock: Number(v.stock) || 0 });
@@ -303,6 +305,10 @@ function ProductDialog({ item, categories, onClose }) {
           <div className="text-ink flex items-center gap-2 text-[13px]">
             <Switch checked={v.bestSeller} onChange={(on) => setV((x) => ({ ...x, bestSeller: on }))} label={t("bestSeller")} />
             {t("bestSeller")}
+          </div>
+          <div className="text-ink flex items-center gap-2 text-[13px]">
+            <Switch checked={v.usedByTeam} onChange={(on) => setV((x) => ({ ...x, usedByTeam: on }))} label={t("usedByTeam")} />
+            {t("usedByTeam")}
           </div>
           <div className="text-ink flex items-center gap-2 text-[13px]">
             <Switch checked={v.active} onChange={(on) => setV((x) => ({ ...x, active: on }))} label={t("showInApp")} />
@@ -428,12 +434,15 @@ function CategoriesDialog({ categories, onClose }) {
   const errorMessage = useErrorMessage();
   const queryClient = useQueryClient();
   const [rows, setRows] = useState(() => categories.map((c) => ({ ...c })));
+  const [photos, setPhotos] = useState({});
   const save = useMutation({
     mutationFn: async () => {
       for (const r of rows) {
+        if (!/^#[0-9a-f]{6}$/i.test(r.tint ?? "")) throw new Error(t("tintInvalid"));
         const c = categories.find((x) => x.key === r.key);
-        if (c && (c.nameEn !== r.nameEn || c.nameAr !== r.nameAr || c.descEn !== r.descEn || c.descAr !== r.descAr || c.active !== r.active))
-          await shopService.saveCategory({ key: r.key, nameEn: r.nameEn.trim(), nameAr: r.nameAr.trim(), descEn: r.descEn.trim(), descAr: r.descAr.trim(), active: r.active });
+        if (c && (c.nameEn !== r.nameEn || c.nameAr !== r.nameAr || c.descEn !== r.descEn || c.descAr !== r.descAr || c.active !== r.active || c.icon !== r.icon || c.tint !== r.tint))
+          await shopService.saveCategory({ key: r.key, nameEn: r.nameEn.trim(), nameAr: r.nameAr.trim(), descEn: r.descEn.trim(), descAr: r.descAr.trim(), active: r.active, icon: r.icon, tint: r.tint.toLowerCase() });
+        if (c && photos[r.key] && (photos[r.key].file || photos[r.key].remove)) await savePicture({ ownerType: "shop_category", ownerId: c.id, purpose: "photo", current: c.photo ?? null, choice: photos[r.key] });
       }
     },
     onSuccess: () => {
@@ -453,6 +462,20 @@ function CategoriesDialog({ categories, onClose }) {
             <Input aria-label={t("nameAr")} value={r.nameAr} maxLength={60} onChange={(e) => set(r.key, "nameAr", e.target.value)} dir="rtl" />
             <Input aria-label={t("descEn")} value={r.descEn} maxLength={300} onChange={(e) => set(r.key, "descEn", e.target.value)} dir="ltr" />
             <Input aria-label={t("descAr")} value={r.descAr} maxLength={300} onChange={(e) => set(r.key, "descAr", e.target.value)} dir="rtl" />
+            <div className="grid items-start gap-3 sm:col-span-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
+              <ImagePicker label={t("categoryPhoto")} current={r.photo ?? null} value={photos[r.key] ?? {}} onChange={(choice) => setPhotos((x) => ({ ...x, [r.key]: choice }))} aspect="aspect-[4/3]" width="w-40" />
+              <div className="grid content-start gap-3 sm:grid-cols-2">
+                <Field label={t("categoryIcon")} htmlFor={`sc-icon-${r.key}`}>
+                  <Input id={`sc-icon-${r.key}`} maxLength={40} value={r.icon ?? ""} onChange={(e) => set(r.key, "icon", e.target.value.toLowerCase())} dir="ltr" />
+                </Field>
+                <Field label={t("categoryTint")} htmlFor={`sc-tint-${r.key}`}>
+                  <div className="flex items-center gap-2">
+                    <input type="color" aria-label={t("categoryTint")} value={/^#[0-9a-f]{6}$/i.test(r.tint ?? "") ? r.tint : "#80612f"} onChange={(e) => set(r.key, "tint", e.target.value)} className="border-line h-10 w-12 shrink-0 cursor-pointer rounded-lg border bg-transparent p-1" />
+                    <Input id={`sc-tint-${r.key}`} className="font-mono" maxLength={7} value={r.tint ?? ""} onChange={(e) => set(r.key, "tint", e.target.value)} dir="ltr" />
+                  </div>
+                </Field>
+              </div>
+            </div>
             <div className="text-muted flex items-center gap-2 text-[13px] sm:col-span-2">
               <Switch checked={r.active} onChange={(on) => set(r.key, "active", on)} label={t("showInApp")} />
               {t("showInApp")} · {t("productsCount", { count: r.products })}

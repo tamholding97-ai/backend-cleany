@@ -39,9 +39,11 @@ test("the arrival time: inside the time of day, on the day or the alternative da
 
 test("quotations: the steps, the tabs, the total and the work's day", async () => {
   const { finalQuoteTotal, workHours } = await import("../src/orders");
-  assert.equal(canOrder("sendInitial", "received"), true);
-  assert.equal(canOrder("scheduleVisit", "visit_approval"), false, "the customer approves the visit first");
+  assert.equal(canOrder("scheduleVisit", "received"), true, "the site visit straight away: no initial quotation");
+  assert.equal(canOrder("scheduleVisit", "visit_approved"), true, "a request from before, its visit approved");
+  assert.equal(canOrder("scheduleVisit", "visit_approval"), false, "a request from before: the customer approves the visit first");
   assert.equal(canOrder("scheduleVisit", "visit_scheduled"), true, "it can be moved");
+  assert.equal(canOrder("scheduleVisit", "inspected"), false);
   assert.equal(canOrder("sendFinal", "visit_scheduled"), false, "only after the inspection");
   assert.equal(canOrder("accept", "quote_accepted"), true, "then the work's time");
   assert.equal(canOrder("acceptFinal", "quote_sent"), true);

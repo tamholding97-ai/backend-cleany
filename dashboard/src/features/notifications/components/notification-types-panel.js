@@ -74,7 +74,7 @@ export function NotificationTypesPanel() {
               <label className="flex items-center gap-2 text-[13px]">
                 <Switch
                   checked={type.isActive}
-                  disabled={!canEdit || update.isPending}
+                  disabled={!canEdit || type.alwaysOn || update.isPending}
                   label={t("sendLabel", { name: type.name })}
                   onChange={(isActive) => save(type, { isActive }, (saved) => t(saved.isActive ? "turnedOnToast" : "turnedOffToast", { name: saved.name }))}
                 />

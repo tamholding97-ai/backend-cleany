@@ -1,15 +1,18 @@
 // End-to-end tests against a running Mobile API and a migrated, seeded database.
 //
-// Sign-up codes go by SMS to a catcher this file starts, so run the API with
-//   SMS_PROVIDER=webhook SMS_WEBHOOK_URL=http://127.0.0.1:<TEST_SMS_PORT>/sms
+// Sign-up codes go by SMS to a catcher this file starts, and emails to a small SMTP catcher it starts too, so run
+// the API with
+//   SMS_PROVIDER=webhook SMS_WEBHOOK_URL=http://127.0.0.1:<TEST_SMS_PORT>/sms SMTP_HOST=127.0.0.1 SMTP_PORT=<TEST_SMTP_PORT>
 // and then
-//   API_URL=http://localhost:4130 TEST_SMS_PORT=4199 npm test
+//   API_URL=http://localhost:4130 TEST_SMS_PORT=4199 TEST_SMTP_PORT=4198 npm test
 //
 // They create members (and delete one), so point them at a disposable database.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import http from "node:http";
+import net from "node:net";
 import { after, before, describe, test } from "node:test";
+import zlib from "node:zlib";
 
 const API_URL = (process.env.API_URL || "http://localhost:4130").replace(/\/$/, "");
 const SMS_PORT = Number(process.env.TEST_SMS_PORT) || 4199;
@@ -252,7 +255,7 @@ describe("a member, from sign-up to deleting the account", () => {
     const inbox = data(await call("GET", "/api/v1/notifications", { token: tokens.accessToken }));
     assert.ok(Array.isArray(inbox.items));
     const switches = data(await call("GET", "/api/v1/notifications/settings", { token: tokens.accessToken }));
-    assert.ok(switches.items.every((s) => s.key !== "account"), "account can't be turned off");
+    assert.equal(switches.items.find((s) => s.key === "account")?.locked, true, "account can't be turned off");
   });
 
   test("a first booking's price has its discount", async () => {
@@ -296,15 +299,15 @@ describe("free times of day (Team & schedule)", () => {
     assert.equal(one.evening.ok, true, "Grace works until 20:00");
     const three = await windows(`from=${sunday}&types=res_regular&hours=2&teamSize=3`);
     assert.equal(three.afternoon.ok, true, "all three from 12:00 to 14:00");
-    assert.equal(three.evening.reason, "full", "only Grace in the evening");
+    assert.equal(three.evening.reason, "no_team", "only Grace works in the evening: not a team of three");
     const bath = await windows(`from=${sunday}&types=deep_bath&hours=2&teamSize=2`);
-    assert.ok(Object.values(bath).every((w) => w.reason === "full"), "only Joy is trained for bathrooms");
+    assert.ok(Object.values(bath).every((w) => w.reason === "no_team"), "only Joy is trained for bathrooms");
   });
 
   test("Fridays open at 13:00, and Sidra's team doesn't work then", async () => {
     const friday = await windows(`from=${next(5)}&types=res_regular`);
     assert.equal(friday.morning.reason, "closed");
-    assert.equal(friday.afternoon.reason, "full");
+    assert.equal(friday.afternoon.reason, "no_team", "open, but nobody works then");
   });
 
   test("the next free times, and what's refused", async () => {
@@ -396,13 +399,14 @@ describe("a booking priced by estimate, from the request to paid (Sidra)", () =>
   });
 });
 
-describe("a request priced by quotation, from the initial quotation to the work (Cleany's own company)", () => {
-  let cleany, id, guestToken;
+describe("a request priced by quotation: the site visit straight away, the technician's inspection and quotation, then the work (Cleany's own company)", () => {
+  let cleany, id, guestToken, rahulId, rahul;
   const visitDay = nextDay(0, 4);
   const C = () => `/api/v1/bookings/${id}`;
   const O = () => `/api/v1/orders/${id}`;
+  const J = () => `/api/v1/staff/jobs/${id}`;
 
-  test("the request, then the initial quotation; the customer approves the visit by the private link", async () => {
+  test("the request; the company books the free site visit with a trained technician (no initial quotation)", async () => {
     const b = data(
       await call("POST", "/api/v1/bookings", {
         body: {
@@ -412,6 +416,7 @@ describe("a request priced by quotation, from the initial quotation to the work 
           schedule: { type: "scheduled", date: visitDay, window: "afternoon" },
           contact: { name: "E2E Quote", phone: "+974 5555 0202" },
           address: { area: "west_bay" },
+          description: "Water drips from the indoor unit.",
         },
       }),
       201,
@@ -421,30 +426,50 @@ describe("a request priced by quotation, from the initial quotation to the work 
     guestToken = b.trackingToken;
     cleany = await companyLogin("ops@cleany.qa");
     expectError(await company("POST", `${O()}/accept`, { token: cleany, body: { start: `${visitDay}T13:00:00+03:00` } }), 400, "WRONG_STEP");
-    assert.equal(data(await company("POST", `${O()}/initial-quote`, { token: cleany, body: { amount: 250, min: 150, max: 400 } })).order.status, "visit_approval");
-    expectError(await guest("GET", C(), "not-the-token"), 200, "BOOKING_NOT_FOUND");
-    const seen = data(await guest("GET", C(), guestToken));
-    assert.equal(seen.quotes.initial.amount, 250);
-    assert.equal(seen.can.approveVisit, true);
-    assert.equal(data(await guest("POST", `${C()}/visit/approve`, guestToken, {})).booking.status, "visit_approved");
-  });
-
-  test("the site visit with a trained technician, the inspection, the final quotation", async () => {
+    const order = data(await company("GET", O(), { token: cleany }));
+    assert.equal(order.can.scheduleVisit, true, "straight from received");
+    assert.equal(order.can.sendInitial, undefined, "no initial quotation any more");
+    assert.deepEqual(order.quoteRules, { vatRate: order.quoteRules.vatRate, validDays: 3, visitMinutes: 45 });
     const start = `${visitDay}T13:00:00+03:00`;
     const vc = data(await company("GET", `${O()}/visit-candidates?start=${encodeURIComponent(start)}`, { token: cleany }));
     assert.equal(vc.members.find((m) => m.name === "Ana Reyes")?.reason, "not_trained", "a cleaner isn't sent to an AC repair");
-    const rahul = vc.members.find((m) => m.name === "Rahul Nair");
-    assert.equal(rahul?.free, true);
-    assert.equal(data(await company("POST", `${O()}/site-visit`, { token: cleany, body: { start, staffId: rahul.id } })).siteVisit.staff, "Rahul Nair");
-    expectError(await company("POST", `${O()}/final-quote`, { token: cleany, body: { issue: "x", work: ["x"], labour: 10, duration: { value: 1, unit: "hours" } } }), 400, "WRONG_STEP");
-    data(await company("POST", `${O()}/inspection`, { token: cleany, body: { issue: "Blocked drain line" } }));
-    const sent = data(
-      await company("POST", `${O()}/final-quote`, {
-        token: cleany,
-        body: { issue: "Blocked drain line", work: ["Clear the line", "Replace the tray"], materials: [{ name: "Tray", qty: 1, price: 85 }, { name: "Pipe (m)", qty: 2, price: 12.5 }], labour: 180, duration: { value: 3, unit: "hours" } },
-      }),
-    );
-    assert.equal(sent.quotes.final.amount, 290, "85 + 2 × 12.5 + 180");
+    const r = vc.members.find((m) => m.name === "Rahul Nair");
+    assert.equal(r?.free, true);
+    rahulId = r.id;
+    const booked = data(await company("POST", `${O()}/site-visit`, { token: cleany, body: { start, staffId: rahulId } }));
+    assert.deepEqual([booked.order.status, booked.siteVisit.staff], ["visit_scheduled", "Rahul Nair"]);
+    expectError(await guest("GET", C(), "not-the-token"), 200, "BOOKING_NOT_FOUND");
+    const seen = data(await guest("GET", C(), guestToken));
+    assert.deepEqual([seen.booking.status, seen.siteVisit.technician, seen.quotes.initial, seen.can.approveVisit], ["visit_scheduled", "Rahul Nair", null, false]);
+  });
+
+  test("Rahul, in the Team app: the inspection with photos, then the final quotation", async () => {
+    const on = data(await company("POST", `/api/v1/team/${rahulId}/login`, { token: cleany, body: { password: "cleany123" } }));
+    rahul = data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: on.employeeId, password: "cleany123" } })).accessToken;
+    let job = data(await company("GET", J(), { token: rahul }));
+    assert.deepEqual([job.role, job.can.inspect, job.can.sendFinal, job.quoteRules.validDays], ["site_visit", true, false, 3]);
+    const quote = { issue: "Blocked drain line", work: ["Clear the line", "Replace the tray"], materials: [{ name: "Tray", qty: 1, price: 85 }, { name: "Pipe (m)", qty: 2, price: 12.5 }], labour: 180, duration: { value: 3, unit: "hours" } };
+    expectError(await company("POST", `${J()}/final-quote`, { token: rahul, body: quote }), 400, "WRONG_STEP");
+    const form = new FormData();
+    form.append("issue", "Blocked drain line");
+    form.append("findings", "The drain tray is cracked.");
+    for (const n of ["tray", "line"]) form.append("photos", new Blob([png(800, 600)], { type: "image/png" }), `${n}.png`);
+    const res = await fetch(`${PARTNER_API_URL}${J()}/inspection`, { method: "POST", headers: { Authorization: `Bearer ${rahul}` }, body: form });
+    job = data({ status: res.status, body: await res.json() });
+    assert.deepEqual([job.order.status, job.siteVisit.issue, job.siteVisit.photos.length, job.can.sendFinal], ["inspected", "Blocked drain line", 2, true]);
+    assert.ok(job.siteVisit.photos.every((f) => f.url === `${J()}/files/${f.id}` && f.mimeType === "image/webp"));
+    const photo = await fileAt(PARTNER_API_URL, job.siteVisit.photos[0].url, rahul);
+    assert.deepEqual([photo.status, photo.type], [200, "image/webp"]);
+    job = data(await company("POST", `${J()}/final-quote`, { token: rahul, body: quote }));
+    assert.deepEqual([job.order.status, job.quotes.final.amount], ["quote_sent", 290], "85 + 2 × 12.5 + 180");
+    const order = data(await company("GET", O(), { token: cleany }));
+    assert.ok(order.events.some((e) => e.kind === "quote.final_sent" && e.actorType === "staff"), "sent by the technician");
+    assert.equal(order.siteVisit.photos[0].url, `${O()}/files/${order.siteVisit.photos[0].id}`);
+    // The customer sees the inspection's photos with the visit
+    const seen = data(await guest("GET", C(), guestToken));
+    assert.equal(seen.siteVisit.photos.length, 2);
+    const res2 = await fetch(`${API_URL}${seen.siteVisit.photos[1].url}`, { headers: { "X-Booking-Token": guestToken } });
+    assert.deepEqual([res2.status, res2.headers.get("content-type")], [200, "image/webp"]);
   });
 
   test("the customer accepts; the work is booked from the day after the visit", async () => {
@@ -456,7 +481,10 @@ describe("a request priced by quotation, from the initial quotation to the work 
     const booked = data(await company("POST", `${O()}/accept`, { token: cleany, body: { start: `${next}T13:00:00+03:00` } }));
     assert.equal(booked.order.status, "confirmed");
     const events = data(await guest("GET", C(), guestToken)).events.map((e) => e.kind);
-    for (const k of ["quote.initial_sent", "visit.approved", "visit.scheduled", "visit.inspected", "quote.final_sent", "quote.accepted"]) assert.ok(events.includes(k), k);
+    for (const k of ["visit.scheduled", "visit.inspected", "quote.final_sent", "quote.accepted"]) assert.ok(events.includes(k), k);
+    // Rahul's bell: the site visit given to him, then the customer's answer to his quotation
+    const kinds = data(await company("GET", "/api/v1/staff/notices", { token: rahul })).notices.filter((n) => n.data.bookingId === id).map((n) => n.kind);
+    assert.ok(kinds.includes("visit_assigned") && kinds.includes("quote_accepted"), kinds.join(","));
   });
 });
 
@@ -766,7 +794,7 @@ describe("Cleany Shop: the catalogue, a guest's cart joining the customer's, che
     const one = data(await shop("GET", `/products/${degreaser.id}`));
     assert.ok(one.howToUse && Array.isArray(one.related));
     const candle = data(await shop("GET", "?q=Scented Candle")).products[0];
-    assert.deepEqual(candle.stock, { state: "out", left: 0 });
+    assert.deepEqual(candle.stock, { state: "out", left: 0, count: 0 });
     expectError(await shop("POST", "/cart", { body: { productId: candle.id, qty: 1 } }), 400, "OUT_OF_STOCK");
     expectError(await shop("POST", "/cart", { body: { productId: degreaser.id, qty: 11 } }), 400, "MAX_QTY");
   });
@@ -800,7 +828,7 @@ describe("Cleany Shop: the catalogue, a guest's cart joining the customer's, che
     const key = randomUUID();
     order = data(await shop("POST", "/orders", { token, body, headers: { "Idempotency-Key": key } }), 201);
     assert.match(order.ref, /^CS-\d{4}-\d{4}$/);
-    assert.deepEqual([order.status, order.total, order.fee, order.payment.status, order.items.length, order.can.cancel], ["confirmed", 46, 10, "due", 1, true]);
+    assert.deepEqual([order.status, order.total, order.fee, order.payment.status, order.items.length, order.can.cancel], ["placed", 46, 10, "due", 1, true]);
     assert.equal(data(await shop("POST", "/orders", { token, body, headers: { "Idempotency-Key": key } }), 201).id, order.id);
     assert.equal(data(await shop("GET", "/cart", { token })).count, 0);
     expectError(await shop("POST", "/orders", { token, body }), 400, "CART_EMPTY");
@@ -928,6 +956,8 @@ describe("Cleany Shop: Cleany's team packs the order, sends it with a driver and
     const driver = data(await admin("POST", "/api/v1/shop/drivers", { token: adminToken, body: { name: "E2E Rashid", phone: "+974 5555 0201", vanPlate: "777777" } }), 201);
     const step = (body) => admin("POST", `/api/v1/shop/orders/${order.id}/status`, { token: adminToken, body });
     expectError(await step({ status: "delivered" }), 400, "WRONG_STEP");
+    expectError(await step({ status: "packed" }), 400, "WRONG_STEP");
+    assert.equal(data(await step({ status: "confirmed" })).status, "confirmed");
     assert.equal(data(await step({ status: "packed" })).status, "packed");
     expectError(await call("POST", `/api/v1/shop/orders/${order.id}/cancel`, { token, body: {} }), 400, "TOO_LATE");
     expectError(await step({ status: "out_for_delivery" }), 400, "DRIVER_REQUIRED");
@@ -935,9 +965,1324 @@ describe("Cleany Shop: Cleany's team packs the order, sends it with a driver and
     const track = data(await call("GET", `/api/v1/shop/orders/${order.id}/track`, { token }));
     assert.deepEqual([track.tracking.phase, track.driver.plate], ["driving", "777777"]);
     const done = data(await step({ status: "delivered" }));
-    assert.deepEqual([done.status, done.payment.status, done.next, done.events.filter((e) => e.kind === "status").map((e) => e.status)], ["delivered", "collected", null, ["confirmed", "packed", "out_for_delivery", "delivered"]]);
+    assert.deepEqual([done.status, done.payment.status, done.next, done.events.filter((e) => e.kind === "status").map((e) => e.status)], ["delivered", "collected", null, ["placed", "confirmed", "packed", "out_for_delivery", "delivered"]]);
     const kinds = data(await call("GET", "/api/v1/notifications", { token })).items.map((n) => n.kind);
-    for (const k of ["shop_placed", "shop_packed", "shop_out", "shop_delivered"]) assert.ok(kinds.includes(k), k);
+    for (const k of ["shop_placed", "shop_accepted", "shop_packed", "shop_out", "shop_delivered"]) assert.ok(kinds.includes(k), k);
     data(await admin("DELETE", `/api/v1/shop/drivers/${driver.id}`, { token: adminToken }));
+  });
+});
+
+// ---------------------------------------------------------------- the apps' requests (14 November: step 1)
+
+// Emails: a minimal SMTP server that keeps each message (decoded enough to read the code and the link)
+const SMTP_PORT = Number(process.env.TEST_SMTP_PORT) || 4198;
+const mails = [];
+let smtp;
+const readable = (raw) => {
+  const parts = [raw.replace(/=\r?\n/g, "").replace(/=([0-9A-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))];
+  for (const m of raw.matchAll(/Content-Transfer-Encoding: base64\r?\n(?:[^\r\n]+\r?\n)*\r?\n([A-Za-z0-9+/=\r\n]+)/gi)) parts.push(Buffer.from(m[1].replace(/\s/g, ""), "base64").toString("utf8"));
+  return parts.join("\n");
+};
+before(async () => {
+  smtp = net.createServer((socket) => {
+    let buf = "";
+    let body = null;
+    let to = [];
+    socket.write("220 test\r\n");
+    socket.on("data", (chunk) => {
+      buf += chunk.toString("latin1");
+      for (;;) {
+        if (body !== null) {
+          const end = buf.indexOf("\r\n.\r\n");
+          if (end < 0) return;
+          mails.push({ to, text: readable(body + buf.slice(0, end)) });
+          buf = buf.slice(end + 5);
+          body = null;
+          to = [];
+          socket.write("250 kept\r\n");
+          continue;
+        }
+        const nl = buf.indexOf("\r\n");
+        if (nl < 0) return;
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 2);
+        const verb = line.slice(0, 4).toUpperCase();
+        if (verb === "EHLO" || verb === "HELO") socket.write("250 test\r\n");
+        else if (verb === "RCPT") (to.push(line.replace(/^RCPT TO:\s*<?([^>]*)>?.*$/i, "$1").toLowerCase()), socket.write("250 ok\r\n"));
+        else if (verb === "DATA") (body = "", socket.write("354 go\r\n"));
+        else if (verb === "QUIT") socket.end("221 bye\r\n");
+        else socket.write("250 ok\r\n");
+      }
+    });
+    socket.on("error", () => {});
+  });
+  await new Promise((resolve) => smtp.listen(SMTP_PORT, "127.0.0.1", resolve));
+});
+after(() => smtp?.close());
+
+/** The code and the button's token in the latest email to this address (after `since` emails) */
+async function mailTo(email, since = 0) {
+  for (let i = 0; i < 80; i++) {
+    const m = mails.slice(since).findLast((x) => x.to.includes(email.toLowerCase()));
+    if (m) return { code: m.text.match(/code in the app: (\d{6})/)?.[1], token: m.text.match(/confirm-email\?token=([A-Za-z0-9_.-]+)/)?.[1], count: mails.length };
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`no email to ${email}: run the API with SMTP_HOST=127.0.0.1 SMTP_PORT=${SMTP_PORT}`);
+}
+
+/** A small PNG (w × h, one colour) and a file the server reads as an MP4 video */
+function png(w, h) {
+  const chunk = (type, d) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(d.length);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(zlib.crc32(Buffer.concat([Buffer.from(type), d])));
+    return Buffer.concat([len, Buffer.from(type), d, crc]);
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(w, 0);
+  head.writeUInt32BE(h, 4);
+  head.set([8, 2, 0, 0, 0], 8);
+  const rows = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) rows.set([200, 150, 100], y * (w * 3 + 1) + 1 + x * 3);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", zlib.deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
+}
+const mp4 = (bytes) => {
+  const b = Buffer.alloc(bytes);
+  b.set([0, 0, 0, 0x18], 0);
+  b.write("ftypisom", 4, "latin1");
+  return b;
+};
+
+async function upload(path, token, files) {
+  const form = new FormData();
+  for (const f of files) form.append("files", new Blob([f.body], { type: f.type }), f.name);
+  const res = await fetch(`${API_URL}${path}`, { method: "POST", headers: { "Accept-Language": "en", ...DEVICE, Authorization: `Bearer ${token}` }, body: form });
+  return { status: res.status, body: await res.json() };
+}
+/** A private file: its HTTP status, type and size */
+async function fileAt(base, url, token) {
+  const res = await fetch(`${base}${url}`, { headers: { ...DEVICE, Authorization: `Bearer ${token}` } });
+  const body = Buffer.from(await res.arrayBuffer());
+  return { status: res.status, type: res.headers.get("content-type"), size: body.length, json: res.headers.get("content-type")?.includes("json") ? JSON.parse(body.toString()) : null };
+}
+
+describe("[step1] sign-up with the mobile number and the email; the email confirmed afterwards", () => {
+  let legal, token, first;
+  const phone = uniquePhone();
+  const email = `both-${Date.now()}@example.com`;
+
+  test("[step1] the code goes by SMS; the account starts with the email unconfirmed and one email with a button and a code", async () => {
+    legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    const sent = data(await call("POST", "/api/v1/auth/register", { body: { name: "Both Contacts", phone, email, password: PASSWORD, acceptedLegal: legal } }));
+    assert.equal(sent.channel, "sms");
+    const before = mails.length;
+    const tokens = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201);
+    token = tokens.accessToken;
+    assert.equal(tokens.member.phoneVerified, true);
+    assert.equal(tokens.member.email, email);
+    assert.equal(tokens.member.emailVerified, false);
+    first = await mailTo(email, before);
+    assert.match(first.code, /^\d{6}$/);
+    assert.ok(first.token, "the button's link");
+  });
+
+  test("[step1] the email and the number can't be another account's", async () => {
+    expectError(await call("POST", "/api/v1/auth/register", { body: { name: "Copy", phone: uniquePhone(), email, password: PASSWORD, acceptedLegal: legal } }), 400, "EMAIL_ALREADY_EXISTS");
+    expectError(await call("POST", "/api/v1/auth/register", { body: { name: "Copy", phone, email: `x-${email}`, password: PASSWORD, acceptedLegal: legal } }), 400, "PHONE_ALREADY_EXISTS");
+  });
+
+  test("[step1] send it again: not within the minute (it says how long to wait); then confirm with the code", async () => {
+    const before = mails.length;
+    const soon = data(await call("POST", "/api/v1/profile/email/resend", { token }));
+    assert.ok(soon.resendAfterSeconds > 0 && soon.resendAfterSeconds <= 60, "the sign-up email went a moment ago");
+    assert.ok(soon.expiresInSeconds >= 86_000, "a day");
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(mails.length, before, "nothing sent within the minute");
+    expectError(await call("POST", "/api/v1/profile/email/verify", { token, body: { code: first.code === "000000" ? "111111" : "000000" } }), 400, "OTP_INVALID");
+    data(await call("POST", "/api/v1/profile/email/verify", { token, body: { code: first.code } }));
+    assert.equal(data(await call("GET", "/api/v1/profile", { token })).emailVerified, true);
+    expectError(await call("POST", "/api/v1/profile/email/resend", { token }), 400, "EMAIL_ALREADY_CONFIRMED");
+  });
+
+  test("[step1] or with the email's button: a page in both languages; a second click says it's done", async () => {
+    const p2 = uniquePhone();
+    const e2 = `button-${Date.now()}@example.com`;
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Button", phone: p2, email: e2, password: PASSWORD, acceptedLegal: legal } }));
+    const before = mails.length;
+    const t2 = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone: p2, code: await codeSentTo(p2) } }), 201).accessToken;
+    const { token: link } = await mailTo(e2, before);
+    const open = async (t) => {
+      const res = await fetch(`${API_URL}/api/v1/auth/confirm-email?token=${encodeURIComponent(t)}`);
+      return { status: res.status, type: res.headers.get("content-type"), html: await res.text() };
+    };
+    const first = await open(link);
+    assert.equal(first.status, 200);
+    assert.match(first.type, /text\/html/);
+    assert.match(first.html, /lang="ar"|dir="rtl"/);
+    assert.equal(data(await call("GET", "/api/v1/profile", { token: t2 })).emailVerified, true);
+    assert.equal((await open(link)).status, 200, "a second click");
+    assert.equal((await open(`${link.slice(0, -2)}xx`)).status, 400, "not valid");
+  });
+});
+
+describe("[step1] the booking's answers, address details, photos and videos, and what each side sees", () => {
+  const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
+  // A Monday: the other tests book Sundays to Wednesdays nearer
+  const day = nextDay(1, 5);
+  let token, other, sidra, id, home, staffId, staff;
+
+  test("[step1] a saved address with its kind, property type and floor", async () => {
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    for (const who of ["me", "other"]) {
+      const phone = uniquePhone();
+      data(await call("POST", "/api/v1/auth/register", { body: { name: `Files ${who}`, phone, password: PASSWORD, acceptedLegal: legal } }));
+      const t = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+      if (who === "me") token = t;
+      else other = t;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    expectError(await call("POST", "/api/v1/addresses", { token, body: { area: "the_pearl", propertyType: "townhouse" } }), 400, "VALIDATION_ERROR");
+    home = data(
+      await call("POST", "/api/v1/addresses", {
+        token,
+        body: { label: "Home", kind: "home", propertyType: "apartment", area: "the_pearl", zone: "66", street: "Porto Arabia", building: "9", buildingName: "Tower 9", unit: "1204", floor: "12", lat: 25.3701, lng: 51.5513 },
+      }),
+      201,
+    );
+    assert.deepEqual([home.kind, home.propertyType, home.floor, home.buildingName, home.lat, home.isDefault], ["home", "apartment", "12", "Tower 9", 25.3701, true]);
+    const changed = data(await call("PATCH", `/api/v1/addresses/${home.id}`, { token, body: { kind: "work", floor: "14" } }));
+    assert.deepEqual([changed.kind, changed.floor, changed.street], ["work", "14", "Porto Arabia"], "the whole address");
+  });
+
+  test("[step1] the request keeps every answer, the pin, the floor and the Terms version", async () => {
+    expectError(
+      await call("POST", "/api/v1/bookings", { token, body: { companyId: SIDRA, category: "residential_cleaning", types: ["res_regular"], frequency: "hourly", schedule: { type: "scheduled", date: day, window: "morning" }, contact: { name: "Files", phone: "+974 5555 0110" }, addressId: home.id } }),
+      400,
+      "VALIDATION_ERROR",
+    );
+    const b = data(
+      await call("POST", "/api/v1/bookings", {
+        token,
+        body: {
+          companyId: SIDRA,
+          category: "residential_cleaning",
+          types: ["res_regular"],
+          rooms: 2,
+          bathrooms: 1,
+          workers: 1,
+          schedule: { type: "scheduled", date: day, window: "morning" },
+          contact: { name: "Files Customer", phone: "+974 5555 0110" },
+          addressId: home.id,
+          propertyType: "villa",
+          frequency: "weekly",
+          equipment: "customer",
+          description: "The kitchen needs the most care.",
+          termsVersion: 3,
+          payment: "cash",
+        },
+      }),
+      201,
+    );
+    id = b.id;
+    const v = data(await call("GET", `/api/v1/bookings/${id}`, { token }));
+    assert.deepEqual([v.booking.answers.propertyType, v.booking.answers.frequency, v.booking.answers.equipment, v.booking.answers.rooms], ["villa", "weekly", "customer", 2]);
+    assert.equal(v.booking.answers.description, "The kitchen needs the most care.");
+    assert.deepEqual([v.booking.address.floor, v.booking.address.buildingName, v.booking.address.lat, v.booking.address.lng], ["14", "Tower 9", 25.3701, 51.5513]);
+    assert.equal(v.booking.termsVersion, 3);
+    assert.equal(v.company.kind, "partner");
+    assert.deepEqual(v.files, []);
+    assert.equal(v.due, null);
+    assert.equal(v.booking.customer, undefined, "no customer block for the customer");
+    assert.equal(v.booking.money.fee, undefined, "no order fee for the customer");
+  });
+
+  test("[step1] photos and videos: checked by their content, within the limits, private", async () => {
+    const P = `/api/v1/bookings/${id}/files`;
+    expectError(await upload(P, token, [{ name: "notes.txt", type: "text/plain", body: Buffer.from("not a photo") }]), 400, "MEDIA_NOT_ALLOWED");
+    expectError(await upload(P, token, [{ name: "huge.mp4", type: "video/mp4", body: mp4(41 * 1024 * 1024) }]), 400, "VIDEO_TOO_LARGE");
+    expectError(await upload(P, other, [{ name: "a.png", type: "image/png", body: png(40, 30) }]), 400, "BOOKING_NOT_FOUND");
+    const sent = data(await upload(P, token, [{ name: "kitchen.png", type: "image/png", body: png(1200, 900) }, { name: "leak.mp4", type: "video/mp4", body: mp4(30 * 1024 * 1024) }]), 201);
+    assert.deepEqual(sent.files.map((f) => [f.kind, f.mimeType]), [["image", "image/webp"], ["video", "video/mp4"]]);
+    assert.ok(sent.files[0].width > 0 && sent.files[0].name === "kitchen.webp");
+    assert.ok(sent.files.every((f) => f.url === `/api/v1/bookings/${id}/files/${f.id}`));
+    const photo = await fileAt(API_URL, sent.files[0].url, token);
+    assert.deepEqual([photo.status, photo.type], [200, "image/webp"]);
+    const video = await fileAt(API_URL, sent.files[1].url, token);
+    assert.deepEqual([video.status, video.type, video.size], [200, "video/mp4", 30 * 1024 * 1024]);
+    const theirs = await fileAt(API_URL, sent.files[0].url, other);
+    assert.equal(theirs.json?.code, "BOOKING_NOT_FOUND", "another customer can't open it");
+    expectError(await upload(P, token, Array.from({ length: 5 }, (_, i) => ({ name: `p${i}.png`, type: "image/png", body: png(20, 20) }))), 400, "TOO_MANY_FILES");
+    assert.equal(data(await call("GET", `/api/v1/bookings/${id}`, { token })).files.length, 2, "a refused upload saves none");
+  });
+
+  test("[step1] the list: the company as an object, the services, the address and each tab's count", async () => {
+    const list = data(await call("GET", "/api/v1/bookings?tab=upcoming", { token }));
+    const row = list.items.find((r) => r.id === id);
+    assert.deepEqual([row.company.id, row.company.kind, typeof row.companyName], [SIDRA, "partner", "string"]);
+    assert.ok(row.services.length === 1 && row.services[0].typeKey === "res_regular");
+    assert.equal(row.address.zone, "66");
+    assert.equal(row.reviewed, false);
+    assert.deepEqual(list.counts, { upcoming: 1, active: 0, past: 0 });
+  });
+
+  test("[step1] the company sees the answers and the files; its team member too; Start straight from assigned", async () => {
+    sidra = await companyLogin("ops@sidra.qa");
+    const O = `/api/v1/orders/${id}`;
+    let order = data(await company("GET", O, { token: sidra }));
+    assert.equal(order.order.answers.equipment, "customer");
+    assert.equal(order.files.length, 2);
+    assert.ok(order.files.every((f) => f.url === `${O}/files/${f.id}`));
+    const seen = await fileAt(PARTNER_API_URL, order.files[0].url, sidra);
+    assert.deepEqual([seen.status, seen.type], [200, "image/webp"]);
+    data(await company("POST", `${O}/accept`, { token: sidra, body: { start: `${day}T09:00:00+03:00` } }));
+    const c = data(await company("GET", `${O}/candidates`, { token: sidra }));
+    const free = c.members.filter((m) => m.free).map((m) => m.id);
+    order = data(await company("POST", `${O}/assign`, { token: sidra, body: { staffIds: free.slice(0, c.needed) } }));
+    assert.equal(order.order.status, "assigned");
+    staffId = free[0];
+    const on = data(await company("POST", `/api/v1/team/${staffId}/login`, { token: sidra, body: {} }));
+    staff = data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: on.employeeId, password: on.password } })).accessToken;
+    const J = `/api/v1/staff/jobs/${id}`;
+    const job = data(await company("GET", J, { token: staff }));
+    assert.equal(job.can.start, true, "Start without On the way / Arrived");
+    assert.equal(job.files.length, 2);
+    assert.ok(job.files.every((f) => f.url === `${J}/files/${f.id}`));
+    const theirs = await fileAt(PARTNER_API_URL, job.files[1].url, staff);
+    assert.deepEqual([theirs.status, theirs.type], [200, "video/mp4"]);
+    assert.equal(data(await company("POST", `${J}/start`, { token: staff })).order.status, "in_progress");
+    expectError(await upload(`/api/v1/bookings/${id}/files`, token, [{ name: "late.png", type: "image/png", body: png(20, 20) }]), 400, "FILES_CLOSED");
+    const active = data(await call("GET", "/api/v1/bookings?tab=active", { token }));
+    assert.deepEqual(active.counts, { upcoming: 0, active: 1, past: 0 });
+    assert.ok(active.items[0].arrivedAt, "Start records the arrival");
+    // Done, so the member is free again for the next run
+    assert.equal(data(await company("POST", `${J}/finish`, { token: staff })).order.status, "completed");
+    data(await company("DELETE", `/api/v1/team/${staffId}/login`, { token: sidra }));
+  });
+});
+
+// ---------------------------------------------------------------- the apps' requests, step 2: the end of a job
+
+describe("[step2b] the end of a job: photos when finishing, cash against the total, unable with or without a reason", () => {
+  const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
+  // A Thursday: the other tests book Sundays to Wednesdays
+  const day = nextDay(4, 9);
+  let sidra, token, id, staffId, staff, total;
+  const O = () => `/api/v1/orders/${id}`;
+  const J = () => `/api/v1/staff/jobs/${id}`;
+  const book = async (window) =>
+    data(
+      await call("POST", "/api/v1/bookings", {
+        token,
+        body: {
+          companyId: SIDRA,
+          category: "residential_cleaning",
+          types: ["res_regular"],
+          rooms: 1,
+          bathrooms: 1,
+          workers: 1,
+          schedule: { type: "scheduled", date: day, window },
+          contact: { name: "End Of Job", phone: "+974 5555 0120" },
+          address: { area: "al_sadd", street: "Street 12" },
+          payment: "cash",
+        },
+      }),
+      201,
+    );
+
+  test("[step2b] the member starts and finishes with two photos; everyone sees them", async () => {
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "End Of Job", phone, password: PASSWORD, acceptedLegal: legal } }));
+    token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    const b = await book("morning");
+    id = b.id;
+    total = b.total;
+    sidra = await companyLogin("ops@sidra.qa");
+    data(await company("POST", `${O()}/accept`, { token: sidra, body: { start: `${day}T09:00:00+03:00` } }));
+    const c = data(await company("GET", `${O()}/candidates`, { token: sidra }));
+    const free = c.members.filter((m) => m.free).map((m) => m.id);
+    data(await company("POST", `${O()}/assign`, { token: sidra, body: { staffIds: free.slice(0, c.needed) } }));
+    staffId = free[0];
+    const on = data(await company("POST", `/api/v1/team/${staffId}/login`, { token: sidra, body: {} }));
+    staff = data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: on.employeeId, password: on.password } })).accessToken;
+    data(await company("POST", `${J()}/start`, { token: staff }));
+    const form = new FormData();
+    for (const n of ["kitchen", "bathroom"]) form.append("photos", new Blob([png(900, 600)], { type: "image/png" }), `${n}.png`);
+    const res = await fetch(`${PARTNER_API_URL}${J()}/finish`, { method: "POST", headers: { Authorization: `Bearer ${staff}` }, body: form });
+    const job = data({ status: res.status, body: await res.json() });
+    assert.deepEqual([job.order.status, job.finishPhotos.length], ["completed", 2]);
+    assert.ok(job.finishPhotos.every((f) => f.url === `${J()}/files/${f.id}` && f.mimeType === "image/webp"));
+    assert.equal((await fileAt(PARTNER_API_URL, job.finishPhotos[0].url, staff)).type, "image/webp");
+    const order = data(await company("GET", O(), { token: sidra }));
+    assert.deepEqual(order.finishPhotos.map((f) => f.url), order.finishPhotos.map((f) => `${O()}/files/${f.id}`));
+    const mine = data(await call("GET", `/api/v1/bookings/${id}`, { token }));
+    assert.equal(mine.finishPhotos.length, 2);
+    assert.deepEqual([(await fileAt(API_URL, mine.finishPhotos[1].url, token)).status], [200]);
+    assert.deepEqual(mine.files, [], "the team's photos aren't the customer's files");
+  });
+
+  test("[step2b] less cash than the total: kept as taken, the rest owed (collected X of Y), then collected", async () => {
+    const part = Math.round((total - 20) * 100) / 100;
+    let job = data(await company("POST", `${J()}/payment`, { token: staff, body: { method: "cash", amount: part } }));
+    assert.deepEqual([job.order.money.paymentStatus, job.order.money.collected, job.order.money.balance, job.can.collect], ["outstanding", part, 20, true]);
+    let mine = data(await call("GET", `/api/v1/bookings/${id}`, { token }));
+    assert.deepEqual(mine.due, { amount: 20, reason: "outstanding", expiresAt: null });
+    assert.deepEqual([mine.booking.money.collected, mine.booking.money.balance], [part, 20]);
+    const events = data(await company("GET", O(), { token: sidra })).events;
+    assert.ok(events.some((e) => e.kind === "payment.collected" && e.data.difference === -20), "the difference is in the timeline");
+    job = data(await company("POST", `${J()}/payment`, { token: staff, body: { method: "cash", amount: 20 } }));
+    assert.deepEqual([job.order.money.paymentStatus, job.order.money.balance, job.can.collect], ["collected", 0, false]);
+    mine = data(await call("GET", `/api/v1/bookings/${id}`, { token }));
+    assert.equal(mine.due, null);
+    expectError(await company("POST", `${J()}/payment`, { token: staff, body: { method: "cash", amount: 5 } }), 400, "ALREADY_PAID");
+    data(await company("DELETE", `/api/v1/team/${staffId}/login`, { token: sidra }));
+  });
+
+  test("[step2b] unable: without a reason, or with one the customer sees", async () => {
+    const a = await book("afternoon");
+    const b = await book("evening");
+    assert.equal(data(await company("POST", `/api/v1/orders/${a.id}/unable`, { token: sidra, body: {} })).order.status, "unable");
+    assert.equal(data(await call("GET", `/api/v1/bookings/${a.id}`, { token })).booking.cancelReason, null);
+    data(await company("POST", `/api/v1/orders/${b.id}/unable`, { token: sidra, body: { reason: "No team that evening, sorry." } }));
+    const seen = data(await call("GET", `/api/v1/bookings/${b.id}`, { token }));
+    assert.equal(seen.booking.cancelReason, "No team that evening, sorry.");
+    assert.ok(seen.events.some((e) => e.status === "unable" && e.note === "No team that evening, sorry."));
+  });
+});
+
+describe("[step2c] the employee's My jobs and notices", () => {
+  const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
+  // A Wednesday further ahead than the other tests' days
+  const day = nextDay(3, 9);
+  let sidra, id, first, second, firstToken, secondToken;
+  const O = () => `/api/v1/orders/${id}`;
+  const signIn = async (staffId) => {
+    const on = data(await company("POST", `/api/v1/team/${staffId}/login`, { token: sidra, body: {} }));
+    return data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: on.employeeId, password: on.password } })).accessToken;
+  };
+
+  test("[step2c] assigned: a notice with the job, and the job in Active with when Start opens", async () => {
+    const b = data(
+      await call("POST", "/api/v1/bookings", {
+        body: {
+          companyId: SIDRA,
+          category: "residential_cleaning",
+          types: ["res_regular"],
+          rooms: 1,
+          workers: 1,
+          schedule: { type: "scheduled", date: day, window: "morning" },
+          contact: { name: "My Jobs", phone: "+974 5555 0130" },
+          address: { area: "al_sadd", street: "Street 30", buildingName: "Tower 30", floor: "3" },
+        },
+      }),
+      201,
+    );
+    id = b.id;
+    sidra = await companyLogin("ops@sidra.qa");
+    const accepted = data(await company("POST", `${O()}/accept`, { token: sidra, body: { start: `${day}T09:00:00+03:00` } }));
+    assert.equal(accepted.order.startOpensAt, new Date(Date.parse(`${day}T08:00:00+03:00`)).toISOString(), "an hour before the arrival");
+    const c = data(await company("GET", `${O()}/candidates`, { token: sidra }));
+    [first, second] = c.members.filter((m) => m.free).map((m) => m.id);
+    assert.ok(first && second, "two free members");
+    data(await company("POST", `${O()}/assign`, { token: sidra, body: { staffIds: [first] } }));
+    firstToken = await signIn(first);
+    const bell = data(await company("GET", "/api/v1/staff/notices", { token: firstToken }));
+    const n = bell.notices.find((x) => x.data.bookingId === id);
+    assert.deepEqual([n?.kind, n?.data.ref, n?.read, n?.data.start], ["job_assigned", b.ref, false, `${day}T06:00:00.000Z`]);
+    assert.ok(bell.unread >= 1);
+    const active = data(await company("GET", "/api/v1/staff/jobs?tab=active", { token: firstToken }));
+    const row = active.items.find((r) => r.bookingId === id);
+    assert.deepEqual([row?.kind, row?.status, row?.startOpensAt, row?.address.floor, row?.services[0].typeKey], ["job", "assigned", `${day}T05:00:00.000Z`, "3", "res_regular"]);
+    assert.ok(active.counts.active >= 1);
+    expectError(await company("GET", "/api/v1/staff/jobs?tab=soon", { token: firstToken }), 200, "VALIDATION_ERROR");
+  });
+
+  test("[step2c] given to someone else: the first is told and the job leaves their list; done, it's in the other's Past", async () => {
+    data(await company("POST", `${O()}/assign`, { token: sidra, body: { staffIds: [second] } }));
+    const bell = data(await company("GET", "/api/v1/staff/notices", { token: firstToken }));
+    assert.ok(bell.notices.some((x) => x.kind === "job_removed" && x.data.bookingId === id));
+    assert.ok(!data(await company("GET", "/api/v1/staff/jobs?tab=active", { token: firstToken })).items.some((r) => r.bookingId === id));
+    secondToken = await signIn(second);
+    for (const step of ["start", "finish"]) data(await company("POST", `/api/v1/staff/jobs/${id}/${step}`, { token: secondToken }));
+    const past = data(await company("GET", "/api/v1/staff/jobs?tab=past", { token: secondToken }));
+    const row = past.items.find((r) => r.bookingId === id);
+    assert.ok(row?.doneAt && row.status === "completed");
+    assert.deepEqual(data(await company("POST", "/api/v1/staff/notices/read-all", { token: secondToken })), { unread: 0 });
+    assert.equal(data(await company("GET", "/api/v1/staff/notices", { token: secondToken })).unread, 0);
+  });
+
+  test("[step2c] the member's install for push", async () => {
+    const register = (headers) => fetch(`${PARTNER_API_URL}/api/v1/staff/devices/register`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${secondToken}`, ...headers }, body: JSON.stringify({ fcmToken: "fcm-test-token-0123456789-abcdefghij" }) }).then(async (r) => ({ status: r.status, body: await r.json() }));
+    expectError(await register({}), 400, "INVALID_DEVICE_HEADERS");
+    assert.deepEqual(data(await register({ "X-Device-Id": randomUUID(), "X-Platform": "android", "X-App-Version": "1.0.0" })), { ok: true });
+    for (const s of [first, second]) data(await company("DELETE", `/api/v1/team/${s}/login`, { token: sidra }));
+  });
+});
+
+describe("[step2d] the admin's helpers: the times to offer, the time of day's hours, Home's totals, jobs today", () => {
+  const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
+  // A Saturday further ahead than the other tests' days
+  const day = nextDay(6, 9);
+  let sidra, cleany, id, quoted;
+
+  test("[step2d] accepting: the half hours of the customer's morning, free ones first offered, then accepted", async () => {
+    const b = data(
+      await call("POST", "/api/v1/bookings", {
+        body: {
+          companyId: SIDRA,
+          category: "residential_cleaning",
+          types: ["res_regular"],
+          rooms: 1,
+          workers: 1,
+          schedule: { type: "scheduled", date: day, window: "morning" },
+          contact: { name: "Helpers", phone: "+974 5555 0140" },
+          address: { area: "al_sadd", street: "Street 40" },
+        },
+      }),
+      201,
+    );
+    id = b.id;
+    sidra = await companyLogin("ops@sidra.qa");
+    const s = data(await company("GET", `/api/v1/orders/${id}/slots`, { token: sidra }));
+    assert.deepEqual([s.days, s.day, s.window, s.needed], [[day], day, { key: "morning", from: "08:00", to: "12:00" }, 1]);
+    assert.equal(s.slots.length, 8, "08:00 to 11:30");
+    assert.equal(s.slots[0].start, `${day}T05:00:00.000Z`);
+    const free = s.slots.find((x) => x.free);
+    assert.ok(free, "a free time");
+    const other = data(await company("GET", `/api/v1/orders/${id}/slots?day=${nextDay(0, 9)}`, { token: sidra }));
+    assert.ok(other.slots.every((x) => !x.free && x.reason === "outside_window"), "not the customer's day");
+    expectError(await company("GET", `/api/v1/orders/${id}/slots?day=soon`, { token: sidra }), 200, "VALIDATION_ERROR");
+    const order = data(await company("POST", `/api/v1/orders/${id}/accept`, { token: sidra, body: { start: free.start } }));
+    assert.deepEqual([order.order.status, order.order.window], ["confirmed", { key: "morning", from: "08:00", to: "12:00" }]);
+    expectError(await company("GET", `/api/v1/orders/${id}/slots`, { token: sidra }), 200, "WRONG_STEP");
+  });
+
+  test("[step2d] Home's totals and each row's time of day; the team's jobs today", async () => {
+    const list = data(await company("GET", "/api/v1/orders?tab=upcoming", { token: sidra }));
+    const c = list.counts;
+    assert.equal(c.total, c.new + c.upcoming + c.active + c.past);
+    assert.ok(c.waiting >= 1, "this one waits for a team");
+    assert.ok(typeof c.completed === "number");
+    assert.deepEqual(list.orders.find((o) => o.id === id)?.window, { key: "morning", from: "08:00", to: "12:00" });
+    const team = data(await company("GET", "/api/v1/team", { token: sidra }));
+    assert.ok(team.members.length > 0 && team.members.every((m) => Number.isInteger(m.jobsToday)));
+  });
+
+  test("[step2d] a site visit's times: the customer's afternoon, with the technicians free", async () => {
+    // A Sunday: Cleany's AC technician works Sunday to Friday afternoons
+    const visitDay = nextDay(0, 9);
+    const b = data(
+      await call("POST", "/api/v1/bookings", {
+        body: {
+          category: "ac_maintenance",
+          types: ["ac_repair"],
+          wantsQuote: true,
+          schedule: { type: "scheduled", date: visitDay, window: "afternoon" },
+          contact: { name: "Helpers AC", phone: "+974 5555 0141" },
+          address: { area: "west_bay" },
+        },
+      }),
+      201,
+    );
+    quoted = b.id;
+    cleany = await companyLogin("ops@cleany.qa");
+    expectError(await company("GET", `/api/v1/orders/${quoted}/slots`, { token: cleany }), 200, "WRONG_STEP");
+    const v = data(await company("GET", `/api/v1/orders/${quoted}/visit-slots`, { token: cleany }));
+    assert.deepEqual([v.day, v.window, v.minutes], [visitDay, { key: "afternoon", from: "12:00", to: "16:00" }, 45]);
+    const free = v.slots.find((x) => x.free);
+    assert.ok(free && free.technicians >= 1, "Rahul works afternoons");
+    const who = data(await company("GET", `/api/v1/orders/${quoted}/visit-candidates?start=${encodeURIComponent(free.start)}`, { token: cleany })).members.find((m) => m.free);
+    const booked = data(await company("POST", `/api/v1/orders/${quoted}/site-visit`, { token: cleany, body: { start: free.start, staffId: who.id } }));
+    assert.equal(booked.order.status, "visit_scheduled");
+    expectError(await company("GET", `/api/v1/orders/${id}/visit-slots`, { token: sidra }), 200, "WRONG_STEP", "not a quoted request");
+  });
+});
+
+// ---------------------------------------------------------------- the apps' requests: step 3, part 1
+
+describe("[step3a] Cleany Shop in the Team app: Cleany's company accepts or rejects an order and gives its delivery to a team member", () => {
+  const ANA = "5a1d0000-0000-4000-8102-000000000001";
+  const RAHUL = "5a1d0000-0000-4000-8102-000000000002";
+  const SIDRA_MARIA = "5a1d0000-0000-4000-8101-000000000001";
+  let token, cleany, sidra, order, ana, rahul;
+  const S = (path = "") => `/api/v1/shop/orders/${order.id}${path}`;
+  const staffSignIn = async (staffId) => {
+    const on = data(await company("POST", `/api/v1/team/${staffId}/login`, { token: cleany, body: { password: "cleany123" } }));
+    return data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: on.employeeId, password: "cleany123" } })).accessToken;
+  };
+  const notices = async (staffToken) => data(await company("GET", "/api/v1/staff/notices", { token: staffToken })).notices.filter((n) => n.data.shopOrderId === order.id).map((n) => n.kind);
+
+  test("[step3a] a new order waits to be accepted; Cleany's company sees it in New (a partner can't)", async () => {
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Shop Team App", phone, password: PASSWORD, acceptedLegal: legal } }));
+    token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    const product = data(await call("GET", "/api/v1/shop?q=Microfiber")).products[0];
+    data(await call("POST", "/api/v1/shop/cart", { token, body: { productId: product.id, qty: 2 } }));
+    const address = data(await call("POST", "/api/v1/addresses", { token, body: { area: "al_sadd", street: "Team App St", building: "7" } }), 201);
+    order = data(await call("POST", "/api/v1/shop/orders", { token, body: { delivery: { type: "standard" }, addressId: address.id, payMethod: "cash", contactPhone: "+974 5555 0150" } }), 201);
+    assert.deepEqual([order.status, order.can.cancel, order.times.accepted], ["placed", true, null]);
+    assert.ok(data(await call("GET", "/api/v1/shop/orders?active=true", { token })).items.some((o) => o.id === order.id));
+    assert.equal(data(await call("GET", "/api/v1/shop/orders?status=placed", { token })).items[0].id, order.id);
+
+    cleany = await companyLogin("ops@cleany.qa");
+    const list = data(await company("GET", "/api/v1/shop/orders?tab=new&pageSize=50", { token: cleany }));
+    const row = list.orders.find((o) => o.id === order.id);
+    assert.ok(row, "in New");
+    assert.deepEqual([row.tab, row.customer.phone, row.driver, row.delivery.type, row.itemCount], ["new", "+974 5555 0150", null, "standard", 2]);
+    assert.ok(list.counts.new >= 1 && list.total === list.counts.new && typeof list.counts.current === "number");
+    assert.ok(data(await company("GET", `/api/v1/shop/orders?tab=new&q=${order.ref}`, { token: cleany })).orders.length === 1);
+    const bell = data(await company("GET", "/api/v1/notices", { token: cleany })).notices;
+    assert.ok(bell.some((n) => n.kind === "shop_new" && n.data.shopOrderId === order.id), "Cleany's bell");
+
+    sidra = await companyLogin("ops@sidra.qa");
+    expectError(await company("GET", "/api/v1/shop/orders", { token: sidra }), 200, "CLEANY_ONLY");
+    expectError(await company("POST", S("/accept"), { token: sidra }), 400, "CLEANY_ONLY");
+  });
+
+  test("[step3a] the order's details; accepted (the customer told); then given to Ana, then to Rahul", async () => {
+    const one = data(await company("GET", S(), { token: cleany }));
+    assert.deepEqual(one.can, { accept: true, reject: true, assign: false });
+    assert.deepEqual([one.items.length, one.items[0].qty, "photo" in one.items[0], one.address.street, one.customer.email, one.events[0].status], [1, 2, true, "Team App St", null, "placed"]);
+    expectError(await company("POST", S("/assign"), { token: cleany, body: { staffId: ANA } }), 400, "WRONG_STEP");
+
+    const accepted = data(await company("POST", S("/accept"), { token: cleany }));
+    assert.deepEqual([accepted.status, accepted.tab, accepted.can], ["confirmed", "current", { accept: false, reject: true, assign: true }]);
+    assert.ok(accepted.times.accepted);
+    assert.deepEqual(accepted.events.at(-1).by, { type: "company_user", name: accepted.events.at(-1).by.name });
+    expectError(await company("POST", S("/accept"), { token: cleany }), 400, "WRONG_STEP");
+    const mine = data(await call("GET", `/api/v1/shop/orders/${order.id}`, { token }));
+    assert.deepEqual([mine.status, mine.can.cancel], ["confirmed", true]);
+    assert.ok(data(await call("GET", "/api/v1/notifications", { token })).items.some((n) => n.kind === "shop_accepted"));
+
+    const c = data(await company("GET", S("/candidates"), { token: cleany }));
+    assert.deepEqual([c.window.day, c.window.slot], [order.delivery.day, order.delivery.slot]);
+    const a = c.members.find((m) => m.id === ANA);
+    assert.ok(a && typeof a.onShift === "boolean" && a.jobs >= 0 && a.deliveries >= 0 && a.current === false);
+    assert.ok(!c.members.some((m) => m.id === SIDRA_MARIA), "only Cleany's own team");
+
+    ana = await staffSignIn(ANA);
+    rahul = await staffSignIn(RAHUL);
+    const toAna = data(await company("POST", S("/assign"), { token: cleany, body: { staffId: ANA } }));
+    assert.deepEqual([toAna.driver.id, toAna.driver.name, toAna.events.at(-1).kind, toAna.events.at(-1).note], [ANA, "Ana Reyes", "driver", "Ana Reyes"]);
+    assert.deepEqual(await notices(ana), ["delivery_assigned"]);
+    assert.equal(data(await company("GET", S("/candidates"), { token: cleany })).members.find((m) => m.id === ANA).current, true);
+    data(await company("POST", S("/assign"), { token: cleany, body: { staffId: ANA } }));
+    assert.deepEqual(await notices(ana), ["delivery_assigned"], "the same member again: nothing new");
+    assert.equal(data(await company("POST", S("/assign"), { token: cleany, body: { staffId: RAHUL } })).driver.name, "Rahul Nair");
+    assert.deepEqual(await notices(ana), ["delivery_removed", "delivery_assigned"]);
+    assert.deepEqual(await notices(rahul), ["delivery_assigned"]);
+    expectError(await company("POST", S("/assign"), { token: cleany, body: { staffId: SIDRA_MARIA } }), 400, "STAFF_NOT_FOUND");
+    expectError(await company("POST", S("/assign"), { token: cleany, body: {} }), 400, "VALIDATION_ERROR");
+    const current = data(await company("GET", "/api/v1/shop/orders?tab=current&pageSize=50", { token: cleany })).orders.find((o) => o.id === order.id);
+    assert.equal(current.driver.name, "Rahul Nair");
+  });
+
+  test("[step3a] rejected with a reason: cancelled, the customer told why, the driver told; too late after", async () => {
+    expectError(await company("POST", S("/reject"), { token: cleany, body: { reason: " " } }), 400, "VALIDATION_ERROR");
+    const reason = "Sorry, this product just ran out of stock.";
+    const rejected = data(await company("POST", S("/reject"), { token: cleany, body: { reason } }));
+    assert.deepEqual([rejected.status, rejected.tab, rejected.cancel.by, rejected.cancel.reason, rejected.payment.status, rejected.can], ["cancelled", "past", "company", reason, "void", { accept: false, reject: false, assign: false }]);
+    expectError(await company("POST", S("/reject"), { token: cleany, body: { reason } }), 400, "TOO_LATE");
+    expectError(await company("POST", S("/assign"), { token: cleany, body: { staffId: ANA } }), 400, "WRONG_STEP");
+    const told = data(await call("GET", "/api/v1/notifications", { token })).items.find((n) => n.kind === "shop_cancelled");
+    assert.ok(told && told.body.includes(reason), "the customer sees the reason");
+    assert.deepEqual(await notices(rahul), ["delivery_cancelled", "delivery_assigned"]);
+    assert.ok(data(await company("GET", "/api/v1/shop/orders?tab=past&pageSize=50", { token: cleany })).orders.some((o) => o.id === order.id));
+    expectError(await company("GET", `/api/v1/shop/orders/${randomUUID()}`, { token: cleany }), 200, "SHOP_ORDER_NOT_FOUND");
+  });
+
+  test("[step3a] the customer cancels an order still waiting: Cleany's bell says so", async () => {
+    const product = data(await call("GET", "/api/v1/shop?q=Microfiber")).products[0];
+    data(await call("POST", "/api/v1/shop/cart", { token, body: { productId: product.id, qty: 1 } }));
+    const address = data(await call("GET", "/api/v1/addresses", { token })).items[0];
+    const second = data(await call("POST", "/api/v1/shop/orders", { token, body: { delivery: { type: "standard" }, addressId: address.id, payMethod: "cash" } }), 201);
+    assert.equal(data(await call("POST", `/api/v1/shop/orders/${second.id}/cancel`, { token, body: {} })).status, "cancelled");
+    const bell = data(await company("GET", "/api/v1/notices", { token: cleany })).notices.filter((n) => n.data.shopOrderId === second.id).map((n) => n.kind);
+    assert.deepEqual(bell, ["shop_cancelled", "shop_new"]);
+  });
+
+  test("[step3a] the dashboard: To accept first, accepted there too; with a Team app driver it goes out without choosing one", { skip: !DASHBOARD_API_URL || !process.env.ADMIN_EMAIL }, async () => {
+    const adminToken = data(await admin("POST", "/api/v1/auth/login", { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).accessToken;
+    const product = data(await call("GET", "/api/v1/shop?q=Microfiber")).products[0];
+    data(await call("POST", "/api/v1/shop/cart", { token, body: { productId: product.id, qty: 1 } }));
+    const address = data(await call("GET", "/api/v1/addresses", { token })).items[0];
+    const third = data(await call("POST", "/api/v1/shop/orders", { token, body: { delivery: { type: "standard" }, addressId: address.id, payMethod: "cash" } }), 201);
+    const first = data(await admin("GET", "/api/v1/shop/orders?pageSize=100", { token: adminToken }));
+    assert.ok(first.items.some((o) => o.id === third.id) && first.counts.to_accept === first.total, "To accept is the default tab");
+    const step = (body) => admin("POST", `/api/v1/shop/orders/${third.id}/status`, { token: adminToken, body });
+    assert.equal(data(await admin("GET", `/api/v1/shop/orders/${third.id}`, { token: adminToken })).next, "confirmed");
+    const accepted = data(await step({ status: "confirmed" }));
+    assert.deepEqual([accepted.status, accepted.next, accepted.canCancel, accepted.events.at(-1).by.type], ["confirmed", "packed", true, "admin"]);
+    data(await company("POST", `/api/v1/shop/orders/${third.id}/assign`, { token: cleany, body: { staffId: ANA } }));
+    data(await step({ status: "packed" }));
+    const out = data(await step({ status: "out_for_delivery" }));
+    assert.deepEqual([out.status, out.driver, out.staff.name, out.events.find((e) => e.kind === "driver").by.type], ["out_for_delivery", null, "Ana Reyes", "company_user"]);
+    assert.equal(data(await step({ status: "delivered" })).payment.status, "collected");
+    assert.ok(data(await call("GET", "/api/v1/notifications", { token })).items.some((n) => n.kind === "shop_accepted" && n.body.includes(third.ref)));
+  });
+});
+
+// ---------------------------------------------------------------- the apps' requests: step 3, part 2
+
+describe("[step3b] Cleany Shop's deliveries: the driver's steps, the visit's team, and what the customer sees", () => {
+  const ANA = "5a1d0000-0000-4000-8102-000000000001";
+  const RAHUL = "5a1d0000-0000-4000-8102-000000000002";
+  let token, cleany, ana, rahul, address, order;
+  const D = (id, path = "") => `/api/v1/staff/deliveries/${id}${path}`;
+  const staffSignIn = async (staffId) => {
+    const on = data(await company("POST", `/api/v1/team/${staffId}/login`, { token: cleany, body: { password: "cleany123" } }));
+    return data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: on.employeeId, password: "cleany123" } })).accessToken;
+  };
+  /** A new shop order from the cart, accepted by Cleany's company (and given to `staffId` unless it comes with a visit) */
+  const newOrder = async (delivery, staffId) => {
+    const product = data(await call("GET", "/api/v1/shop?q=Microfiber")).products[0];
+    data(await call("POST", "/api/v1/shop/cart", { token, body: { productId: product.id, qty: 1 } }));
+    const o = data(await call("POST", "/api/v1/shop/orders", { token, body: { delivery, ...(delivery.type === "visit" ? {} : { addressId: address.id }), payMethod: "cash" } }), 201);
+    data(await company("POST", `/api/v1/shop/orders/${o.id}/accept`, { token: cleany }));
+    if (staffId) data(await company("POST", `/api/v1/shop/orders/${o.id}/assign`, { token: cleany, body: { staffId } }));
+    return o;
+  };
+  const kinds = async () => data(await call("GET", "/api/v1/notifications", { token })).items.map((n) => n.kind);
+
+  test("[step3b] the delivery in the driver's My jobs; picked up, on the way (the customer sees the driver's name), delivered with photos and the payment", async () => {
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Shop Deliveries", phone, password: PASSWORD, acceptedLegal: legal } }));
+    token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    address = data(await call("POST", "/api/v1/addresses", { token, body: { area: "al_sadd", street: "Driver Lane", building: "9" } }), 201);
+    cleany = await companyLogin("ops@cleany.qa");
+    ana = await staffSignIn(ANA);
+    rahul = await staffSignIn(RAHUL);
+    order = await newOrder({ type: "standard" }, ANA);
+
+    const row = data(await company("GET", "/api/v1/staff/jobs?tab=active&pageSize=100", { token: ana })).items.find((r) => r.shopOrderId === order.id);
+    assert.ok(row, "in Ana's My jobs");
+    assert.deepEqual([row.kind, row.bookingId, row.ref, row.category, row.delivery.itemCount, row.delivery.payment.status], ["delivery", null, order.ref, null, 1, "due"]);
+    assert.deepEqual(row.delivery.window, { from: order.delivery.slot === "w10" ? "10:00" : order.delivery.slot === "w14" ? "14:00" : "18:00", to: row.delivery.window.to });
+    assert.ok(row.start && row.end && new Date(row.end) > new Date(row.start));
+
+    let d = data(await company("GET", D(order.id), { token: ana }));
+    assert.deepEqual([d.role, d.status, d.customer.name, d.can], ["driver", "confirmed", "Shop Deliveries", { pickUp: true, onTheWay: true, deliver: true }]);
+    assert.equal(d.address.street, "Driver Lane");
+    expectError(await company("GET", D(order.id), { token: rahul }), 200, "SHOP_ORDER_NOT_FOUND");
+    expectError(await company("POST", D(order.id, "/picked-up"), { token: rahul }), 400, "SHOP_ORDER_NOT_FOUND");
+
+    d = data(await company("POST", D(order.id, "/picked-up"), { token: ana }));
+    assert.deepEqual([d.status, d.can.pickUp, Boolean(d.times.pickedUp)], ["packed", false, true]);
+    expectError(await company("POST", D(order.id, "/picked-up"), { token: ana }), 400, "WRONG_STEP");
+    assert.ok((await kinds()).includes("shop_packed"));
+
+    d = data(await company("POST", D(order.id, "/on-the-way"), { token: ana }));
+    assert.deepEqual([d.status, d.can], ["out_for_delivery", { pickUp: false, onTheWay: false, deliver: true }]);
+    const track = data(await call("GET", `/api/v1/shop/orders/${order.id}/track`, { token }));
+    assert.deepEqual([track.tracking.phase, track.driver], ["driving", { name: "Ana Reyes", phone: null, plate: null }]);
+    assert.equal(track.steps.find((x) => x.current).key, "out_for_delivery");
+    expectError(await call("GET", `/api/v1/shop/orders/${order.id}/receipt`, { token }), 200, "SHOP_RECEIPT_NOT_READY");
+
+    const form = new FormData();
+    form.set("collected", "true");
+    form.set("method", "card_on_delivery");
+    for (const n of ["door", "bag"]) form.append("photos", new Blob([png(800, 600)], { type: "image/png" }), `${n}.png`);
+    const res = await fetch(`${PARTNER_API_URL}${D(order.id, "/delivered")}`, { method: "POST", headers: { Authorization: `Bearer ${ana}` }, body: form });
+    d = data({ status: res.status, body: await res.json() });
+    assert.deepEqual([d.status, d.payment, d.deliveryPhotos.length, d.can.deliver], ["delivered", { method: "card_on_delivery", status: "collected" }, 2, false]);
+    assert.equal((await fileAt(PARTNER_API_URL, d.deliveryPhotos[0].url, ana)).type, "image/webp");
+    expectError(await company("POST", D(order.id, "/delivered"), { token: ana }), 400, "WRONG_STEP");
+    assert.ok(data(await company("GET", "/api/v1/staff/jobs?tab=past&pageSize=100", { token: ana })).items.some((r) => r.shopOrderId === order.id && r.doneAt));
+
+    const admin = data(await company("GET", `/api/v1/shop/orders/${order.id}`, { token: cleany }));
+    assert.deepEqual([admin.deliveryPhotos.length, admin.events.some((e) => e.kind === "picked_up" && e.by.type === "staff" && e.by.name === "Ana Reyes")], [2, true]);
+    assert.equal((await fileAt(PARTNER_API_URL, admin.deliveryPhotos[1].url, cleany)).status, 200);
+  });
+
+  test("[step3b] the customer: the photos, the timeline, the receipt (and its printable page) and the order history", async () => {
+    const mine = data(await call("GET", `/api/v1/shop/orders/${order.id}`, { token }));
+    assert.deepEqual([mine.status, mine.can.receipt, mine.deliveryPhotos.length, mine.driver], ["delivered", true, 2, null]);
+    assert.equal((await fileAt(API_URL, mine.deliveryPhotos[0].url, token)).status, 200);
+    assert.deepEqual(mine.steps.map((x) => [x.key, x.done]), [["placed", true], ["confirmed", true], ["packed", true], ["out_for_delivery", true], ["delivered", true]]);
+    assert.ok(mine.delivery.window.from && mine.delivery.window.to);
+    assert.ok((await kinds()).includes("shop_delivered"));
+
+    const r = data(await call("GET", `/api/v1/shop/orders/${order.id}/receipt`, { token }));
+    assert.deepEqual([r.number, r.paid, r.due, r.items.length, r.payment.method, r.seller.nameEn.length > 0], [order.ref, mine.total, 0, 1, "card_on_delivery", true]);
+    const html = await fetch(`${API_URL}/api/v1/shop/orders/${order.id}/receipt?format=html`, { headers: { Authorization: `Bearer ${token}`, ...DEVICE } });
+    assert.match(html.headers.get("content-type"), /text\/html/);
+    assert.match(await html.text(), new RegExp(order.ref));
+
+    const past = data(await call("GET", "/api/v1/shop/orders?tab=past", { token }));
+    assert.ok(past.items.some((o) => o.id === order.id) && past.counts.past >= 1 && typeof past.counts.active === "number");
+    assert.ok(!data(await call("GET", "/api/v1/shop/orders?tab=active", { token })).items.some((o) => o.id === order.id));
+  });
+
+  test("[step3b] delivered without the money: it stays owed and Cleany's company is told", async () => {
+    const o = await newOrder({ type: "standard" }, RAHUL);
+    const d = data(await company("POST", D(o.id, "/delivered"), { token: rahul, body: { collected: false } }));
+    assert.deepEqual([d.status, d.payment.status, Boolean(d.times.packed)], ["delivered", "due", true]);
+    const bell = data(await company("GET", "/api/v1/notices", { token: cleany })).notices;
+    assert.ok(bell.some((n) => n.kind === "shop_unpaid" && n.data.shopOrderId === o.id));
+    assert.equal(data(await call("GET", `/api/v1/shop/orders/${o.id}`, { token })).can.receipt, true);
+    assert.equal(data(await call("GET", `/api/v1/shop/orders/${o.id}/receipt`, { token })).due, o.total);
+  });
+
+  test("[step3b] with my next visit: on the visit's job, handed over by its team (no driver, no on the way)", async () => {
+    // A Cleany visit within the week (Ana cleans Saturday to Thursday)
+    let day = null;
+    for (let i = 2; i <= 6 && !day; i++) {
+      const dt = new Date(Date.now() + i * 86400_000);
+      if (dt.getUTCDay() !== 5) day = dt.toISOString().slice(0, 10);
+    }
+    const b = data(
+      await call("POST", "/api/v1/bookings", {
+        token,
+        body: { category: "residential_cleaning", types: ["res_regular"], rooms: 1, bathrooms: 1, workers: 1, schedule: { type: "scheduled", date: day, window: "morning" }, contact: { name: "Shop Visit", phone: "+974 5555 0160" }, addressId: address.id, payment: "cash" },
+      }),
+      201,
+    );
+    const O = `/api/v1/orders/${b.id}`;
+    const slots = data(await company("GET", `${O}/slots?day=${day}`, { token: cleany }));
+    const free = slots.slots.find((s) => s.free);
+    assert.ok(free, "a free time for Cleany's team");
+    data(await company("POST", `${O}/accept`, { token: cleany, body: { start: free.start } }));
+    const c = data(await company("GET", `${O}/candidates`, { token: cleany }));
+    assert.ok(c.members.find((m) => m.id === ANA)?.free, "Ana is free then");
+    data(await company("POST", `${O}/assign`, { token: cleany, body: { staffIds: [ANA] } }));
+
+    const times = data(await call("GET", "/api/v1/shop/delivery", { token }));
+    assert.equal(times.visit?.bookingId, b.id);
+    const o = await newOrder({ type: "visit", bookingId: b.id });
+    expectError(await company("POST", `/api/v1/shop/orders/${o.id}/assign`, { token: cleany, body: { staffId: ANA } }), 400, "VISIT_DELIVERY");
+    assert.equal(data(await company("GET", O, { token: cleany })).shopOrders[0].id, o.id);
+
+    const job = data(await company("GET", `/api/v1/staff/jobs/${b.id}`, { token: ana }));
+    assert.deepEqual(job.shopOrders.map((s) => [s.id, s.status, s.can.onTheWay, s.can.deliver]), [[o.id, "confirmed", false, true]]);
+    assert.equal(data(await company("GET", "/api/v1/staff/jobs?tab=active&pageSize=100", { token: ana })).items.find((r) => r.bookingId === b.id).shopOrders, 1);
+    assert.equal(data(await company("GET", D(o.id), { token: ana })).role, "visit_team");
+    expectError(await company("GET", D(o.id), { token: rahul }), 200, "SHOP_ORDER_NOT_FOUND");
+    expectError(await company("POST", D(o.id, "/on-the-way"), { token: ana }), 400, "WRONG_STEP");
+    assert.equal(data(await company("POST", D(o.id, "/picked-up"), { token: ana })).status, "packed");
+    const done = data(await company("POST", D(o.id, "/delivered"), { token: ana }));
+    assert.deepEqual([done.status, done.payment.status], ["delivered", "collected"]);
+    const mine = data(await call("GET", `/api/v1/shop/orders/${o.id}`, { token }));
+    assert.equal(mine.steps.find((x) => x.key === "out_for_delivery").label, "With your team");
+    assert.deepEqual(data(await company("GET", `/api/v1/staff/jobs/${b.id}`, { token: ana })).shopOrders.map((s) => s.status), ["delivered"]);
+  });
+
+  test("[step3b] the dashboard: the delivery photos and who picked it up", { skip: !DASHBOARD_API_URL || !process.env.ADMIN_EMAIL }, async () => {
+    const adminToken = data(await admin("POST", "/api/v1/auth/login", { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).accessToken;
+    const o = data(await admin("GET", `/api/v1/shop/orders/${order.id}`, { token: adminToken }));
+    assert.deepEqual([o.deliveryPhotos.length, o.staff.name, o.events.find((e) => e.kind === "picked_up").by.name], [2, "Ana Reyes", "Ana Reyes"]);
+    const photo = await fileAt(DASHBOARD_API_URL, o.deliveryPhotos[0].url, adminToken);
+    assert.deepEqual([photo.status, photo.type], [200, "image/webp"]);
+  });
+});
+
+// ---------------------------------------------------------------- the customer app's other requests, group 1
+
+describe("[g1] the customer's account and the app's start: signed-in devices, the profile photo, the config, the areas", () => {
+  let token, phone;
+  const phoneA = { "X-Device-Id": "g1-phone-a", "X-Platform": "ios", "X-App-Version": "1.4.0", "X-Device-Model": "iPhone 15" };
+  const phoneB = { "X-Device-Id": "g1-phone-b", "X-Platform": "android", "X-App-Version": "1.3.9", "X-Device-Model": "Pixel 8" };
+  const signIn = async (headers, deviceName) => data(await call("POST", "/api/v1/auth/login", { body: { phone, password: PASSWORD, deviceName }, headers })).accessToken;
+
+  test("[g1] signed-in devices: listed with their details; one signed out from another stops at once; then all the others", async () => {
+    phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Many Devices", phone, password: PASSWORD, acceptedLegal: legal } }));
+    token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    const a = await signIn(phoneA, "Mariam's iPhone");
+    const b = await signIn(phoneB, "Work phone");
+    data(await call("GET", "/api/v1/profile", { token: b, headers: phoneB }));
+    const list = data(await call("GET", "/api/v1/sessions", { token: a, headers: phoneA })).items;
+    assert.equal(list.length, 3);
+    assert.deepEqual([list[0].current, list[0].deviceName, list[0].platform, list[0].model, list[0].appVersion], [true, "Mariam's iPhone", "ios", "iPhone 15", "1.4.0"]);
+    const other = list.find((s) => s.deviceName === "Work phone");
+    assert.deepEqual([other.platform, other.model, other.current], ["android", "Pixel 8", false]);
+    assert.ok(other.signedInAt && other.lastSeenAt);
+
+    const left = data(await call("DELETE", `/api/v1/sessions/${other.id}`, { token: a, headers: phoneA })).items;
+    assert.equal(left.length, 2);
+    expectError(await call("GET", "/api/v1/profile", { token: b, headers: phoneB }), 401, "SESSION_ENDED");
+    expectError(await call("DELETE", `/api/v1/sessions/${other.id}`, { token: a, headers: phoneA }), 400, "SESSION_NOT_FOUND");
+
+    const out = data(await call("POST", "/api/v1/sessions/sign-out-others", { token: a, headers: phoneA }));
+    assert.deepEqual([out.signedOut, out.items.length, out.items[0].current], [1, 1, true]);
+    expectError(await call("GET", "/api/v1/profile", { token }), 401, "SESSION_ENDED");
+    token = a;
+  });
+
+  test("[g1] the profile photo: added (square WebP, private), replaced, removed; refused when it isn't a picture", async () => {
+    const send = async (blob, name) => {
+      const form = new FormData();
+      if (blob) form.append("photo", blob, name);
+      const res = await fetch(`${API_URL}/api/v1/profile/photo`, { method: "POST", headers: { ...phoneA, Authorization: `Bearer ${token}` }, body: form });
+      return { status: res.status, body: await res.json() };
+    };
+    const p = data(await send(new Blob([png(900, 600)], { type: "image/png" }), "me.png"));
+    assert.match(p.photo.url, /^\/api\/v1\/profile\/photo\?v=/);
+    const file = await fileAt(API_URL, p.photo.url, token);
+    assert.deepEqual([file.status, file.type], [200, "image/webp"]);
+    const again = data(await send(new Blob([png(300, 300)], { type: "image/png" }), "me2.png"));
+    assert.notEqual(again.photo.url, p.photo.url);
+    expectError(await send(new Blob(["not a picture"], { type: "image/png" }), "x.png"), 400, "FILE_NOT_ALLOWED");
+    expectError(await send(null), 400, "FILE_REQUIRED");
+    assert.equal(data(await call("DELETE", "/api/v1/profile/photo", { token, headers: phoneA })).photo, null);
+    assert.equal((await fileAt(API_URL, "/api/v1/profile/photo", token)).status, 200, "a GET answers 200 with success: false");
+  });
+
+  test("[g1] the app's start: maintenance on /app/version; defaults, the pop-up's options and every list of values on /app/config", async () => {
+    const v = data(await call("GET", "/api/v1/app/version"));
+    assert.deepEqual(v.maintenance, { on: false, message: null, until: null });
+    const c = data(await call("GET", "/api/v1/app/config", { lang: "ar" }));
+    assert.equal(c.nextAvailable.max, 4);
+    assert.deepEqual(c.options.max, [2, 3, 4, 6]);
+    assert.ok(c.defaults.category && c.categories.find((x) => x.key === c.defaults.category).visible);
+    assert.deepEqual(c.values.families.map((f) => f.key), ["cleaning", "maintenance", "repair", "facility", "other"]);
+    assert.equal(c.values.families[0].name, "التنظيف");
+    assert.ok(c.values.windows.every((w) => w.name && w.from && w.to));
+    assert.deepEqual(c.values.reviewTags.map((t) => t.key), ["punctual", "thorough", "friendly", "respectful", "value", "missed", "late"]);
+    assert.ok(c.values.paymentMethods.find((p) => p.key === "online").available === false);
+  });
+
+  test("[g1] the areas: listed with zones and outlines; a pin finds its area; an unknown area is refused by the companies list", async () => {
+    const list = data(await call("GET", "/api/v1/areas")).items;
+    const sadd = list.find((a) => a.key === "al_sadd");
+    assert.ok(sadd && Array.isArray(sadd.zones) && "boundary" in sadd);
+    expectError(await call("GET", "/api/v1/companies?area=nowhere"), 200, "AREA_NOT_FOUND");
+    assert.deepEqual(data(await call("GET", "/api/v1/areas/lookup?lat=25.2&lng=51.0")), { area: null });
+    if (!DASHBOARD_API_URL || !process.env.ADMIN_EMAIL) return;
+    const adminToken = data(await admin("POST", "/api/v1/auth/login", { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).accessToken;
+    const square = { type: "Polygon", coordinates: [[[51.48, 25.27], [51.51, 25.27], [51.51, 25.3], [51.48, 25.3], [51.48, 25.27]]] };
+    expectError(await admin("PATCH", "/api/v1/catalogue/areas/al_sadd", { token: adminToken, body: { boundary: { type: "Polygon", coordinates: [[[25.27, 51.48], [25.3, 51.48], [25.3, 51.5], [25.27, 51.48]]] } } }), 400, "VALIDATION_ERROR");
+    data(await admin("PATCH", "/api/v1/catalogue/areas/al_sadd", { token: adminToken, body: { zones: [38, 39], boundary: JSON.stringify(square) } }));
+    try {
+      const hit = data(await call("GET", "/api/v1/areas/lookup?lat=25.285&lng=51.495", { lang: "ar" })).area;
+      assert.deepEqual([hit.key, hit.name], ["al_sadd", "السد"]);
+      const a = data(await call("GET", "/api/v1/areas")).items.find((x) => x.key === "al_sadd");
+      assert.deepEqual([a.zones, a.bounds, a.center.lat.toFixed(3)], [[38, 39], { south: 25.27, west: 51.48, north: 25.3, east: 51.51 }, "25.285"]);
+    } finally {
+      data(await admin("PATCH", "/api/v1/catalogue/areas/al_sadd", { token: adminToken, body: { zones: [], boundary: null } }));
+    }
+  });
+});
+
+describe("[g2] the bell, the notification settings and Offers & news", { skip: !DASHBOARD_API_URL || !process.env.ADMIN_EMAIL }, () => {
+  let token, memberId, adminToken, requestId;
+  const message = (title) => ({ titleEn: title, titleAr: title, bodyEn: "From Cleany.", bodyAr: "من كليني.", type: "announcements", audience: "member", memberId });
+  const history = async () => data(await admin("GET", `/api/v1/members/${memberId}/history/notifications?pageSize=50`, { token: adminToken })).items;
+
+  test("[g2] the bell: each item's group and screen, unread per group, the offers filter (messages too) and pages", async () => {
+    adminToken = data(await admin("POST", "/api/v1/auth/login", { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).accessToken;
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Bell Customer", phone, password: PASSWORD, acceptedLegal: legal } }));
+    token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    memberId = data(await call("GET", "/api/v1/profile", { token })).id;
+
+    const r = data(await call("POST", "/api/v1/support-requests", { token, body: { type: "app", description: "The app logs me out every morning." } }), 201);
+    requestId = r.id;
+    data(await admin("POST", `/api/v1/support-requests/${r.id}/messages`, { token: adminToken, body: { body: "Thanks, we're looking into it." } }));
+    data(await admin("POST", "/api/v1/notifications", { token: adminToken, body: message("G2 news") }), 201);
+    expectError(await admin("POST", "/api/v1/notifications", { token: adminToken, body: { ...message("No"), type: "bookings" } }), 400, "NOTIFICATION_TYPE_NOT_SENDABLE");
+
+    const all = data(await call("GET", "/api/v1/notifications", { token }));
+    assert.deepEqual([all.total, all.pages, all.unreadCount], [2, 1, 2]);
+    assert.deepEqual(all.unreadByGroup, { bookings: 0, offers: 1, support: 1, shop: 0 });
+    const reply = all.items.find((n) => n.kind === "support_request");
+    assert.deepEqual([reply.group, reply.data.screen, reply.data.supportRequestId, reply.data.ref], ["support", "support_request", r.id, r.ref]);
+    const news = all.items.find((n) => n.kind === "admin_message");
+    assert.deepEqual([news.group, news.data.screen], ["offers", "none"]);
+    for (const g of ["offers", "messages"]) assert.deepEqual(data(await call("GET", `/api/v1/notifications?group=${g}`, { token })).items.map((n) => n.kind), ["admin_message"]);
+    assert.deepEqual(data(await call("GET", "/api/v1/notifications?group=support", { token })).items.map((n) => n.id), [reply.id]);
+    const page = data(await call("GET", "/api/v1/notifications?pageSize=1&page=2", { token }));
+    assert.deepEqual([page.items.length, page.pages, page.unreadByGroup.support], [1, 2, 1]);
+  });
+
+  test("[g2] settings: every type with its group, icon, lock and channels; always-on types stay on; push off keeps a message in the bell only", async () => {
+    const s = data(await call("GET", "/api/v1/notifications/settings", { token, lang: "ar" }));
+    assert.deepEqual(s.channels, ["push", "email"]);
+    const by = Object.fromEntries(s.items.map((i) => [i.key, i]));
+    assert.deepEqual([by.bookings.locked, by.bookings.group, by.bookings.icon, by.bookings.title, by.bookings.channels], [true, "bookings", "calendar", "الحجوزات", { push: true, email: null }]);
+    assert.deepEqual([by.shop.locked, by.shop.channels], [true, { push: true, email: true }]);
+    assert.deepEqual([by.support.locked, by.account.locked, by.announcements.locked, by.announcements.group], [true, true, false, "offers"]);
+    expectError(await call("PATCH", "/api/v1/notifications/settings", { token, body: { key: "bookings", enabled: false } }), 400, "NOTIFICATION_TYPE_LOCKED");
+    expectError(await call("PATCH", "/api/v1/notifications/settings", { token, body: { key: "announcements" } }), 400, "VALIDATION_ERROR");
+    const shop = data(await call("PATCH", "/api/v1/notifications/settings", { token, body: { key: "shop", channels: { email: false } } })).items.find((i) => i.key === "shop");
+    assert.deepEqual([shop.enabled, shop.channels], [true, { push: true, email: false }]);
+    const ann = data(await call("PATCH", "/api/v1/notifications/settings", { token, body: { key: "announcements", channels: { push: false } } })).items.find((i) => i.key === "announcements");
+    assert.deepEqual([ann.enabled, ann.channels.push], [true, false]);
+
+    // Push off: the message is in the bell, not pushed ('off'); with push on and no phone it's "no_device"
+    data(await admin("POST", "/api/v1/notifications", { token: adminToken, body: message("G2 quiet") }), 201);
+    let row;
+    for (let i = 0; i < 20 && row?.push !== "off"; i++) {
+      await new Promise((ok) => setTimeout(ok, 150));
+      row = (await history()).find((n) => n.title === "G2 quiet");
+    }
+    assert.equal(row?.push, "off");
+    assert.ok((await history()).find((n) => n.title === "G2 news").push === "no_device");
+    assert.ok(data(await call("GET", "/api/v1/notifications?group=offers", { token })).items.find((n) => n.title === "G2 quiet"));
+
+    expectError(await admin("PATCH", "/api/v1/notifications/types/bookings", { token: adminToken, body: { isActive: false } }), 400, "NOTIFICATION_TYPE_ALWAYS_ON");
+    const types = data(await admin("GET", "/api/v1/notifications/types", { token: adminToken })).items;
+    assert.deepEqual(types.filter((t) => t.alwaysOn).map((t) => t.key).sort(), ["bookings", "shop", "support"]);
+  });
+
+  test("[g2] Offers & news: a pinned Book now offer from one company, with its button's words and its photo", async () => {
+    const companyId = data(await call("GET", "/api/v1/companies?category=residential_cleaning")).items[0].id;
+    const body = { kind: "offer", titleEn: "G2 offer", titleAr: "عرض", link: { kind: "book", value: "residential_cleaning" }, buttonEn: "Book now", buttonAr: "احجز الآن", companyId, status: "published", pinned: true };
+    expectError(await admin("POST", "/api/v1/app-updates", { token: adminToken, body: { ...body, link: { kind: "url", value: "https://cleany.qa" } } }), 400, "VALIDATION_ERROR");
+    expectError(await admin("POST", "/api/v1/app-updates", { token: adminToken, body: { ...body, link: { kind: "book", value: "nothing" } } }), 400, "LINK_NOT_FOUND");
+    const made = data(await admin("POST", "/api/v1/app-updates", { token: adminToken, body }), 201);
+    assert.deepEqual([made.link.kind, made.buttonAr, made.company.id], ["book", "احجز الآن", companyId]);
+    try {
+      const form = new FormData();
+      form.set("ownerType", "app_update");
+      form.set("ownerId", made.id);
+      form.set("purpose", "photo");
+      form.append("file", new Blob([png(800, 450)], { type: "image/png" }), "offer.png");
+      const up = await fetch(`${DASHBOARD_API_URL}/api/v1/attachments`, { method: "POST", headers: { Authorization: `Bearer ${adminToken}` }, body: form });
+      assert.equal(up.status, 201, await up.text());
+      const item = data(await call("GET", "/api/v1/updates?kind=offer", { lang: "ar" })).items.find((u) => u.id === made.id);
+      assert.deepEqual([item.link, item.button, item.companyId, item.pinned], [{ kind: "book", value: "residential_cleaning" }, "احجز الآن", companyId, true]);
+      assert.ok(item.photo?.small, "the photo is in the feed");
+      // A link that isn't a category's drops the company
+      const moved = data(await admin("PATCH", `/api/v1/app-updates/${made.id}`, { token: adminToken, body: { link: { kind: "url", value: "https://cleany.qa/offers" } } }));
+      assert.equal(moved.company, null);
+    } finally {
+      data(await admin("DELETE", `/api/v1/app-updates/${made.id}`, { token: adminToken }));
+    }
+  });
+});
+
+describe("[g3] Help & Support, support requests and the legal pages", { skip: !DASHBOARD_API_URL || !process.env.ADMIN_EMAIL }, () => {
+  let adminToken, demo;
+  const signInAdmin = async () => (adminToken ||= data(await admin("POST", "/api/v1/auth/login", { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).accessToken);
+
+  test("[g3] Help & Support: contact details, FAQ categories, request types with icons, statuses, resolutions and limits", async () => {
+    await signInAdmin();
+    const { updatedAt, ...keep } = data(await admin("GET", "/api/v1/support/contact", { token: adminToken }));
+    assert.ok(updatedAt);
+    const contact = { phone: "+974 4000 1234", whatsapp: "+974 5000 1234", addressEn: "West Bay, Doha", addressAr: "الخليج الغربي، الدوحة", hoursEn: "Sat–Thu, 8 am–8 pm", hoursAr: "السبت–الخميس، 8 ص–8 م" };
+    data(await admin("PUT", "/api/v1/support/contact", { token: adminToken, body: { ...keep, ...contact } }));
+    const faq = data(await admin("POST", "/api/v1/support/articles", { token: adminToken, body: { questionEn: "G3: where is my order?", questionAr: "أين طلبي؟", answerEn: "Open My orders.", answerAr: "افتح طلباتي.", category: "shop" } }), 201);
+    try {
+      const s = data(await call("GET", "/api/v1/support", { lang: "ar" }));
+      assert.deepEqual([s.contact.phone, s.contact.whatsapp, s.contact.address, s.contact.hours], [contact.phone, contact.whatsapp, contact.addressAr, contact.hoursAr]);
+      assert.equal(s.faqs.find((f) => f.id === faq.id).category, "shop");
+      assert.ok(s.faqCategories.find((c) => c.key === "shop" && c.name === "متجر كليني"));
+      const late = s.requestTypes.find((x) => x.key === "late");
+      assert.deepEqual([late.name, late.icon, late.aboutBooking], ["تأخر الوصول", "clock", true]);
+      assert.ok(s.requestTypes.find((x) => x.key === "quality"));
+      assert.deepEqual(s.statuses.map((x) => x.key), ["open", "in_review", "resolved"]);
+      assert.ok(s.resolutions.find((x) => x.key === "reclean"));
+      assert.deepEqual([s.limits.description.max, s.limits.reply.max, s.limits.feedback.max, s.limits.photos], [2000, 2000, 1000, 4]);
+    } finally {
+      data(await admin("DELETE", `/api/v1/support/articles/${faq.id}`, { token: adminToken }));
+      data(await admin("PUT", "/api/v1/support/contact", { token: adminToken, body: keep }));
+    }
+  });
+
+  test("[g3] a late-arrival request about a booking: the row's fields, a reply with photos, signed links, the team's answer and resolution", async () => {
+    await signInAdmin();
+    demo = data(await call("POST", "/api/v1/auth/login", { body: { phone: "+974 5512 3456", password: "cleany123" } })).accessToken;
+    const booking = data(await call("GET", "/api/v1/bookings?pageSize=1", { token: demo })).items[0];
+    const r = data(await call("POST", "/api/v1/support-requests", { token: demo, body: { type: "late", description: "The team came an hour late.", bookingId: booking.id } }), 201);
+    assert.deepEqual([r.type, r.booking.id, r.booking.ref, typeof r.booking.serviceName, r.lastMessage, r.resolution], ["late", booking.id, booking.ref, "string", null, null]);
+    assert.ok(r.updatedAt && r.createdAt && "preferredDate" in r.booking);
+
+    const form = new FormData();
+    form.set("body", "Here is when they arrived.");
+    form.append("photos", new Blob([png(1200, 900)], { type: "image/png" }), "a.png");
+    form.append("photos", new Blob([png(600, 600)], { type: "image/png" }), "b.png");
+    const res = await fetch(`${API_URL}/api/v1/support-requests/${r.id}/messages`, { method: "POST", headers: { ...DEVICE, Authorization: `Bearer ${demo}` }, body: form });
+    const withPhotos = data({ status: res.status, body: await res.json() });
+    const mine = withPhotos.messages.at(-1);
+    assert.deepEqual([mine.from, mine.agent, mine.body, mine.photos.length, withPhotos.photos.length], ["you", null, "Here is when they arrived.", 2, 0]);
+    // The signed links open without the token (the small copy is smaller); a forged one or the bare path doesn't
+    const big = await fetch(`${API_URL}${mine.photos[0].url}`);
+    const small = await fetch(`${API_URL}${mine.photos[0].thumbUrl}`);
+    assert.deepEqual([big.status, big.headers.get("content-type"), small.status, small.headers.get("content-type")], [200, "image/webp", 200, "image/webp"]);
+    assert.ok(Number(small.headers.get("content-length")) < Number(big.headers.get("content-length")));
+    const forged = await fetch(`${API_URL}${mine.photos[0].url.replace(/sig=[^&]{4}/, "sig=AAAA")}`);
+    assert.notEqual(forged.headers.get("content-type"), "image/webp");
+    assert.equal((await fetch(`${API_URL}${mine.photos[0].url.split("?")[0]}`)).status, 401);
+    expectError(await call("POST", `/api/v1/support-requests/${r.id}/messages`, { token: demo, body: { body: "  " } }), 400, "VALIDATION_ERROR");
+
+    const team = data(await admin("POST", `/api/v1/support-requests/${r.id}/messages`, { token: adminToken, body: { body: "We'll send the team again on Sunday.", status: "resolved", resolution: "reclean" } }));
+    assert.deepEqual([team.resolution, team.events.find((e) => e.photos.length === 2)?.from], ["reclean", "customer"]);
+    const d = data(await call("GET", `/api/v1/support-requests/${r.id}`, { token: demo, lang: "ar" }));
+    assert.deepEqual([d.status, d.resolution.key, d.resolution.name, d.messages.at(-1).kind, d.messages.at(-1).status], ["resolved", "reclean", "إعادة تنظيف مجانية", "status", "resolved"]);
+    const answer = d.messages.find((m) => m.from === "cleany" && m.kind === "message");
+    assert.ok(answer.agent && !answer.agent.includes(" "), "the team member's first name");
+    const row = data(await call("GET", "/api/v1/support-requests", { token: demo })).items.find((x) => x.id === r.id);
+    assert.deepEqual([row.lastMessage.from, row.lastMessage.body, row.hasReply, row.updatedAt >= row.createdAt], ["cleany", "We'll send the team again on Sunday.", true, true]);
+  });
+
+  test("[g3] the legal pages: the website's address and what changed, also in what's left to accept", async () => {
+    await signInAdmin();
+    const p = data(await call("GET", "/api/v1/legal/privacy", { lang: "ar" }));
+    assert.deepEqual([p.url, "changes" in p], ["https://cleany.qa/ar/privacy", true]);
+    expectError(await call("GET", "/api/v1/legal/cookies"), 200, "LEGAL_NOT_FOUND");
+    const cur = data(await admin("GET", "/api/v1/legal", { token: adminToken })).items.find((i) => i.kind === "terms").current;
+    const pub = data(
+      await admin("POST", "/api/v1/legal/terms", {
+        token: adminToken,
+        body: { titleEn: cur.titleEn, titleAr: cur.titleAr, bodyEn: `${cur.bodyEn}\n\nG3.`, bodyAr: cur.bodyAr, requiresAcceptance: true, changesEn: "A line about G3.", changesAr: "سطر عن G3." },
+      }),
+      201,
+    );
+    assert.equal(pub.changesAr, "سطر عن G3.");
+    // The latest versions are cached for a few seconds
+    let pending, terms;
+    for (let i = 0; i < 40 && (pending?.version !== pub.version || terms?.version !== pub.version); i++) {
+      if (i) await new Promise((ok) => setTimeout(ok, 250));
+      pending = data(await call("GET", "/api/v1/legal/status", { token: demo, lang: "ar" })).pending.find((x) => x.kind === "terms");
+      terms = data(await call("GET", "/api/v1/legal/terms"));
+    }
+    assert.deepEqual([pending.version, pending.changes, pending.url, pending.title], [pub.version, "سطر عن G3.", "https://cleany.qa/ar/terms", cur.titleAr]);
+    assert.deepEqual([terms.version, terms.changes], [pub.version, "A line about G3."]);
+    data(await call("POST", "/api/v1/legal/accept", { token: demo, body: { kind: "terms", version: pub.version } }));
+  });
+});
+
+describe("[g4] Home, the catalogue, companies and search", { skip: !DASHBOARD_API_URL || !process.env.ADMIN_EMAIL }, () => {
+  const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
+  let adminToken;
+  const signInAdmin = async () => (adminToken ||= data(await admin("POST", "/api/v1/auth/login", { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).accessToken);
+  /** The App API caches the catalogue and companies (CACHE_SECONDS): ask again until the change shows */
+  const eventually = async (load, ready, ms = 40_000) => {
+    const end = Date.now() + ms;
+    for (;;) {
+      const v = await load();
+      if (ready(v) || Date.now() > end) return v;
+      await new Promise((ok) => setTimeout(ok, 500));
+    }
+  };
+
+  test("[g4] the catalogue: families, featured, named windows, the policy and the Auto team table, the first-booking offer, include=types,providers", async () => {
+    const c = data(await call("GET", "/api/v1/catalog?include=types,providers", { lang: "ar" }));
+    assert.deepEqual(c.families.map((f) => f.key), ["cleaning", "maintenance", "repair", "facility", "other"]);
+    assert.ok(c.featured.find((f) => f.type === "res_regular" && f.category === "residential_cleaning" && f.photo));
+    assert.ok(c.booking.windows.every((w) => w.name && w.k));
+    assert.deepEqual(
+      [c.booking.policy.rescheduleMinHours, c.booking.policy.freeCancelHours, c.booking.policy.lateCancelFeePct, c.booking.policy.siteVisitMinutes, c.booking.estimate.maxWorkers],
+      [24, 24, 50, 45, 5],
+    );
+    assert.ok(c.booking.estimate.autoWorkers.length && c.booking.estimate.roundTo);
+    assert.ok(c.discounts.firstBooking.categories.includes("residential_cleaning") && !c.discounts.firstBooking.categories.includes("plumbing"));
+    assert.equal(c.discounts.firstBooking.eligible, null, "a guest");
+    const home = c.categories.find((x) => x.key === "residential_cleaning");
+    assert.deepEqual([home.nameEn, home.nameAr, home.keywords.includes("maid"), home.types.length > 0, home.providers[0].company.kind], ["Residential Cleaning", "تنظيف المنازل", true, true, "cleany"]);
+    assert.ok(Array.isArray(home.providers[0].company.areas) && "logo" in home.providers[0].company);
+    const regular = home.types.find((t) => t.key === "res_regular");
+    assert.deepEqual([regular.audience.key, regular.featured, regular.estimate.minHours, regular.estimate.room], ["home", true, 2, 0.75]);
+    assert.equal(c.categories.find((x) => x.key === "plumbing").types[0].estimate, null, "a quoted service");
+
+    const demo = data(await call("POST", "/api/v1/auth/login", { body: { phone: "+974 5512 3456", password: "cleany123" } })).accessToken;
+    assert.equal(data(await call("GET", "/api/v1/catalog", { token: demo })).discounts.firstBooking.eligible, false, "the demo customer has bookings");
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "First Booking", phone, password: PASSWORD, acceptedLegal: legal } }));
+    const fresh = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    assert.equal(data(await call("GET", "/api/v1/catalog", { token: fresh })).discounts.firstBooking.eligible, true);
+
+    // Search finds a category by its search words
+    assert.ok(data(await call("GET", "/api/v1/search?q=maid&type=categories")).items.find((x) => x.key === "residential_cleaning"));
+  });
+
+  test("[g4] the dashboard: a service's app fields, a category's tips, the note after booking", async () => {
+    await signInAdmin();
+    const rules = data(await admin("GET", "/api/v1/catalogue/booking-rules", { token: adminToken }));
+    data(await admin("PATCH", "/api/v1/catalogue/types/res_move", { token: adminToken, body: { summaryEn: "G4 summary", summaryAr: "ملخص", includedEn: ["Inside cupboards", " "], excludedEn: ["Walls"], teamSize: 2, audience: "home", defaultHours: 5 } }));
+    data(await admin("PATCH", "/api/v1/catalogue/categories/residential_cleaning", { token: adminToken, body: { tipsEn: ["G4: clear the floors first."], tipsAr: ["أخلِ الأرضيات أولًا."] } }));
+    data(await admin("PUT", "/api/v1/catalogue/booking-rules", { token: adminToken, body: { ...rules, confirmationNoteEn: "G4: confirmed within 2 hours.", confirmationNoteAr: "خلال ساعتين." } }));
+    expectError(await admin("PATCH", "/api/v1/catalogue/types/res_move", { token: adminToken, body: { audience: "everyone" } }), 400, "VALIDATION_ERROR");
+    try {
+      const cat = await eventually(
+        () => call("GET", "/api/v1/catalog/residential_cleaning?record=false").then((r) => data(r)),
+        (x) => x.types.find((t) => t.key === "res_move").summary === "G4 summary",
+      );
+      const move = cat.types.find((t) => t.key === "res_move");
+      assert.deepEqual([move.summary, move.included, move.excluded, move.teamSize, move.defaultHours], ["G4 summary", ["Inside cupboards"], ["Walls"], 2, 5]);
+      const all = await eventually(
+        () => call("GET", "/api/v1/catalog", { lang: "ar" }).then((r) => data(r)),
+        (x) => x.booking.policy.confirmationNote === "خلال ساعتين.",
+      );
+      assert.deepEqual([all.booking.policy.confirmationNote, all.categories.find((x) => x.key === "residential_cleaning").tips], ["خلال ساعتين.", ["أخلِ الأرضيات أولًا."]]);
+    } finally {
+      data(await admin("PATCH", "/api/v1/catalogue/types/res_move", { token: adminToken, body: { summaryEn: "", summaryAr: "", includedEn: [], excludedEn: [], teamSize: null, defaultHours: 4 } }));
+      data(await admin("PATCH", "/api/v1/catalogue/categories/residential_cleaning", { token: adminToken, body: { tipsEn: [], tipsAr: [] } }));
+      data(await admin("PUT", "/api/v1/catalogue/booking-rules", { token: adminToken, body: { ...rules, confirmationNoteEn: "", confirmationNoteAr: "" } }));
+    }
+  });
+
+  test("[g4] companies: the listing set in the dashboard, premium first, rating and jobs; Cleany's own page; review ids; record=false", async () => {
+    await signInAdmin();
+    const before = data(await admin("GET", `/api/v1/companies/${SIDRA}/listing`, { token: adminToken }));
+    expectError(await admin("PUT", `/api/v1/companies/${SIDRA}/listing`, { token: adminToken, body: { ...before, languages: ["xx"] } }), 400, "VALIDATION_ERROR");
+    data(await admin("PUT", `/api/v1/companies/${SIDRA}/listing`, { token: adminToken, body: { badges: ["verified", "top_rated"], languages: ["en", "ar", "hi"], listing: "premium", promoEn: "G4 promo", promoAr: "عرض", coverPosition: "50% 30%" } }));
+    try {
+      const list = await eventually(
+        () => call("GET", "/api/v1/companies", { lang: "ar" }).then((r) => data(r)),
+        (x) => x.items[0]?.id === SIDRA && x.items[0].listing === "premium",
+      );
+      const sidra = list.items[0];
+      assert.deepEqual([sidra.id, sidra.featured, sidra.promo, sidra.coverPosition, sidra.languages.map((l) => l.key)], [SIDRA, true, "عرض", "50% 30%", ["en", "ar", "hi"]]);
+      assert.ok(sidra.badges.find((b) => b.key === "top_rated" && b.name === "الأعلى تقييمًا" && b.icon));
+      assert.ok(typeof sidra.jobsDone === "number" && "rating" in sidra && "reviewsCount" in sidra && "responseMinutes" in sidra && sidra.materialsPerHour >= 0 && "about" in sidra);
+    } finally {
+      data(await admin("PUT", `/api/v1/companies/${SIDRA}/listing`, { token: adminToken, body: before }));
+    }
+    const cleanyId = data(await call("GET", "/api/v1/catalog/residential_cleaning?record=false")).providers[0].company.id;
+    const cleany = data(await call("GET", `/api/v1/companies/${cleanyId}?record=false`)).company;
+    assert.deepEqual([cleany.kind, cleany.badges.map((b) => b.key)], ["cleany", ["verified", "insured"]]);
+    const reviews = data(await call("GET", `/api/v1/companies/${SIDRA}/reviews`));
+    assert.ok(reviews.items.every((r) => r.id));
+
+    const guest = { "X-Device-Id": `g4-${randomUUID()}`, "X-Platform": "android", "X-App-Version": "1.0.0" };
+    data(await call("GET", `/api/v1/companies/${SIDRA}?record=false`, { headers: guest }));
+    data(await call("GET", "/api/v1/catalog/deep_cleaning?record=false", { headers: guest }));
+    assert.equal(data(await call("GET", "/api/v1/search/recently-viewed", { headers: guest })).items.length, 0);
+    data(await call("GET", `/api/v1/companies/${SIDRA}`, { headers: guest }));
+    assert.deepEqual(data(await call("GET", "/api/v1/search/recently-viewed", { headers: guest })).items.map((i) => i.kind), ["company"]);
+  });
+});
+
+describe("[g5] booking: the form, availability by the form's answers and area, the policy, decline reasons, the checklist, reviews", () => {
+  const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
+
+  test("[g5] GET /booking/form: the steps, each family's questions with their conditions, labels, options and limits", async () => {
+    const f = data(await call("GET", "/api/v1/booking/form", { lang: "ar" }));
+    assert.deepEqual(f.steps.map((s) => s.key), ["customer", "service", "property", "schedule", "extras", "review"]);
+    assert.equal(f.steps[0].name, "بيانات العميل");
+    assert.deepEqual(f.families.map((x) => x.key), ["cleaning", "maintenance", "repair", "facility", "other"]);
+    assert.deepEqual(f.form.cleaning.property.find((q) => q.key === "rooms"), { key: "rooms", required: true, when: "home" });
+    assert.deepEqual(f.conditions.home, { field: "property_type", in: ["apartment", "villa"] });
+    assert.deepEqual([f.fields.size.unit, f.options.booking_type[1].key, f.limits.files], ["م²", "scheduled", 6]);
+  });
+
+  test("[g5] availability: hours and team from the form's answers, the customer's area, the morning promo; the estimate checks the area", async () => {
+    const q = (extra) => call("GET", `/api/v1/availability?company=${SIDRA}&types=res_regular&days=7&${extra}`);
+    const plain = data(await q(""));
+    assert.deepEqual(plain.need, { hours: 2, teamSize: 1 });
+    const big = data(await q("rooms=6&bathrooms=4&workers=auto"));
+    assert.ok(big.need.hours * big.need.teamSize > 2, "a bigger home takes longer");
+    assert.deepEqual(data(await q("hours=3&workers=2")).need, { hours: 3, teamSize: 2 });
+    const day = plain.days.find((d) => ["sun", "mon", "tue", "wed"].includes(["sun", "mon", "tue", "wed", "thu", "fri", "sat"][new Date(`${d.day}T12:00:00Z`).getUTCDay()]));
+    assert.deepEqual([day.windows.find((w) => w.k === "morning").promo?.kind, day.windows.find((w) => w.k === "afternoon").promo], ["morning", null]);
+    expectError(await q("area=nowhere"), 200, "AREA_NOT_FOUND");
+    const served = data(await call("GET", `/api/v1/companies/${SIDRA}?record=false`)).company.areas.map((a) => a.key);
+    const other = data(await call("GET", "/api/v1/areas")).items.map((a) => a.key).find((k) => !served.includes(k));
+    if (other) {
+      expectError(await q(`area=${other}`), 200, "AREA_NOT_SERVED");
+      expectError(await call("POST", "/api/v1/estimate", { body: { companyId: SIDRA, category: "residential_cleaning", types: ["res_regular"], rooms: 2, area: other } }), 400, "AREA_NOT_SERVED");
+    }
+    assert.ok(data(await q(`area=${served[0]}`)).days.length);
+  });
+
+  test("[g5] a visit: the policy's numbers and reasons, a service skipped with why, the team's ids, the review's id", async () => {
+    const day = nextDay(2, 16);
+    const b = data(
+      await call("POST", "/api/v1/bookings", {
+        body: { companyId: SIDRA, category: "residential_cleaning", types: ["res_regular", "res_move"], rooms: 2, bathrooms: 1, schedule: { type: "scheduled", date: day, window: "afternoon" }, contact: { name: "G5 Customer", phone: "+974 5555 0505" }, address: { area: "al_sadd", street: "Street 9" }, payment: "cash" },
+      }),
+      201,
+    );
+    const C = `/api/v1/bookings/${b.id}`;
+    const policy = data(await call("GET", `${C}/policy`, { lang: "ar", headers: { "X-Booking-Token": b.trackingToken } }));
+    assert.deepEqual([policy.reschedule.minHours, policy.cancel.freeCancelHours, policy.cancel.lateFeePct, policy.cancel.refund, policy.reasons.map((r) => r.key)], [24, 24, 50, 0, ["plans", "mistake", "time", "price", "other"]]);
+    assert.equal(policy.reasons[0].name, "تغيّرت خططي");
+
+    const sidra = await companyLogin("ops@sidra.qa");
+    const O = `/api/v1/orders/${b.id}`;
+    data(await company("POST", `${O}/accept`, { token: sidra, body: { start: `${day}T12:00:00+03:00` } }));
+    const c = data(await company("GET", `${O}/candidates`, { token: sidra }));
+    data(await company("POST", `${O}/assign`, { token: sidra, body: { staffIds: c.members.filter((m) => m.free).map((m) => m.id).slice(0, c.needed) } }));
+    for (const step of ["on-the-way", "arrived", "start"]) data(await company("POST", `${O}/${step}`, { token: sidra }));
+    const lines = data(await company("GET", O, { token: sidra })).lines;
+    expectError(await company("POST", `${O}/checklist`, { token: sidra, body: { done: [lines[0].id], skipped: [{ id: lines[1].id, reason: "" }] } }), 400, "VALIDATION_ERROR");
+    data(await company("POST", `${O}/checklist`, { token: sidra, body: { done: [lines[0].id], skipped: [{ id: lines[1].id, reason: "The customer asked us to skip it." }] } }));
+    let seen = data(await guest("GET", C, b.trackingToken));
+    assert.deepEqual(seen.lines.map((l) => [l.state, l.skipReason]), [["done", null], ["skipped", "The customer asked us to skip it."]]);
+    assert.ok(seen.team.length && seen.team.every((m) => m.id && !("phone" in m)));
+    data(await company("POST", `${O}/finish`, { token: sidra }));
+    data(await company("POST", `${O}/payment`, { token: sidra, body: { method: "cash", amount: seen.booking.money.total } }));
+    expectError(await guest("POST", `${C}/review`, b.trackingToken, { rating: 5, comment: "x".repeat(1001) }), 400, "VALIDATION_ERROR");
+    seen = data(await guest("POST", `${C}/review`, b.trackingToken, { rating: 4, tags: ["punctual", "missed"], comment: "Good, one room left." }));
+    assert.deepEqual([typeof seen.review.id, seen.review.status, seen.review.tags, Boolean(seen.review.createdAt)], ["string", "published", ["punctual", "missed"], true]);
+  });
+
+  test("[g5] a quotation declined with one of the reasons: kept with the words, priced after the site visit", async () => {
+    const day = nextDay(1, 15);
+    const b = data(
+      await call("POST", "/api/v1/bookings", {
+        body: { category: "ac_maintenance", types: ["ac_repair"], wantsQuote: true, schedule: { type: "scheduled", date: day, window: "afternoon" }, contact: { name: "G5 Quote", phone: "+974 5555 0506" }, address: { area: "west_bay" }, description: "The AC is noisy." },
+      }),
+      201,
+    );
+    const cleany = await companyLogin("ops@cleany.qa");
+    const O = `/api/v1/orders/${b.id}`;
+    const start = `${day}T13:00:00+03:00`;
+    const tech = data(await company("GET", `${O}/visit-candidates?start=${encodeURIComponent(start)}`, { token: cleany })).members.find((m) => m.free);
+    data(await company("POST", `${O}/site-visit`, { token: cleany, body: { start, staffId: tech.id } }));
+    data(await company("POST", `${O}/inspection`, { token: cleany, body: { issue: "A loose fan" } }));
+    data(await company("POST", `${O}/final-quote`, { token: cleany, body: { issue: "A loose fan", work: ["Fix the fan"], materials: [{ name: "Fan clip", qty: 1, price: 20 }], labour: 100, duration: { value: 1, unit: "hours" } } }));
+    const C = `/api/v1/bookings/${b.id}`;
+    expectError(await guest("POST", `${C}/quote/decline`, b.trackingToken, { reasonKey: "too_much" }), 400, "VALIDATION_ERROR");
+    const seen = data(await guest("POST", `${C}/quote/decline`, b.trackingToken, { reason: "Another company was cheaper.", reasonKey: "other_co" }));
+    assert.deepEqual(
+      [seen.booking.status, seen.quotes.final.status, seen.quotes.final.declineReasonKey, seen.quotes.final.declineReason, seen.quotes.final.basis, seen.quotes.final.materials[0].nameAr],
+      ["quote_declined", "declined", "other_co", "Another company was cheaper.", "site_visit", "Fan clip"],
+    );
+  });
+});
+
+describe("[g6] payments, receipts and the shop's extras", () => {
+  const shop = (method, path, opts) => call(method, `/api/v1/shop${path}`, opts);
+  let demo;
+
+  test("[g6] payments: each with what it was for, who took it and its receipt; the receipt's signed page and its new fields", async () => {
+    demo = data(await call("POST", "/api/v1/auth/login", { body: { phone: "+974 5512 3456", password: "cleany123" } })).accessToken;
+    const list = data(await call("GET", "/api/v1/payments", { token: demo }));
+    const p = list.items.find((x) => x.source === "booking" && x.hasReceipt);
+    assert.ok(p, "a paid booking");
+    assert.deepEqual([p.kind, p.status, p.receiptNo, p.card, typeof p.booking.company.name, Array.isArray(p.booking.services), Boolean(p.collectedBy), Boolean(p.paidAt)], ["charge", "succeeded", p.ref, null, "string", true, true, true]);
+    const r = data(await call("GET", `/api/v1/bookings/${p.bookingId}/receipt`, { token: demo }));
+    assert.ok("address" in r.company && "phone" in r.company && r.company.vatNumber === null && "end" in r.visit && Array.isArray(r.refunds) && r.payments[0].collectedBy);
+    const page = await fetch(`${API_URL}${r.htmlUrl}`);
+    assert.deepEqual([page.status, page.headers.get("content-type")?.startsWith("text/html")], [200, true]);
+    const forged = await fetch(`${API_URL}${r.htmlUrl.replace(/sig=[^&]{4}/, "sig=AAAA")}`);
+    assert.notEqual(forged.status, 200);
+  });
+
+  test("[g6] the shop: category tiles, stock counts and the team's products; an order's items, payment, history and map link; cancel without a reason", async () => {
+    const all = data(await shop("GET", "", { lang: "ar" }));
+    const kitchen = all.categories.find((c) => c.key === "kitchen_care");
+    assert.deepEqual([kitchen.icon, kitchen.tint, kitchen.nameEn, kitchen.nameAr.length > 0, typeof kitchen.order, "photo" in kitchen], ["utensils", "#b38446", "Kitchen Care", true, "number", true]);
+    const product = all.products.find((x) => x.stock.state !== "out");
+    assert.ok(typeof product.stock.count === "number" && product.stock.count > 0 && typeof product.usedByTeam === "boolean");
+
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "G6 Shopper", phone, password: PASSWORD, acceptedLegal: legal } }));
+    const token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    expectError(await call("GET", "/api/v1/shop/cart", { headers: { "X-Device-Id": "", "X-Platform": "android", "X-App-Version": "1.0.0" } }), 200, "CART_NEEDS_DEVICE");
+    data(await shop("POST", "/cart", { token, body: { productId: product.id, qty: 1 } }));
+    const address = data(await call("POST", "/api/v1/addresses", { token, body: { label: "Home", area: "al_sadd", street: "G6 St", lat: 25.2854, lng: 51.531 } }), 201);
+    const order = data(await shop("POST", "/orders", { token, body: { delivery: { type: "standard" }, addressId: address.id, payMethod: "cash" } }), 201);
+    const row = data(await shop("GET", "/orders", { token })).items.find((o) => o.id === order.id);
+    assert.deepEqual([row.summary.items[0].productId, row.summary.items[0].qty, row.summary.more], [product.id, 1, 0]);
+    const one = data(await shop("GET", `/orders/${order.id}`, { token }));
+    assert.deepEqual([one.payment.status, one.payment.amount, one.payment.paidAt, one.payment.receiptNo, one.payment.cardLast4], ["due", one.total, null, null, null]);
+    assert.deepEqual([one.items[0].category, one.history[0].kind, one.history[0].status, one.history[0].by], [product.category, "status", "placed", "you"]);
+    assert.equal(one.mapUrl, "https://www.google.com/maps?q=25.2854,51.531");
+    assert.equal(data(await shop("GET", `/orders/${order.id}/track`, { token })).mapUrl, one.mapUrl);
+    expectError(await shop("GET", `/orders/${order.id}/receipt`, { token }), 200, "SHOP_RECEIPT_NOT_READY");
+    const cancelled = data(await shop("POST", `/orders/${order.id}/cancel`, { token }));
+    assert.deepEqual([cancelled.status, cancelled.payment.status], ["cancelled", "void"]);
+    const times = data(await shop("GET", "/delivery", { token }));
+    assert.ok(times.visit === null || ("endAt" in times.visit && "address" in times.visit));
   });
 });

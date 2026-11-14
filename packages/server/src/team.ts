@@ -142,7 +142,21 @@ export async function listTeam(q: Queryable, companyId: string) {
   );
   const trainedFor = new Set(rows.filter((r) => r.status === "active").flatMap((r) => r.skills));
   const uncovered = services.filter((s) => offered.rows.some((o) => o.type_key === s.key) && !trainedFor.has(s.key));
-  return { members: rows.map(presentMember), services, days: DAY_KEYS, uncovered };
+  // Each member's jobs and site visits today (Qatar), done or still to come: the team's load at a glance
+  const today = await q.query<{ staff_id: string; n: number }>(
+    `SELECT staff_id, count(*)::int AS n FROM (
+       SELECT a.staff_id FROM booking_assignments a JOIN bookings b ON b.id = a.booking_id
+        WHERE b.company_id = $1 AND a.removed_at IS NULL AND b.status IN ('assigned', 'in_progress', 'completed')
+          AND (b.start_at AT TIME ZONE 'Asia/Qatar')::date = (now() AT TIME ZONE 'Asia/Qatar')::date
+       UNION ALL
+       SELECT v.staff_id FROM booking_site_visits v JOIN bookings b ON b.id = v.booking_id
+        WHERE b.company_id = $1 AND v.staff_id IS NOT NULL AND v.status IN ('scheduled', 'done')
+          AND (v.start_at AT TIME ZONE 'Asia/Qatar')::date = (now() AT TIME ZONE 'Asia/Qatar')::date
+     ) t GROUP BY staff_id`,
+    [companyId],
+  );
+  const load = new Map(today.rows.map((r) => [r.staff_id, r.n]));
+  return { members: rows.map((r) => ({ ...presentMember(r), jobsToday: load.get(r.id) ?? 0 })), services, days: DAY_KEYS, uncovered };
 }
 
 async function loadMember(q: Queryable, companyId: string, id: string, lock = false) {

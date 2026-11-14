@@ -35,6 +35,7 @@ export function presentProfile(row: ProfileRow, locale: Locale): Profile {
     twoFactorEnabled: row.two_factor_enabled,
     lastLoginAt: toIso(row.last_login_at),
     createdAt: toIso(row.created_at),
+    photo: row.photo_id && row.photo_at ? { url: `/api/v1/profile/photo?v=${row.photo_id}`, updatedAt: row.photo_at.toISOString() } : null,
   };
 }
 
@@ -42,7 +43,7 @@ export async function getProfile(memberId: string, locale: Locale, q?: Queryable
   const row = await findProfileRow(memberId, q);
   if (!row) throw new AppError("MEMBER_NOT_FOUND", "Member not found");
   // Terms / Privacy versions still to accept: the app shows them before anything else when not empty
-  return { ...presentProfile(row, locale), legalPending: await pendingLegal(memberId) };
+  return { ...presentProfile(row, locale), legalPending: await pendingLegal(memberId, locale) };
 }
 
 const phoneTaken = () => new AppError("PHONE_ALREADY_EXISTS", "An account with this mobile number already exists");

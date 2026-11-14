@@ -1,22 +1,26 @@
 import { z } from "zod";
-import { paymentOnDeliver, SHOP_NEXT, shopNotice, SLOT_IDS, type ShopOrderStatus } from "@cleany/rules/shop";
-import { cancelShopOrder, presentShopOrder, SHOP_ORDER_SELECT, shopOrderEvents, shopOrderItems, type ShopOrderRow } from "@cleany/server/shop";
+import { paymentOnDeliver, SHOP_NEXT, shopNotice, SLOT_IDS, teamCanCancel, type ShopOrderStatus } from "@cleany/rules/shop";
+import { bookingFileFor, fileResponse } from "@cleany/server/booking-files";
+import { acceptShopOrder, cancelShopOrder, presentShopOrder, SHOP_ORDER_SELECT, shopDeliveryPhotos, shopOrderEvents, shopOrderItems, type ShopOrderRow } from "@cleany/server/shop";
 import { audit } from "@/lib/audit";
 import { db, queryOne, queryRows, withTransaction } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { ok } from "@/lib/response";
+import { getPrivate } from "@/lib/storage";
 import { parseBody, parseQuery, route } from "@/middleware/route";
 import { notifyMember } from "@/modules/notifications/notifications.service";
 
 // Cleany Shop -> Shop orders (shopOrders.manage): by delivery day and window, each moved on one step at a time
-// (packed → out for delivery with a driver → delivered, cash or card collected), or cancelled with the stock back and
-// an online payment refunded. Orders coming with a visit show the visit, so the team takes them. The customer is told
-// at each step (the app's bell, push and email).
+// (accepted → packed → out for delivery with a driver → delivered, cash or card collected), or cancelled with the stock
+// back and an online payment refunded. Orders coming with a visit show the visit, so the team takes them. Cleany's own
+// company runs the same orders in the Team app (it accepts them and gives each delivery to a team member: `staff`).
+// The customer is told at each step (the app's bell, push and email).
 
 const blank = (v: unknown) => (v === "" || v === null ? undefined : v);
 const UUID = /^[0-9a-f-]{36}$/i;
 
 const TAB_SQL = {
+  to_accept: "o.status = 'placed'",
   to_pack: "o.status = 'confirmed'",
   to_send: "o.status = 'packed'",
   out: "o.status = 'out_for_delivery'",
@@ -26,7 +30,7 @@ const TAB_SQL = {
 } as const;
 
 const listQuery = z.object({
-  tab: z.preprocess(blank, z.enum(["to_pack", "to_send", "out", "delivered", "cancelled", "all"]).default("to_pack")),
+  tab: z.preprocess(blank, z.enum(["to_accept", "to_pack", "to_send", "out", "delivered", "cancelled", "all"]).default("to_accept")),
   /** The delivery day ("2026-11-20") and window */
   day: z.preprocess(blank, z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()),
   slot: z.preprocess(blank, z.enum([...SLOT_IDS, "visit"]).optional()),
@@ -44,7 +48,7 @@ const listQuery = z.object({
   pageSize: z.preprocess(blank, z.coerce.number().int().min(1).max(100).default(20)),
 });
 
-// GET /api/v1/shop/orders?tab=to_pack|to_send|out|delivered|cancelled|all&day&slot=w10|w14|w18|visit&q&memberId&payMethod&from&to&sort=delivery|newest|oldest|total&page&pageSize -> { items, total, page, pageSize, counts }
+// GET /api/v1/shop/orders?tab=to_accept|to_pack|to_send|out|delivered|cancelled|all&day&slot=w10|w14|w18|visit&q&memberId&payMethod&from&to&sort=delivery|newest|oldest|total&page&pageSize -> { items, total, page, pageSize, counts }
 export const listRoute = route(
   async ({ req }) => {
     const q = parseQuery(req, listQuery);
@@ -74,17 +78,39 @@ export const listRoute = route(
 async function load(id: string) {
   const r = UUID.test(id) ? await queryOne<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE o.id = $1`, [id]) : null;
   if (!r) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
-  const [items, events] = await Promise.all([shopOrderItems(db, [r.id]), shopOrderEvents(db, r.id)]);
+  const [items, events, photos] = await Promise.all([shopOrderItems(db, [r.id]), shopOrderEvents(db, r.id), shopDeliveryPhotos(db, r.id)]);
   const o = presentShopOrder(r);
-  return { ...o, items: items.get(r.id) ?? [], events, next: SHOP_NEXT[o.status as ShopOrderStatus] ?? null, canCancel: ["confirmed", "packed", "out_for_delivery"].includes(o.status) };
+  return {
+    ...o,
+    items: items.get(r.id) ?? [],
+    // The photos taken when it was delivered (the Team app)
+    deliveryPhotos: photos.map((f) => ({ ...f, url: `/api/v1/shop/orders/${r.id}/files/${f.id}` })),
+    events,
+    next: SHOP_NEXT[o.status as ShopOrderStatus] ?? null,
+    canCancel: teamCanCancel(o.status),
+  };
 }
 
-// GET /api/v1/shop/orders/:id -> the order with its items, timeline (`events`), the next step (`next`) and `canCancel`
+// GET /api/v1/shop/orders/:id/files/:fileId -> a photo taken when it was delivered
+export const fileRoute = route<{ id: string; fileId: string }>(
+  async ({ params }) => {
+    if (!UUID.test(params.id)) throw new AppError("FILE_NOT_FOUND", "This file doesn't exist");
+    const file = await bookingFileFor(db, params.id, params.fileId, "shop_order");
+    const body = await getPrivate(file.storage_key);
+    if (!body) throw new AppError("FILE_NOT_FOUND", "This file doesn't exist");
+    return fileResponse(file, body);
+  },
+  { permission: "shopOrders.manage" },
+);
+
+// GET /api/v1/shop/orders/:id -> the order with its items, timeline (`events`), the next step (`next`: confirmed is
+// accepting it) and `canCancel`; `staff`: the team member delivering it (given in the Team app); `deliveryPhotos`
 export const detailRoute = route<{ id: string }>(async ({ params }) => ok(await load(params.id)), { permission: "shopOrders.manage" });
 
 const statusBody = z.object({
-  status: z.enum(["packed", "out_for_delivery", "delivered"]),
-  /** Out for delivery: who takes it (not for an order coming with a visit) */
+  /** confirmed: accepting a new order */
+  status: z.enum(["confirmed", "packed", "out_for_delivery", "delivered"]),
+  /** Out for delivery: who takes it (not for an order coming with a visit, nor one with its team member) */
   driverId: z.string().uuid().optional(),
   /** Delivered, paid on delivery: false when the money couldn't be collected */
   collected: z.boolean().default(true),
@@ -96,7 +122,7 @@ const tell = async (memberId: string, kind: Parameters<typeof shopNotice>[0], v:
   await notifyMember(memberId, kind, { titleEn: n.title.en, titleAr: n.title.ar, bodyEn: n.body.en, bodyAr: n.body.ar, data }).catch((error) => console.error("[dashboard-api] shop notice", error));
 };
 
-// POST /api/v1/shop/orders/:id/status { status: packed|out_for_delivery|delivered, driverId?, collected?, note? } -> the order
+// POST /api/v1/shop/orders/:id/status { status: confirmed|packed|out_for_delivery|delivered, driverId?, collected?, note? } -> the order
 //   WRONG_STEP: not the next step · DRIVER_REQUIRED · DRIVER_NOT_FOUND
 export const statusRoute = route<{ id: string }>(
   async ({ req, params, user }) => {
@@ -105,14 +131,15 @@ export const statusRoute = route<{ id: string }>(
     if (SHOP_NEXT[cur.status as ShopOrderStatus] !== b.status) throw new AppError("WRONG_STEP", "This isn't the order's next step. Refresh to see where it stands.");
     const visit = cur.delivery.type === "visit";
     if (b.status === "out_for_delivery" && !visit) {
-      if (!b.driverId) throw new AppError("DRIVER_REQUIRED", "Choose the driver");
-      if (!(await queryOne(`SELECT 1 FROM shop_drivers WHERE id = $1 AND is_active AND deleted_at IS NULL`, [b.driverId]))) throw new AppError("DRIVER_NOT_FOUND", "This driver doesn't exist");
+      if (!b.driverId && !cur.staff) throw new AppError("DRIVER_REQUIRED", "Choose the driver");
+      if (b.driverId && !(await queryOne(`SELECT 1 FROM shop_drivers WHERE id = $1 AND is_active AND deleted_at IS NULL`, [b.driverId]))) throw new AppError("DRIVER_NOT_FOUND", "This driver doesn't exist");
     }
     await withTransaction(async (tx) => {
+      if (b.status === "confirmed") return void (await acceptShopOrder(tx, cur.id, { type: "admin", id: user.id }, false));
       const locked = await tx.query<{ status: string; payment_status: string }>(`SELECT status, payment_status FROM shop_orders WHERE id = $1 FOR UPDATE`, [cur.id]);
       if (locked.rows[0]?.status !== cur.status) throw new AppError("WRONG_STEP", "This order has just changed. Refresh to see where it stands.");
       if (b.status === "packed") await tx.query(`UPDATE shop_orders SET status = 'packed', packed_at = now() WHERE id = $1`, [cur.id]);
-      if (b.status === "out_for_delivery") await tx.query(`UPDATE shop_orders SET status = 'out_for_delivery', out_at = now(), driver_id = $2 WHERE id = $1`, [cur.id, visit ? null : b.driverId]);
+      if (b.status === "out_for_delivery") await tx.query(`UPDATE shop_orders SET status = 'out_for_delivery', out_at = now(), driver_id = $2 WHERE id = $1`, [cur.id, visit ? null : (b.driverId ?? null)]);
       if (b.status === "delivered") {
         const pay = b.collected ? paymentOnDeliver(locked.rows[0].payment_status) : locked.rows[0].payment_status;
         await tx.query(`UPDATE shop_orders SET status = 'delivered', delivered_at = now(), payment_status = $2 WHERE id = $1`, [cur.id, pay]);
@@ -121,7 +148,8 @@ export const statusRoute = route<{ id: string }>(
       await tx.query(`INSERT INTO shop_order_events (order_id, kind, status, note, actor_type, actor_id) VALUES ($1, 'status', $2, $3, 'admin', $4)`, [cur.id, b.status, b.note || null, user.id]);
     });
     const data = { shopOrderId: cur.id, ref: cur.ref };
-    await tell(cur.customer.id, b.status === "packed" ? "shop_packed" : b.status === "out_for_delivery" ? "shop_out" : "shop_delivered", { ref: cur.ref, visit }, data);
+    const kind = ({ confirmed: "shop_accepted", packed: "shop_packed", out_for_delivery: "shop_out", delivered: "shop_delivered" } as const)[b.status];
+    await tell(cur.customer.id, kind, { ref: cur.ref, visit }, data);
     await audit(req, user.id, { action: "shop_order.status", entityType: "shop_order", entityId: cur.id, summary: `${cur.ref} → ${b.status}${b.status === "delivered" && !b.collected ? " (not collected)" : ""}` });
     return ok(await load(cur.id));
   },

@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import { controlClass, Input } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { DragHandle, useRowDrag } from "@/components/ui/row-drag";
 import { Spinner } from "@/components/ui/spinner";
@@ -118,6 +118,7 @@ function AreasPanel({ canManage }) {
                   </p>
                 </div>
                 {!a.isActive && <Badge tone="warning">{t("off")}</Badge>}
+                {a.boundary && <Badge tone="brand">{t("outlineSet")}</Badge>}
                 <Switch
                   checked={a.isActive}
                   label={t("showLabel", { name })}
@@ -153,7 +154,12 @@ function AreaDialog({ area, onClose }) {
   const errorMessage = useErrorMessage();
   const create = useCreateArea();
   const update = useUpdateArea();
-  const [v, setV] = useState({ nameEn: area?.nameEn ?? "", nameAr: area?.nameAr ?? "" });
+  const [v, setV] = useState({
+    nameEn: area?.nameEn ?? "",
+    nameAr: area?.nameAr ?? "",
+    zones: (area?.zones ?? []).join(", "),
+    boundary: area?.boundary ? JSON.stringify(area.boundary) : "",
+  });
   const [error, setError] = useState(null);
   const submit = (e) => {
     e.preventDefault();
@@ -165,8 +171,14 @@ function AreaDialog({ area, onClose }) {
       },
       onError: (err) => setError(errorMessage(err)),
     };
-    if (area) update.mutate({ key: area.key, ...v }, done);
-    else create.mutate(v, done);
+    // Zones: numbers separated by commas or spaces; the outline: GeoJSON as pasted (empty removes it)
+    const zones = v.zones
+      .split(/[\s,،]+/)
+      .map((z) => Number(z))
+      .filter((n) => Number.isInteger(n) && n > 0);
+    const body = { nameEn: v.nameEn, nameAr: v.nameAr, zones, boundary: v.boundary.trim() || null };
+    if (area) update.mutate({ key: area.key, ...body }, done);
+    else create.mutate(body, done);
   };
   return (
     <Dialog open onClose={onClose} title={area ? t("editTitle") : t("addTitle")} closeLabel={tc("close")}>
@@ -176,6 +188,20 @@ function AreaDialog({ area, onClose }) {
         </Field>
         <Field label={t("nameAr")} htmlFor="area-ar">
           <Input id="area-ar" dir="rtl" lang="ar" maxLength={80} value={v.nameAr} onChange={(e) => setV((s) => ({ ...s, nameAr: e.target.value }))} />
+        </Field>
+        <Field label={t("zones")} htmlFor="area-zones" hint={t("zonesHint")}>
+          <Input id="area-zones" dir="ltr" inputMode="numeric" maxLength={300} value={v.zones} onChange={(e) => setV((s) => ({ ...s, zones: e.target.value }))} />
+        </Field>
+        <Field label={t("outline")} htmlFor="area-outline" hint={t("outlineHint")}>
+          <textarea
+            id="area-outline"
+            dir="ltr"
+            rows={4}
+            spellCheck={false}
+            className={cn(controlClass, "h-auto py-2 font-mono text-[12px]")}
+            value={v.boundary}
+            onChange={(e) => setV((s) => ({ ...s, boundary: e.target.value }))}
+          />
         </Field>
         {error && (
           <p role="alert" className="text-danger text-sm">

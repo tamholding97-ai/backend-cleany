@@ -1,3 +1,4 @@
+import { NOTICE_TYPE_SQL } from "@cleany/rules/notices";
 import { db, queryOne, queryRows, type Queryable } from "@/lib/db";
 import type { BroadcastRow, NotificationContent, NotificationKind, NotificationTypeKey, NotificationTypeRow } from "./notifications.types";
 import type { AudienceQuery, SendBroadcastBody } from "./notifications.validation";
@@ -149,6 +150,8 @@ export interface DeliveryTarget {
   data: Record<string, string>;
   /** The member's unread notifications (the iPhone badge) */
   unread: number;
+  /** The member's push switch for the notification's type (the app's Notifications settings) */
+  push_on: boolean;
 }
 
 /** Each notification with each active device of its member (one row with nulls when there is none). */
@@ -156,7 +159,8 @@ export function findDeliveryTargets(notificationIds: string[]) {
   return queryRows<DeliveryTarget>(
     `SELECT n.id AS notification_id, d.id AS device_row_id, d.fcm_token, d.locale,
             n.kind, n.title_en, n.title_ar, n.body_en, n.body_ar, n.data,
-            (SELECT count(*)::int FROM notifications u WHERE u.member_id = n.member_id AND u.read_at IS NULL) AS unread
+            (SELECT count(*)::int FROM notifications u WHERE u.member_id = n.member_id AND u.read_at IS NULL) AS unread,
+            COALESCE((SELECT s.push FROM member_notification_settings s WHERE s.member_id = n.member_id AND s.type_key = ${NOTICE_TYPE_SQL("n")}), true) AS push_on
      FROM notifications n
      JOIN members m ON m.id = n.member_id
      LEFT JOIN member_devices d ON d.member_id = n.member_id AND d.is_active AND d.fcm_token IS NOT NULL
@@ -191,8 +195,7 @@ export async function finishBroadcast(id: string, s: { pushed: number; failed: n
 }
 
 const BROADCAST_SELECT = `
-  SELECT b.*, ct.name_en AS card_type_name_en, ct.name_ar AS card_type_name_ar,
-         nt.name_en AS type_name_en, nt.name_ar AS type_name_ar,
+  SELECT b.*, nt.name_en AS type_name_en, nt.name_ar AS type_name_ar,
          m.name AS member_name, m.email AS member_email, u.name AS sent_by_name
   FROM notification_broadcasts b
   JOIN notification_types nt ON nt.key = b.type_key
@@ -240,14 +243,15 @@ export function findMemberPushDevices(memberId: string) {
 
 /** Who an email copy goes to: the member (signed-in states only), the support address, and whether members may turn this type off. */
 export function findEmailTarget(notificationId: string, typeKey: NotificationTypeKey) {
-  return queryOne<{ email: string | null; name: string | null; status: string; support_email: string | null; can_turn_off: boolean }>(
+  return queryOne<{ email: string | null; name: string | null; status: string; support_email: string | null; can_turn_off: boolean; email_on: boolean }>(
     `SELECT m.email, m.name, m.status, (SELECT email FROM support_contact WHERE id = 1) AS support_email,
-            COALESCE((SELECT t.member_can_turn_off FROM notification_types t WHERE t.key = $2), false) AS can_turn_off
+            COALESCE((SELECT t.member_can_turn_off FROM notification_types t WHERE t.key = $2), false) AS can_turn_off,
+            COALESCE((SELECT s.email FROM member_notification_settings s WHERE s.member_id = n.member_id AND s.type_key = $2), true) AS email_on
      FROM notifications n JOIN members m ON m.id = n.member_id WHERE n.id = $1`,
     [notificationId, typeKey],
   );
 }
 
-export async function setEmailResult(notificationId: string, status: "sent" | "failed" | "no_email" | "not_configured" | "skipped") {
+export async function setEmailResult(notificationId: string, status: "sent" | "failed" | "no_email" | "not_configured" | "skipped" | "off") {
   await db.query(`UPDATE notifications SET email_status = $2, emailed_at = CASE WHEN $2 = 'sent' THEN now() END WHERE id = $1`, [notificationId, status]);
 }

@@ -1,4 +1,5 @@
 import { versionStatus } from "@/lib/app-version";
+import { maintenance } from "@/lib/request-checks";
 import { logError } from "@/lib/error-log";
 import { Errors } from "@/lib/errors";
 import { hitRateLimit } from "@/lib/rate-limit";
@@ -9,10 +10,14 @@ import { reportActivity, reportUsage } from "./app.service";
 import { reportActivityBody, reportErrorBody, reportUsageBody } from "./app.validation";
 
 // GET /api/v1/app/version  (public) - call at app start with X-Platform + X-App-Version:
-// { updateRequired, updateAvailable, minVersion, latestVersion, storeUrl, message, apiVersion }
-// (set by the super admin in the dashboard: Super Admin -> App versions)
+// { updateRequired, updateAvailable, minVersion, latestVersion, storeUrl, message, apiVersion, maintenance: { on, message, until } }
+// (set by the super admin in the dashboard: Super Admin -> App versions, and Settings -> maintenance). It answers during
+// maintenance too, so the app can show its maintenance screen at start.
 export const version = publicRoute(
-  async ({ client, locale }) => ok(await versionStatus(client.platform ?? "android", client.appVersion, locale)),
+  async ({ client, locale }) => {
+    const [status, m] = await Promise.all([versionStatus(client.platform ?? "android", client.appVersion, locale), maintenance()]);
+    return ok({ ...status, maintenance: { on: m.enabled, message: m.enabled ? (m.message[locale] ?? m.message.en ?? null) : null, until: m.enabled && m.until ? m.until.toISOString() : null } });
+  },
   { skipVersionCheck: true, skipMaintenance: true, empty: null },
 );
 

@@ -1,6 +1,29 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cartTotals, deliveryDays, nextDayWindow, paymentOnCancel, paymentOnDeliver, readShopSettings, SHOP_DEFAULTS, shopNotice, standardWindow, stockState, trackOrder, visitFits, windowLabel } from "../src/shop";
+import {
+  cartTotals,
+  companyCanReject,
+  customerCanCancel,
+  deliveryDays,
+  deliverySteps,
+  nextDayWindow,
+  paymentOnCancel,
+  paymentOnDeliver,
+  readShopSettings,
+  SHOP_DEFAULTS,
+  SHOP_NEXT,
+  shopNotice,
+  shopOrderTab,
+  shopReceiptReady,
+  shopSteps,
+  shopWindow,
+  standardWindow,
+  stockState,
+  teamCanCancel,
+  trackOrder,
+  visitFits,
+  windowLabel,
+} from "../src/shop";
 
 const at = (iso: string) => new Date(iso);
 
@@ -66,4 +89,37 @@ test("what the customer is told", () => {
   assert.match(windowLabel("2026-11-21", "w14").ar, /2 م–6 م/);
   assert.equal(shopNotice("shop_placed", { ref: "CS-2026-0141", when: windowLabel("2026-11-21", "w14") }).body.en, "CS-2026-0141: delivery Sat 21 Nov, 2 PM–6 PM.");
   assert.match(shopNotice("shop_cancelled", { ref: "CS-2026-0141", refund: true }).body.en, /refunded/);
+  assert.equal(shopNotice("shop_cancelled", { ref: "CS-2026-0141", reason: "Out of stock, sorry." }).body.en, "CS-2026-0141 was cancelled. Out of stock, sorry.");
+  assert.equal(shopNotice("shop_accepted", { ref: "CS-2026-0141" }).title.en, "Order accepted");
+});
+
+test("a new order waits to be accepted; who may cancel it when; the Team app's tabs", () => {
+  assert.equal(SHOP_NEXT.placed, "confirmed");
+  const all = ["placed", "confirmed", "packed", "out_for_delivery", "delivered", "cancelled"];
+  assert.deepEqual(all.filter(customerCanCancel), ["placed", "confirmed"]);
+  assert.deepEqual(all.filter(companyCanReject), ["placed", "confirmed"]);
+  assert.deepEqual(all.filter(teamCanCancel), ["placed", "confirmed", "packed", "out_for_delivery"]);
+  assert.deepEqual(all.map(shopOrderTab), ["new", "current", "current", "current", "past", "past"]);
+  assert.equal(trackOrder({ status: "placed", deliveryType: "window", day: "2026-11-19", slot: "w14", outAt: null, deliveredAt: null }, at("2026-11-19T06:00:00Z")).phase, "waiting");
+});
+
+test("the delivery's steps in the Team app, the customer's timeline and the receipt", () => {
+  assert.deepEqual(shopWindow("w14"), { from: "14:00", to: "18:00" });
+  assert.equal(shopWindow(null), null);
+  assert.deepEqual(deliverySteps({ status: "placed", deliveryType: "window", pickedUp: false }), { pickUp: false, onTheWay: false, deliver: false });
+  assert.deepEqual(deliverySteps({ status: "confirmed", deliveryType: "window", pickedUp: false }), { pickUp: true, onTheWay: true, deliver: true });
+  assert.deepEqual(deliverySteps({ status: "packed", deliveryType: "window", pickedUp: true }), { pickUp: false, onTheWay: true, deliver: true });
+  assert.deepEqual(deliverySteps({ status: "out_for_delivery", deliveryType: "window", pickedUp: true }), { pickUp: false, onTheWay: false, deliver: true });
+  assert.deepEqual(deliverySteps({ status: "confirmed", deliveryType: "visit", pickedUp: false }), { pickUp: true, onTheWay: false, deliver: true });
+  assert.deepEqual(deliverySteps({ status: "delivered", deliveryType: "window", pickedUp: true }), { pickUp: false, onTheWay: false, deliver: false });
+
+  const times = { placed: "2026-11-19T06:00:00.000Z", accepted: "2026-11-19T06:10:00.000Z", packed: null, out: null, delivered: null, cancelled: null };
+  const steps = shopSteps({ status: "confirmed", deliveryType: "window", times });
+  assert.deepEqual(steps.map((x) => [x.key, x.done, x.current]), [["placed", true, false], ["confirmed", true, true], ["packed", false, false], ["out_for_delivery", false, false], ["delivered", false, false]]);
+  assert.equal(shopSteps({ status: "placed", deliveryType: "visit", times })[3].label.en, "With your team");
+  const cancelled = shopSteps({ status: "cancelled", deliveryType: "window", times: { ...times, cancelled: "2026-11-19T07:00:00.000Z" } });
+  assert.deepEqual(cancelled.map((x) => x.key), ["placed", "confirmed", "cancelled"]);
+  assert.equal(cancelled.at(-1)?.current, true);
+
+  assert.deepEqual([shopReceiptReady("delivered", "collected"), shopReceiptReady("confirmed", "paid"), shopReceiptReady("confirmed", "due"), shopReceiptReady("cancelled", "paid")], [true, true, false, false]);
 });
