@@ -828,7 +828,7 @@ describe("Cleany Shop: the catalogue, a guest's cart joining the customer's, che
     const key = randomUUID();
     order = data(await shop("POST", "/orders", { token, body, headers: { "Idempotency-Key": key } }), 201);
     assert.match(order.ref, /^CS-\d{4}-\d{4}$/);
-    assert.deepEqual([order.status, order.total, order.fee, order.payment.status, order.items.length, order.can.cancel], ["confirmed", 46, 10, "due", 1, true]);
+    assert.deepEqual([order.status, order.total, order.fee, order.payment.status, order.items.length, order.can.cancel], ["placed", 46, 10, "due", 1, true]);
     assert.equal(data(await shop("POST", "/orders", { token, body, headers: { "Idempotency-Key": key } }), 201).id, order.id);
     assert.equal(data(await shop("GET", "/cart", { token })).count, 0);
     expectError(await shop("POST", "/orders", { token, body }), 400, "CART_EMPTY");
@@ -956,6 +956,8 @@ describe("Cleany Shop: Cleany's team packs the order, sends it with a driver and
     const driver = data(await admin("POST", "/api/v1/shop/drivers", { token: adminToken, body: { name: "E2E Rashid", phone: "+974 5555 0201", vanPlate: "777777" } }), 201);
     const step = (body) => admin("POST", `/api/v1/shop/orders/${order.id}/status`, { token: adminToken, body });
     expectError(await step({ status: "delivered" }), 400, "WRONG_STEP");
+    expectError(await step({ status: "packed" }), 400, "WRONG_STEP");
+    assert.equal(data(await step({ status: "confirmed" })).status, "confirmed");
     assert.equal(data(await step({ status: "packed" })).status, "packed");
     expectError(await call("POST", `/api/v1/shop/orders/${order.id}/cancel`, { token, body: {} }), 400, "TOO_LATE");
     expectError(await step({ status: "out_for_delivery" }), 400, "DRIVER_REQUIRED");
@@ -963,9 +965,9 @@ describe("Cleany Shop: Cleany's team packs the order, sends it with a driver and
     const track = data(await call("GET", `/api/v1/shop/orders/${order.id}/track`, { token }));
     assert.deepEqual([track.tracking.phase, track.driver.plate], ["driving", "777777"]);
     const done = data(await step({ status: "delivered" }));
-    assert.deepEqual([done.status, done.payment.status, done.next, done.events.filter((e) => e.kind === "status").map((e) => e.status)], ["delivered", "collected", null, ["confirmed", "packed", "out_for_delivery", "delivered"]]);
+    assert.deepEqual([done.status, done.payment.status, done.next, done.events.filter((e) => e.kind === "status").map((e) => e.status)], ["delivered", "collected", null, ["placed", "confirmed", "packed", "out_for_delivery", "delivered"]]);
     const kinds = data(await call("GET", "/api/v1/notifications", { token })).items.map((n) => n.kind);
-    for (const k of ["shop_placed", "shop_packed", "shop_out", "shop_delivered"]) assert.ok(kinds.includes(k), k);
+    for (const k of ["shop_placed", "shop_accepted", "shop_packed", "shop_out", "shop_delivered"]) assert.ok(kinds.includes(k), k);
     data(await admin("DELETE", `/api/v1/shop/drivers/${driver.id}`, { token: adminToken }));
   });
 });
@@ -1494,5 +1496,130 @@ describe("[step2d] the admin's helpers: the times to offer, the time of day's ho
     const booked = data(await company("POST", `/api/v1/orders/${quoted}/site-visit`, { token: cleany, body: { start: free.start, staffId: who.id } }));
     assert.equal(booked.order.status, "visit_scheduled");
     expectError(await company("GET", `/api/v1/orders/${id}/visit-slots`, { token: sidra }), 200, "WRONG_STEP", "not a quoted request");
+  });
+});
+
+// ---------------------------------------------------------------- the apps' requests: step 3, part 1
+
+describe("[step3a] Cleany Shop in the Team app: Cleany's company accepts or rejects an order and gives its delivery to a team member", () => {
+  const ANA = "5a1d0000-0000-4000-8102-000000000001";
+  const RAHUL = "5a1d0000-0000-4000-8102-000000000002";
+  const SIDRA_MARIA = "5a1d0000-0000-4000-8101-000000000001";
+  let token, cleany, sidra, order, ana, rahul;
+  const S = (path = "") => `/api/v1/shop/orders/${order.id}${path}`;
+  const staffSignIn = async (staffId) => {
+    const on = data(await company("POST", `/api/v1/team/${staffId}/login`, { token: cleany, body: { password: "cleany123" } }));
+    return data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: on.employeeId, password: "cleany123" } })).accessToken;
+  };
+  const notices = async (staffToken) => data(await company("GET", "/api/v1/staff/notices", { token: staffToken })).notices.filter((n) => n.data.shopOrderId === order.id).map((n) => n.kind);
+
+  test("[step3a] a new order waits to be accepted; Cleany's company sees it in New (a partner can't)", async () => {
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Shop Team App", phone, password: PASSWORD, acceptedLegal: legal } }));
+    token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    const product = data(await call("GET", "/api/v1/shop?q=Microfiber")).products[0];
+    data(await call("POST", "/api/v1/shop/cart", { token, body: { productId: product.id, qty: 2 } }));
+    const address = data(await call("POST", "/api/v1/addresses", { token, body: { area: "al_sadd", street: "Team App St", building: "7" } }), 201);
+    order = data(await call("POST", "/api/v1/shop/orders", { token, body: { delivery: { type: "standard" }, addressId: address.id, payMethod: "cash", contactPhone: "+974 5555 0150" } }), 201);
+    assert.deepEqual([order.status, order.can.cancel, order.times.accepted], ["placed", true, null]);
+    assert.ok(data(await call("GET", "/api/v1/shop/orders?active=true", { token })).items.some((o) => o.id === order.id));
+    assert.equal(data(await call("GET", "/api/v1/shop/orders?status=placed", { token })).items[0].id, order.id);
+
+    cleany = await companyLogin("ops@cleany.qa");
+    const list = data(await company("GET", "/api/v1/shop/orders?tab=new&pageSize=50", { token: cleany }));
+    const row = list.orders.find((o) => o.id === order.id);
+    assert.ok(row, "in New");
+    assert.deepEqual([row.tab, row.customer.phone, row.driver, row.delivery.type, row.itemCount], ["new", "+974 5555 0150", null, "standard", 2]);
+    assert.ok(list.counts.new >= 1 && list.total === list.counts.new && typeof list.counts.current === "number");
+    assert.ok(data(await company("GET", `/api/v1/shop/orders?tab=new&q=${order.ref}`, { token: cleany })).orders.length === 1);
+    const bell = data(await company("GET", "/api/v1/notices", { token: cleany })).notices;
+    assert.ok(bell.some((n) => n.kind === "shop_new" && n.data.shopOrderId === order.id), "Cleany's bell");
+
+    sidra = await companyLogin("ops@sidra.qa");
+    expectError(await company("GET", "/api/v1/shop/orders", { token: sidra }), 200, "CLEANY_ONLY");
+    expectError(await company("POST", S("/accept"), { token: sidra }), 400, "CLEANY_ONLY");
+  });
+
+  test("[step3a] the order's details; accepted (the customer told); then given to Ana, then to Rahul", async () => {
+    const one = data(await company("GET", S(), { token: cleany }));
+    assert.deepEqual(one.can, { accept: true, reject: true, assign: false });
+    assert.deepEqual([one.items.length, one.items[0].qty, "photo" in one.items[0], one.address.street, one.customer.email, one.events[0].status], [1, 2, true, "Team App St", null, "placed"]);
+    expectError(await company("POST", S("/assign"), { token: cleany, body: { staffId: ANA } }), 400, "WRONG_STEP");
+
+    const accepted = data(await company("POST", S("/accept"), { token: cleany }));
+    assert.deepEqual([accepted.status, accepted.tab, accepted.can], ["confirmed", "current", { accept: false, reject: true, assign: true }]);
+    assert.ok(accepted.times.accepted);
+    assert.deepEqual(accepted.events.at(-1).by, { type: "company_user", name: accepted.events.at(-1).by.name });
+    expectError(await company("POST", S("/accept"), { token: cleany }), 400, "WRONG_STEP");
+    const mine = data(await call("GET", `/api/v1/shop/orders/${order.id}`, { token }));
+    assert.deepEqual([mine.status, mine.can.cancel], ["confirmed", true]);
+    assert.ok(data(await call("GET", "/api/v1/notifications", { token })).items.some((n) => n.kind === "shop_accepted"));
+
+    const c = data(await company("GET", S("/candidates"), { token: cleany }));
+    assert.deepEqual([c.window.day, c.window.slot], [order.delivery.day, order.delivery.slot]);
+    const a = c.members.find((m) => m.id === ANA);
+    assert.ok(a && typeof a.onShift === "boolean" && a.jobs >= 0 && a.deliveries >= 0 && a.current === false);
+    assert.ok(!c.members.some((m) => m.id === SIDRA_MARIA), "only Cleany's own team");
+
+    ana = await staffSignIn(ANA);
+    rahul = await staffSignIn(RAHUL);
+    const toAna = data(await company("POST", S("/assign"), { token: cleany, body: { staffId: ANA } }));
+    assert.deepEqual([toAna.driver.id, toAna.driver.name, toAna.events.at(-1).kind, toAna.events.at(-1).note], [ANA, "Ana Reyes", "driver", "Ana Reyes"]);
+    assert.deepEqual(await notices(ana), ["delivery_assigned"]);
+    assert.equal(data(await company("GET", S("/candidates"), { token: cleany })).members.find((m) => m.id === ANA).current, true);
+    data(await company("POST", S("/assign"), { token: cleany, body: { staffId: ANA } }));
+    assert.deepEqual(await notices(ana), ["delivery_assigned"], "the same member again: nothing new");
+    assert.equal(data(await company("POST", S("/assign"), { token: cleany, body: { staffId: RAHUL } })).driver.name, "Rahul Nair");
+    assert.deepEqual(await notices(ana), ["delivery_removed", "delivery_assigned"]);
+    assert.deepEqual(await notices(rahul), ["delivery_assigned"]);
+    expectError(await company("POST", S("/assign"), { token: cleany, body: { staffId: SIDRA_MARIA } }), 400, "STAFF_NOT_FOUND");
+    expectError(await company("POST", S("/assign"), { token: cleany, body: {} }), 400, "VALIDATION_ERROR");
+    const current = data(await company("GET", "/api/v1/shop/orders?tab=current&pageSize=50", { token: cleany })).orders.find((o) => o.id === order.id);
+    assert.equal(current.driver.name, "Rahul Nair");
+  });
+
+  test("[step3a] rejected with a reason: cancelled, the customer told why, the driver told; too late after", async () => {
+    expectError(await company("POST", S("/reject"), { token: cleany, body: { reason: " " } }), 400, "VALIDATION_ERROR");
+    const reason = "Sorry, this product just ran out of stock.";
+    const rejected = data(await company("POST", S("/reject"), { token: cleany, body: { reason } }));
+    assert.deepEqual([rejected.status, rejected.tab, rejected.cancel.by, rejected.cancel.reason, rejected.payment.status, rejected.can], ["cancelled", "past", "company", reason, "void", { accept: false, reject: false, assign: false }]);
+    expectError(await company("POST", S("/reject"), { token: cleany, body: { reason } }), 400, "TOO_LATE");
+    expectError(await company("POST", S("/assign"), { token: cleany, body: { staffId: ANA } }), 400, "WRONG_STEP");
+    const told = data(await call("GET", "/api/v1/notifications", { token })).items.find((n) => n.kind === "shop_cancelled");
+    assert.ok(told && told.body.includes(reason), "the customer sees the reason");
+    assert.deepEqual(await notices(rahul), ["delivery_cancelled", "delivery_assigned"]);
+    assert.ok(data(await company("GET", "/api/v1/shop/orders?tab=past&pageSize=50", { token: cleany })).orders.some((o) => o.id === order.id));
+    expectError(await company("GET", `/api/v1/shop/orders/${randomUUID()}`, { token: cleany }), 200, "SHOP_ORDER_NOT_FOUND");
+  });
+
+  test("[step3a] the customer cancels an order still waiting: Cleany's bell says so", async () => {
+    const product = data(await call("GET", "/api/v1/shop?q=Microfiber")).products[0];
+    data(await call("POST", "/api/v1/shop/cart", { token, body: { productId: product.id, qty: 1 } }));
+    const address = data(await call("GET", "/api/v1/addresses", { token })).items[0];
+    const second = data(await call("POST", "/api/v1/shop/orders", { token, body: { delivery: { type: "standard" }, addressId: address.id, payMethod: "cash" } }), 201);
+    assert.equal(data(await call("POST", `/api/v1/shop/orders/${second.id}/cancel`, { token, body: {} })).status, "cancelled");
+    const bell = data(await company("GET", "/api/v1/notices", { token: cleany })).notices.filter((n) => n.data.shopOrderId === second.id).map((n) => n.kind);
+    assert.deepEqual(bell, ["shop_cancelled", "shop_new"]);
+  });
+
+  test("[step3a] the dashboard: To accept first, accepted there too; with a Team app driver it goes out without choosing one", { skip: !DASHBOARD_API_URL || !process.env.ADMIN_EMAIL }, async () => {
+    const adminToken = data(await admin("POST", "/api/v1/auth/login", { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).accessToken;
+    const product = data(await call("GET", "/api/v1/shop?q=Microfiber")).products[0];
+    data(await call("POST", "/api/v1/shop/cart", { token, body: { productId: product.id, qty: 1 } }));
+    const address = data(await call("GET", "/api/v1/addresses", { token })).items[0];
+    const third = data(await call("POST", "/api/v1/shop/orders", { token, body: { delivery: { type: "standard" }, addressId: address.id, payMethod: "cash" } }), 201);
+    const first = data(await admin("GET", "/api/v1/shop/orders?pageSize=100", { token: adminToken }));
+    assert.ok(first.items.some((o) => o.id === third.id) && first.counts.to_accept === first.total, "To accept is the default tab");
+    const step = (body) => admin("POST", `/api/v1/shop/orders/${third.id}/status`, { token: adminToken, body });
+    assert.equal(data(await admin("GET", `/api/v1/shop/orders/${third.id}`, { token: adminToken })).next, "confirmed");
+    const accepted = data(await step({ status: "confirmed" }));
+    assert.deepEqual([accepted.status, accepted.next, accepted.canCancel, accepted.events.at(-1).by.type], ["confirmed", "packed", true, "admin"]);
+    data(await company("POST", `/api/v1/shop/orders/${third.id}/assign`, { token: cleany, body: { staffId: ANA } }));
+    data(await step({ status: "packed" }));
+    const out = data(await step({ status: "out_for_delivery" }));
+    assert.deepEqual([out.status, out.driver, out.staff.name, out.events.find((e) => e.kind === "driver").by.type], ["out_for_delivery", null, "Ana Reyes", "company_user"]);
+    assert.equal(data(await step({ status: "delivered" })).payment.status, "collected");
+    assert.ok(data(await call("GET", "/api/v1/notifications", { token })).items.some((n) => n.kind === "shop_accepted" && n.body.includes(third.ref)));
   });
 });

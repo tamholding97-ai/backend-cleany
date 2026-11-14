@@ -165,13 +165,22 @@ export const visitFits = (startAt: Date, now: Date) => startAt.getTime() - now.g
 
 // ---------------------------------------------------------------- orders
 
-export const SHOP_ORDER_STATUSES = ["confirmed", "packed", "out_for_delivery", "delivered", "cancelled"] as const;
+/**
+ * A shop order: placed (waiting to be accepted; since 14 November 2026) → confirmed (accepted) → packed (picked up) →
+ * out_for_delivery → delivered; or cancelled (the customer, until it's packed; Cleany's company rejecting it; Cleany's team)
+ */
+export const SHOP_ORDER_STATUSES = ["placed", "confirmed", "packed", "out_for_delivery", "delivered", "cancelled"] as const;
 export type ShopOrderStatus = (typeof SHOP_ORDER_STATUSES)[number];
 /** The one step forward from each status (the dashboard's button) */
-export const SHOP_NEXT: Partial<Record<ShopOrderStatus, ShopOrderStatus>> = { confirmed: "packed", packed: "out_for_delivery", out_for_delivery: "delivered" };
-/** The customer cancels until it's packed; Cleany's team until it's delivered */
-export const customerCanCancel = (status: string) => status === "confirmed";
-export const teamCanCancel = (status: string) => status === "confirmed" || status === "packed" || status === "out_for_delivery";
+export const SHOP_NEXT: Partial<Record<ShopOrderStatus, ShopOrderStatus>> = { placed: "confirmed", confirmed: "packed", packed: "out_for_delivery", out_for_delivery: "delivered" };
+/** The customer cancels until it's packed; Cleany's team until it's delivered; Cleany's company rejects it until it's packed */
+export const customerCanCancel = (status: string) => status === "placed" || status === "confirmed";
+export const teamCanCancel = (status: string) => status === "placed" || status === "confirmed" || status === "packed" || status === "out_for_delivery";
+export const companyCanReject = (status: string) => status === "placed" || status === "confirmed";
+/** The Team app's tabs for Cleany's company: new (to accept), current (accepted, under way), past */
+export const SHOP_ORDER_TABS = ["new", "current", "past"] as const;
+export type ShopOrderTab = (typeof SHOP_ORDER_TABS)[number];
+export const shopOrderTab = (status: string): ShopOrderTab => (status === "placed" ? "new" : status === "delivered" || status === "cancelled" ? "past" : "current");
 export const PAY_METHODS = ["online", "card_on_delivery", "cash"] as const;
 
 /** The payment's status when the order is placed, delivered or cancelled */
@@ -213,14 +222,16 @@ export function windowLabel(day: string, slot: string | null) {
   };
 }
 
-export const SHOP_NOTICE_KINDS = ["shop_placed", "shop_packed", "shop_out", "shop_delivered", "shop_cancelled", "shop_moved"] as const;
+export const SHOP_NOTICE_KINDS = ["shop_placed", "shop_accepted", "shop_packed", "shop_out", "shop_delivered", "shop_cancelled", "shop_moved"] as const;
 
 /** The customer's notification at each step of a shop order */
-export function shopNotice(kind: (typeof SHOP_NOTICE_KINDS)[number], v: { ref: string; when?: { en: string; ar: string }; visit?: boolean; refund?: boolean }) {
+export function shopNotice(kind: (typeof SHOP_NOTICE_KINDS)[number], v: { ref: string; when?: { en: string; ar: string }; visit?: boolean; refund?: boolean; reason?: string | null }) {
   const w = v.when ?? { en: "", ar: "" };
   switch (kind) {
     case "shop_placed":
       return { kind, title: { en: "Order placed", ar: "تم تقديم طلبك" }, body: v.visit ? { en: `${v.ref}: your team brings it on your next visit.`, ar: `${v.ref}: يحضره فريقك في زيارتك القادمة.` } : { en: `${v.ref}: delivery ${w.en}.`, ar: `${v.ref}: التوصيل ${w.ar}.` } };
+    case "shop_accepted":
+      return { kind, title: { en: "Order accepted", ar: "تم قبول طلبك" }, body: { en: `${v.ref}: we're getting it ready.`, ar: `${v.ref}: نجهّزه لك الآن.` } };
     case "shop_packed":
       return { kind, title: { en: "Your order is packed", ar: "تم تجهيز طلبك" }, body: { en: `${v.ref}: it's ready to go.`, ar: `${v.ref}: طلبك جاهز للانطلاق.` } };
     case "shop_out":
@@ -233,7 +244,9 @@ export function shopNotice(kind: (typeof SHOP_NOTICE_KINDS)[number], v: { ref: s
       return {
         kind,
         title: { en: "Order cancelled", ar: "تم إلغاء الطلب" },
-        body: v.refund ? { en: `${v.ref}: your payment is being refunded to your card.`, ar: `${v.ref}: يجري رد المبلغ إلى بطاقتك.` } : { en: `${v.ref} was cancelled.`, ar: `تم إلغاء ${v.ref}.` },
+        body: v.refund
+          ? { en: `${v.ref}: your payment is being refunded to your card.${v.reason ? ` ${v.reason}` : ""}`, ar: `${v.ref}: يجري رد المبلغ إلى بطاقتك.${v.reason ? ` ${v.reason}` : ""}` }
+          : { en: `${v.ref} was cancelled.${v.reason ? ` ${v.reason}` : ""}`, ar: `تم إلغاء ${v.ref}.${v.reason ? ` ${v.reason}` : ""}` },
       };
     case "shop_moved":
       return { kind, title: { en: "Delivery moved", ar: "تم تغيير موعد التوصيل" }, body: { en: `${v.ref}: your visit was cancelled, so your order comes ${w.en}, still free.`, ar: `${v.ref}: أُلغيت زيارتك، لذا يصلك طلبك ${w.ar} مجانًا.` } };

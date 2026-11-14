@@ -1,9 +1,22 @@
-import { nextDayWindow, paymentOnCancel, readShopSettings, shopNotice, trackOrder, windowLabel, type ShopSettings } from "@cleany/rules/shop";
+import { staffNotice, type StaffNoticeKind } from "@cleany/rules/orders";
+import {
+  companyCanReject,
+  customerCanCancel,
+  nextDayWindow,
+  paymentOnCancel,
+  readShopSettings,
+  shopNotice,
+  teamCanCancel,
+  trackOrder,
+  windowLabel,
+  type ShopSettings,
+} from "@cleany/rules/shop";
 import { addDays, qatarDay } from "@cleany/rules/team";
 import type { Queryable } from "./db";
 import { AppError } from "./errors";
 
-// Cleany Shop's orders, shared by the App API (the customer's orders, cancelling until packed) and the Dashboard API
+// Cleany Shop's orders, shared by the App API (the customer's orders, cancelling until packed), the Companies API
+// (Cleany's own company accepts them in the Team app and gives each delivery to a team member) and the Dashboard API
 // (Cleany Shop -> Shop orders). The rules are @cleany/rules/shop.
 
 export async function shopSettings(q: Queryable): Promise<ShopSettings> {
@@ -73,6 +86,12 @@ export interface ShopOrderRow {
   driver_name: string | null;
   driver_phone: string | null;
   driver_plate: string | null;
+  /** The delivery's team member (Cleany's company, the Team app) */
+  staff_id: string | null;
+  staff_name: string | null;
+  staff_name_ar: string | null;
+  staff_phone: string | null;
+  accepted_at: Date | null;
   cancel_reason: string | null;
   cancelled_by: string | null;
   packed_at: Date | null;
@@ -87,14 +106,16 @@ export const SHOP_ORDER_SELECT = `
   SELECT o.id, o.ref, o.member_id, m.name AS member_name, m.phone AS member_phone, m.email AS member_email, o.status, o.delivery_type,
          to_char(o.delivery_day, 'YYYY-MM-DD') AS delivery_day, o.delivery_slot, o.booking_id, b.ref AS booking_ref, b.status AS booking_status,
          b.start_at AS visit_start, o.address, o.area_key, ar.name_en AS area_en, ar.name_ar AS area_ar, o.contact_phone, o.notes, o.subtotal, o.fee, o.total,
-         o.pay_method, o.payment_status, o.driver_id, d.name AS driver_name, d.phone AS driver_phone, d.van_plate AS driver_plate, o.cancel_reason,
+         o.pay_method, o.payment_status, o.driver_id, d.name AS driver_name, d.phone AS driver_phone, d.van_plate AS driver_plate,
+         o.staff_id, st.name AS staff_name, st.name_ar AS staff_name_ar, st.phone AS staff_phone, o.accepted_at, o.cancel_reason,
          o.cancelled_by, o.packed_at, o.out_at, o.delivered_at, o.cancelled_at, o.created_at,
          (SELECT COALESCE(sum(i.qty), 0)::int FROM shop_order_items i WHERE i.order_id = o.id) AS items
     FROM shop_orders o
     JOIN members m ON m.id = o.member_id
     LEFT JOIN bookings b ON b.id = o.booking_id
     LEFT JOIN service_areas ar ON ar.key = o.area_key
-    LEFT JOIN shop_drivers d ON d.id = o.driver_id`;
+    LEFT JOIN shop_drivers d ON d.id = o.driver_id
+    LEFT JOIN company_staff st ON st.id = o.staff_id`;
 
 const iso = (d: Date | null) => d?.toISOString() ?? null;
 
@@ -120,9 +141,11 @@ export function presentShopOrder(r: ShopOrderRow, now = new Date()) {
     total: Number(r.total),
     payment: { method: r.pay_method, status: r.payment_status },
     driver: r.driver_id ? { id: r.driver_id, name: r.driver_name, phone: r.driver_phone, plate: r.driver_plate } : null,
+    /** The delivery's team member (Cleany's company gives it in the Team app) */
+    staff: r.staff_id ? { id: r.staff_id, name: r.staff_name, nameAr: r.staff_name_ar || null, phone: r.staff_phone } : null,
     tracking: trackOrder({ status: r.status, deliveryType: r.delivery_type, day: r.delivery_day, slot: r.delivery_slot, outAt: r.out_at, deliveredAt: r.delivered_at, visitStart: r.visit_start }, now),
     cancel: r.cancelled_at ? { at: iso(r.cancelled_at), by: r.cancelled_by, reason: r.cancel_reason } : null,
-    times: { placed: iso(r.created_at), packed: iso(r.packed_at), out: iso(r.out_at), delivered: iso(r.delivered_at), cancelled: iso(r.cancelled_at) },
+    times: { placed: iso(r.created_at), accepted: iso(r.accepted_at), packed: iso(r.packed_at), out: iso(r.out_at), delivered: iso(r.delivered_at), cancelled: iso(r.cancelled_at) },
     customer: { id: r.member_id, name: r.member_name, phone: r.member_phone, email: r.member_email },
     createdAt: r.created_at.toISOString(),
   };
@@ -142,35 +165,140 @@ export async function shopOrderItems(q: Queryable, orderIds: string[]) {
   return out;
 }
 
+/** The order's timeline; `by.name`: Cleany's admin, the company's login or the team member who did it */
 export async function shopOrderEvents(q: Queryable, orderId: string) {
   const { rows } = await q.query<{ id: string; kind: string; status: string | null; note: string | null; actor_type: string; actor_name: string | null; created_at: Date }>(
-    `SELECT e.id, e.kind, e.status, e.note, e.actor_type, u.name AS actor_name, e.created_at FROM shop_order_events e
+    `SELECT e.id, e.kind, e.status, e.note, e.actor_type, COALESCE(u.name, cu.name, st.name) AS actor_name, e.created_at FROM shop_order_events e
        LEFT JOIN users u ON e.actor_type = 'admin' AND u.id = e.actor_id
+       LEFT JOIN company_users cu ON e.actor_type = 'company_user' AND cu.id = e.actor_id
+       LEFT JOIN company_staff st ON e.actor_type = 'staff' AND st.id = e.actor_id
       WHERE e.order_id = $1 ORDER BY e.created_at, e.id`,
     [orderId],
   );
   return rows.map((e) => ({ id: e.id, kind: e.kind, status: e.status, note: e.note, by: { type: e.actor_type, name: e.actor_name }, at: e.created_at.toISOString() }));
 }
 
+// ---------------------------------------------------------------- telling Cleany's company and its team
+
+/** Cleany's own company (it runs the shop's orders in the Team app) */
+export async function cleanyCompanyId(q: Queryable) {
+  const { rows } = await q.query<{ id: string }>(`SELECT id FROM companies WHERE kind = 'cleany' AND deleted_at IS NULL LIMIT 1`);
+  return rows[0]?.id ?? null;
+}
+
+export type ShopCompanyNoticeKind = "shop_new" | "shop_cancelled" | "shop_moved";
+
+/** The bell of Cleany's company (its dashboard and the Team app), for a shop order */
+export async function noticeShopCompany(q: Queryable, kind: ShopCompanyNoticeKind, o: { id: string; ref: string }, when?: { en: string; ar: string }) {
+  const companyId = await cleanyCompanyId(q);
+  if (!companyId) return;
+  const w = when ?? { en: "", ar: "" };
+  const text = {
+    shop_new: { title: { en: "New shop order", ar: "طلب جديد من المتجر" }, body: { en: `${o.ref}: accept it and choose who delivers it.`, ar: `${o.ref}: اقبله واختر من يوصله.` } },
+    shop_cancelled: { title: { en: "Shop order cancelled", ar: "أُلغي طلب من المتجر" }, body: { en: `${o.ref} was cancelled.`, ar: `أُلغي ${o.ref}.` } },
+    shop_moved: { title: { en: "Shop order to deliver", ar: "طلب من المتجر لتوصيله" }, body: { en: `${o.ref}: the visit was cancelled, so it goes out ${w.en}. Choose who delivers it.`, ar: `${o.ref}: أُلغيت الزيارة، لذا يُرسَل ${w.ar}. اختر من يوصله.` } },
+  }[kind];
+  await q.query(`INSERT INTO company_notices (company_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [
+    companyId,
+    kind,
+    text.title.en,
+    text.title.ar,
+    text.body.en,
+    text.body.ar,
+    JSON.stringify({ shopOrderId: o.id, ref: o.ref }),
+  ]);
+}
+
+/** A team member's notice in the Team app, for a delivery (with its day and window) */
+export async function noticeShopStaff(
+  q: Queryable,
+  staffId: string,
+  kind: Extract<StaffNoticeKind, "delivery_assigned" | "delivery_removed" | "delivery_cancelled">,
+  o: { id: string; ref: string; day: string; slot: string | null },
+) {
+  const when = windowLabel(o.day, o.slot);
+  const n = staffNotice(kind, { ref: o.ref, when: kind === "delivery_assigned" ? when : undefined });
+  await q.query(
+    `INSERT INTO staff_notices (staff_id, company_id, kind, title_en, title_ar, body_en, body_ar, data)
+     SELECT s.id, s.company_id, $2, $3, $4, $5, $6, $7 FROM company_staff s WHERE s.id = $1`,
+    [staffId, kind, n.title.en, n.title.ar, n.body.en, n.body.ar, JSON.stringify({ shopOrderId: o.id, ref: o.ref, day: o.day, slot: o.slot })],
+  );
+}
+
+/** The customer's bell (push with Firebase) for a step of their order */
+export async function noticeShopCustomer(q: Queryable, memberId: string, kind: Parameters<typeof shopNotice>[0], v: Parameters<typeof shopNotice>[1], orderId: string) {
+  const n = shopNotice(kind, v);
+  await q.query(`INSERT INTO notifications (member_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [
+    memberId,
+    n.kind,
+    n.title.en,
+    n.title.ar,
+    n.body.en,
+    n.body.ar,
+    JSON.stringify({ shopOrderId: orderId, ref: v.ref }),
+  ]);
+}
+
+// ---------------------------------------------------------------- steps shared by the APIs
+
+export type ShopActor = { type: "customer" | "admin" | "company" | "staff" | "system"; id: string | null };
+/** shop_order_events.actor_type of who did it */
+const actorType = (a: ShopActor) => (a.type === "company" ? "company_user" : a.type);
+
+/**
+ * Accepts a new order (placed → confirmed) inside a transaction: Cleany's company in the Team app, or Cleany's team in
+ * the dashboard. The customer's bell says so (the dashboard tells them itself: `tell: false`). WRONG_STEP once it
+ * isn't waiting any more.
+ */
+export async function acceptShopOrder(tx: Queryable, id: string, by: ShopActor, tell = true) {
+  const { rows } = await tx.query<{ id: string; ref: string; member_id: string; status: string }>(`SELECT id, ref, member_id, status FROM shop_orders WHERE id = $1 FOR UPDATE`, [id]);
+  const o = rows[0];
+  if (!o) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
+  if (o.status !== "placed") throw new AppError("WRONG_STEP", o.status === "cancelled" ? "This order was cancelled" : "This order was already accepted");
+  await tx.query(`UPDATE shop_orders SET status = 'confirmed', accepted_at = now() WHERE id = $1`, [o.id]);
+  await tx.query(`INSERT INTO shop_order_events (order_id, kind, status, actor_type, actor_id) VALUES ($1, 'status', 'confirmed', $2, $3)`, [o.id, actorType(by), by.id]);
+  if (tell) await noticeShopCustomer(tx, o.member_id, "shop_accepted", { ref: o.ref }, o.id);
+  return { id: o.id, ref: o.ref, memberId: o.member_id };
+}
+
 /**
  * Cancels an order inside a transaction: the stock goes back, an online payment is refunded (on delivery: void), and
- * the timeline says who and why. The customer may until it's packed (TOO_LATE), Cleany's team until it's delivered.
+ * the timeline says who and why. The customer may until it's packed, Cleany's company (rejecting it) until it's packed,
+ * Cleany's team until it's delivered (TOO_LATE). Its team member and Cleany's company are told (not who did it).
  */
-export async function cancelShopOrder(tx: Queryable, id: string, by: { type: "customer" | "admin" | "system"; id: string | null; memberId?: string }, reason: string | null) {
-  const { rows } = await tx.query<{ id: string; ref: string; member_id: string; status: string; payment_status: string; pay_method: string }>(
-    `SELECT id, ref, member_id, status, payment_status, pay_method FROM shop_orders WHERE id = $1 ${by.memberId ? "AND member_id = $2" : ""} FOR UPDATE`,
+export async function cancelShopOrder(tx: Queryable, id: string, by: ShopActor & { memberId?: string }, reason: string | null) {
+  const { rows } = await tx.query<{ id: string; ref: string; member_id: string; status: string; payment_status: string; pay_method: string; staff_id: string | null; delivery_day: string; delivery_slot: string | null }>(
+    `SELECT id, ref, member_id, status, payment_status, pay_method, staff_id, to_char(delivery_day, 'YYYY-MM-DD') AS delivery_day, delivery_slot
+       FROM shop_orders WHERE id = $1 ${by.memberId ? "AND member_id = $2" : ""} FOR UPDATE`,
     by.memberId ? [id, by.memberId] : [id],
   );
   const o = rows[0];
   if (!o) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
-  const allowed = by.type === "customer" ? o.status === "confirmed" : ["confirmed", "packed", "out_for_delivery"].includes(o.status);
-  if (!allowed) throw new AppError("TOO_LATE", o.status === "cancelled" ? "This order is already cancelled" : by.type === "customer" ? "It's packed already, so it can't be cancelled" : "A delivered order can't be cancelled");
+  const allowed = by.type === "customer" ? customerCanCancel(o.status) : by.type === "company" ? companyCanReject(o.status) : teamCanCancel(o.status);
+  if (!allowed)
+    throw new AppError(
+      "TOO_LATE",
+      o.status === "cancelled"
+        ? "This order is already cancelled"
+        : by.type === "customer"
+          ? "It's packed already, so it can't be cancelled"
+          : by.type === "company"
+            ? "It's picked up already, so it can't be rejected"
+            : "A delivered order can't be cancelled",
+    );
   const items = await tx.query<{ product_id: string; qty: number }>(`SELECT product_id, qty FROM shop_order_items WHERE order_id = $1`, [o.id]);
   for (const i of items.rows) await moveStock(tx, i.product_id, i.qty, "cancel", { orderId: o.id, userId: by.type === "admin" ? by.id : null });
   const payment = paymentOnCancel(o.payment_status);
-  await tx.query(`UPDATE shop_orders SET status = 'cancelled', payment_status = $2, cancelled_at = now(), cancelled_by = $3, cancel_reason = $4 WHERE id = $1`, [o.id, payment, by.type, reason]);
-  await tx.query(`INSERT INTO shop_order_events (order_id, kind, status, note, actor_type, actor_id) VALUES ($1, 'status', 'cancelled', $2, $3, $4)`, [o.id, reason, by.type, by.id]);
-  if (payment !== o.payment_status) await tx.query(`INSERT INTO shop_order_events (order_id, kind, status, actor_type, actor_id) VALUES ($1, 'payment', $2, $3, $4)`, [o.id, payment, by.type, by.id]);
+  await tx.query(`UPDATE shop_orders SET status = 'cancelled', payment_status = $2, cancelled_at = now(), cancelled_by = $3, cancel_reason = $4 WHERE id = $1`, [
+    o.id,
+    payment,
+    by.type === "staff" ? "company" : by.type,
+    reason,
+  ]);
+  await tx.query(`INSERT INTO shop_order_events (order_id, kind, status, note, actor_type, actor_id) VALUES ($1, 'status', 'cancelled', $2, $3, $4)`, [o.id, reason, actorType(by), by.id]);
+  if (payment !== o.payment_status) await tx.query(`INSERT INTO shop_order_events (order_id, kind, status, actor_type, actor_id) VALUES ($1, 'payment', $2, $3, $4)`, [o.id, payment, actorType(by), by.id]);
+  if (o.staff_id && !(by.type === "staff" && by.id === o.staff_id)) await noticeShopStaff(tx, o.staff_id, "delivery_cancelled", { id: o.id, ref: o.ref, day: o.delivery_day, slot: o.delivery_slot });
+  if (by.type !== "company") await noticeShopCompany(tx, "shop_cancelled", o);
   return { id: o.id, ref: o.ref, memberId: o.member_id, refund: payment === "refunded" };
 }
 
@@ -201,16 +329,9 @@ export async function followVisits(tx: Queryable, now = new Date()) {
     await tx.query(`UPDATE shop_orders SET delivery_type = 'window', delivery_day = $2, delivery_slot = $3 WHERE id = $1`, [o.id, to.day, to.slot]);
     const when = windowLabel(to.day, to.slot);
     await tx.query(`INSERT INTO shop_order_events (order_id, kind, note, actor_type) VALUES ($1, 'moved', $2, 'system')`, [o.id, `The visit was cancelled: ${when.en}`]);
-    const n = shopNotice("shop_moved", { ref: o.ref, when });
-    await tx.query(`INSERT INTO notifications (member_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [
-      o.member_id,
-      n.kind,
-      n.title.en,
-      n.title.ar,
-      n.body.en,
-      n.body.ar,
-      JSON.stringify({ shopOrderId: o.id, ref: o.ref }),
-    ]);
+    await noticeShopCustomer(tx, o.member_id, "shop_moved", { ref: o.ref, when }, o.id);
+    // It needs a driver now (the visit's team was bringing it)
+    await noticeShopCompany(tx, "shop_moved", o, when);
     moved++;
   }
   return { moved };

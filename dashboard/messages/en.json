@@ -4289,9 +4289,10 @@
     },
     "orders": {
       "title": "Shop orders",
-      "description": "Orders by delivery day and time: pack them, send them with a driver and mark them delivered. Orders coming with a visit go with Cleany's team.",
+      "description": "Orders by delivery day and time: accept them, pack them, send them with a driver and mark them delivered. Cleany's company runs the same orders in the Team app, and orders coming with a visit go with Cleany's team.",
       "tabsLabel": "Orders",
       "tabs": {
+        "to_accept": "To accept",
         "to_pack": "To pack",
         "to_send": "To send",
         "out": "On the way",
@@ -4338,19 +4339,22 @@
         "void": "Nothing to pay"
       },
       "statuses": {
-        "confirmed": "Confirmed",
+        "placed": "Waiting to be accepted",
+        "confirmed": "Accepted",
         "packed": "Packed",
         "out_for_delivery": "On the way",
         "delivered": "Delivered",
         "cancelled": "Cancelled"
       },
       "next": {
+        "confirmed": "Accept order",
         "packed": "Mark packed",
         "out_for_delivery": "Send out",
         "with_team": "Given to the team",
         "delivered": "Mark delivered"
       },
       "done": {
+        "confirmed": "Order accepted",
         "packed": "Marked packed",
         "out_for_delivery": "On its way",
         "delivered": "Delivered"
@@ -4360,6 +4364,7 @@
       "map": "Open the map",
       "driver": "Driver",
       "chooseDriver": "Choose the driver",
+      "teamApp": "Team app",
       "collected": "Payment collected",
       "product": "Product",
       "qty": "Qty",
@@ -4380,7 +4385,9 @@
       },
       "actors": {
         "customer": "customer",
-        "system": "automatic"
+        "system": "automatic",
+        "company_user": "Team app",
+        "staff": "driver"
       }
     },
     "delivery": {

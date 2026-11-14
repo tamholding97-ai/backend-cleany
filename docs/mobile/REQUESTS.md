@@ -13,7 +13,7 @@ first: it explains the APIs, the flows and what changed.
 | --- | --- | --- |
 | 0.1 Normal service | Done | Works today: Start straight from `assigned`, photos when finishing and the cash against the total (README §5.4), My jobs with Active / Past (§5.2). |
 | 0.2 Inspection service | Done | Exactly your flow, for every company (Cleany included): no initial estimate, no visit approval; the visiting employee records the inspection with photos and sends the quotation. README §5.3. |
-| 0.3 Shop order in the Partner app | Decided, Step 3 | Shop orders are delivered by Cleany's own company: its drivers are Cleany team members who sign in with an employee ID. "With my next visit" will show on that visit's job. |
+| 0.3 Shop order in the Partner app | Part 1 done, part 2 Step 3 | Shop orders are delivered by Cleany's own company: its drivers are Cleany team members who sign in with an employee ID. **Done:** the admin's side, Cleany's company only: New / Current / History with counts, the order's details, accept, reject with a reason (refunded), give the delivery to a team member (README §5.6). **Next (part 2):** the driver's steps (picked up, on the way, delivered with photos and the payment) and "With my next visit" on that visit's job. |
 | 0.4 Other paths | Answer | Cancel request, reschedule and unable work as listed. An expired quotation stays `quote_sent` with `quotes.final.expired: true`; accepting it answers `QUOTE_EXPIRED` and the company can send a new one. |
 | 0.5 Status names | Done | One list for both APIs, and each tab's statuses: README §6. `visit_approval` / `visit_approved` stay only on requests made before step 2; `reviewing` exists (rare). |
 
@@ -36,7 +36,7 @@ first: it explains the APIs, the flows and what changed.
 | Employee sign-in | Done, Decided | Built: employees sign in with their **employee ID** and password, not an email (README §3.3). Forgot password: the company sets a new one. Start from `assigned`: done. The employee's inspection and final quotation: done. My jobs (`GET /staff/jobs`): done. |
 | Job photos | Done | Up to 4 photos on finish (README §5.4). |
 | P6 | Done | As decided (0.2): `POST /orders/{id}/site-visit` from `received`, `POST /staff/jobs/{id}/inspection`, `POST /staff/jobs/{id}/final-quote`. |
-| P18 | Step 3 | As decided (0.3). |
+| P18 | Part 1 done | As decided (0.3): the admin's side is done (README §5.6); the driver's side is step 3 part 2. |
 | P10 | Done | `GET /orders/{id}` is documented in full in Swagger (README §5.1); every step answers the same shape. |
 
 ## 2. Customer app
@@ -140,7 +140,7 @@ first: it explains the APIs, the flows and what changed.
 | # | Status | Answer |
 | --- | --- | --- |
 | C95, C96, C31, C102 | Step 3 | The shop order's receipt, history, delivery window and the "with my next visit" option come with the deliveries in the Partner app. |
-| C98 | Step 3, Later | The driver on `/track`: step 3. The other points: later. |
+| C98 | Step 3, Later | The driver on `/track`: step 3 part 2. The other points: later. Already: a new order is `placed` (waiting to be accepted) before `confirmed`, with the `shop_accepted` notification (README §8). |
 | C32, C33, C97 | Later, Content | The fields come later; the products' photos are added in the dashboard → Shop → Products. |
 
 ### 2.12 The spec in general
@@ -163,7 +163,7 @@ first: it explains the APIs, the flows and what changed.
 | P7 | Done | Up to 4 photos with the inspection (`multipart/form-data`, `photos`), in `siteVisit.photos` for the admin, the employee and the customer. |
 | P8 | Done | `reason` optional (up to 500 characters; send `{}` without one), shown to the customer as `booking.cancelReason`. |
 | P9 | Done | Allowed: the amount is kept as taken; `money.collected` and `money.balance` give "collected X of Y"; less than the total leaves `paymentStatus: outstanding`, the rest can be collected later, and the customer's booking shows it in `due`. |
-| P18 | Step 3 | Decided (0.3). |
+| P18 | Part 1 done | Decided (0.3). Done: `GET /shop/orders?tab=new|current|past`, `GET /shop/orders/{id}`, `POST …/accept`, `POST …/reject { reason }`, `GET …/candidates`, `POST …/assign { staffId }` (README §5.6). The driver's steps: step 3 part 2. |
 | Order totals | Done | `GET /orders` → `counts { new, upcoming, active, past, total, completed, waiting }`; `waiting` = the New tab plus the accepted orders still without a team. |
 | P10 | Done | Section 1. |
 | P14 | Done | `quoteRules { vatRate (percent), validDays, visitMinutes }` on the job and the order. |

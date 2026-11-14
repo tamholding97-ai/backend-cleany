@@ -1,0 +1,12 @@
+UPDATE shop_orders SET status = 'confirmed' WHERE status = 'placed';
+UPDATE shop_orders SET cancelled_by = 'admin' WHERE cancelled_by = 'company';
+UPDATE shop_order_events SET actor_type = 'admin' WHERE actor_type IN ('company_user', 'staff');
+ALTER TABLE shop_order_events DROP CONSTRAINT IF EXISTS shop_order_events_actor_type_check;
+ALTER TABLE shop_order_events ADD CONSTRAINT shop_order_events_actor_type_check CHECK (actor_type IN ('customer', 'admin', 'system'));
+ALTER TABLE shop_orders DROP CONSTRAINT IF EXISTS shop_orders_cancelled_by_check;
+ALTER TABLE shop_orders ADD CONSTRAINT shop_orders_cancelled_by_check CHECK (cancelled_by IN ('customer', 'admin', 'system'));
+DROP INDEX IF EXISTS idx_shop_orders_staff;
+ALTER TABLE shop_orders DROP COLUMN IF EXISTS staff_id, DROP COLUMN IF EXISTS accepted_at;
+ALTER TABLE shop_orders ALTER COLUMN status SET DEFAULT 'confirmed';
+ALTER TABLE shop_orders DROP CONSTRAINT IF EXISTS shop_orders_status_check;
+ALTER TABLE shop_orders ADD CONSTRAINT shop_orders_status_check CHECK (status IN ('confirmed', 'packed', 'out_for_delivery', 'delivered', 'cancelled'));

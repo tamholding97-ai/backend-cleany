@@ -156,7 +156,18 @@ export function customerNotice(kind: string, v: { ref: string; company: { en: st
 }
 
 /** A team member's notice in the Team app (their bell; push with Firebase), with the booking's reference */
-export type StaffNoticeKind = "job_assigned" | "job_removed" | "job_moved" | "job_cancelled" | "visit_assigned" | "visit_moved" | "quote_accepted" | "quote_declined";
+export type StaffNoticeKind =
+  | "job_assigned"
+  | "job_removed"
+  | "job_moved"
+  | "job_cancelled"
+  | "visit_assigned"
+  | "visit_moved"
+  | "quote_accepted"
+  | "quote_declined"
+  | "delivery_assigned"
+  | "delivery_removed"
+  | "delivery_cancelled";
 
 export function staffNotice(kind: StaffNoticeKind, v: { ref: string; when?: { en: string; ar: string } }): CustomerNotice {
   const at = { en: v.when ? `, ${v.when.en}` : "", ar: v.when ? `، ${v.when.ar}` : "" };
@@ -177,6 +188,13 @@ export function staffNotice(kind: StaffNoticeKind, v: { ref: string; when?: { en
       return { kind, title: { en: "Quotation accepted", ar: "قُبل عرض السعر" }, body: { en: `${v.ref}: the customer accepted your quotation; the office books the work.`, ar: `${v.ref}: قبل العميل عرض سعرك؛ يحجز المكتب موعد العمل.` } };
     case "quote_declined":
       return { kind, title: { en: "Quotation declined", ar: "رُفض عرض السعر" }, body: { en: `${v.ref}: the customer declined the quotation; the request is closed.`, ar: `${v.ref}: رفض العميل عرض السعر، وأُغلق الطلب.` } };
+    // Cleany Shop's deliveries (Cleany's own team)
+    case "delivery_assigned":
+      return { kind, title: { en: "New delivery", ar: "توصيل جديد" }, body: { en: `${v.ref}${at.en}: a Cleany Shop order to deliver.`, ar: `${v.ref}${at.ar}: طلب من متجر كليني لتوصيله.` } };
+    case "delivery_removed":
+      return { kind, title: { en: "A delivery taken off your list", ar: "أُزيل توصيل من قائمتك" }, body: { en: `${v.ref}: the office gave it to someone else.`, ar: `${v.ref}: أسنده المكتب إلى شخص آخر.` } };
+    case "delivery_cancelled":
+      return { kind, title: { en: "A delivery was cancelled", ar: "أُلغي توصيل" }, body: { en: `${v.ref}: it won't go out.`, ar: `${v.ref}: لن يُرسَل.` } };
   }
 }
 

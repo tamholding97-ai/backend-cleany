@@ -41,6 +41,8 @@ export interface RouteOptions {
   empty?: unknown;
   /** Only the company's owner (OWNER_ONLY for a manager) */
   ownerOnly?: boolean;
+  /** Only Cleany's own company (CLEANY_ONLY for a partner's login): Cleany Shop's orders */
+  cleanyOnly?: boolean;
 }
 
 /**
@@ -115,6 +117,7 @@ export function route<P extends Params = Params>(fn: (ctx: Context<P>) => Promis
       // A runaway loop or a stolen token can't hammer the API: 300 requests a minute per login
       if (hitRateLimit(`company-user:${user.id}`, 300, 60_000)) throw Errors.tooManyAttempts();
       if (options.ownerOnly && user.role !== "owner") throw Errors.ownerOnly();
+      if (options.cleanyOnly && user.companyKind !== "cleany") throw Errors.cleanyOnly();
       // "Last active", for the company's Users page; never fails the request
       void db
         .query(`UPDATE company_users SET last_active_at = now() WHERE id = $1 AND (last_active_at IS NULL OR last_active_at < now() - interval '1 minute')`, [user.id])

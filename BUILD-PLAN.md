@@ -346,6 +346,19 @@ the company pages.
    free technicians); Home's totals (`counts.total`, `completed`, `waiting`); each member's `jobsToday`.
 3. **Cleany Shop in the Team app:** shop orders for Cleany's company: accept or reject, assign a driver,
    picked up, on the way, delivered with photos and the payment.
+   Part 1 done (14 November): a new order is `placed` and waits to be accepted (migration `017_shop_team`: the
+   status, `accepted_at`, the delivery's team member `staff_id`; who cancelled or did a step can be the company or
+   a team member). The Companies API, for Cleany's company only (`CLEANY_ONLY`): `GET /shop/orders?tab=new|current|
+   past` with counts, `GET /shop/orders/{id}`, accept, reject with a reason (the stock back, anything paid refunded,
+   the customer told why), the delivery's candidates with hints (on shift, jobs, deliveries, Team app sign-in) and
+   assign (the member told in the Team app; the one before too). Cleany's company's bell: `shop_new`,
+   `shop_cancelled`, `shop_moved`. The dashboard's Shop orders: a To accept tab first, Accept as the first step, the
+   Team app's driver shown (sent out without choosing a driver). The customer: `shop_accepted`, the reason with a
+   rejection, cancelling while placed or accepted. The dashboard's own drivers (`shop_drivers`) stay for now; once
+   Cleany's drivers are team members they can go (to decide).
+   Next, part 2: the driver's steps in the Team app (the deliveries in My jobs, picked up, on the way, delivered
+   with photos and the payment), the customer's tracking with the driver's name, the shop receipt and history, and
+   the delivery with the next visit given to the visit's team.
 4. **The customer app's other requests (P2, then P3):** sessions, areas with their outlines, the booking form
    from the API, notifications' groups, support details, the catalogue's extra fields, receipts, the shop's
    extras (`docs/mobile/REQUESTS.md` lists each one and its step).

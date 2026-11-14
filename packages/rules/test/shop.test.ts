@@ -1,6 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cartTotals, deliveryDays, nextDayWindow, paymentOnCancel, paymentOnDeliver, readShopSettings, SHOP_DEFAULTS, shopNotice, standardWindow, stockState, trackOrder, visitFits, windowLabel } from "../src/shop";
+import {
+  cartTotals,
+  companyCanReject,
+  customerCanCancel,
+  deliveryDays,
+  nextDayWindow,
+  paymentOnCancel,
+  paymentOnDeliver,
+  readShopSettings,
+  SHOP_DEFAULTS,
+  SHOP_NEXT,
+  shopNotice,
+  shopOrderTab,
+  standardWindow,
+  stockState,
+  teamCanCancel,
+  trackOrder,
+  visitFits,
+  windowLabel,
+} from "../src/shop";
 
 const at = (iso: string) => new Date(iso);
 
@@ -66,4 +85,16 @@ test("what the customer is told", () => {
   assert.match(windowLabel("2026-11-21", "w14").ar, /2 م–6 م/);
   assert.equal(shopNotice("shop_placed", { ref: "CS-2026-0141", when: windowLabel("2026-11-21", "w14") }).body.en, "CS-2026-0141: delivery Sat 21 Nov, 2 PM–6 PM.");
   assert.match(shopNotice("shop_cancelled", { ref: "CS-2026-0141", refund: true }).body.en, /refunded/);
+  assert.equal(shopNotice("shop_cancelled", { ref: "CS-2026-0141", reason: "Out of stock, sorry." }).body.en, "CS-2026-0141 was cancelled. Out of stock, sorry.");
+  assert.equal(shopNotice("shop_accepted", { ref: "CS-2026-0141" }).title.en, "Order accepted");
+});
+
+test("a new order waits to be accepted; who may cancel it when; the Team app's tabs", () => {
+  assert.equal(SHOP_NEXT.placed, "confirmed");
+  const all = ["placed", "confirmed", "packed", "out_for_delivery", "delivered", "cancelled"];
+  assert.deepEqual(all.filter(customerCanCancel), ["placed", "confirmed"]);
+  assert.deepEqual(all.filter(companyCanReject), ["placed", "confirmed"]);
+  assert.deepEqual(all.filter(teamCanCancel), ["placed", "confirmed", "packed", "out_for_delivery"]);
+  assert.deepEqual(all.map(shopOrderTab), ["new", "current", "current", "current", "past", "past"]);
+  assert.equal(trackOrder({ status: "placed", deliveryType: "window", day: "2026-11-19", slot: "w14", outAt: null, deliveredAt: null }, at("2026-11-19T06:00:00Z")).phase, "waiting");
 });

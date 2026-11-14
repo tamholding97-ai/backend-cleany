@@ -7,9 +7,10 @@ import { APP_NAME } from "@/config/brand";
 type Method = "get" | "post" | "put" | "patch" | "delete";
 /**
  * Who may call it: "public" (no token), "applicant" (the applicant token from POST /apply/verify: no login),
- * "signedIn" (any login of the company), "owner" (the owner only)
+ * "signedIn" (any login of the company), "owner" (the owner only), "staff" (a team member in the Team app),
+ * "cleany" (a login of Cleany's own company: Cleany Shop's orders)
  */
-type Access = "public" | "applicant" | "signedIn" | "owner" | "staff";
+type Access = "public" | "applicant" | "signedIn" | "owner" | "staff" | "cleany";
 interface RouteDoc {
   method: Method;
   path: string;
@@ -188,6 +189,52 @@ const APPLICATION_EXAMPLE = {
   request: null,
   declined: null,
   login: null,
+};
+
+// Cleany Shop's orders as Cleany's company sees them in the Team app: a row of GET /shop/orders, and one order (GET
+// /shop/orders/{id} and every step). `driver` is the team member delivering it.
+const SHOP_ROW_EXAMPLE = {
+  id: "…",
+  ref: "CS-2026-0141",
+  status: "confirmed",
+  tab: "current",
+  customer: { name: "Aisha", phone: "+974 5555 0101" },
+  area: { key: "al_sadd", nameEn: "Al Sadd", nameAr: "السد" },
+  delivery: { type: "window", day: "2026-11-21", slot: "w14", label: { en: "Sat 21 Nov, 2 PM–6 PM", ar: "السبت 21 نوفمبر، 2 م–6 م" }, visit: null },
+  itemCount: 3,
+  total: 111,
+  payment: { method: "cash", status: "due" },
+  driver: { id: "…", name: "Rashid", nameAr: "راشد", phone: "+974 5550 1201" },
+  createdAt: "…",
+};
+const SHOP_ORDER_EXAMPLE = {
+  ...SHOP_ROW_EXAMPLE,
+  customer: { name: "Aisha", phone: "+974 5555 0101", email: "aisha@example.com" },
+  address: { zone: "38", street: "Al Sadd St", building: "12", unit: "4", floor: "2", mapLink: "https://maps.app.goo.gl/…", notes: "Blue gate", area: { key: "al_sadd", nameEn: "Al Sadd", nameAr: "السد" } },
+  notes: "Call me when you're outside",
+  items: [
+    {
+      productId: "…",
+      nameEn: "All-Purpose Degreaser",
+      nameAr: "منظف متعدد الاستخدامات",
+      sizeEn: "750 ml",
+      sizeAr: "750 مل",
+      price: 18,
+      qty: 2,
+      total: 36,
+      photo: { small: "https://media.cleany.qa/shop/…-400.webp", medium: "https://media.cleany.qa/shop/…-900.webp", large: "https://media.cleany.qa/shop/…-1600.webp" },
+    },
+  ],
+  subtotal: 101,
+  fee: 10,
+  times: { placed: "…", accepted: "…", packed: null, out: null, delivered: null, cancelled: null },
+  cancel: null,
+  events: [
+    { id: "1", kind: "status", status: "placed", note: null, by: { type: "customer", name: null }, at: "…" },
+    { id: "2", kind: "status", status: "confirmed", note: null, by: { type: "company_user", name: "Sara" }, at: "…" },
+    { id: "3", kind: "driver", status: null, note: "Rashid", by: { type: "company_user", name: "Sara" }, at: "…" },
+  ],
+  can: { accept: false, reject: true, assign: true },
 };
 
 const ROUTES: RouteDoc[] = [
@@ -480,7 +527,9 @@ const ROUTES: RouteDoc[] = [
       "`cancel_requested` (the customer asks to cancel), `order_rescheduled` (the customer moved it: accept it again), `quote_accepted` / `quote_declined` " +
       "(the customer's answer to the final quotation), `review_added`, `staff_issue` (a team member reported an issue; `data.staffId`), " +
       "`cancel_decided_by_cleany`. The wallet and the account have their own kinds (transfer_received, funds_added, low_balance…). Older requests: " +
-      "`visit_approved` / `visit_declined`.",
+      "`visit_approved` / `visit_declined`. Cleany Shop (Cleany's own company only; `data.shopOrderId` opens the order, GET /shop/orders/{id}): " +
+      "`shop_new` (a new order: accept it and choose who delivers it), `shop_cancelled` (the customer or Cleany's team cancelled it), `shop_moved` " +
+      "(the visit it was coming with was cancelled: it goes out in a delivery window now, so choose who delivers it).",
     query: ["limit", "before"],
     example: { notices: [{ id: "…", kind: "transfer_received", title: "Transfer received for checking", body: "QAR 200.00 · FT-26-118233…", data: {}, read: false, createdAt: "…" }], unread: 1, more: false },
   },
@@ -1130,7 +1179,7 @@ const ROUTES: RouteDoc[] = [
   {"method":"get","path":"/api/v1/staff/jobs/{id}","tag":"Team app: employees","access":"staff","summary":"One of the member's jobs (the booking id): the visit, customer, address, services, payment, the customer's photos and videos, and the steps open to them","description":"`role`: `work` (assigned to the job) or `site_visit` (the inspection before a quotation). No order fee, no customer email and no internal timeline. `order.answers`: the booking form's answers; `files`: the customer's photos and videos (GET each `url` with the member's token). `can.start` is true from `assigned`: On the way and Arrived are optional. A site visit (`role: site_visit`): `can.inspect`, then `can.sendFinal` (the final quotation, with `quoteRules` for its preview). Another job answers ORDER_NOT_FOUND.","example":JOB_EXAMPLE,"errors":[["ORDER_NOT_FOUND","Not one of the member's jobs"]]},
   {"method":"get","path":"/api/v1/staff/jobs/{id}/files/{fileId}","tag":"Team app: employees","access":"staff","summary":"One of the customer's photos or videos on the member's job","description":FILE_TEXT,"file":true,"errors":[["ORDER_NOT_FOUND","Not one of the member's jobs"],["FILE_NOT_FOUND","Not this job's"]]},
   {"method":"get","path":"/api/v1/staff/jobs","tag":"Team app: employees","access":"staff","summary":"My jobs: the member's own work and site visits, Active (soonest first) or Past (latest first), with each tab's count","description":"Active: the jobs they're on that are assigned or under way, and the site visits booked with them. Past: the jobs done and the visits inspected. A job taken off them, moved or cancelled leaves the list (their notices say so). `startOpensAt`: when the app shows Start (an hour before the arrival time; the API doesn't refuse an earlier start). Query: `tab` (active · past), `page`, `pageSize` (20, up to 100).","query":["tab","page","pageSize"],"example":{"items":[{"bookingId":"…","ref":"CLN-40003","kind":"job","status":"assigned","start":"2026-11-16T10:00:00.000Z","end":"2026-11-16T14:00:00.000Z","startOpensAt":"2026-11-16T09:00:00.000Z","doneAt":null,"category":{"key":"residential_cleaning","nameEn":"Residential Cleaning","nameAr":"تنظيف المنازل"},"services":[{"typeKey":"res_regular","nameEn":"Regular home cleaning","nameAr":"تنظيف منزلي دوري"}],"customer":{"name":"Mariam Al Thani"},"area":{"key":"the_pearl","nameEn":"The Pearl","nameAr":"اللؤلؤة"},"address":{"zone":"66","street":"Porto Arabia Drive","building":"12","buildingName":"Tower 12","unit":"1504","floor":"15"}}],"counts":{"active":3,"past":12},"total":3,"page":1,"pageSize":20,"pages":1}},
-  {"method":"get","path":"/api/v1/staff/notices","tag":"Team app: employees","access":"staff","summary":"The member's own notices (their bell), newest first","description":"`kind`: `job_assigned` (a job given to them; `data.start`), `job_removed` (the office gave it to someone else), `job_moved` (the customer moved it: the office sets the new time and team), `job_cancelled` (it won't go ahead), `visit_assigned` / `visit_moved` (a site visit with them; `data.start`), `quote_accepted` / `quote_declined` (the customer's answer to their quotation). `data.bookingId` opens the job (GET /staff/jobs/{id}); `data.ref` is its reference. Texts in `Accept-Language`. Query: `limit` (30, up to 100), `before` (a `createdAt`, for the next page).","query":["limit","before"],"example":{"notices":[{"id":"…","kind":"job_assigned","title":"New job","body":"CLN-40003, Mon 16 Nov, 13:00: you're on the team.","data":{"bookingId":"…","ref":"CLN-40003","start":"2026-11-16T10:00:00.000Z"},"read":false,"createdAt":"…"}],"unread":1,"more":false}},
+  {"method":"get","path":"/api/v1/staff/notices","tag":"Team app: employees","access":"staff","summary":"The member's own notices (their bell), newest first","description":"`kind`: `job_assigned` (a job given to them; `data.start`), `job_removed` (the office gave it to someone else), `job_moved` (the customer moved it: the office sets the new time and team), `job_cancelled` (it won't go ahead), `visit_assigned` / `visit_moved` (a site visit with them; `data.start`), `quote_accepted` / `quote_declined` (the customer's answer to their quotation). `data.bookingId` opens the job (GET /staff/jobs/{id}); `data.ref` is its reference. Cleany's own team, Cleany Shop's deliveries (`data.shopOrderId`, `data.day`, `data.slot`): `delivery_assigned` (a delivery given to them), `delivery_removed` (given to someone else), `delivery_cancelled` (it won't go out). Texts in `Accept-Language`. Query: `limit` (30, up to 100), `before` (a `createdAt`, for the next page).","query":["limit","before"],"example":{"notices":[{"id":"…","kind":"job_assigned","title":"New job","body":"CLN-40003, Mon 16 Nov, 13:00: you're on the team.","data":{"bookingId":"…","ref":"CLN-40003","start":"2026-11-16T10:00:00.000Z"},"read":false,"createdAt":"…"}],"unread":1,"more":false}},
   {"method":"post","path":"/api/v1/staff/notices/read-all","tag":"Team app: employees","access":"staff","summary":"Mark all the member's notices read","example":{"unread":0}},
   {"method":"post","path":"/api/v1/staff/devices/register","tag":"Team app: employees","access":"staff","summary":"The member's install and push token (headers X-Device-Id and X-Platform), after sign-in and whenever the token changes","description":"Push goes out once Firebase is connected (the same notices as GET /staff/notices).","body":{"fcmToken":"fcm-token-from-firebase…"},"example":{"ok":true},"errors":[["INVALID_DEVICE_HEADERS","X-Device-Id or X-Platform missing"]]},
   {"method":"post","path":"/api/v1/staff/jobs/{id}/on-the-way","tag":"Team app: employees","access":"staff","summary":"On the way (the customer is told)"},
@@ -1142,6 +1191,86 @@ const ROUTES: RouteDoc[] = [
   {"method":"post","path":"/api/v1/staff/jobs/{id}/inspection","tag":"Team app: employees","access":"staff","summary":"The site visit's inspection, by its technician: the issue found, notes, up to 4 photos (visit_scheduled → inspected)","description":"JSON, or multipart/form-data with the same fields and `photos` (0–4 pictures, JPG, PNG or WebP, 10 MB each). Answers the job: `siteVisit.photos`, and `can.sendFinal` for the quotation.","body":{"issue":"Blocked drain line","findings":"Tray cracked"},"multipart":{"issue":"What was found (1000 characters)","findings":"Notes (4000 characters)","photos":"0–4 pictures"},"example":VISIT_JOB_EXAMPLE,"errors":[["WRONG_STEP","Not booked, or already recorded"],["TOO_MANY_PHOTOS","More than 4"],["FILE_TOO_LARGE","A photo over 10 MB"],["FILE_NOT_ALLOWED","Not a JPG, PNG or WebP picture (send iPhone photos as JPEG)"]]},
   {"method":"post","path":"/api/v1/staff/jobs/{id}/final-quote","tag":"Team app: employees","access":"staff","summary":"The final quotation, by the technician who did the site visit (inspected → quote_sent; sent again, it replaces the earlier one)","description":"The work line by line, materials and parts (qty × price), labour, the time it takes. The server adds VAT (`quoteRules.vatRate`, percent) and the total; valid `quoteRules.validDays` (3). The customer accepts or declines it in the app; accepted, the company books the work like any order. Same body as POST /orders/{id}/final-quote.","body":{"issue":"Blocked drain line, cracked drain tray","work":["Clear the drain line","Replace the drain tray"],"materials":[{"name":"Drain tray","qty":1,"price":85}],"labour":180,"duration":{"value":3,"unit":"hours"},"note":"Parts in stock."},"example":VISIT_JOB_EXAMPLE,"errors":[["WRONG_STEP","Before the inspection, or the customer already answered"],["QUOTE_EMPTY","Adds up to nothing"],["ORDER_NOT_FOUND","Not the member's site visit"]]},
   {"method":"post","path":"/api/v1/staff/jobs/{id}/issue","tag":"Team app: employees","access":"staff","summary":"Report an issue to the office (the order's timeline and the company's bell)","body":{"note":"The customer isn't home"},"example":{"ok":true}},
+  // ---------------------------------------------------------------- Cleany Shop's orders (Cleany's own company)
+  {
+    method: "get",
+    path: "/api/v1/shop/orders",
+    tag: "Cleany Shop: orders",
+    access: "cleany",
+    summary: "Cleany Shop's orders: new (waiting to be accepted) · current (accepted, packed or on the way) · past (delivered or cancelled), with each tab's count",
+    description:
+      "Query: `tab` (new, the default · current · past), `q` (the reference, the customer's name or phone), `day` (the delivery day, YYYY-MM-DD), `page`, `pageSize` (20, up to 50). " +
+      "New: the oldest first; current: the soonest delivery first; past: the latest first. `delivery.type`: `window` (the day and time the customer chose), `standard` " +
+      "(free, in 2–3 days: `day` and `slot` are set too) or `visit` (it comes with the customer's visit: `delivery.visit`, the visit's team brings it, no driver to choose). " +
+      "`delivery.slot`: w10 (10 AM–2 PM) · w14 (2–6 PM) · w18 (6–9 PM). `customer.phone`: the number to call for this order. `driver`: the team member delivering it, or null. " +
+      "`status`: placed · confirmed · packed · out_for_delivery · delivered · cancelled. `payment.method`: online · card_on_delivery · cash; `payment.status`: paid · due · collected · refunded · void.",
+    query: ["tab", "q", "day", "page", "pageSize"],
+    example: { orders: [SHOP_ROW_EXAMPLE], counts: { new: 2, current: 5, past: 31 }, total: 5, page: 1, pageSize: 20, pages: 1 },
+  },
+  {
+    method: "get",
+    path: "/api/v1/shop/orders/{id}",
+    tag: "Cleany Shop: orders",
+    access: "cleany",
+    summary: "One order: the customer, the address, the items with their photos, the totals, the payment, the delivery day and time, its driver, the timeline and what can be done now",
+    description:
+      "`can.accept` (a new order), `can.reject` (until it's packed), `can.assign` (accepted, before it's on its way; not for an order coming with a visit). `times`: when it was placed, accepted, packed, " +
+      "sent out, delivered or cancelled. `cancel`: `{ at, by (customer · admin · company · system), reason }`. `events[].by.type`: customer · admin (Cleany's team) · company_user (a login of " +
+      "this company; `name`) · staff (a team member; `name`) · system.",
+    example: SHOP_ORDER_EXAMPLE,
+    errors: [["SHOP_ORDER_NOT_FOUND", "No such order"]],
+  },
+  {
+    method: "post",
+    path: "/api/v1/shop/orders/{id}/accept",
+    tag: "Cleany Shop: orders",
+    access: "cleany",
+    summary: "Accept a new order (placed → confirmed): the customer is told it's being prepared",
+    example: { ...SHOP_ORDER_EXAMPLE, driver: null, events: SHOP_ORDER_EXAMPLE.events.slice(0, 2), can: { accept: false, reject: true, assign: true } },
+    errors: [["SHOP_ORDER_NOT_FOUND", "No such order"], ["WRONG_STEP", "Not new any more: accepted already, or cancelled"]],
+  },
+  {
+    method: "post",
+    path: "/api/v1/shop/orders/{id}/reject",
+    tag: "Cleany Shop: orders",
+    access: "cleany",
+    summary: "Reject an order (new or accepted, until it's packed), with the reason: it's cancelled, the stock goes back, anything paid online is refunded, and the customer is told why",
+    description: "`reason` (1–500 characters) is shown to the customer with the cancellation: write it for them. Its driver, if it had one, is told it won't go out.",
+    body: { reason: "Sorry, this product just ran out of stock." },
+    example: { ...SHOP_ORDER_EXAMPLE, status: "cancelled", tab: "past", payment: { method: "cash", status: "void" }, cancel: { at: "…", by: "company", reason: "Sorry, this product just ran out of stock." }, can: { accept: false, reject: false, assign: false } },
+    errors: [["SHOP_ORDER_NOT_FOUND", "No such order"], ["TOO_LATE", "Packed, on its way, delivered or cancelled already"]],
+  },
+  {
+    method: "get",
+    path: "/api/v1/shop/orders/{id}/candidates",
+    tag: "Cleany Shop: orders",
+    access: "cleany",
+    summary: "Who can deliver it: the company's active team members, with hints for the delivery's day and time",
+    description:
+      "Anyone listed can be chosen. Hints: `onShift` (works that day during the window), `jobs` (their jobs and site visits during the window), `deliveries` (the deliveries " +
+      "they already have in the window), `appLogin` (can sign in to the Team app to see the delivery), `current` (delivering it now). The ones on shift come first, then the least busy.",
+    example: {
+      window: { day: "2026-11-21", slot: "w14", label: { en: "Sat 21 Nov, 2 PM–6 PM", ar: "السبت 21 نوفمبر، 2 م–6 م" } },
+      members: [{ id: "…", name: "Rashid", nameAr: "راشد", jobTitle: "Driver", phone: "+974 5550 1201", onShift: true, jobs: 0, deliveries: 2, appLogin: true, current: false }],
+    },
+    errors: [["SHOP_ORDER_NOT_FOUND", "No such order"], ["VISIT_DELIVERY", "It comes with the customer's visit: the visit's team brings it"]],
+  },
+  {
+    method: "post",
+    path: "/api/v1/shop/orders/{id}/assign",
+    tag: "Cleany Shop: orders",
+    access: "cleany",
+    summary: "Give the delivery to a team member (after accepting it, until it's on its way); choosing someone else takes it from the one before",
+    description: "The team member gets `delivery_assigned` in the Team app (GET /staff/notices; push once Firebase is connected); the one it was taken from gets `delivery_removed`.",
+    body: { staffId: "…" },
+    example: SHOP_ORDER_EXAMPLE,
+    errors: [
+      ["SHOP_ORDER_NOT_FOUND", "No such order"],
+      ["WRONG_STEP", "Not accepted yet, or on its way, delivered or cancelled"],
+      ["VISIT_DELIVERY", "It comes with the customer's visit"],
+      ["STAFF_NOT_FOUND", "Not an active member of the company"],
+    ],
+  },
   // ---------------------------------------------------------------- health
   { method: "get", path: "/api/v1/health", tag: "Health", access: "public", summary: "Uptime check", example: { status: "ok", database: "ok", databaseMs: 2 } },
 ];
@@ -1154,12 +1283,14 @@ const ACCESS_TEXT: Record<Access, string> = {
   signedIn: "Any login of the company (owner or manager).",
   owner: "**The company's owner only** (a manager gets OWNER_ONLY).",
   staff: "A **team member** signed in to the Team app (the `accessToken` from POST /staff/auth/login). Company logins' tokens don't work here, nor this one elsewhere.",
+  cleany: "A login of **Cleany's own company** (owner or manager). A partner's login gets CLEANY_ONLY.",
 };
 
 function operation(r: RouteDoc) {
   const usual: [string, string][] = [
     ["VALIDATION_ERROR", "A field is missing or invalid; `message` names it"],
     ...(r.access === "owner" ? ([["OWNER_ONLY", "Not the owner"]] as [string, string][]) : []),
+    ...(r.access === "cleany" ? ([["CLEANY_ONLY", "A partner's login: only Cleany's own company runs the shop's orders"]] as [string, string][]) : []),
     ...(r.errors ?? []),
   ];
   return {

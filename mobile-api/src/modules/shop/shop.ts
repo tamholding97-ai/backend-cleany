@@ -1,9 +1,21 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { addDays, qatarDay } from "@cleany/rules/team";
-import { cartTotals, deliveryDays, PAY_METHODS, paymentOnPlace, shopNotice, SLOT_IDS, standardWindow, stockState, visitFits, windowLabel, type DeliveryType, type ShopSettings } from "@cleany/rules/shop";
+import { cartTotals, customerCanCancel, deliveryDays, PAY_METHODS, paymentOnPlace, SLOT_IDS, standardWindow, stockState, visitFits, windowLabel, type DeliveryType, type ShopSettings } from "@cleany/rules/shop";
 import { likePattern, normalizeSearch, normSql } from "@cleany/server/search-text";
-import { cancelShopOrder, moveStock, presentShopOrder, SHOP_ORDER_SELECT, shopOpen, shopOrderItems, shopSettings, takenWindows, type ShopOrderRow } from "@cleany/server/shop";
+import {
+  cancelShopOrder,
+  moveStock,
+  noticeShopCompany,
+  noticeShopCustomer,
+  presentShopOrder,
+  SHOP_ORDER_SELECT,
+  shopOpen,
+  shopOrderItems,
+  shopSettings,
+  takenWindows,
+  type ShopOrderRow,
+} from "@cleany/server/shop";
 import type { Locale } from "@/config/constants";
 import { errorMessage } from "@/i18n/messages";
 import { db, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
@@ -352,7 +364,7 @@ async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = 
       driver: o.status === "out_for_delivery" && o.driver ? { name: o.driver.name, phone: o.driver.phone, plate: o.driver.plate } : null,
       tracking: o.tracking,
       times: o.times,
-      can: { cancel: o.status === "confirmed", buyAgain: o.status === "delivered" || o.status === "cancelled" },
+      can: { cancel: customerCanCancel(o.status), buyAgain: o.status === "delivered" || o.status === "cancelled" },
       ...(items
         ? { items: (items.get(o.id) ?? []).map((i) => ({ productId: i.productId, name: pick(locale, i.nameEn, i.nameAr), size: pick(locale, i.sizeEn, i.sizeAr), price: i.price, qty: i.qty, total: i.total, photo: pics?.get(i.productId)?.photo ?? null })) }
         : {}),
@@ -440,18 +452,11 @@ export const placeRoute = route(async ({ req, member, locale }) =>
         ]);
         await moveStock(tx, l.id, -l.qty, "order", { orderId: id });
       }
-      await tx.query(`INSERT INTO shop_order_events (order_id, kind, status, actor_type, actor_id) VALUES ($1, 'status', 'confirmed', 'customer', $2)`, [id, member.id]);
+      // Placed: it waits for Cleany's company to accept it (the Team app's bell says so)
+      await tx.query(`INSERT INTO shop_order_events (order_id, kind, status, actor_type, actor_id) VALUES ($1, 'status', 'placed', 'customer', $2)`, [id, member.id]);
       await tx.query(`DELETE FROM shop_cart_lines WHERE cart_id = $1`, [cart]);
-      const n = shopNotice("shop_placed", { ref: row!.ref, when: windowLabel(day, slot), visit: !!bookingId });
-      await tx.query(`INSERT INTO notifications (member_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [
-        member.id,
-        n.kind,
-        n.title.en,
-        n.title.ar,
-        n.body.en,
-        n.body.ar,
-        JSON.stringify({ shopOrderId: id, ref: row!.ref }),
-      ]);
+      await noticeShopCustomer(tx, member.id, "shop_placed", { ref: row!.ref, when: windowLabel(day, slot), visit: !!bookingId }, id);
+      await noticeShopCompany(tx, "shop_new", { id, ref: row!.ref });
       return id;
     });
     return created(await customerOrder(placed, member.id, locale));
@@ -463,7 +468,7 @@ export const placeRoute = route(async ({ req, member, locale }) =>
 const ordersQuery = z.object({
   /** true: the ones on their way (Bookings -> Upcoming, the Shop tab's card) */
   active: z.preprocess(blank, z.enum(["true", "false"]).optional()),
-  status: z.preprocess(blank, z.enum(["confirmed", "packed", "out_for_delivery", "delivered", "cancelled"]).optional()),
+  status: z.preprocess(blank, z.enum(["placed", "confirmed", "packed", "out_for_delivery", "delivered", "cancelled"]).optional()),
   ...pageQuery,
 });
 
@@ -471,7 +476,7 @@ const ordersQuery = z.object({
 export const ordersRoute = route(
   async ({ req, member, locale }) => {
     const q = parseQuery(req, ordersQuery);
-    const where = `o.member_id = $1 ${q.active === "true" ? "AND o.status IN ('confirmed', 'packed', 'out_for_delivery')" : ""} ${q.status ? `AND o.status = '${q.status}'` : ""}`;
+    const where = `o.member_id = $1 ${q.active === "true" ? "AND o.status IN ('placed', 'confirmed', 'packed', 'out_for_delivery')" : ""} ${q.status ? `AND o.status = '${q.status}'` : ""}`;
     const [rows, count] = await Promise.all([
       queryRows<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE ${where} ORDER BY ${q.active === "true" ? "o.delivery_day, o.delivery_slot" : "o.created_at DESC"} LIMIT $2 OFFSET $3`, [member.id, q.pageSize, (q.page - 1) * q.pageSize]),
       queryOne<{ n: string }>(`SELECT count(*) AS n FROM shop_orders o WHERE ${where}`, [member.id]),
@@ -501,16 +506,7 @@ export const cancelRoute = route<{ id: string }>(async ({ req, params, member, l
   if (!UUID.test(params.id)) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
   await withTransaction(async (tx) => {
     const c = await cancelShopOrder(tx, params.id, { type: "customer", id: member.id, memberId: member.id }, b.reason || null);
-    const n = shopNotice("shop_cancelled", { ref: c.ref, refund: c.refund });
-    await tx.query(`INSERT INTO notifications (member_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [
-      member.id,
-      n.kind,
-      n.title.en,
-      n.title.ar,
-      n.body.en,
-      n.body.ar,
-      JSON.stringify({ shopOrderId: c.id, ref: c.ref }),
-    ]);
+    await noticeShopCustomer(tx, member.id, "shop_cancelled", { ref: c.ref, refund: c.refund }, c.id);
   });
   return ok(await customerOrder(params.id, member.id, locale));
 });

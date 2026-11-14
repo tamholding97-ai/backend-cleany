@@ -4,8 +4,9 @@ For the developers of the **Cleany customer app** and the **Cleany Partner app**
 that helps them. Read this file first, then `REQUESTS.md` (the answer to your list "What the Cleany apps need from the
 backend", item by item). For every field, type and error code, the live Swagger is the source of truth.
 
-Last updated **14 November 2026** (step 1 of your requests, and step 2: the quotation flow, the end of a job, My jobs
-and notifications, the admin's helpers). Each later step adds a "What changed" section here (section 8).
+Last updated **14 November 2026** (step 1 of your requests; step 2: the quotation flow, the end of a job, My jobs
+and notifications, the admin's helpers; step 3, part 1: Cleany Shop's orders for Cleany's own company). Each later
+step adds a "What changed" section here (section 8).
 
 > **For Claude:** treat this guide and the Swagger JSON as the contract. Fetch `…/api/openapi.json` of each API when
 > you need a field's exact name or type, branch on `code` (never on `message`), and keep every status name in one
@@ -22,7 +23,7 @@ and notifications, the admin's helpers). Each later step adds a "What changed" s
 6. Statuses and tabs (one list for both apps)
 7. Test accounts
 8. What changed (step by step)
-9. What comes next (steps 2 and 3)
+9. What comes next
 
 ---
 
@@ -384,6 +385,54 @@ Firebase is connected (B1).
 `data.bookingId` opens the order (`GET /orders/{id}`) for the admin and the job (`GET /staff/jobs/{id}`) for the
 employee. A notice can outlive what it's about (a job taken off them): show the job's own answer then.
 
+**Cleany Shop** (Cleany's own company and its team only; `data.shopOrderId` opens the order, `GET /shop/orders/{id}`
+for the admin; the employee's delivery screen comes with step 3 part 2):
+
+| Who | `kind` | When | `data` |
+| --- | --- | --- | --- |
+| Admin (`GET /notices`) | `shop_new` | A new shop order: accept it and choose who delivers it | `shopOrderId`, `ref` |
+| | `shop_cancelled` | The customer (or Cleany's team) cancelled it | `shopOrderId`, `ref` |
+| | `shop_moved` | The visit it was coming with was cancelled: it goes out in a delivery window now, so choose who delivers it | `shopOrderId`, `ref` |
+| Employee (`GET /staff/notices`) | `delivery_assigned` | A delivery given to them | `shopOrderId`, `ref`, `day`, `slot` |
+| | `delivery_removed` | The office gave it to someone else | `shopOrderId`, `ref`, `day`, `slot` |
+| | `delivery_cancelled` | It won't go out | `shopOrderId`, `ref`, `day`, `slot` |
+
+The customer's bell (App API, `GET /notifications`) has the shop's own kinds: `shop_placed`, **`shop_accepted`**
+(new), `shop_packed`, `shop_out`, `shop_delivered`, `shop_cancelled` (with the reason when Cleany rejected it),
+`shop_moved`; `data.shopOrderId` opens the order (`GET /shop/orders/{id}`).
+
+### 5.6 Cleany Shop: the admin of Cleany's own company
+
+Only logins of **Cleany's own company** (`ops@cleany.qa`) run the shop's orders; a partner's login gets
+`CLEANY_ONLY` (show the Shop menu to Cleany's company only: `GET /me` → `company.kind` is `cleany`). The drivers
+are Cleany team members with employee IDs.
+
+1. `GET /shop/orders?tab=new|current|past` (+ `q`: the reference, the customer's name or phone; `day`: the delivery
+   day; `page`, `pageSize`) → `orders[]` and `counts { new, current, past }`. Your **New** = `new` (waiting to be
+   accepted, oldest first); **Current** = `current` (accepted, packed or on the way, soonest delivery first);
+   **History** = `past` (delivered or cancelled, latest first). Each row: `ref`, `status`, `customer { name, phone }`
+   (the number to call for this order), `area`, `delivery { type, day, slot, label { en, ar }, visit }`, `itemCount`,
+   `total`, `payment { method, status }`, `driver` (the team member, or null), `createdAt`.
+2. `GET /shop/orders/{id}` → the order: the customer (with `email`), the `address` (zone, street, building, unit,
+   floor, notes, map link, area), the customer's `notes`, `items[]` (both languages, size, price, qty, total and the
+   product's `photo { small, medium, large }`), `subtotal`, `fee`, `total`, `payment`, the delivery day and time,
+   `driver`, `times` (placed, accepted, packed, out, delivered, cancelled), `cancel { at, by, reason }`, the timeline
+   `events[]` and **`can { accept, reject, assign }`**. Every step below answers the order as it is after it.
+3. **Accept:** `POST /shop/orders/{id}/accept` (`placed` → `confirmed`; the customer gets `shop_accepted`).
+   `WRONG_STEP` once it isn't new.
+4. **Reject:** `POST /shop/orders/{id}/reject { reason }` (new or accepted, until it's packed): it's cancelled, the
+   stock goes back, anything paid online is refunded (on delivery: nothing to collect), and the customer's
+   notification carries the reason, so write it for them (1–500 characters). Its driver is told it won't go out.
+   `TOO_LATE` once it's packed, delivered or cancelled.
+5. **The driver:** `GET /shop/orders/{id}/candidates` → `window` and `members[]`: every active team member, with hints
+   for the delivery's window: `onShift`, `jobs` (their jobs and site visits then), `deliveries` (the ones they have
+   in it already), `appLogin` (can see it in the Team app) and `current`. Then `POST /shop/orders/{id}/assign
+   { staffId }` (after accepting, until it's on its way; choosing someone else takes it from the one before). They
+   get `delivery_assigned`; the one before `delivery_removed`. An order coming with the customer's visit
+   (`delivery.type: visit`) goes with the visit's team: no driver (`VISIT_DELIVERY`, and `can.assign` is false).
+6. Packed, on the way and delivered (with photos and the payment) are the driver's steps in the Team app: **step 3
+   part 2**. Until then Cleany's team moves them on in the dashboard.
+
 ## 6. Statuses and tabs
 
 One list for both APIs (`packages/rules/src/statuses.ts` on the server):
@@ -416,6 +465,19 @@ One list for both APIs (`packages/rules/src/statuses.ts` on the server):
 
 The server decides the tab: use `tab` on the lists and `counts` for the badges instead of filtering in the app.
 
+**Cleany Shop's orders** (both apps; `packages/rules/src/shop.ts`):
+
+| Status | Means | Team app tab |
+| --- | --- | --- |
+| `placed` | New: waiting for Cleany's company to accept it | New (`new`) |
+| `confirmed` | Accepted: being prepared | Current (`current`) |
+| `packed` | Packed, ready to go | Current |
+| `out_for_delivery` | On its way | Current |
+| `delivered` | Delivered | History (`past`) |
+| `cancelled` | Cancelled by the customer (until it's packed), rejected by Cleany's company, or cancelled by Cleany's team | History |
+
+The customer can cancel while it's `placed` or `confirmed` (`can.cancel`).
+
 ## 7. Test accounts
 
 All passwords: **`cleany123`**. The sample bookings are made again with fresh dates each time Cleany's team loads
@@ -425,13 +487,15 @@ them (`database/seeds/demo/006_app_testing_demo.sql`), so they always include to
 | --- | --- | --- |
 | Customer | `+974 5512 3456` or `demo@cleany.qa` | Mariam Al Thani: mobile and email confirmed, two saved addresses (Home, Office) |
 | Admin (Sidra Cleaning, a partner) | `ops@sidra.qa` (owner), `desk@sidra.qa` (manager) | |
-| Admin (Cleany's own company) | `ops@cleany.qa` | Cleany's own orders (AC, repairs, Shop later) |
+| Admin (Cleany's own company) | `ops@cleany.qa` | Cleany's own orders (AC, repairs) and Cleany Shop's orders |
 | Employee (Sidra) | `E1001` Maria Santos, `E1002` Joy Mendoza | |
-| Employee (Cleany) | `E1003` Ana Reyes, `E1004` Rahul Nair (the AC technician) | |
+| Employee (Cleany) | `E1003` Ana Reyes, `E1004` Rahul Nair (the AC technician) | Either can be given a shop delivery |
 
 The customer's sample bookings, one in each state: new (received), accepted (confirmed), assigned for today, under
 way, done and not rated yet, done and rated, cancelled, an AC repair with its final quotation waiting, an AC service
 with the site visit booked (Rahul), and a new leak repair request (a quotation service waiting for the company).
+For a shop order, place one in the customer app with the test customer (cash or card on delivery): it shows in the
+Team app's New tab for `ops@cleany.qa`.
 
 ## 8. What changed
 
@@ -508,9 +572,28 @@ Companies API:
   `order.window` on the order). `timeWindow` stays the key.
 - `GET /team`: each member's `jobsToday`.
 
+### Step 3, part 1: Cleany Shop's orders for Cleany's own company (14 November)
+
+Companies API (Cleany's own company only; section 5.6):
+
+- New: **`GET /shop/orders?tab=new|current|past`**, **`GET /shop/orders/{id}`**, **`POST /shop/orders/{id}/accept`**,
+  **`POST /shop/orders/{id}/reject { reason }`**, **`GET /shop/orders/{id}/candidates`**,
+  **`POST /shop/orders/{id}/assign { staffId }`**. A partner's login gets `CLEANY_ONLY`.
+- New notice kinds: the admin's `shop_new`, `shop_cancelled`, `shop_moved`; the employee's `delivery_assigned`,
+  `delivery_removed`, `delivery_cancelled` (section 5.5).
+
+App API:
+
+- A new shop order is **`placed`** (waiting to be accepted) before `confirmed`: show it as "Waiting to be accepted".
+  `GET /shop/orders?status=placed` works, `active=true` includes it, and `can.cancel` is true while it's `placed` or
+  `confirmed`.
+- New notification `shop_accepted`; `shop_cancelled` carries the reason when Cleany rejected the order;
+  `times.accepted` on the order.
+
 ## 9. What comes next
 
-**Step 3, Cleany Shop in the Partner app:** shop orders for Cleany's own company (its drivers are Cleany team members
-with employee IDs): accept or reject, assign, picked up, on the way, delivered with photos and the payment.
+**Step 3, part 2:** the driver's side in the Team app (the deliveries in My jobs and their notices; picked up, on
+the way, delivered with photos and the payment), the customer's tracking with the driver's name, the shop receipt
+and order history, and the delivery with the next visit given to the visit's team.
 
 **Then** the customer app's other requests, in the order of `REQUESTS.md`.

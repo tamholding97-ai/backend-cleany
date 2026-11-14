@@ -35,6 +35,7 @@ const ERRORS: Record<string, Text> = {
   BAD_LINK: { en: "This link isn't valid any more. Ask for a new one.", ar: "هذا الرابط لم يعد صالحًا. اطلب رابطًا جديدًا." },
   ACCOUNT_SUSPENDED: { en: "This login is suspended. Please contact your company's owner or Cleany.", ar: "تسجيل الدخول هذا موقوف. يرجى التواصل مع مالك الشركة أو مع كليني." },
   OWNER_ONLY: { en: "Only the company's owner can do this.", ar: "لا يمكن القيام بهذا إلا لمالك الشركة." },
+  CLEANY_ONLY: { en: "Only Cleany's own company runs Cleany Shop's orders.", ar: "تدير شركة كليني وحدها طلبات متجر كليني." },
   WRONG_PASSWORD: { en: "Your current password isn't right.", ar: "كلمة المرور الحالية غير صحيحة." },
   // Services & prices
   SERVICE_NOT_FOUND: { en: "This service doesn't exist.", ar: "هذه الخدمة غير موجودة." },
@@ -57,6 +58,10 @@ const ERRORS: Record<string, Text> = {
   TX_NOT_FOUND: { en: "This transaction doesn't exist.", ar: "هذه العملية غير موجودة." },
   NO_RECEIPT: { en: "Only a successful transaction has a receipt.", ar: "الإيصال متاح للعمليات الناجحة فقط." },
   REVIEW_NOT_FOUND: { en: "This review doesn't exist.", ar: "هذا التقييم غير موجود." },
+  // Cleany Shop's orders (Cleany's own company)
+  SHOP_ORDER_NOT_FOUND: { en: "This order doesn't exist.", ar: "هذا الطلب غير موجود." },
+  TOO_LATE: { en: "It's too late: this order is already picked up, delivered or cancelled.", ar: "فات الأوان: هذا الطلب استُلم أو سُلِّم أو أُلغي بالفعل." },
+  VISIT_DELIVERY: { en: "This order comes with the customer's visit: the visit's team brings it.", ar: "يصل هذا الطلب مع زيارة العميل: يحضره فريق الزيارة." },
   WRONG_EMPLOYEE_LOGIN: { en: "Wrong employee ID or password.", ar: "رقم الموظف أو كلمة المرور غير صحيحة." },
   STAFF_LOGIN_OFF: { en: "Your company has turned off your sign-in. Ask your manager.", ar: "أوقفت شركتك تسجيل دخولك. تواصل مع مديرك." },
   STAFF_NOT_FOUND: { en: "This team member doesn't exist.", ar: "عضو الفريق هذا غير موجود." },
