@@ -31,6 +31,7 @@ import {
   TimelineList,
   useKitLabel,
 } from "../partners-ui";
+import { ListingPanel } from "./listing-panel";
 import { TransfersTable } from "./transfers-table";
 import { WalletHistory } from "@/features/wallet/wallet-history";
 import { adminWalletHistory } from "@/services/wallet-history.service";
@@ -653,6 +654,7 @@ export function ProfileTab({ detail, actions }) {
           ))}
         </dl>
       </Section>
+      <ListingPanel companyId={detail.company.id} />
     </div>
   );
 }

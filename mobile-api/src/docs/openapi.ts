@@ -1722,12 +1722,22 @@ export const openApiSpec = {
     "/api/v1/catalog": {
       get: {
         tags: ["Services"],
-        summary: "The categories for Home, and what the booking form needs",
+        summary: "The categories for Home, Home's featured services, and what the booking form needs",
         description:
-          "The categories Cleany's team switched on, in order, in the app's language. `providers`: how many companies customers can book " +
-          "in it now (Cleany included); `lowest`: the lowest hourly and starting prices shown in it, for \"From QAR 35 an hour\". " +
-          "`booking`: service hours, times of day, closed days, how many services fit one visit. `discounts`: one per visit, the largest, " +
-          "never on materials. No sign-in needed; cached for a short time (CACHE_SECONDS).",
+          "The categories Cleany's team switched on, in order, in the app's language (`nameEn` / `nameAr`: both names; `keywords`: " +
+          "search words in both languages; `tips`: the booking form's \"Good to know\"). `providers`: how many companies customers " +
+          "can book in it now (Cleany included); `lowest`: the lowest hourly and starting prices shown in it. `include=types,providers`: " +
+          "each category also has its `types` and `providers` as on GET /catalog/{key} (one call at start instead of one per " +
+          "category). `families`: the families' names. `featured`: Home's featured services (open the category's form with that " +
+          "service). `booking`: service hours, times of day (with `name`), closed days, how many services fit one visit, `estimate` " +
+          "(the rounding and the Auto team table: [up to worker-hours, team]) and `policy` (moving at least 24 h before, cancelling " +
+          "free until 24 h before then 50 %, the 45-minute site visit, a quotation's 3 days, the note shown after booking). " +
+          "`discounts`: one per visit, the largest, never on materials; the first booking's `categories` and, signed in, " +
+          "`eligible`. No sign-in needed; cached for a short time (CACHE_SECONDS).",
+        parameters: [
+          { name: "include", in: "query", required: false, schema: { type: "string" }, example: "types,providers", description: "types, providers: each category with them" },
+        ],
+        security: [{}, { bearerAuth: [] }],
         responses: {
           200: ok("The catalog", { type: "object" }, {
             areas: [{ key: "al_sadd", name: "Al Sadd" }, { key: "lusail", name: "Lusail" }],
@@ -1744,11 +1754,17 @@ export const openApiSpec = {
                 pricing: "estimate",
                 providers: 3,
                 lowest: { hourly: 35, from: null },
+                nameEn: "Residential Cleaning",
+                nameAr: "تنظيف المنازل",
+                tips: ["Clear the floors before the team arrives."],
+                keywords: ["home", "maid", "منزل", "خادمة"],
               },
             ],
+            families: [{ key: "cleaning", name: "Cleaning" }, { key: "maintenance", name: "Maintenance" }],
+            featured: [{ category: "residential_cleaning", type: "res_regular", name: "Regular home cleaning", summary: "Weekly or one-off", icon: "broom", pricing: "estimate", photo: null }],
             booking: {
               hours: { sat: ["08:00", "20:00"], fri: ["13:00", "20:00"] },
-              windows: [{ k: "morning", from: "08:00", to: "12:00" }],
+              windows: [{ k: "morning", from: "08:00", to: "12:00", name: "Morning" }],
               leadMinutes: 120,
               daysAhead: 30,
               closedDays: [{ day: "2026-12-18", name: "National Day" }],
@@ -1756,8 +1772,10 @@ export const openApiSpec = {
               maxTypeHours: 8,
               maxVisitHours: 10,
               vatRate: 0,
+              estimate: { roundTo: 0.5, autoWorkers: [[4, 1], [10, 2], [18, 3], [28, 4], [9999, 5]], maxWorkers: 5, materialsPerHour: 10 },
+              policy: { rescheduleMinHours: 24, freeCancelHours: 24, lateCancelFeePct: 50, siteVisitMinutes: 45, quoteValidDays: 3, confirmationNote: "The company confirms within 2 hours." },
             },
-            discounts: { firstBooking: { pct: 15 }, morning: { pct: 10, days: ["sun", "mon", "tue", "wed"], window: "morning" } },
+            discounts: { firstBooking: { pct: 15, categories: ["residential_cleaning", "deep_cleaning"], eligible: true }, morning: { pct: 10, days: ["sun", "mon", "tue", "wed"], window: "morning" } },
           }),
         },
       },
@@ -1769,15 +1787,40 @@ export const openApiSpec = {
         description:
           "`types`: the booking form's services. `providers`: Cleany first, then the partner companies showing in the category (approved " +
           "services, switched on, and money in the company's wallet for the category), each with its own services and prices: hourly " +
-          "(per worker-hour), fixed (the visit), from (a starting price; a quotation follows) or quote.",
-        parameters: [{ name: "category", in: "path", required: true, schema: { type: "string" }, example: "residential_cleaning" }],
+          "(per worker-hour), fixed (the visit), from (a starting price; a quotation follows) or quote. Each type: `summary`, `photo`, " +
+          "`included` / `excluded`, `teamSize` (null: from the hours), `audience` (home · business · both), `defaultHours` (null: the " +
+          "minimum), `featured`, and `estimate` (worker-hours = base + rooms × room + bathrooms × bath, or size ÷ sqm, at least " +
+          "minHours; null for a quoted service). Each provider's company has `logo` and `areas`. Opening it adds the category to " +
+          "\"recently viewed\"; `record=false` doesn't (loading it in the background).",
+        parameters: [
+          { name: "category", in: "path", required: true, schema: { type: "string" }, example: "residential_cleaning" },
+          { name: "record", in: "query", required: false, schema: { type: "boolean", default: true } },
+        ],
         responses: {
           200: ok("The category", { type: "object" }, {
             category: { key: "residential_cleaning", name: "Residential Cleaning", pricing: "estimate", providers: 3, lowest: { hourly: 35, from: null } },
-            types: [{ key: "res_regular", name: "Regular home cleaning", description: "", icon: "broom", pricing: "estimate", minHours: 2 }],
+            types: [
+              {
+                key: "res_regular",
+                name: "Regular home cleaning",
+                description: "",
+                summary: "Weekly or one-off",
+                icon: "broom",
+                photo: null,
+                pricing: "estimate",
+                minHours: 2,
+                defaultHours: 2,
+                included: ["Dusting", "Floors", "Kitchen surfaces"],
+                excluded: ["Inside the oven"],
+                teamSize: null,
+                audience: { key: "home", name: "Homes" },
+                featured: true,
+                estimate: { minHours: 2, base: 1, room: 0.75, bath: 0.5, sqm: 45 },
+              },
+            ],
             providers: [
               {
-                company: { id: "…", kind: "cleany", name: "Cleany", tagline: "", color: null },
+                company: { id: "…", kind: "cleany", name: "Cleany", tagline: "", color: null, logo: null, areas: [{ key: "al_sadd", name: "Al Sadd" }] },
                 materialsPerHour: 10,
                 services: [{ id: "…", typeKey: "res_regular", name: "Regular home cleaning", description: "", priceType: "hourly", price: 40, minHours: 2, photo: null }],
               },
@@ -1793,15 +1836,18 @@ export const openApiSpec = {
         summary: "The partner companies customers can book now",
         description:
           "Active partners (their profile published by Cleany) with an active account and at least one service showing (approved, " +
-          "switched on, and money in the company's wallet for its category), oldest partners first. `category`: only the companies " +
-          "with a service in it. What customers read is the published profile (a change waiting for Cleany isn't shown). Ratings, " +
-          "reviews and completed jobs come with Orders and Reviews. No sign-in needed; cached for a short time (CACHE_SECONDS). " +
-          "A page of the list: `items`, with `total`, `page`, `pageSize` and `pages`.",
+          "switched on, and money in the company's wallet for its category): premium, then featured listings first, then the " +
+          "partners longest with Cleany. `category`: only the companies with a service in it. What customers read is the published " +
+          "profile (a change waiting for Cleany isn't shown). Each row: `about`, `website`, `materialsPerHour`, `rating` (published " +
+          "reviews' average; null: none), `reviewsCount`, `jobsDone`, `responseMinutes` (how fast it usually answers a new request; " +
+          "null under 3 requests), `badges`, `languages`, `listing` (standard · featured · premium), `featured`, `promo` (null: none), " +
+          "`coverPosition`. No sign-in needed; cached for a short time (CACHE_SECONDS). A page of the list: `items`, with `total`, " +
+          "`page`, `pageSize` and `pages`.",
         parameters: [
           { name: "category", in: "query", required: false, schema: { type: "string" }, example: "residential_cleaning" },
           { name: "area", in: "query", required: false, schema: { type: "string" }, example: "the_pearl", description: "Only companies working in this area" },
           { name: "q", in: "query", required: false, schema: { type: "string" }, description: "A part of the name" },
-          { name: "sort", in: "query", required: false, schema: { type: "string", enum: ["featured", "name", "price", "newest"], default: "featured" }, description: "featured: partners longest with Cleany first · price: the lowest price first" },
+          { name: "sort", in: "query", required: false, schema: { type: "string", enum: ["featured", "name", "price", "newest"], default: "featured" }, description: "featured: premium and featured listings, then partners longest with Cleany · price: the lowest price first" },
           ...PAGING,
         ],
         responses: {
@@ -1813,11 +1859,25 @@ export const openApiSpec = {
             items: [
               {
                 id: "5a1d0000-0000-4000-8000-000000000001",
+                kind: "partner",
                 name: "Sidra Cleaning Services",
                 tagline: "Homes and offices, spotless every week",
                 color: "#3E7C6B",
                 logo: { small: "…-small.webp", medium: "…", large: "…", width: 512, height: 512 },
                 cover: null,
+                coverPosition: "50% 40%",
+                about: "…",
+                website: "https://sidra.qa",
+                materialsPerHour: 12,
+                rating: 4.8,
+                reviewsCount: 37,
+                jobsDone: 412,
+                responseMinutes: 18,
+                badges: [{ key: "verified", icon: "shield-check", name: "Verified by Cleany" }],
+                languages: [{ key: "en", name: "English" }, { key: "ar", name: "Arabic" }],
+                listing: "featured",
+                featured: true,
+                promo: "15% off deep cleaning this month",
                 categories: [{ key: "residential_cleaning", name: "Residential Cleaning" }],
                 services: 3,
                 lowest: { hourly: 37, from: null },
@@ -1834,14 +1894,46 @@ export const openApiSpec = {
     "/api/v1/companies/{id}": {
       get: {
         tags: ["Services"],
-        summary: "A partner company's page: its profile and the services customers can book",
+        summary: "A company's page (a partner's, or Cleany's own): its profile and the services customers can book",
         description:
-          "The list's fields with `about` and `website`, the company's price for cleaning materials, and its services by category " +
-          "(hourly, fixed, from or quote, as in /catalog/{category}). Book one with POST /estimate and the company's id.",
-        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+          "The list's fields (`kind`: cleany · partner), the company's price for cleaning materials, and its services by category " +
+          "(hourly, fixed, from or quote, as in /catalog/{category}). Book one with POST /estimate and the company's id. Opening it " +
+          "adds it to \"recently viewed\"; `record=false` doesn't (loading it in the background).",
+        parameters: [
+          { name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } },
+          { name: "record", in: "query", required: false, schema: { type: "boolean", default: true } },
+        ],
         responses: {
           200: ok("The company", { type: "object" }, {
-            company: { id: "…", name: "Sidra Cleaning Services", tagline: "…", about: "…", website: "https://sidra.qa", color: "#3E7C6B", logo: null, cover: null, categories: [], services: 3, lowest: { hourly: 37, from: null }, areas: [], hours: {}, emergency: null, partnerSince: "…" },
+            company: {
+              id: "5a1d0000-0000-4000-8000-000000000001",
+              kind: "partner",
+              name: "Sidra Cleaning Services",
+              tagline: "Homes and offices, spotless every week",
+              color: "#3E7C6B",
+              logo: { small: "…-small.webp", medium: "…", large: "…", width: 512, height: 512 },
+              cover: null,
+              coverPosition: "50% 40%",
+              about: "…",
+              website: "https://sidra.qa",
+              materialsPerHour: 12,
+              rating: 4.8,
+              reviewsCount: 37,
+              jobsDone: 412,
+              responseMinutes: 18,
+              badges: [{ key: "verified", icon: "shield-check", name: "Verified by Cleany" }],
+              languages: [{ key: "en", name: "English" }, { key: "ar", name: "Arabic" }],
+              listing: "featured",
+              featured: true,
+              promo: "15% off deep cleaning this month",
+              categories: [{ key: "residential_cleaning", name: "Residential Cleaning" }],
+              services: 3,
+              lowest: { hourly: 37, from: null },
+              areas: [{ key: "al_sadd", name: "Al Sadd" }],
+              hours: { days: "sat_thu", daysLabel: "Saturday to Thursday", from: "08:00", to: "20:00" },
+              emergency: { key: "limited", label: "Yes, at set hours" },
+              partnerSince: "2026-09-05T08:00:00.000Z",
+            },
             materialsPerHour: 12,
             categories: [
               {
@@ -2472,8 +2564,9 @@ export const openApiSpec = {
       get: {
         tags: ["Services"],
         summary: "A company's published reviews with its average rating and how the stars spread (no sign-in); `total` counts the filtered ones",
+        description: "`tags` are the review tags' keys (punctual, thorough…; their names: GET /app/config → values.reviewTags). Cleany's own company works too.",
         parameters: [{ name: "sort", in: "query", schema: {type: "string",enum: ["newest","highest","lowest"],default: "newest"} }, { name: "rating", in: "query", schema: {type: "integer",minimum: 1,maximum: 5} }, { name: "page", in: "query", schema: { type: "integer", minimum: 1, default: 1 } }, { name: "pageSize", in: "query", schema: { type: "integer", minimum: 1, maximum: 50, default: 20 } }],
-        responses: { 200: ok("A page of reviews", { type: "object" }, { average: 4.8, count: 37, spread: { 5: 31, 4: 5, 3: 1, 2: 0, 1: 0 }, items: [{ rating: 5, tags: ["On time"], comment: "Great team", reply: null, name: "Aisha", createdAt: "…" }], total: 37, page: 1, pageSize: 20, pages: 2 }) },
+        responses: { 200: ok("A page of reviews", { type: "object" }, { average: 4.8, count: 37, spread: { 5: 31, 4: 5, 3: 1, 2: 0, 1: 0 }, items: [{ id: "…", rating: 5, tags: ["punctual", "thorough"], comment: "Great team", reply: null, name: "Aisha", createdAt: "…" }], total: 37, page: 1, pageSize: 20, pages: 2 }) },
       },
     },
     "/api/v1/support-requests": {

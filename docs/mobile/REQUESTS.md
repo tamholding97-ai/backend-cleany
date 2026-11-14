@@ -95,13 +95,20 @@ first: it explains the APIs, the flows and what changed.
 
 | # | Status | Answer |
 | --- | --- | --- |
-| C37 | Content, Later | Photos: Cleany's team uploads them (dashboard → Categories & services, Shop → Products); partners add their logo and cover in their profile. `photo` on types: later. |
-| C66, C68, C41, C19, C40, C69, C70, C39, C71, C67 | Later | The catalogue's extra fields. |
-| C72 | Later | `record=false`. |
-| C73, C9, C18, C42, C74 | Later | Fewer calls at start; the companies' extra fields. |
-| C38 | Later | Cleany's own company page. |
-| C9, C91 (tags) | Answer | Tags are your ids (up to 6, 30 characters each): send `punctual`, `thorough`… as they are. The comment can be 1000 characters. The tags' labels list, `items[].id` and `review.id`: later (`review.createdAt` is there). |
-| C75 | Later | Search keywords. |
+| C37 | Done, Content | `photo` on each type (`GET /catalog/{key}` → `types[].photo`, and `featured[].photo`: the service's own, else its category's). The photos themselves: Cleany's team uploads them (dashboard → Categories & services → a service; Shop → Products); partners add their logo and cover in their profile. |
+| C66 | Done | `GET /catalog` → `featured[] { category, type, name, summary, icon, pricing, photo }` (Home's featured services, chosen in the dashboard), and `featured` on each type. |
+| C68, C41 | Done | `GET /catalog` → `families[] { key, name }`; `booking.windows[]` has `name`. |
+| C19, C40 | Done, Content | Each type: `summary`, `included[]`, `excluded[]`, `teamSize` (null: from the hours), `audience { key, name }` (home · business · both), `defaultHours` (null: the minimum). Cleany's team writes them in the dashboard → Categories & services. |
+| C69 | Done | Each type's `estimate { minHours, base, room, bath, sqm }` (null for a quoted service); `booking.estimate { roundTo, autoWorkers, maxWorkers, materialsPerHour }` (the Auto team table: [up to worker-hours, team]). The rate is each company's own: `providers[].services[].price`. |
+| C70 | Done | `GET /catalog?include=providers`: each category's providers, Cleany first, with its services (Cleany offers what its company has switched on in the dashboard → Cleany's services). Quoted tiles: the types with `pricing: "quote"`. The extras (instructions, equipment, materials, team): the booking form's Extras step (`GET /booking/form`, 2.8). |
+| C39, C71 | Done | `booking.policy { rescheduleMinHours: 24, freeCancelHours: 24, lateCancelFeePct: 50, siteVisitMinutes: 45, quoteValidDays: 3, confirmationNote }`; `booking.estimate.maxWorkers: 5` (the form's 1–5 is right). The site visit is **45 minutes**, not 2 h. Each category's `tips` ("Good to know") and the note after booking: written in the dashboard. |
+| C67 | Done | `discounts.firstBooking { pct, categories, eligible }`: `categories` are the ones priced in the booking form; `eligible` true or false when signed in (null for a guest). |
+| C72 | Done | `record=false` on `GET /catalog/{key}` and `GET /companies/{id}`. |
+| C73, C9 | Done | `GET /catalog?include=types,providers` (one call at start); company rows add `about`, `website`, `materialsPerHour`, `rating`, `reviewsCount`, `jobsDone`. |
+| C18, C42, C74 | Done, Content | Rows add `badges[] { key, name, icon }`, `languages[] { key, name }`, `responseMinutes` (the median time to answer a new request, last 90 days; null under 3), `jobsDone`, `promo`, `listing` (standard · featured · premium), `featured`, `coverPosition`; premium and featured show first. Cleany's team sets them on the company's page in the dashboard → Profile → In the app. Providers in `/catalog/{key}` have `logo` and `areas`. `logo` is null until the company uploads one. |
+| C38 | Done, Content | `GET /companies/{id}` works for Cleany's own company (`kind: "cleany"`): badges, areas, languages, reviews (`/companies/{id}/reviews`). Its about text, logo and cover: Cleany's company profile; its badges and languages: the dashboard → Cleany's services → In the app. |
+| C9, C91 (tags) | Done | Tags are the ids (`punctual`, `thorough`…); their names: `GET /app/config` → `values.reviewTags` (with `positive`). `items[].id` on `/companies/{id}/reviews`. The comment can be 1000 characters. `review.id` on the booking: 2.9. |
+| C75 | Done, Content | Each category: `nameEn`, `nameAr` and `keywords` (both languages); search matches them ("maid", "مكيف"…). A first list is in; the team edits them in the dashboard → Categories & services. |
 
 ### 2.7 Availability and estimate
 

@@ -2412,7 +2412,13 @@
       "banner": "Category page",
       "namesRequired": "Enter the name in English and in Arabic.",
       "tintInvalid": "Enter the colour like #b38446.",
-      "saved": "Category saved."
+      "saved": "Category saved.",
+      "tipsEn": "Good to know (English)",
+      "tipsAr": "Good to know (Arabic)",
+      "tipsHint": "The booking form's tips: one per line, up to 8.",
+      "keywordsEn": "Search words (English)",
+      "keywordsAr": "Search words (Arabic)",
+      "keywordsHint": "Other names customers type, separated by commas."
     },
     "type": {
       "addTitle": "Add a service to {category}",
@@ -2443,7 +2449,28 @@
       "namesRequired": "Enter the name in English and in Arabic.",
       "numbersInvalid": "Enter the hours as numbers.",
       "added": "Service added to the catalogue.",
-      "saved": "Service saved."
+      "saved": "Service saved.",
+      "inApp": "In the app",
+      "photo": "Photo",
+      "photoHint": "The service's own photo; empty: the category's.",
+      "summaryEn": "One line (English)",
+      "summaryAr": "One line (Arabic)",
+      "audience": "Who it's for",
+      "audiences": {
+        "home": "Homes",
+        "business": "Businesses",
+        "both": "Homes and businesses"
+      },
+      "teamSize": "Usual team",
+      "teamAuto": "From the hours",
+      "defaultHours": "Starting hours",
+      "defaultHoursHint": "The form starts here; empty: the minimum.",
+      "includedEn": "What's included (English)",
+      "includedAr": "What's included (Arabic)",
+      "excludedEn": "Not included (English)",
+      "excludedAr": "Not included (Arabic)",
+      "listHint": "One item per line.",
+      "isFeatured": "On Home's featured services"
     },
     "cleany": {
       "title": "Cleany's services",
@@ -2488,7 +2515,9 @@
         "maxVisitHours": "The longest visit (hours)",
         "vatRate": "VAT (%)",
         "materialsPerHour": "A new company's materials price (QAR)",
-        "roundTo": "Hours are rounded up to"
+        "roundTo": "Hours are rounded up to",
+        "confirmationNoteEn": "Note after booking (English)",
+        "confirmationNoteAr": "Note after booking (Arabic)"
       },
       "hints": {
         "maxTypes": "Of one category.",
@@ -2496,7 +2525,8 @@
         "maxVisitHours": "Longer visits get a quotation.",
         "vatRate": "0 while Qatar has no VAT.",
         "materialsPerHour": "Per worker-hour; each company changes its own.",
-        "roundTo": "After dividing by the team."
+        "roundTo": "After dividing by the team.",
+        "confirmationNote": "The app shows it once a booking is sent, e.g. \"The company confirms within 2 hours.\" Empty: none."
       },
       "round": {
         "0_25": "Quarter hours",
@@ -3316,6 +3346,49 @@
         "cr": "Digits only, with the branch after a slash (123456/1).",
         "qid": "The QID has 11 digits."
       }
+    },
+    "listing": {
+      "title": "In the app",
+      "description": "How this company shows in the customer app: badges, languages, listing and its card's promotion line.",
+      "badges": "Badges",
+      "badgeNames": {
+        "verified": "Verified by Cleany",
+        "top_rated": "Top rated",
+        "insured": "Insured",
+        "eco": "Eco-friendly products",
+        "fast_response": "Quick to respond",
+        "women_team": "Women's teams"
+      },
+      "languages": "Languages its team speaks",
+      "languageNames": {
+        "en": "English",
+        "ar": "Arabic",
+        "hi": "Hindi",
+        "ur": "Urdu",
+        "ml": "Malayalam",
+        "tl": "Filipino",
+        "ne": "Nepali",
+        "bn": "Bengali",
+        "si": "Sinhala",
+        "fr": "French",
+        "sw": "Swahili",
+        "am": "Amharic"
+      },
+      "level": "Listing",
+      "levelHint": "Featured and premium show first.",
+      "levels": {
+        "standard": "Standard",
+        "featured": "Featured",
+        "premium": "Premium"
+      },
+      "promoEn": "Promotion line (English)",
+      "promoAr": "Promotion line (Arabic)",
+      "promoHint": "Up to 80 characters; empty: none.",
+      "cover": "Cover photo",
+      "coverHint": "The point kept in view when the app crops it.",
+      "across": "Across",
+      "down": "Down",
+      "saved": "Saved"
     }
   },
   "partnerKit": {

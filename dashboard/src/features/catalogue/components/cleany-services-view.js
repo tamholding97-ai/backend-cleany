@@ -16,6 +16,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { StateMessage } from "@/components/ui/state-message";
 import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/features/auth/auth-provider";
+import { ListingPanel } from "@/features/partners/components/listing-panel";
 import { useErrorMessage } from "@/hooks/use-error-message";
 import { formatMoney } from "@/lib/money";
 import { bothNames, fromField, pick, priceText } from "../catalogue-ui";
@@ -61,6 +62,7 @@ export function CleanyServicesView() {
       ) : (
         <div className="flex flex-col gap-5">
           <MaterialsPanel value={data.company.materialsPerHour} canManage={canManage} />
+          <ListingPanel companyId={data.company.id} />
           {data.categories.map((c) => (
             <CategoryPanel key={c.key} category={c} canManage={canManage} />
           ))}

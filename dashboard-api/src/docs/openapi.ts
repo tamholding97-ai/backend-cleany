@@ -492,8 +492,9 @@ const ROUTES: RouteDoc[] = [
     path: "/api/v1/catalogue/categories/{key}",
     tag: "Services & pricing",
     access: "catalogue.manage",
-    summary: "Change a category: names, descriptions, icon, tint, photo position, on/off",
-    body: { tint: "#b38446", photoPosition: "50% 40%", isActive: true },
+    summary: "Change a category: names, descriptions, icon, tint, photo position, on/off, \"Good to know\" tips and search words",
+    body: { tint: "#b38446", photoPosition: "50% 40%", isActive: true, tipsEn: ["Clear the floors before the team arrives."], tipsAr: ["…"], keywordsEn: ["maid", "home"], keywordsAr: ["خادمة"] },
+    description: "`tipsEn/Ar`: up to 8 lines of 200 characters (the booking form's \"Good to know\"); `keywordsEn/Ar`: up to 30 search words of 40 characters.",
     errors: [
       ["CATEGORY_NOT_FOUND", "No such category"],
       ["CATEGORY_LAST", "At least one category stays on"],
@@ -518,8 +519,10 @@ const ROUTES: RouteDoc[] = [
     path: "/api/v1/catalogue/types/{key}",
     tag: "Services & pricing",
     access: "catalogue.manage",
-    summary: "Change a service: names, icon, estimate or quotation, the time model, on/off",
-    body: { minHours: 2, baseHours: 1, roomHours: 0.75, bathHours: 0.5, sqmPerHour: 45 },
+    summary: "Change a service: names, icon, estimate or quotation, the time model, on/off, and how the app shows it",
+    body: { minHours: 2, baseHours: 1, roomHours: 0.75, bathHours: 0.5, sqmPerHour: 45, summaryEn: "Weekly or one-off", includedEn: ["Dusting", "Floors"], excludedEn: ["Inside the oven"], teamSize: null, audience: "home", defaultHours: 2, isFeatured: true },
+    description:
+      "The app's fields: `summaryEn/Ar` (200 characters), `includedEn/Ar` and `excludedEn/Ar` (up to 12 lines of 120), `teamSize` (1–5; null: from the hours), `audience` (home · business · both), `defaultHours` (1–8; null: the minimum), `isFeatured` (Home's featured list). Its photo: POST /api/v1/attachments with ownerType service_type, purpose photo.",
     errors: [
       ["SERVICE_TYPE_NOT_FOUND", "No such service"],
       ["ESTIMATE_CLEANING_ONLY", "Only cleaning services can be estimated"],
@@ -570,7 +573,7 @@ const ROUTES: RouteDoc[] = [
     summary: "The booking form's rules: services per visit, hours, rounding, VAT, team sizes, a new company's materials price",
     example: { maxTypes: 4, maxTypeHours: 8, maxVisitHours: 10, roundTo: 0.5, vatRate: 0, autoWorkers: [[4, 1], [10, 2], [18, 3], [28, 4], [9999, 5]], materialsPerHour: 10 },
   },
-  { method: "put", path: "/api/v1/catalogue/booking-rules", tag: "Services & pricing", access: "catalogue.manage", summary: "Save the booking form's rules", body: { maxTypes: 4, maxTypeHours: 8, maxVisitHours: 10, roundTo: 0.5, vatRate: 0, autoWorkers: [[4, 1], [10, 2], [18, 3], [28, 4], [9999, 5]], materialsPerHour: 10 } },
+  { method: "put", path: "/api/v1/catalogue/booking-rules", tag: "Services & pricing", access: "catalogue.manage", summary: "Save the booking form's rules", body: { maxTypes: 4, maxTypeHours: 8, maxVisitHours: 10, roundTo: 0.5, vatRate: 0, autoWorkers: [[4, 1], [10, 2], [18, 3], [28, 4], [9999, 5]], materialsPerHour: 10, confirmationNoteEn: "The company confirms within 2 hours.", confirmationNoteAr: "…" }, description: "`confirmationNoteEn/Ar`: shown in the app after booking (up to 300 characters; empty: none)." },
   {
     method: "get",
     path: "/api/v1/catalogue/discounts",
@@ -870,6 +873,25 @@ const ROUTES: RouteDoc[] = [
     summary: "Change the order fee and payout days once the agreement is verified (the company reads the reason)",
     body: { commissionPct: 12.5, settlementDays: 7, reason: "Volume discount from December." },
     errors: [["TERMS_NOT_YET", "Before the agreement is verified: set them when sending it"]],
+  },
+  {
+    method: "get",
+    path: "/api/v1/companies/{id}/listing",
+    tag: "Partners",
+    access: "companies.view",
+    summary: "How a company shows in the customer app (a partner's or Cleany's own): badges, languages, listing level, promotion line, cover position",
+    example: { companyId: "…", kind: "partner", badges: ["verified"], languages: ["en", "ar"], listing: "featured", promoEn: "15% off deep cleaning", promoAr: "…", coverPosition: "50% 40%" },
+  },
+  {
+    method: "put",
+    path: "/api/v1/companies/{id}/listing",
+    tag: "Partners",
+    access: "companies.manage",
+    summary: "Set how a company shows in the customer app",
+    body: { badges: ["verified", "insured"], languages: ["en", "ar", "hi"], listing: "featured", promoEn: "15% off deep cleaning", promoAr: "…", coverPosition: "50% 40%" },
+    description:
+      "`badges`: verified · top_rated · insured · eco · fast_response · women_team. `languages`: en · ar · hi · ur · ml · tl · ne · bn · si · fr · sw · am. `listing`: standard · featured · premium (featured and premium show first). `promoEn/Ar`: up to 80 characters.",
+    errors: [["COMPANY_NOT_FOUND", "No such company"]],
   },
   {
     method: "put",

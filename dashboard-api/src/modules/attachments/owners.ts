@@ -23,6 +23,7 @@ export const OWNERS: Record<string, OwnerRule> = {
   member: { table: "members", folder: "members", permission: "members.manage", purposes: { photo: { single: true } } },
   // Services & pricing: a category's photo (the app's Home tile and the category page)
   service_category: { table: "service_categories", folder: "catalogue", permission: "catalogue.manage", purposes: { photo: { single: true } } },
+  service_type: { table: "service_types", folder: "catalogue", permission: "catalogue.manage", purposes: { photo: { single: true } } },
   // A company's service: its photo on the company's page in the app (Cleany's, set by the team; a partner's
   // own photos come with its profile, and wait for the team like its new text)
   company_service: { table: "company_services", folder: "services", permission: "catalogue.manage", purposes: { photo: { single: true } } },

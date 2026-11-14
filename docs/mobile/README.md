@@ -344,6 +344,26 @@ the whole address. `isDefault: true` makes it the default (the earlier one stops
   (the page on the website: the stores' privacy policy link). Each `pending` item (`GET /legal/status`, the profile's
   `legalPending`) has `title`, `changes` and `url`: show them on the "We've updated our terms" screen.
 
+### 4.10 Home, the catalogue and companies
+
+- **One call at start:** `GET /catalog?include=types,providers` gives every category with its `types` and `providers`
+  (as `GET /catalog/{key}`), with `families`, `featured` (Home's featured services), `booking` and `discounts`. Each
+  category has `nameEn`, `nameAr`, `keywords` (search words, both languages) and `tips` ("Good to know").
+- **The booking form's numbers:** `booking.windows[]` with `name`; `booking.estimate { roundTo, autoWorkers, maxWorkers,
+  materialsPerHour }`; each type's `estimate { minHours, base, room, bath, sqm }` (null: quoted): worker-hours = base +
+  rooms × room + bathrooms × bath (or size ÷ sqm), at least minHours, rounded up to `roundTo`; the Auto team from
+  `autoWorkers` ([up to worker-hours, team]). The price is still `POST /estimate`'s.
+- **The rules:** `booking.policy { rescheduleMinHours, freeCancelHours, lateCancelFeePct, siteVisitMinutes (45),
+  quoteValidDays, confirmationNote }`. `discounts.firstBooking { pct, categories, eligible }` (`eligible` when signed in).
+- **A service (type):** `summary`, `photo`, `included[]`, `excluded[]`, `teamSize`, `audience { key, name }`,
+  `defaultHours`, `featured`.
+- **Companies:** each row (and `GET /companies/{id}`) has `kind`, `about`, `website`, `materialsPerHour`, `rating`,
+  `reviewsCount`, `jobsDone`, `responseMinutes`, `badges[] { key, name, icon }`, `languages[] { key, name }`, `listing`,
+  `featured`, `promo`, `coverPosition`; premium and featured first. `GET /companies/{id}` works for Cleany's own company.
+  Reviews have `id`.
+- **Recently viewed:** opening `GET /catalog/{key}` or `GET /companies/{id}` records it; add `record=false` when loading in
+  the background.
+
 ## 5. The Partner app
 
 ### 5.1 The admin: a normal service
@@ -757,6 +777,16 @@ add `resolution`, `booking.startAt` / `preferredDate` / `serviceName`, `lastMess
 and `photos`, photos on a reply (multipart) and signed photo links with `thumbUrl`; `GET /legal/{kind}` and the
 `pending` items add `changes` and `url`. Dashboard: Support has the phone, WhatsApp, address, hours and each question's
 category; a support request has its resolution and shows the customer's reply photos; Legal pages ask what changed.
+
+### The customer app's other requests, group 4: Home, the catalogue and companies (14 November)
+
+App API (section 4.10): `GET /catalog` adds `include=types,providers`, `families`, `featured`, the windows' names,
+`booking.estimate`, `booking.policy`, the first booking's `categories` and `eligible`, and each category's `nameEn`,
+`nameAr`, `keywords`, `tips`; a type adds `summary`, `photo`, `included`, `excluded`, `teamSize`, `audience`,
+`defaultHours`, `featured`, `estimate`; providers add `logo` and `areas`; companies add their rating, reviews count, jobs
+done, response time, badges, languages, listing, promotion line and cover position, and Cleany's own company has a page;
+`record=false`; reviews' `id`; search uses the categories' keywords. Dashboard: a service's app fields and photo, a
+category's tips and search words, a company's "In the app" panel (partners and Cleany), the note after booking.
 
 ## 9. What comes next
 

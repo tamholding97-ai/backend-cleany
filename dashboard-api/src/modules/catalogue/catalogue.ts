@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AUDIENCES } from "@cleany/rules/listing";
 import { readBoundary, readZones } from "@cleany/rules/areas";
 import { audit, diff } from "@/lib/audit";
 import { queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
@@ -28,6 +29,10 @@ interface CategoryRow {
   updated_at: Date;
   cleany_services: number;
   companies: number;
+  tips_en: string[];
+  tips_ar: string[];
+  keywords_en: string[];
+  keywords_ar: string[];
 }
 
 interface TypeRow {
@@ -49,11 +54,21 @@ interface TypeRow {
   is_active: boolean;
   sort_order: number;
   offered_by: number;
+  summary_en: string;
+  summary_ar: string;
+  included_en: string[];
+  included_ar: string[];
+  excluded_en: string[];
+  excluded_ar: string[];
+  team_size: number | null;
+  audience: string;
+  default_hours: string | null;
+  is_featured: boolean;
 }
 
 const n = (v: string | null) => (v === null ? null : Number(v));
 
-const presentType = (t: TypeRow) => ({
+const presentType = (t: TypeRow, photo: Picture | null = null) => ({
   id: t.id,
   key: t.key,
   categoryKey: t.category_key,
@@ -74,9 +89,22 @@ const presentType = (t: TypeRow) => ({
   sortOrder: t.sort_order,
   /** Companies offering it (approved and switched on), Cleany included */
   offeredBy: t.offered_by,
+  /** The app: one line for its card, what's included and not, the usual team, who it's for, the form's starting hours, Home's featured list */
+  summaryEn: t.summary_en,
+  summaryAr: t.summary_ar,
+  includedEn: t.included_en,
+  includedAr: t.included_ar,
+  excludedEn: t.excluded_en,
+  excludedAr: t.excluded_ar,
+  teamSize: t.team_size,
+  audience: t.audience,
+  defaultHours: n(t.default_hours),
+  isFeatured: t.is_featured,
+  /** Its own photo (the category's otherwise) */
+  photo,
 });
 
-const presentCategory = (c: CategoryRow, photo: Picture | null, types: TypeRow[]) => ({
+const presentCategory = (c: CategoryRow, photo: Picture | null, types: TypeRow[], typePhotos: Map<string, Picture | null> = new Map()) => ({
   id: c.id,
   key: c.key,
   family: c.family,
@@ -96,12 +124,17 @@ const presentCategory = (c: CategoryRow, photo: Picture | null, types: TypeRow[]
   updatedAt: c.updated_at.toISOString(),
   /** Who customers can book in it now: Cleany's live services, and partner companies showing in it */
   providers: { cleanyServices: c.cleany_services, companies: c.companies },
-  types: types.filter((t) => t.category_key === c.key).map(presentType),
+  /** The booking form's "Good to know", and search words (other names customers type) */
+  tipsEn: c.tips_en,
+  tipsAr: c.tips_ar,
+  keywordsEn: c.keywords_en,
+  keywordsAr: c.keywords_ar,
+  types: types.filter((t) => t.category_key === c.key).map((t) => presentType(t, typePhotos.get(t.id) ?? null)),
 });
 
 const CATEGORY_SELECT = `
   SELECT c.id, c.key, c.family, c.name_en, c.name_ar, c.description_en, c.description_ar, c.icon, c.tint, c.photo_position,
-         c.pricing, c.is_active, c.sort_order, c.updated_at,
+         c.pricing, c.is_active, c.sort_order, c.updated_at, c.tips_en, c.tips_ar, c.keywords_en, c.keywords_ar,
          (SELECT count(*)::int FROM company_services s JOIN companies co ON co.id = s.company_id
            WHERE s.category_key = c.key AND co.kind = 'cleany' AND s.deleted_at IS NULL AND s.is_active AND s.review_status = 'approved') AS cleany_services,
          (SELECT count(DISTINCT s.company_id)::int FROM company_services s
@@ -114,14 +147,16 @@ const CATEGORY_SELECT = `
 const TYPE_SELECT = `
   SELECT t.id, t.key, c.key AS category_key, c.family, t.name_en, t.name_ar, t.description_en, t.description_ar, t.icon, t.pricing,
          t.min_hours, t.base_hours, t.room_hours, t.bath_hours, t.sqm_per_hour, t.is_active, t.sort_order,
+         t.summary_en, t.summary_ar, t.included_en, t.included_ar, t.excluded_en, t.excluded_ar, t.team_size, t.audience, t.default_hours, t.is_featured,
          (SELECT count(*)::int FROM company_services s WHERE s.type_key = t.key AND s.deleted_at IS NULL AND s.is_active AND s.review_status = 'approved') AS offered_by
   FROM service_types t JOIN service_categories c ON c.id = t.category_id`;
 
 async function loadCatalogue() {
   const categories = await queryRows<CategoryRow>(`${CATEGORY_SELECT} ORDER BY c.sort_order, c.key`);
   const types = await queryRows<TypeRow>(`${TYPE_SELECT} ORDER BY t.sort_order, t.key`);
-  const photos = await picturesFor("service_category", categories.map((c) => c.id));
-  return categories.map((c) => presentCategory(c, (photos.get(c.id)?.photo as Picture | null) ?? null, types));
+  const [photos, typePics] = await Promise.all([picturesFor("service_category", categories.map((c) => c.id)), picturesFor("service_type", types.map((t) => t.id))]);
+  const typePhotos = new Map(types.map((t) => [t.id, (typePics.get(t.id)?.photo as Picture | null) ?? null]));
+  return categories.map((c) => presentCategory(c, (photos.get(c.id)?.photo as Picture | null) ?? null, types, typePhotos));
 }
 
 async function loadCategory(key: string) {
@@ -139,6 +174,12 @@ export const listRoute = route(async () => ok({ categories: await loadCatalogue(
 const text = (max: number) => z.string().trim().max(max);
 const name = (max: number) => z.string().trim().min(1, "Required").max(max);
 const icon = z.string().trim().regex(/^[a-z][a-z0-9-]{0,39}$/, "An icon name (letters and dashes)");
+/** A list of short lines (blank ones dropped) */
+const lines = (max: number, chars: number) =>
+  z
+    .array(z.string().trim().max(chars))
+    .max(max)
+    .transform((list) => list.filter(Boolean));
 
 const categoryBody = z
   .object({
@@ -150,6 +191,10 @@ const categoryBody = z
     tint: z.string().trim().toLowerCase().regex(/^#[0-9a-f]{6}$/, "A colour like #80612f"),
     photoPosition: z.string().trim().regex(/^(100|[1-9]?\d)% (100|[1-9]?\d)%$/, "Like 50% 40%"),
     isActive: z.boolean(),
+    tipsEn: lines(8, 200),
+    tipsAr: lines(8, 200),
+    keywordsEn: lines(30, 40),
+    keywordsAr: lines(30, 40),
   })
   .partial();
 
@@ -170,6 +215,20 @@ const COLUMNS: Record<string, string> = {
   roomHours: "room_hours",
   bathHours: "bath_hours",
   sqmPerHour: "sqm_per_hour",
+  tipsEn: "tips_en",
+  tipsAr: "tips_ar",
+  keywordsEn: "keywords_en",
+  keywordsAr: "keywords_ar",
+  summaryEn: "summary_en",
+  summaryAr: "summary_ar",
+  includedEn: "included_en",
+  includedAr: "included_ar",
+  excludedEn: "excluded_en",
+  excludedAr: "excluded_ar",
+  teamSize: "team_size",
+  audience: "audience",
+  defaultHours: "default_hours",
+  isFeatured: "is_featured",
 };
 
 /** SET a = $2, b = $3 … for the fields given (the first parameter is the row's key) */
@@ -240,6 +299,18 @@ const typeBody = z
     bathHours: hours(20),
     sqmPerHour: hours(1000),
     isActive: z.boolean(),
+    summaryEn: text(200),
+    summaryAr: text(200),
+    includedEn: lines(12, 120),
+    includedAr: lines(12, 120),
+    excludedEn: lines(12, 120),
+    excludedAr: lines(12, 120),
+    /** The team it usually needs (null: from the hours) */
+    teamSize: z.coerce.number().int().min(1).max(5).nullable(),
+    audience: z.enum(AUDIENCES),
+    /** The hours the booking form starts with (null: the minimum) */
+    defaultHours: z.coerce.number().min(1).max(8).multipleOf(0.5).nullable(),
+    isFeatured: z.boolean(),
   })
   .partial();
 type TypeInput = z.infer<typeof typeBody>;
@@ -268,7 +339,7 @@ export const updateTypeRoute = route<{ key: string }>(
     checkTimeModel(row.family, merged);
     const set = setClause(input);
     if (set.fields.length) await queryOne(`UPDATE service_types SET ${set.sql}, updated_by = $2 WHERE key = $1`, [params.key, user.id, ...set.values]);
-    const after = presentType(await findType(params.key));
+    const after = presentType(await findType(params.key), before.photo);
     await audit(req, user.id, { action: "catalogue.type_update", entityType: "service_type", entityId: row.id, summary: after.nameEn, changes: diff(before, after, set.fields) });
     return ok(after);
   },
@@ -312,6 +383,10 @@ export const createTypeRoute = route<{ key: string }>(
        RETURNING id`,
       [category.id, key, input.nameEn, input.nameAr, input.descriptionEn ?? "", input.descriptionAr ?? "", input.icon ?? "", t.pricing, t.minHours, t.baseHours, t.roomHours, t.bathHours, t.sqmPerHour, input.isActive ?? true, user.id],
     );
+    // The app's extra fields, when given
+    const APP_FIELDS = ["summaryEn", "summaryAr", "includedEn", "includedAr", "excludedEn", "excludedAr", "teamSize", "audience", "defaultHours", "isFeatured"];
+    const more = setClause(Object.fromEntries(Object.entries(input).filter(([k]) => APP_FIELDS.includes(k))));
+    if (more.fields.length) await queryOne(`UPDATE service_types SET ${more.sql}, updated_by = $2 WHERE key = $1`, [key, user.id, ...more.values]);
     await audit(req, user.id, { action: "catalogue.type_create", entityType: "service_type", entityId: row!.id, summary: `${input.nameEn} (${params.key})` });
     return created(presentType(await findType(key)));
   },

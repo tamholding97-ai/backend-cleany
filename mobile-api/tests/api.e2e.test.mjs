@@ -2046,3 +2046,106 @@ describe("[g3] Help & Support, support requests and the legal pages", { skip: !D
     data(await call("POST", "/api/v1/legal/accept", { token: demo, body: { kind: "terms", version: pub.version } }));
   });
 });
+
+describe("[g4] Home, the catalogue, companies and search", { skip: !DASHBOARD_API_URL || !process.env.ADMIN_EMAIL }, () => {
+  const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
+  let adminToken;
+  const signInAdmin = async () => (adminToken ||= data(await admin("POST", "/api/v1/auth/login", { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).accessToken);
+  /** The App API caches the catalogue and companies (CACHE_SECONDS): ask again until the change shows */
+  const eventually = async (load, ready, ms = 40_000) => {
+    const end = Date.now() + ms;
+    for (;;) {
+      const v = await load();
+      if (ready(v) || Date.now() > end) return v;
+      await new Promise((ok) => setTimeout(ok, 500));
+    }
+  };
+
+  test("[g4] the catalogue: families, featured, named windows, the policy and the Auto team table, the first-booking offer, include=types,providers", async () => {
+    const c = data(await call("GET", "/api/v1/catalog?include=types,providers", { lang: "ar" }));
+    assert.deepEqual(c.families.map((f) => f.key), ["cleaning", "maintenance", "repair", "facility", "other"]);
+    assert.ok(c.featured.find((f) => f.type === "res_regular" && f.category === "residential_cleaning" && f.photo));
+    assert.ok(c.booking.windows.every((w) => w.name && w.k));
+    assert.deepEqual(
+      [c.booking.policy.rescheduleMinHours, c.booking.policy.freeCancelHours, c.booking.policy.lateCancelFeePct, c.booking.policy.siteVisitMinutes, c.booking.estimate.maxWorkers],
+      [24, 24, 50, 45, 5],
+    );
+    assert.ok(c.booking.estimate.autoWorkers.length && c.booking.estimate.roundTo);
+    assert.ok(c.discounts.firstBooking.categories.includes("residential_cleaning") && !c.discounts.firstBooking.categories.includes("plumbing"));
+    assert.equal(c.discounts.firstBooking.eligible, null, "a guest");
+    const home = c.categories.find((x) => x.key === "residential_cleaning");
+    assert.deepEqual([home.nameEn, home.nameAr, home.keywords.includes("maid"), home.types.length > 0, home.providers[0].company.kind], ["Residential Cleaning", "تنظيف المنازل", true, true, "cleany"]);
+    assert.ok(Array.isArray(home.providers[0].company.areas) && "logo" in home.providers[0].company);
+    const regular = home.types.find((t) => t.key === "res_regular");
+    assert.deepEqual([regular.audience.key, regular.featured, regular.estimate.minHours, regular.estimate.room], ["home", true, 2, 0.75]);
+    assert.equal(c.categories.find((x) => x.key === "plumbing").types[0].estimate, null, "a quoted service");
+
+    const demo = data(await call("POST", "/api/v1/auth/login", { body: { phone: "+974 5512 3456", password: "cleany123" } })).accessToken;
+    assert.equal(data(await call("GET", "/api/v1/catalog", { token: demo })).discounts.firstBooking.eligible, false, "the demo customer has bookings");
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "First Booking", phone, password: PASSWORD, acceptedLegal: legal } }));
+    const fresh = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    assert.equal(data(await call("GET", "/api/v1/catalog", { token: fresh })).discounts.firstBooking.eligible, true);
+
+    // Search finds a category by its search words
+    assert.ok(data(await call("GET", "/api/v1/search?q=maid&type=categories")).items.find((x) => x.key === "residential_cleaning"));
+  });
+
+  test("[g4] the dashboard: a service's app fields, a category's tips, the note after booking", async () => {
+    await signInAdmin();
+    const rules = data(await admin("GET", "/api/v1/catalogue/booking-rules", { token: adminToken }));
+    data(await admin("PATCH", "/api/v1/catalogue/types/res_move", { token: adminToken, body: { summaryEn: "G4 summary", summaryAr: "ملخص", includedEn: ["Inside cupboards", " "], excludedEn: ["Walls"], teamSize: 2, audience: "home", defaultHours: 5 } }));
+    data(await admin("PATCH", "/api/v1/catalogue/categories/residential_cleaning", { token: adminToken, body: { tipsEn: ["G4: clear the floors first."], tipsAr: ["أخلِ الأرضيات أولًا."] } }));
+    data(await admin("PUT", "/api/v1/catalogue/booking-rules", { token: adminToken, body: { ...rules, confirmationNoteEn: "G4: confirmed within 2 hours.", confirmationNoteAr: "خلال ساعتين." } }));
+    expectError(await admin("PATCH", "/api/v1/catalogue/types/res_move", { token: adminToken, body: { audience: "everyone" } }), 400, "VALIDATION_ERROR");
+    try {
+      const cat = await eventually(
+        () => call("GET", "/api/v1/catalog/residential_cleaning?record=false").then((r) => data(r)),
+        (x) => x.types.find((t) => t.key === "res_move").summary === "G4 summary",
+      );
+      const move = cat.types.find((t) => t.key === "res_move");
+      assert.deepEqual([move.summary, move.included, move.excluded, move.teamSize, move.defaultHours], ["G4 summary", ["Inside cupboards"], ["Walls"], 2, 5]);
+      const all = await eventually(
+        () => call("GET", "/api/v1/catalog", { lang: "ar" }).then((r) => data(r)),
+        (x) => x.booking.policy.confirmationNote === "خلال ساعتين.",
+      );
+      assert.deepEqual([all.booking.policy.confirmationNote, all.categories.find((x) => x.key === "residential_cleaning").tips], ["خلال ساعتين.", ["أخلِ الأرضيات أولًا."]]);
+    } finally {
+      data(await admin("PATCH", "/api/v1/catalogue/types/res_move", { token: adminToken, body: { summaryEn: "", summaryAr: "", includedEn: [], excludedEn: [], teamSize: null, defaultHours: 4 } }));
+      data(await admin("PATCH", "/api/v1/catalogue/categories/residential_cleaning", { token: adminToken, body: { tipsEn: [], tipsAr: [] } }));
+      data(await admin("PUT", "/api/v1/catalogue/booking-rules", { token: adminToken, body: { ...rules, confirmationNoteEn: "", confirmationNoteAr: "" } }));
+    }
+  });
+
+  test("[g4] companies: the listing set in the dashboard, premium first, rating and jobs; Cleany's own page; review ids; record=false", async () => {
+    await signInAdmin();
+    const before = data(await admin("GET", `/api/v1/companies/${SIDRA}/listing`, { token: adminToken }));
+    expectError(await admin("PUT", `/api/v1/companies/${SIDRA}/listing`, { token: adminToken, body: { ...before, languages: ["xx"] } }), 400, "VALIDATION_ERROR");
+    data(await admin("PUT", `/api/v1/companies/${SIDRA}/listing`, { token: adminToken, body: { badges: ["verified", "top_rated"], languages: ["en", "ar", "hi"], listing: "premium", promoEn: "G4 promo", promoAr: "عرض", coverPosition: "50% 30%" } }));
+    try {
+      const list = await eventually(
+        () => call("GET", "/api/v1/companies", { lang: "ar" }).then((r) => data(r)),
+        (x) => x.items[0]?.id === SIDRA && x.items[0].listing === "premium",
+      );
+      const sidra = list.items[0];
+      assert.deepEqual([sidra.id, sidra.featured, sidra.promo, sidra.coverPosition, sidra.languages.map((l) => l.key)], [SIDRA, true, "عرض", "50% 30%", ["en", "ar", "hi"]]);
+      assert.ok(sidra.badges.find((b) => b.key === "top_rated" && b.name === "الأعلى تقييمًا" && b.icon));
+      assert.ok(typeof sidra.jobsDone === "number" && "rating" in sidra && "reviewsCount" in sidra && "responseMinutes" in sidra && sidra.materialsPerHour >= 0 && "about" in sidra);
+    } finally {
+      data(await admin("PUT", `/api/v1/companies/${SIDRA}/listing`, { token: adminToken, body: before }));
+    }
+    const cleanyId = data(await call("GET", "/api/v1/catalog/residential_cleaning?record=false")).providers[0].company.id;
+    const cleany = data(await call("GET", `/api/v1/companies/${cleanyId}?record=false`)).company;
+    assert.deepEqual([cleany.kind, cleany.badges.map((b) => b.key)], ["cleany", ["verified", "insured"]]);
+    const reviews = data(await call("GET", `/api/v1/companies/${SIDRA}/reviews`));
+    assert.ok(reviews.items.every((r) => r.id));
+
+    const guest = { "X-Device-Id": `g4-${randomUUID()}`, "X-Platform": "android", "X-App-Version": "1.0.0" };
+    data(await call("GET", `/api/v1/companies/${SIDRA}?record=false`, { headers: guest }));
+    data(await call("GET", "/api/v1/catalog/deep_cleaning?record=false", { headers: guest }));
+    assert.equal(data(await call("GET", "/api/v1/search/recently-viewed", { headers: guest })).items.length, 0);
+    data(await call("GET", `/api/v1/companies/${SIDRA}`, { headers: guest }));
+    assert.deepEqual(data(await call("GET", "/api/v1/search/recently-viewed", { headers: guest })).items.map((i) => i.kind), ["company"]);
+  });
+});

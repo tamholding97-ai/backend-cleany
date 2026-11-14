@@ -77,6 +77,9 @@ const presentRules = (b: BookingSettings) => ({
   vatRate: b.vatRate,
   autoWorkers: b.autoWorkers,
   materialsPerHour: b.materialsPerHour,
+  /** The app shows it after booking (empty: none) */
+  confirmationNoteEn: String(b.other.confirmation_note_en ?? ""),
+  confirmationNoteAr: String(b.other.confirmation_note_ar ?? ""),
 });
 
 const rulesBody = z.object({
@@ -93,18 +96,25 @@ const rulesBody = z.object({
     .refine((rows) => rows.every((r, i) => i === 0 || (r[0] > rows[i - 1][0] && r[1] >= rows[i - 1][1])), "Each row covers more worker-hours, with the same or a bigger team"),
   /** A new company's price for cleaning materials, per worker-hour */
   materialsPerHour: z.coerce.number().min(0).max(100).multipleOf(0.01),
+  /** Shown in the app after booking */
+  confirmationNoteEn: z.string().trim().max(300).optional(),
+  confirmationNoteAr: z.string().trim().max(300).optional(),
 });
 
 // GET /api/v1/catalogue/booking-rules
 export const getRulesRoute = route(async () => ok(presentRules(await loadBooking())), { permission: "catalogue.view" });
 
-// PUT /api/v1/catalogue/booking-rules { maxTypes, maxTypeHours, maxVisitHours, roundTo, vatRate, autoWorkers, materialsPerHour }
+// PUT /api/v1/catalogue/booking-rules { maxTypes, maxTypeHours, maxVisitHours, roundTo, vatRate, autoWorkers, materialsPerHour, confirmationNoteEn?, confirmationNoteAr? }
 export const updateRulesRoute = route(
   async ({ req, user }) => {
     const input = await parseBody(req, rulesBody);
     if (input.maxTypeHours > input.maxVisitHours) throw new AppError("VALIDATION_ERROR", "maxTypeHours: no longer than the longest visit");
     const before = await loadBooking();
-    const after: BookingSettings = { ...before, ...input };
+    const { confirmationNoteEn, confirmationNoteAr, ...rules } = input;
+    const other = { ...before.other };
+    if (confirmationNoteEn !== undefined) other.confirmation_note_en = confirmationNoteEn;
+    if (confirmationNoteAr !== undefined) other.confirmation_note_ar = confirmationNoteAr;
+    const after: BookingSettings = { ...before, ...rules, other };
     await writeSetting("booking", writeBooking(after), user.id);
     await audit(req, user.id, { action: "catalogue.rules_update", entityType: "settings", entityId: "booking", changes: diff(presentRules(before), presentRules(after), Object.keys(input)) });
     return ok(presentRules(after));
