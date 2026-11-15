@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { deviceName, email, password, personName, phone } from "@/utils/validation";
+import { deviceName, email, password, personName, phone, qatarMobile } from "@/utils/validation";
 import { acceptedLegalField } from "@/modules/legal/legal";
 
 // Members are identified by an email OR a mobile number: send exactly one of the two
@@ -19,7 +19,8 @@ const appSignature = z
 // Sign-up, step 1: sends a code to the email or number. The account exists after step 2.
 export const registerBody = z.object({
   name: personName,
-  ...contact,
+  email: email.optional(),
+  phone: qatarMobile.optional(),
   password,
   appSignature,
   // The Terms / Privacy versions shown on the sign-up screen and accepted there (GET /legal/{kind})
@@ -64,7 +65,8 @@ export const changePasswordBody = z.object({
 });
 
 // Profile: a new mobile number or email (exactly one), then the code sent to it
-export const contactChangeBody = z.object({ ...contact, appSignature });
+// A new number: a Qatar mobile (NOT_QATAR_MOBILE)
+export const contactChangeBody = z.object({ email: email.optional(), phone: qatarMobile.optional(), appSignature });
 export const contactChangeVerifyBody = z.object({ ...contact, code: otpCode });
 
 export type ContactInput = z.infer<typeof contactBody>;

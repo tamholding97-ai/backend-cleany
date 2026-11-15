@@ -78,6 +78,9 @@ export interface EstimateRequest {
   materials?: "company" | "customer";
   /** The company's price for materials, per worker-hour */
   materialsPerHour: number;
+  /** The biggest team the company can send for these services (its members trained for every one): "auto" never
+   *  picks more. Unknown: up to 5 */
+  maxTeam?: number;
 }
 
 /** Why a request is priced by quotation instead */
@@ -159,7 +162,7 @@ export function estimate(req: EstimateRequest, rules: EstimateRules): Estimate {
 
   const totalWorkerHours = parts.reduce((sum, p) => sum + p.workerHours, 0);
   const picked = String(req.workers ?? "auto");
-  const team = /^[1-5]$/.test(picked) ? Number(picked) : autoWorkers(totalWorkerHours, rules);
+  const team = /^[1-5]$/.test(picked) ? Number(picked) : Math.min(autoWorkers(totalWorkerHours, rules), Math.max(1, Math.min(5, req.maxTeam ?? 5)));
 
   const lines: EstimateLine[] = parts.map((p) => {
     const own = formNumber(req.hours?.[p.k]);

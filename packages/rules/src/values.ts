@@ -17,10 +17,10 @@ export const ADDRESS_KINDS: Named[] = [
   { key: "other", en: "Other", ar: "أخرى" },
 ];
 
-/** How a booking is paid; `available` false until the card gateway is connected */
+/** How a booking is paid; `available` false until the card gateway is connected (cash only for now: decided 15 November) */
 export const PAYMENT_METHOD_NAMES: Array<Named & { available: boolean }> = [
   { key: "cash", en: "Cash", ar: "نقدًا", available: true },
-  { key: "card_on_site", en: "Card, to the team", ar: "بطاقة للفريق", available: true },
+  { key: "card_on_site", en: "Card, to the team", ar: "بطاقة للفريق", available: false },
   { key: "pay_link", en: "Payment link", ar: "رابط دفع", available: false },
   { key: "online", en: "Online", ar: "عبر الإنترنت", available: false },
 ];

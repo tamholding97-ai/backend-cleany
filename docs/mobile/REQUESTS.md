@@ -14,8 +14,19 @@ and welcome texts come from the dashboard (C123).
 | --- | --- | --- |
 | P34 | Fresh test data | **Done (delivery 1).** Run the test data again on the server (`deploy/hostinger/README.md`). For Sidra and for Cleany: a new cleaning order, a new request priced by quotation (Sidra: sofa and carpet cleaning, the quotation service Sidra offers; Cleany: the leak repair), one with its site visit booked; one job per employee (E1001–E1004) that can start now (it starts half an hour after the data is loaded); unread notices for both admins and the four employees. Each run also gives the five test accounts their password back (`cleany123`). See README section 7. |
 | C128 | CLN-40010's timeline | **Done (delivery 1):** the sample quotations' steps now follow their site visit (the inspection when it was recorded, the quotation after it). |
-| P33, C106 | `quotes.final` amounts | Sample data **done (delivery 1):** CLN-40008's amount now agrees with its lines and the VAT rate in force (340 with VAT 0). `subtotal`, `vat`, `vatRate`, `total` and `parts`: delivery 2. |
-| C126, C127, C129, P24, P32, P29, P27, P35, C120, P31, P36, P37 | The server does something wrong | Delivery 2 |
+| P33, C106 | `quotes.final` amounts | **Done.** Sample data (delivery 1): CLN-40008's amount agrees with its lines (340, VAT 0). Delivery 2: `subtotal` (parts + labour) + `vat` = `total` (= `amount`), `vatRate` a percent; `parts` is a number (the materials' total; each one in `materials`). |
+| C126 | Cleany's team of 2 | **Done (delivery 2):** `workers: auto` never picks a bigger team than the company can send for these services (its members trained for every one), in `/estimate`, `/availability` and `POST /bookings`. `POST /estimate` answers `maxWorkers` (1–5): the workers picker's most. |
+| C127 | The morning offer | **Done (delivery 2):** for Scheduled visits only, on its days in its time of day. `/estimate` applies it with `date` and `window` (send neither for Immediate), the same as `POST /bookings`; `/availability` shows it per time of day (`promo`). |
+| C129 | Sign-up numbers | **Done (delivery 2):** sign-up and a new number (`POST /profile/phone`) take Qatar mobiles only: +974 and 8 digits starting with 3, 5, 6 or 7 (`NOT_QATAR_MOBILE`). Signing in still takes any number already on an account. |
+| P24 | Passwords | **Done (delivery 2):** `PUT /staff/me/password` now has the admins' rule (`POST /me/password` already had it): 8–200 characters with a letter and a number, `WEAK_PASSWORD`. |
+| P32 | `can.start` | **Done (delivery 2):** false until `startOpensAt` (an hour before the arrival). |
+| P29 | `can.scheduleVisit` | **Done (delivery 2):** false once the visit is booked (`visit_scheduled`); `can.moveVisit` is true then (moving it: `POST /site-visit` again). `/orders` rows have `visitAt` (the site visit's time, booked or done). |
+| P27 | Wallet notices | **Done (delivery 2):** the wallet's notices (transfers, funds, adjustments, low balance, order fees) aren't in `GET /notices` or its `unread` (nor `unreadNotices` on `GET /me`); they stay in the dashboard. |
+| P35 | One language | **Done (delivery 2):** `GET /me` has `user.lang` only (`company.lang` is gone). |
+| C120 | Cash only | **Done (delivery 2):** only `cash` is `available` in `values.paymentMethods`. |
+| P31 | The quotation's most | **Done (delivery 2):** up to QAR 1,000,000 in all (`QUOTE_TOO_HIGH`). |
+| P36 | Slots for quoted work | **Done (delivery 2):** the customer's day and alternative day first, then the next 14 days, from the day after the site visit (the work never on the visit's day), in the customer's time of day (`window`). |
+| P37 | Slots for Immediate | **Answer (delivery 2, documented):** Immediate takes any free time today, or tomorrow, whatever the time of day (`window` null); its `timeWindow` is only the earliest free time of day when it was booked. |
 | C130, C103, C104, C105, C113, C124, C111, C125, C112, C107, C114, C121, C122, C100, C101, C102 | Customer API fields | Delivery 3 |
 | P19, P23, P30, P25, P26, P20, P21, P22, P28 | Partner API fields | Delivery 4 |
 | C27, C131, B1, C117, C109, C37, C108, C110, C116, C118, C119, C18, C53 | Cleany's team (content, no code) | Content. C131: Cleany's team either trains a team member for Taps/sinks, Water heater and Water pump (Team → skills) or switches those services off. |

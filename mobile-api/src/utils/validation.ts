@@ -15,6 +15,9 @@ export const phone = z
   .transform(normalizePhone)
   .refine((v) => /^\+?\d{7,15}$/.test(v), "Invalid phone number");
 
+/** A Qatar mobile number, +974 and 8 digits starting with 3, 5, 6 or 7 (sign-up and a new number; NOT_QATAR_MOBILE) */
+export const qatarMobile = phone.refine((v) => /^\+974[3567]\d{7}$/.test(v), "Use a Qatar mobile number: +974 and 8 digits starting with 3, 5, 6 or 7");
+
 /** A person's full name: 2-100 characters. */
 export const personName = z.string().trim().min(2, "Name is required").max(100, "Name can't be longer than 100 characters");
 

@@ -199,7 +199,7 @@ The full schema is in Swagger. In short:
 | `contact` | `{ type: individual · business, name, phone, email?, business?, vat? }` (`business` is the company's name) |
 | `address` | `{ area, zone, street, building, buildingName, unit, floor, lat, lng, propertyType, mapLink, notes }`, or `addressId` (a saved address) when signed in |
 | `instructions` | Notes for the team (1000 characters) |
-| `payment` | `cash` (default) or `card_on_site`. Online payment isn't there yet (`ONLINE_PAYMENT_OFF`) |
+| `payment` | `cash` (default). **Cash only for now** (`/app/config` `values.paymentMethods`: only cash is `available`); card payments wait for the card gateway |
 | `idempotencyKey` | A key made once per form: sending it again (a retry) answers the same booking |
 | **The form's answers** | Top level, as the form asks them per family (each optional, checked against its allowed values): |
 | `propertyType` | `apartment` · `villa` · `office` · `commercial` · `other` |
@@ -438,8 +438,8 @@ Notices: `GET /notices`, `POST /notices/read-all` (section 5.5); push: `POST /de
 - **My jobs:** `GET /staff/jobs?tab=active|past&page&pageSize` → `items[]` and `counts { active, past }`. Active: the
   jobs they're on that are assigned or under way, and the site visits booked with them (soonest first). Past: the
   jobs done and the visits inspected (latest first). Each row: `bookingId`, `ref`, `kind` (`job` · `site_visit`),
-  `status`, `start`, `end`, **`startOpensAt`** (when to show Start: an hour before the arrival time; the API doesn't
-  refuse an earlier start), `doneAt`, `category`, `services[]`, `customer.name`, `area`, `address` (zone, street,
+  `status`, `start`, `end`, **`startOpensAt`** (when to show Start: an hour before the arrival time; the job's
+  `can.start` is false until then), `doneAt`, `category`, `services[]`, `customer.name`, `area`, `address` (zone, street,
   building, building name, unit, floor). A job taken off them, moved or cancelled leaves the list; their notice says
   so. Cleany's own team also gets **deliveries** here (`kind: delivery`, section 5.7).
 - `GET /staff/schedule?from&days` → their days: the shift (or off) and their jobs and site visits in order.
@@ -472,8 +472,9 @@ received → (admin) POST /orders/{id}/site-visit { start, staffId } → visit_s
 - **Booking the visit (admin):** `GET /orders/{id}/visit-slots?day=` → `days`, `window`, `minutes` (45) and
   `slots[{ start, free, technicians, reason }]` (every half hour inside the customer's time of day, with how many
   trained technicians are free); then `GET /orders/{id}/visit-candidates?start=` → who; then
-  `POST /orders/{id}/site-visit { start, staffId }`. Moving it: the same call again. The technician sees it in My
-  jobs and gets a `visit_assigned` notice.
+  `POST /orders/{id}/site-visit { start, staffId }` (`can.scheduleVisit`). Once booked, `can.scheduleVisit` is false
+  and `can.moveVisit` true: moving it is the same call again. The `/orders` rows have `visitAt`. The technician sees
+  it in My jobs and gets a `visit_assigned` notice.
 - **The inspection (employee):** `POST /staff/jobs/{id}/inspection` as JSON `{ issue, findings? }` or as
   `multipart/form-data` with the fields `issue`, `findings` and `photos` (0–4 pictures, JPG, PNG or WebP, 10 MB each;
   iPhone photos as JPEG). The photos come back in `siteVisit.photos` (each with its `url`), for the admin
@@ -482,7 +483,9 @@ received → (admin) POST /orders/{id}/site-visit { start, staffId } → visit_s
 - **The quotation (employee):** `POST /staff/jobs/{id}/final-quote { issue, work[], materials[{ name, qty, price }],
   labour, duration: { value, unit: hours · days }, note? }` (the same body as the admin's
   `POST /orders/{id}/final-quote`). For the preview before sending: `quoteRules { vatRate (percent), validDays,
-  visitMinutes }` on the job and the order; the total is materials + labour, plus VAT. Sending it again replaces it
+  visitMinutes }` on the job and the order; the total is materials + labour, plus VAT, up to QAR 1,000,000
+  (`QUOTE_TOO_HIGH`). Sent, `quotes.final` has `subtotal` (parts + labour) + `vat` = `total` (= `amount`), `vatRate`
+  (a percent) and `parts` (a number: the materials' total; each one in `materials`). Sending it again replaces it
   until the customer answers.
 - The final quotation is valid 3 days. When nobody answers, it stays `quote_sent` with `quotes.final.expired: true`;
   accepting answers `QUOTE_EXPIRED` and the company can send a new one (it replaces the old).
@@ -855,6 +858,21 @@ The guide: section 2 "Photos you send" (the live server takes up to 12 MB per re
 The test data (section 7): both companies' new orders, quotation requests and site visits, a job to start now for each
 employee, unread notices, and the test accounts' password back to `cleany123` on every run. The sample quotations'
 timelines follow their site visit (C128) and CLN-40008's amount agrees with its lines (340, VAT 0).
+
+### The list of 15 November, delivery 2: what the server did wrong (15 November)
+
+App API: sign-up and a new number take **Qatar mobiles only** (+974 and 8 digits starting with 3, 5, 6 or 7:
+`NOT_QATAR_MOBILE`, C129); **cash only** (`values.paymentMethods`, C120); `workers: auto` never picks a bigger team than
+the company can send for the services, so Cleany's short visits get a team of one (`maxWorkers` on `POST /estimate`,
+C126); the **morning offer is for Scheduled visits only**: `POST /estimate` applies it with `date` and `window`, never
+for Immediate, as `POST /bookings` does (C127); `quotes.final` adds `subtotal`, `vat`, `vatRate`, `total` (C106).
+Companies API: `can.start` is false until `startOpensAt` (P32); `can.scheduleVisit` false once the visit is booked,
+`can.moveVisit` to move it, `visitAt` on the `/orders` rows (P29); `quotes.final`'s money as above, `parts` a number
+(P33); a final quotation up to QAR 1,000,000 (`QUOTE_TOO_HIGH`, P31); `/orders/{id}/slots` for quoted work: the
+customer's day first, in their time of day, from the day after the site visit (P36); Immediate: any free time today,
+or tomorrow, whatever the time of day (`window` null, P37); an employee's new password: 8–200 characters with a letter
+and a number (`WEAK_PASSWORD`, P24); the bell leaves out the wallet's notices (P27); `GET /me` has one language,
+`user.lang` (P35).
 
 ## 9. What comes next
 

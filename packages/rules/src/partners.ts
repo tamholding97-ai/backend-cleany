@@ -394,6 +394,10 @@ export function depositProblem(amount: number, settings: Pick<WalletSettings, "m
 
 // ---------------------------------------------------------------- what the company is told
 
+/** The wallet's notices (transfers, funds, adjustments, low balance, order fees): the dashboard's, never the Team
+ *  app's (it has no wallet; decided 15 November) */
+export const WALLET_NOTICE_KINDS = ["transfer_received", "funds_added", "transfer_rejected", "wallet_adjustment", "low_balance", "order_charged", "order_fee", "fee_refunded"];
+
 export interface CompanyNotice {
   /** company_notices.kind */
   kind: string;

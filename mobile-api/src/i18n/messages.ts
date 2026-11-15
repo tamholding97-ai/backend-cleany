@@ -29,6 +29,7 @@ const ERRORS: Record<string, Text> = {
   NOTIFICATION_TYPE_LOCKED: { en: "These notifications are always on.", ar: "هذه الإشعارات مفعّلة دائمًا." },
   EMAIL_ALREADY_EXISTS: { en: "An account with this email already exists.", ar: "يوجد حساب بهذا البريد الإلكتروني." },
   PHONE_ALREADY_EXISTS: { en: "An account with this mobile number already exists.", ar: "يوجد حساب برقم الجوال هذا." },
+  NOT_QATAR_MOBILE: { en: "Use a Qatar mobile number: +974 and 8 digits starting with 3, 5, 6 or 7.", ar: "استخدم رقم جوال قطريًا: ‎+974 ثم 8 أرقام تبدأ بـ 3 أو 5 أو 6 أو 7." },
   CONTACT_UNCHANGED: { en: "This is already on your account.", ar: "هذا موجود في حسابك بالفعل." },
   PHONE_CHANGE_NEEDS_CODE: { en: "Confirm the new mobile number with the code sent to it.", ar: "أكّد رقم الجوال الجديد بالرمز المرسل إليه." },
   INVALID_CREDENTIALS: {

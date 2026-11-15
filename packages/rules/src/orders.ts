@@ -84,10 +84,12 @@ export function arrivalProblem(start: Date, i: ArrivalInput): "past" | "outside_
   if (i.closedDays.includes(day)) return "closed";
   const open = openHours(i.settings.hours[dayKey(day)], i.workHours, day);
   if (!open || start < qatarTime(day, open[0]) || end > qatarTime(day, open[1])) return "closed";
-  if (i.quotedFrom) return day >= i.quotedFrom ? null : "outside_window";
+  const w = i.immediate ? undefined : i.settings.windows.find((x) => x.k === i.window);
+  // Quoted work: any day from the day after the site visit, in the customer's time of day (any time: immediate)
+  if (i.quotedFrom) return day < i.quotedFrom || (w && (start < qatarTime(day, w.from) || start >= qatarTime(day, w.to))) ? "outside_window" : null;
+  // Immediate: any free time today, or tomorrow (decided 15 November)
   if (i.immediate) return day <= addDays(qatarDay(i.now), 1) ? null : "outside_window";
   if (day !== i.preferredDate && day !== i.altDate) return "outside_window";
-  const w = i.settings.windows.find((x) => x.k === i.window);
   if (w && (start < qatarTime(day, w.from) || start >= qatarTime(day, w.to))) return "outside_window";
   return null;
 }
@@ -211,6 +213,8 @@ export function formatArrival(at: Date, lang: Lang) {
 /** How long the free site visit takes, and how long a final quotation can be accepted */
 export const SITE_VISIT_MINUTES = 45;
 export const FINAL_QUOTE_DAYS = 3;
+/** A final quotation's highest total (QAR, VAT included): more answers QUOTE_TOO_HIGH */
+export const FINAL_QUOTE_MAX = 1_000_000;
 
 export interface FinalQuoteInput {
   materials: Array<{ qty: number; price: number }>;

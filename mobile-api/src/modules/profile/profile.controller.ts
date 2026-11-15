@@ -22,7 +22,7 @@ export const remove = route(async ({ req, member }) =>
 // POST /api/v1/profile/phone  (signed in)  { phone, appSignature? }  -> { otpSent, channel, destination, expiresInSeconds, resendAfterSeconds }
 // Add or change the mobile number: a code is sent to the NEW number (valid 1 minute). Nothing changes yet.
 export const phoneCode = route(async ({ req, member, locale, ip }) => {
-  const body = await parseBody(req, contactChangeBody);
+  const body = await parseBody(req, contactChangeBody, { phone: "NOT_QATAR_MOBILE" });
   if (!body.phone || body.email) throw new AppError("VALIDATION_ERROR", "Send the new phone");
   return ok(await sendContactChangeCode(member, { phone: body.phone, appSignature: body.appSignature }, ip, locale));
 });

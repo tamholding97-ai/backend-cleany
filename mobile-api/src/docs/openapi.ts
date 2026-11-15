@@ -772,6 +772,7 @@ export const openApiSpec = {
         summary: "Sign up, step 1: send a code",
         description:
           "Name, a mobile number, an email, **or both**, and a password (and `acceptedLegal` when the sign-up screen shows the Terms / Privacy). " +
+          "The number: a **Qatar mobile**, +974 and 8 digits starting with 3, 5, 6 or 7 (`NOT_QATAR_MOBILE` otherwise). " +
           "Sends a 6-digit code to the mobile number (to the email when there's no number); **no account exists yet**. Next: `/auth/register/verify`. " +
           "**With both** (the app's sign-up): the code goes by SMS; the email is kept and confirmed afterwards (see `/auth/register/verify`). " +
           "To resend, call this again after `resendAfterSeconds`. Neither the email nor the number may belong to another member. " +
@@ -805,6 +806,7 @@ export const openApiSpec = {
         responses: {
           200: ok("Code sent", CODE_SENT, codeSentExample),
           400: errors(400, [
+            ["NOT_QATAR_MOBILE", "Not a Qatar mobile number (+974 and 8 digits starting with 3, 5, 6 or 7)"],
             [
               "EMAIL_ALREADY_EXISTS",
               "An account with this email already exists",
@@ -2145,7 +2147,8 @@ export const openApiSpec = {
           "`collected`, with the `balance` still owed); `lines` the services (hours, rate, " +
           "amount, `done`, and the checklist's `state`: done · skipped · todo, with `skipReason`); `events` the timeline; `cancellation` the " +
           "customer's cancellation request (`free`: no fee; `refund`: what goes back of what's been paid); `team[] { id, name, nameAr, " +
-          "jobTitle }` (no personal phones or photos); `quotes.final.basis`: site_visit (priced after the site visit) or review (priced " +
+          "jobTitle }` (no personal phones or photos); `quotes.final`: `subtotal` (parts + labour) + `vat` = `total` (= `amount`), `vatRate` " +
+          "a percent, `parts` a number (the materials' total; each one in `materials`); `quotes.final.basis`: site_visit (priced after the site visit) or review (priced " +
           "from the request), `declineReasonKey` and each material's `nameAr`; `review { id, rating, tags, comment, status, reply, " +
           "createdAt }`; `files` the photos and " +
           "videos sent with it; `finishPhotos` the team's photos of the finished work; `due` what's still owed (`outstanding` after the visit, " +
@@ -2159,7 +2162,7 @@ export const openApiSpec = {
         responses: {
           200: ok("The booking", { type: "object" }, {
             booking: { id: "…", ref: "CLN-40004", status: "quote_sent", pricing: "quote" },
-            quotes: { initial: null, final: { amount: 290, issue: "Blocked drain line", work: ["Clear the drain line"], materials: [{ name: "Drain tray", nameAr: "صينية التصريف", qty: 1, price: 85, amount: 85 }], labour: 180, duration: { value: 3, unit: "hours" }, validUntil: "…", expired: false, status: "sent", sentAt: "…", declineReason: null, declineReasonKey: null, basis: "site_visit" } },
+            quotes: { initial: null, final: { amount: 290, subtotal: 290, vat: 0, vatRate: 0, total: 290, issue: "Blocked drain line", work: ["Clear the drain line"], materials: [{ name: "Drain tray", nameAr: "صينية التصريف", qty: 1, price: 85, amount: 85 }], labour: 180, duration: { value: 3, unit: "hours" }, validUntil: "…", expired: false, status: "sent", sentAt: "…", declineReason: null, declineReasonKey: null, basis: "site_visit" } },
             siteVisit: { start: "…", end: "…", status: "done", technician: "Rahul Nair", issue: "Blocked drain line", findings: "The drain tray is cracked.", photos: [{ id: "…", kind: "image", name: "tray.webp", mimeType: "image/webp", sizeBytes: 120400, width: 1600, height: 1200, createdAt: "…", url: "/api/v1/bookings/…/files/…" }] },
             company: { id: "…", kind: "cleany", nameEn: "Cleany", nameAr: "كليني" },
             team: [{ id: "…", name: "Rahul Nair", nameAr: "راهول ناير", jobTitle: "Technician" }],
@@ -2761,7 +2764,7 @@ export const openApiSpec = {
         description:
           "No sign-in. `nextAvailable.when`: open (when the app opens) · browse (back on Home after looking at a service); `who`: all · no_upcoming; at most once every `everyDays`; free times looked for `aheadDays` ahead (GET /api/v1/availability); `max`: how many times to show. " +
           "`options`: the allowed values of those settings. `defaults`: a new visitor's category (the first shown on Home) and its first service type. `values`: every list the app shows, each item `{ key, name }` in the request's language (`Accept-Language`) with its extras: " +
-          "`families` (+ `pricing`: estimate · quote), `windows` (the times of day, + `from`, `to` as set in the dashboard), `propertyTypes`, `customerTypes`, `frequencies`, `addressKinds`, `paymentMethods` (+ `available`: false until the card gateway), " +
+          "`families` (+ `pricing`: estimate · quote), `windows` (the times of day, + `from`, `to` as set in the dashboard), `propertyTypes`, `customerTypes`, `frequencies`, `addressKinds`, `paymentMethods` (+ `available`: only cash for now, card payments wait for the card gateway), " +
           "`cancelReasons` (a cancellation request's `reason`), `declineReasons` (a quotation decline's `reasonKey`), `reviewTags` (+ `positive`; a review's `tags` are these keys).",
         responses: {
           200: ok("The config", { type: "object" }, {
@@ -2815,7 +2818,10 @@ export const openApiSpec = {
           "With `area` or `addressId` (signed in), a company that doesn't work there answers AREA_NOT_SERVED. " +
           "`pricing: quote` when the visit is priced by quotation instead, with `quote` saying why: family (not cleaning), type (a service " +
           "priced by quotation), mixed (some of each), big (longer than the longest visit), or the customer asked (`wantsQuote`). One " +
-          "discount, the largest: the first booking (signed-in customers with no booking yet), the morning time of day on its days. " +
+          "discount, the largest: the first booking (signed-in customers with no booking yet), the morning time of day on its days " +
+          "(Scheduled visits only: send `date` and `window`; never Immediate, so send neither for Immediate). " +
+          "`workers: auto` never picks a bigger team than the company can send for these services (its members trained for every one): " +
+          "`maxWorkers` is that most (1–5), the workers picker's limit. " +
           "Sign-in optional: send the token to get the first-booking discount (a bad or old token answers 401).",
         requestBody: jsonBody(fromZod(estimateInput), {
           companyId: "5a1d0000-0000-4000-8000-000000000001",
@@ -2845,6 +2851,7 @@ export const openApiSpec = {
             vat: 0,
             total: 226.5,
             firstBooking: false,
+            maxWorkers: 2,
           }),
           400: errors(400, [
             VALIDATION,
@@ -3368,7 +3375,8 @@ export const openApiSpec = {
         summary: "Add or change my mobile number: send a code",
         description:
           "Sends a 6-digit code (valid 1 minute) to the NEW number by SMS. Nothing changes until it's confirmed " +
-          "with `POST /profile/phone/verify`. It must not belong to another member, nor be the current one (`CONTACT_UNCHANGED`).",
+          "with `POST /profile/phone/verify`. A Qatar mobile (+974 and 8 digits starting with 3, 5, 6 or 7: `NOT_QATAR_MOBILE`); " +
+          "it must not belong to another member, nor be the current one (`CONTACT_UNCHANGED`).",
         security: [{ bearerAuth: [] }],
         requestBody: jsonBody(
           {
@@ -3376,7 +3384,7 @@ export const openApiSpec = {
             required: ["phone"],
             properties: { phone: { type: "string" } },
           },
-          { phone: "+1 555 123 4567" },
+          { phone: "+974 5512 3456" },
         ),
         responses: {
           200: ok("Code sent", CODE_SENT, {
@@ -3384,6 +3392,7 @@ export const openApiSpec = {
             channel: "sms",
           }),
           400: errors(400, [
+            ["NOT_QATAR_MOBILE", "Not a Qatar mobile number (+974 and 8 digits starting with 3, 5, 6 or 7)"],
             ["PHONE_ALREADY_EXISTS", "Another member has it"],
             ["CONTACT_UNCHANGED", "It's already on the account"],
             VALIDATION,

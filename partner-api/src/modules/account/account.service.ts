@@ -1,6 +1,7 @@
 import { SERVICE_JOINS, SERVICE_SHOWS } from "@cleany/rules/catalog";
 import { activationChecklist, isVisible, type AccountStatus, type CompanyRole, type PartnerStatus } from "@cleany/rules/statuses";
 import { toNumber } from "@cleany/rules/money";
+import { WALLET_NOTICE_KINDS } from "@cleany/rules/partners";
 import { queryOne } from "@/lib/db";
 import { toIso } from "@/utils/validation";
 
@@ -30,7 +31,6 @@ interface AccountRow {
   settlement_days: number;
   profile_status: string;
   wallet_balance: string;
-  company_lang: "en" | "ar";
   company_created_at: Date;
   activation_amount: number | null;
   unread: string;
@@ -44,16 +44,16 @@ export async function loadAccount(userId: string) {
     `SELECT u.id AS user_id, u.email, u.name, u.phone, u.role, u.lang AS user_lang,
             c.id AS company_id, c.kind, c.ref, c.legal_name, c.name_en, c.name_ar, c.partner_status, c.partner_status_at,
             c.account_status, c.activated_at, c.suspended_at, c.suspend_reason, c.commission_pct, c.settlement_days,
-            c.profile_status, c.wallet_balance, c.lang AS company_lang, c.created_at AS company_created_at,
+            c.profile_status, c.wallet_balance, c.created_at AS company_created_at,
             (SELECT (value->>'activation_amount')::numeric FROM platform_settings WHERE key = 'wallet') AS activation_amount,
-            (SELECT count(*) FROM company_notices n WHERE n.company_id = c.id AND n.read_at IS NULL) AS unread,
+            (SELECT count(*) FROM company_notices n WHERE n.company_id = c.id AND n.read_at IS NULL AND n.kind <> ALL($2::text[])) AS unread,
             (SELECT count(*) FROM wallet_tx t WHERE t.company_id = c.id AND t.kind = 'deposit' AND t.status = 'pending') AS pending_deposits,
             (SELECT count(*)::int FROM company_services s ${SERVICE_JOINS} WHERE s.company_id = u.company_id AND ${SERVICE_SHOWS}) AS live_services,
             (SELECT count(*)::int FROM company_wallets w WHERE w.company_id = c.id AND w.category_key = ANY(c.categories) AND w.balance > 0) AS open_categories
        FROM company_users u
        JOIN companies c ON c.id = u.company_id
       WHERE u.id = $1`,
-    [userId],
+    [userId, WALLET_NOTICE_KINDS],
   );
   if (!r) return null;
   const balance = toNumber(r.wallet_balance) ?? 0;
@@ -77,7 +77,6 @@ export async function loadAccount(userId: string) {
       settlementDays: r.settlement_days,
       profileStatus: r.profile_status,
       balance,
-      lang: r.company_lang,
       createdAt: toIso(r.company_created_at),
     },
     checklist: activationChecklist({

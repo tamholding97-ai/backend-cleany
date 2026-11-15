@@ -124,6 +124,7 @@ const ERRORS: Record<string, Text> = {
   ALREADY_PAID: { en: "The payment is already recorded.", ar: "الدفعة مسجّلة بالفعل." },
   PAID_ONLINE: { en: "This booking is paid online.", ar: "هذا الحجز مدفوع إلكترونيًا." },
   QUOTE_EMPTY: { en: "The quotation adds up to nothing.", ar: "مجموع عرض السعر صفر." },
+  QUOTE_TOO_HIGH: { en: "A quotation can be up to QAR 1,000,000.", ar: "لا يمكن أن يتجاوز عرض السعر 1,000,000 ر.ق." },
 };
 
 /** Field names, for "Field: Required" */

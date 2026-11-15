@@ -28,6 +28,7 @@ import { hitRateLimit } from "@/lib/rate-limit";
 import { ok } from "@/lib/response";
 import type { StaffUser } from "@/middleware/auth.middleware";
 import { parseBody, parseQuery, publicRoute, staffRoute, type PublicContext } from "@/middleware/route";
+import { password } from "@/utils/validation";
 import { hashToken, newToken } from "@/modules/auth/auth.repository";
 import { inspectionInput } from "@/modules/partner/orders";
 
@@ -43,7 +44,8 @@ const loginBody = z.object({
   password: z.string().min(1).max(200),
 });
 const refreshBody = z.object({ refreshToken: z.string().min(20).max(200) });
-const passwordBody = z.object({ currentPassword: z.string().min(1).max(200), newPassword: z.string().min(8, "At least 8 characters").max(100) });
+// The same rule as the admins' passwords: 8–200 characters with a letter and a number (WEAK_PASSWORD otherwise)
+const passwordBody = z.object({ currentPassword: z.string().min(1).max(200), newPassword: password });
 
 interface StaffLoginRow {
   id: string;

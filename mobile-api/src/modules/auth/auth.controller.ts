@@ -35,7 +35,7 @@ import {
 // Field -> its own error code. A badly written email / mobile number answers INVALID_CREDENTIALS
 // (the same as an unknown one, without the reason); a weak password says so.
 const CONTACT_CODES = { email: "INVALID_CREDENTIALS", phone: "INVALID_CREDENTIALS" };
-const REGISTER_CODES = { ...CONTACT_CODES, password: "WEAK_PASSWORD" };
+const REGISTER_CODES = { ...CONTACT_CODES, phone: "NOT_QATAR_MOBILE", password: "WEAK_PASSWORD" };
 const NEW_PASSWORD_CODES = { ...CONTACT_CODES, newPassword: "WEAK_PASSWORD" };
 
 /** A sign-in answer: tokens, or (2FA on) code TWO_FACTOR_REQUIRED with a challenge and no tokens. */

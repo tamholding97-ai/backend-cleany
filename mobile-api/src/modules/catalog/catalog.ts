@@ -458,6 +458,13 @@ export async function estimateFor(input: EstimateInput, memberId: string | null)
         : null;
     prices[r.key] = { priceType: r.price_type, price: n(r.price), minHours: n(r.min_hours) };
   }
+  // The biggest team the company can send for these services: its active members trained for every one ("auto" never
+  // picks more, so a company without a team of two isn't given one)
+  const trained = await queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM company_staff WHERE company_id = $1 AND status = 'active' AND skills @> $2::text[]`, [
+    company.id,
+    types,
+  ]);
+  const maxTeam = Math.max(1, Math.min(5, trained?.n ?? 0));
   const firstBooking = memberId
     ? !(await queryOne<{ found: boolean }>(`SELECT EXISTS (SELECT 1 FROM bookings WHERE member_id = $1 AND status NOT IN ('cancelled', 'unable')) AS found`, [memberId]))?.found
     : false;
@@ -474,12 +481,13 @@ export async function estimateFor(input: EstimateInput, memberId: string | null)
       hours: input.hours,
       materials: input.materials,
       materialsPerHour: Number(company.materials_per_hour),
+      maxTeam,
     },
     estimateRules(booking),
     discounts,
     { firstBooking, date: input.date, window: input.window, wantsQuote: input.wantsQuote },
   );
-  return { company, rows, result, firstBooking, booking };
+  return { company, rows, result, firstBooking, booking, maxTeam };
 }
 
 export const estimateRoute = publicRoute(async ({ req, ip, locale }) => {
@@ -494,7 +502,7 @@ export const estimateRoute = publicRoute(async ({ req, ip, locale }) => {
     if (!c) throw new AppError("COMPANY_NOT_FOUND", "This company isn't available");
     await checkArea(req, c.areas, input.area, input.addressId);
   }
-  const { company, rows, result, firstBooking } = await estimateFor(input, member?.id ?? null);
+  const { company, rows, result, firstBooking, maxTeam } = await estimateFor(input, member?.id ?? null);
   const names = new Map(rows.map((r) => [r.key, pick(r.name_en, r.name_ar, locale)]));
   return ok({
     company: { id: company.id, kind: company.kind, name: pick(company.name_en, company.name_ar, locale) },
@@ -502,6 +510,8 @@ export const estimateRoute = publicRoute(async ({ req, ip, locale }) => {
     lines: result.lines.map((l) => ({ ...l, name: names.get(l.k) ?? l.k })),
     /** The first-booking discount could apply (a signed-in customer with no booking yet) */
     firstBooking,
+    /** The biggest team this company can send for these services (1–5): the workers picker's most; "auto" never picks more */
+    maxWorkers: maxTeam,
   });
 });
 

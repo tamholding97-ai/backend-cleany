@@ -66,7 +66,8 @@ async function codeSentTo(phone) {
   throw new Error(`no SMS to ${phone}: run the API with SMS_PROVIDER=webhook SMS_WEBHOOK_URL=http://127.0.0.1:${SMS_PORT}/sms`);
 }
 
-const uniquePhone = () => `+1555${String(Date.now()).slice(-7)}`;
+// A Qatar mobile number (sign-up takes only those)
+const uniquePhone = () => `+9745${String(Date.now()).slice(-7)}`;
 const PASSWORD = "Secret-123!";
 
 describe("public", () => {
@@ -438,6 +439,9 @@ describe("a request priced by quotation: the site visit straight away, the techn
     rahulId = r.id;
     const booked = data(await company("POST", `${O()}/site-visit`, { token: cleany, body: { start, staffId: rahulId } }));
     assert.deepEqual([booked.order.status, booked.siteVisit.staff], ["visit_scheduled", "Rahul Nair"]);
+    assert.deepEqual([booked.can.scheduleVisit, booked.can.moveVisit], [false, true], "booked once, then moved");
+    const row = data(await company("GET", `/api/v1/orders?tab=upcoming&q=${encodeURIComponent(b.ref)}`, { token: cleany })).orders.find((o) => o.id === id);
+    assert.equal(row?.visitAt, new Date(Date.parse(start)).toISOString(), "the list row's site visit time");
     expectError(await guest("GET", C(), "not-the-token"), 200, "BOOKING_NOT_FOUND");
     const seen = data(await guest("GET", C(), guestToken));
     assert.deepEqual([seen.booking.status, seen.siteVisit.technician, seen.quotes.initial, seen.can.approveVisit], ["visit_scheduled", "Rahul Nair", null, false]);
@@ -460,8 +464,11 @@ describe("a request priced by quotation: the site visit straight away, the techn
     assert.ok(job.siteVisit.photos.every((f) => f.url === `${J()}/files/${f.id}` && f.mimeType === "image/webp"));
     const photo = await fileAt(PARTNER_API_URL, job.siteVisit.photos[0].url, rahul);
     assert.deepEqual([photo.status, photo.type], [200, "image/webp"]);
+    expectError(await company("POST", `${J()}/final-quote`, { token: rahul, body: { ...quote, labour: 1_000_000 } }), 400, "QUOTE_TOO_HIGH");
     job = data(await company("POST", `${J()}/final-quote`, { token: rahul, body: quote }));
     assert.deepEqual([job.order.status, job.quotes.final.amount], ["quote_sent", 290], "85 + 2 × 12.5 + 180");
+    const f = job.quotes.final;
+    assert.deepEqual([f.subtotal, Math.round((f.subtotal + f.vat) * 100) / 100, f.total, f.parts], [290, f.amount, f.amount, 110], "subtotal + vat = total; parts: the materials' total");
     const order = data(await company("GET", O(), { token: cleany }));
     assert.ok(order.events.some((e) => e.kind === "quote.final_sent" && e.actorType === "staff"), "sent by the technician");
     assert.equal(order.siteVisit.photos[0].url, `${O()}/files/${order.siteVisit.photos[0].id}`);
@@ -475,6 +482,8 @@ describe("a request priced by quotation: the site visit straight away, the techn
   test("the customer accepts; the work is booked from the day after the visit", async () => {
     const accepted = data(await guest("POST", `${C()}/quote/accept`, guestToken, {}));
     assert.deepEqual([accepted.booking.status, accepted.booking.money.total, accepted.booking.hours], ["quote_accepted", 290, 3]);
+    const slots = data(await company("GET", `${O()}/slots`, { token: cleany }));
+    assert.deepEqual([slots.window?.key, slots.days[0] > visitDay], ["afternoon", true], "the customer's time of day, from the day after the visit");
     expectError(await company("POST", `${O()}/accept`, { token: cleany, body: { start: `${visitDay}T15:00:00+03:00` } }), 400, "TIME_OUTSIDE_WINDOW");
     // two days after the visit (the day after can clash with the demo data's booked jobs)
     const next = new Date(Date.parse(visitDay) + 2 * 86400_000).toISOString().slice(0, 10);
@@ -1245,7 +1254,8 @@ describe("[step1] the booking's answers, address details, photos and videos, and
     staff = data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: on.employeeId, password: on.password } })).accessToken;
     const J = `/api/v1/staff/jobs/${id}`;
     const job = data(await company("GET", J, { token: staff }));
-    assert.equal(job.can.start, true, "Start without On the way / Arrived");
+    assert.equal(job.can.start, false, "Start opens an hour before the arrival");
+    assert.ok(Date.parse(job.order.startOpensAt) > Date.now());
     assert.equal(job.files.length, 2);
     assert.ok(job.files.every((f) => f.url === `${J}/files/${f.id}`));
     const theirs = await fileAt(PARTNER_API_URL, job.files[1].url, staff);
@@ -2284,5 +2294,16 @@ describe("[g6] payments, receipts and the shop's extras", () => {
     assert.deepEqual([cancelled.status, cancelled.payment.status], ["cancelled", "void"]);
     const times = data(await shop("GET", "/delivery", { token }));
     assert.ok(times.visit === null || ("endAt" in times.visit && "address" in times.visit));
+  });
+});
+
+describe("[d2] the list of 15 November, delivery 2: sign-up numbers, cash only, the team the company can send", () => {
+  test("sign-up takes Qatar mobiles only; cash only for now; auto never picks a bigger team than the company has", async () => {
+    const acceptedLegal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    expectError(await call("POST", "/api/v1/auth/register", { body: { name: "Not Mobile", phone: "+974 1234 5678", password: PASSWORD, acceptedLegal } }), 400, "NOT_QATAR_MOBILE");
+    const config = data(await call("GET", "/api/v1/app/config"));
+    assert.deepEqual(config.values.paymentMethods.filter((m) => m.available).map((m) => m.key), ["cash"]);
+    const est = data(await call("POST", "/api/v1/estimate", { body: { category: "residential_cleaning", types: ["res_regular", "res_move"], rooms: 8, bathrooms: 5 } }));
+    assert.ok(est.maxWorkers >= 1 && est.maxWorkers <= 5 && est.workers <= est.maxWorkers, `${est.workers} of ${est.maxWorkers}`);
   });
 });

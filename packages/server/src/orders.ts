@@ -8,6 +8,7 @@ import {
   customerNotice,
   finalQuoteTotal,
   FINAL_QUOTE_DAYS,
+  FINAL_QUOTE_MAX,
   formatArrival,
   orderTab,
   ORDER_MOVES,
@@ -275,11 +276,12 @@ export async function listOrders(q: Queryable, companyId: string, query: z.infer
          FROM bookings b WHERE ${where} GROUP BY 1`,
       values,
     ),
-    q.query<OrderRow & { team: string[]; cancel_pending: boolean }>(
+    q.query<OrderRow & { team: string[]; visit_at: Date | null; cancel_pending: boolean }>(
       `${ORDER_SELECT.replace(
         "b.payment_method, b.payment_status",
         `b.payment_method, b.payment_status,
          ARRAY(SELECT s.name FROM booking_assignments a JOIN company_staff s ON s.id = a.staff_id WHERE a.booking_id = b.id AND a.removed_at IS NULL ORDER BY s.name) AS team,
+         (SELECT v.start_at FROM booking_site_visits v WHERE v.booking_id = b.id AND v.status IN ('scheduled', 'done') ORDER BY v.start_at DESC LIMIT 1) AS visit_at,
          ${CANCEL_PENDING} AS cancel_pending`,
       )}
         WHERE ${where} AND (${ORDER_TAB_SQL}) = $6
@@ -319,6 +321,8 @@ export async function listOrders(q: Queryable, companyId: string, query: z.infer
       immediate: r.booking_type === "immediate",
       startAt: iso(r.start_at),
       endAt: iso(r.end_at),
+      /** A quoted request: its site visit's time (booked or done), else null */
+      visitAt: iso(r.visit_at),
       workers: r.workers,
       hours: num(r.hours),
       total: num(r.total),
@@ -400,7 +404,11 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
   for (const m of ["approveVisit", "declineVisit", "acceptFinal", "declineFinal"] as OrderMove[]) can[m] = false;
   can.onTheWay = can.onTheWay && team.rows.length > 0 && !o.on_the_way_at;
   can.arrive = can.arrive && Boolean(o.on_the_way_at) && !o.arrived_at;
-  can.start = can.start && team.rows.length > 0;
+  // Start opens an hour before the arrival time (startOpensAt)
+  can.start = can.start && team.rows.length > 0 && (!o.start_at || Date.now() >= o.start_at.getTime() - START_OPENS_MINUTES * 60_000);
+  // A quoted request's site visit is booked once (scheduleVisit), then moved with the same endpoint (moveVisit)
+  const moveVisit = can.scheduleVisit && o.status === "visit_scheduled";
+  if (o.status === "visit_scheduled") can.scheduleVisit = false;
   can.collect = can.collect && ["cash", "card_on_site", null].includes(o.payment_method as string | null) && (o.payment_status === "due" || o.payment_status === "outstanding");
   return {
     order: {
@@ -522,7 +530,7 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
     team: team.rows.map((s) => ({ id: s.id, name: s.name, nameAr: s.name_ar, phone: s.phone, jobTitle: s.job_title })),
     payments: payments.rows.map((p) => ({ id: p.id, kind: p.kind, method: p.method, amount: Number(p.amount), status: p.status, createdAt: iso(p.created_at) })),
     events: events.rows.map((e) => ({ id: e.id, kind: e.kind, status: e.status, actorType: e.actor_type, by: (e.data?.by as string) ?? null, note: e.note, data: e.data, createdAt: iso(e.created_at) })),
-    can: { ...can, decideCancel: cancelPending },
+    can: { ...can, moveVisit, decideCancel: cancelPending },
   };
 }
 
@@ -607,8 +615,8 @@ async function closedOn(q: Queryable, day: string) {
 
 /**
  * The arrival times to offer when accepting: every half hour inside the customer's time of day on their day or
- * alternative day (immediate: today and tomorrow, any time open; quoted work: from the day after the site visit, any
- * time open), each `free` when a trained team is free for the whole visit then, else `reason`: past · closed ·
+ * alternative day (immediate: today and tomorrow, any time open; quoted work: the customer's day first, from the day
+ * after the site visit, in their time of day), each `free` when a trained team is free for the whole visit then, else `reason`: past · closed ·
  * outside_window · no_team (the shifts can't make the team then) · full (they're busy). POST /accept with a free one.
  */
 export async function acceptSlots(q: Queryable, companyId: string, id: string, query: z.infer<typeof slotsQuery>) {
@@ -628,14 +636,16 @@ export async function acceptSlots(q: Queryable, companyId: string, id: string, q
         ).rows[0]?.day
       : null;
   const quotedFrom = o.pricing === "quote" ? (visitDay && visitDay > today ? visitDay : today) : null;
+  // Quoted work: the customer's day and alternative day first (from the day after the site visit), then the next 14 days
   const days = quotedFrom
-    ? Array.from({ length: 14 }, (_, i) => addDays(quotedFrom, i))
+    ? [...new Set([...([o.preferred_date, o.alt_date].filter((d) => d && d >= quotedFrom) as string[]), ...Array.from({ length: 14 }, (_, i) => addDays(quotedFrom, i))])]
     : o.booking_type === "immediate"
       ? [today, addDays(today, 1)]
       : ([o.preferred_date, o.alt_date].filter(Boolean) as string[]);
   const day = query.day ?? days.find((d) => d >= today) ?? days[0];
   const [settings, workHours] = await Promise.all([bookingSettings(q), workHoursOf(q, companyId)]);
-  const window = quotedFrom || o.booking_type === "immediate" ? null : windowOf(settings, o.time_window);
+  // The customer's time of day (quoted work too); immediate: any time open
+  const window = o.booking_type === "immediate" ? null : windowOf(settings, o.time_window);
   const hours = Number(o.hours ?? 2);
   const needed = o.workers ?? 1;
   const open = day ? openHours(settings.hours[dayKey(day)], workHours, day) : null;
@@ -894,15 +904,27 @@ const QUOTE_COLUMNS = `id, kind, amount, min_amount, max_amount, issue_en, work,
 
 function presentQuote(r: QuoteRow | null) {
   if (!r) return null;
+  // The money, worked out from what was sent: subtotal (parts + labour) + vat = total (= amount)
+  const total = Number(r.amount);
+  const net = Math.round((Number(r.parts) + Number(r.labour)) * 100) / 100;
+  const subtotal = net > 0 ? net : total;
+  const vat = Math.round((total - subtotal) * 100) / 100;
   return {
     id: r.id,
     kind: r.kind,
-    amount: Number(r.amount),
+    /** The total, VAT included (the same as `total`) */
+    amount: total,
+    subtotal,
+    vat,
+    /** A percent (5 = 5 %), the rate the quotation was worked out with */
+    vatRate: subtotal > 0 ? Math.round((vat / subtotal) * 10_000) / 100 : 0,
+    total,
     min: num(r.min_amount),
     max: num(r.max_amount),
     issue: r.issue_en,
     work: r.work.map((w) => w.en),
     materials: r.materials.map((m) => ({ name: m.name.en, nameAr: m.name.ar || m.name.en, qty: m.qty, price: m.price, amount: m.amount })),
+    /** A number: the materials' total (each one in `materials`) */
     parts: Number(r.parts),
     labour: Number(r.labour),
     duration: r.duration_value && r.duration_unit ? { value: Number(r.duration_value), unit: r.duration_unit } : null,
@@ -1031,6 +1053,7 @@ export async function sendFinalQuote(q: Queryable, companyId: string, id: string
   return step(q, companyId, id, "sendFinal", async (o) => {
     const t = finalQuoteTotal({ materials: body.materials, labour: body.labour, vatRate: await vatRateOf(q) });
     if (t.total <= 0) throw new AppError("QUOTE_EMPTY", "The quotation adds up to nothing");
+    if (t.total > FINAL_QUOTE_MAX) throw new AppError("QUOTE_TOO_HIGH", "A quotation can be up to QAR 1,000,000");
     await q.query(`UPDATE booking_quotes SET status = 'replaced' WHERE booking_id = $1 AND kind = 'final' AND status = 'sent'`, [o.id]);
     await q.query(
       `INSERT INTO booking_quotes (booking_id, kind, amount, issue_en, work, materials, parts, labour, duration_value, duration_unit, note, valid_until, sent_by_type, sent_by)
