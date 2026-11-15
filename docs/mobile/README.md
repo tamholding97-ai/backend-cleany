@@ -661,8 +661,9 @@ The customer can cancel while it's `placed` or `confirmed` (`can.cancel`).
 
 ## 7. Test accounts
 
-All passwords: **`cleany123`**. The sample bookings are made again with fresh dates each time Cleany's team loads
-them (`database/seeds/demo/006_app_testing_demo.sql`), so they always include today's and the coming days'.
+All passwords: **`cleany123`**. The sample bookings and notices are made again with fresh dates each time Cleany's team
+loads them (`database/seeds/demo/006_app_testing_demo.sql`), so they always include today's and the coming days'; each
+time, the customer's and the four employees' passwords go back to `cleany123`.
 
 | Who | Sign in with | |
 | --- | --- | --- |
@@ -672,9 +673,15 @@ them (`database/seeds/demo/006_app_testing_demo.sql`), so they always include to
 | Employee (Sidra) | `E1001` Maria Santos, `E1002` Joy Mendoza | |
 | Employee (Cleany) | `E1003` Ana Reyes, `E1004` Rahul Nair (the AC technician) | Either can be given a shop delivery |
 
-The customer's sample bookings, one in each state: new (received), accepted (confirmed), assigned for today, under
-way, done and not rated yet, done and rated, cancelled, an AC repair with its final quotation waiting, an AC service
-with the site visit booked (Rahul), and a new leak repair request (a quotation service waiting for the company).
+The customer's sample bookings:
+
+| Company | Bookings |
+| --- | --- |
+| Sidra | new (received), accepted (confirmed), **Maria's (E1001) and Joy's (E1002) jobs to start now**, done and not rated yet, cancelled, a new sofa and carpet cleaning request (priced by quotation), and another with its site visit booked with Joy |
+| Cleany | a new home cleaning, under way (Ana), **Ana's (E1003) job to start now**, done and rated, an AC repair with its final quotation waiting, an AC service with its site visit booked (Rahul), an AC service whose quotation the customer accepted: **Rahul's (E1004) job to start now**, and a new leak repair request |
+
+The jobs to start now begin half an hour after the data is loaded (Start opens an hour before). Unread notices: the new
+orders (and Cleany's new rating) for both admins, and each employee's new job (and site visit).
 For a shop order, place one in the customer app with the test customer (cash or card on delivery): it shows in the
 Team app's New tab for `ops@cleany.qa`.
 
@@ -842,6 +849,12 @@ shop adds the categories' tiles, `stock.count`, `usedByTeam`, the rows' `summary
 `history`, `mapUrl`, the items' `category`, the visit option's `endAt` and `address`; cancelling needs no body.
 Dashboard: a shop category's icon, colour and photo; a product's "Used by our team".
 The guide: section 2 "Photos you send" (the live server takes up to 12 MB per request, so shrink photos first).
+
+### The list of 15 November, delivery 1: fresh test data (15 November)
+
+The test data (section 7): both companies' new orders, quotation requests and site visits, a job to start now for each
+employee, unread notices, and the test accounts' password back to `cleany123` on every run. The sample quotations'
+timelines follow their site visit (C128) and CLN-40008's amount agrees with its lines (340, VAT 0).
 
 ## 9. What comes next
 

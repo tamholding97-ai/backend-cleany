@@ -5,10 +5,15 @@
 --   Employees:  E1001 Maria Santos and E1002 Joy Mendoza (Sidra); E1003 Ana Reyes and E1004 Rahul Nair (Cleany's team,
 --               Rahul is the AC technician). An ID already taken in this database is left as it is.
 --   Company logins (from 001/003): ops@sidra.qa (Sidra owner), ops@cleany.qa (Cleany's own company)
--- The sample bookings are made again, with fresh dates, every time this file runs (the ones below only, by their ids):
---   new (received), accepted (confirmed), assigned for today, under way, done and not rated yet, done and rated,
---   cancelled, an AC repair with its final quotation waiting, an AC service with the site visit booked (Rahul), and a
---   new leak repair request (an inspection service, waiting for the company).
+-- The sample bookings and the unread notices are made again, with fresh dates, every time this file runs (the ones
+-- below only, by their ids):
+--   Sidra: a new home cleaning (received), one accepted (confirmed), a job for Maria (E1001) and one for Joy (E1002)
+--          that they can start now, done and not rated yet, cancelled, a new sofa and carpet cleaning request (priced by
+--          quotation) and another with the site visit booked with Joy.
+--   Cleany: a new home cleaning, a job under way and another one Ana (E1003) can start now, done and rated, an AC
+--          repair with its final quotation waiting, an AC service with the site visit booked (Rahul), an AC service
+--          whose quotation was accepted, Rahul's job to start now, and a new leak repair request.
+--   Unread notices for both companies' admins and the four employees.
 -- Najma gets a team of two, so its free times are real ones.
 
 -- Qatar time: day d from today (0 = today) at hh:mm; and the d-th next day that isn't a Friday
@@ -19,6 +24,18 @@ CREATE OR REPLACE FUNCTION pg_temp.workday(n int) RETURNS int AS $$
   SELECT d FROM generate_series(1, 14) AS d
    WHERE extract(isodow FROM (now() AT TIME ZONE 'Asia/Qatar')::date + d) <> 5
    ORDER BY d OFFSET n - 1 LIMIT 1
+$$ LANGUAGE sql STABLE;
+-- In half an hour (on a 5-minute mark): a job the team can start now (from an hour before); and its time of day
+CREATE OR REPLACE FUNCTION pg_temp.soon() RETURNS timestamptz AS $$
+  SELECT to_timestamp(ceil(extract(epoch FROM now()) / 300) * 300) + interval '30 minutes'
+$$ LANGUAGE sql STABLE;
+CREATE OR REPLACE FUNCTION pg_temp.win(t timestamptz) RETURNS text AS $$
+  SELECT CASE WHEN extract(hour FROM t AT TIME ZONE 'Asia/Qatar') < 12 THEN 'morning'
+              WHEN extract(hour FROM t AT TIME ZONE 'Asia/Qatar') < 16 THEN 'afternoon' ELSE 'evening' END
+$$ LANGUAGE sql STABLE;
+-- The VAT rate (a percent) the quotations are worked out with
+CREATE OR REPLACE FUNCTION pg_temp.vat(net numeric) RETURNS numeric AS $$
+  SELECT round(net * COALESCE((SELECT (value->>'vat_rate')::numeric FROM platform_settings WHERE key = 'booking'), 0) / 100, 2)
 $$ LANGUAGE sql STABLE;
 
 -- ---------------------------------------------------------------- the customer
@@ -44,6 +61,15 @@ UPDATE company_staff s SET login_id = v.login_id, login_enabled = true, password
                ('5a1d0000-0000-4000-8102-000000000001'::uuid, 'E1003'), ('5a1d0000-0000-4000-8102-000000000002'::uuid, 'E1004')) AS v(id, login_id)
  WHERE s.id = v.id AND s.login_id IS NULL AND NOT EXISTS (SELECT 1 FROM company_staff o WHERE o.login_id = v.login_id);
 SELECT setval('staff_login_seq', GREATEST((SELECT last_value FROM staff_login_seq), 1004));
+-- Every run gives the test accounts their password back (cleany123), in case a test changed it
+UPDATE company_staff SET login_enabled = true, password_hash = '$2b$12$yxld5D.8kzYEUy9XvfG94eQ8jEhuaixNhBJTQ7tIzsJnvot20QBby'
+ WHERE (id, login_id) IN (('5a1d0000-0000-4000-8002-000000000001', 'E1001'), ('5a1d0000-0000-4000-8002-000000000002', 'E1002'),
+                          ('5a1d0000-0000-4000-8102-000000000001', 'E1003'), ('5a1d0000-0000-4000-8102-000000000002', 'E1004'));
+UPDATE members SET password_hash = '$2b$12$yxld5D.8kzYEUy9XvfG94eQ8jEhuaixNhBJTQ7tIzsJnvot20QBby', status = 'active'
+ WHERE id = '5a1d0000-0000-4000-8201-000000000001' AND email = 'demo@cleany.qa';
+-- Joy also cleans sofas and carpets (Sidra's service priced by quotation), so she can take its site visits
+UPDATE company_staff SET skills = array_append(skills, 'deep_upholstery')
+ WHERE id = '5a1d0000-0000-4000-8002-000000000002' AND NOT ('deep_upholstery' = ANY (skills));
 
 -- Najma's team
 INSERT INTO company_staff (id, company_id, name, name_ar, phone, job_title, skills, shift) VALUES
@@ -79,9 +105,9 @@ SELECT v.id::uuid, COALESCE(v.company_id, (SELECT id FROM companies WHERE kind =
     -- 2. Accepted at an exact time, no team yet (two working days ahead, afternoon)
     ('5a1d0000-0000-4000-8203-000000000002', '5a1d0000-0000-4000-8000-000000000001'::uuid, 'deep_cleaning', 'estimate', '{"rooms": 3, "bathrooms": 2, "size": 140, "workers": 2, "hours": {}, "materials": "company", "wantsQuote": false, "propertyType": "apartment", "frequency": "once", "equipment": "cleany"}',
      NULL, pg_temp.qa(pg_temp.workday(2), '13:00'), 'afternoon', 4.0, 2, true, 'confirmed', NULL, NULL, NULL, NULL, NULL, NULL, 488.0, 'due', now() - interval '1 day'),
-    -- 3. Assigned for today (Maria, E1001): the Active tab
+    -- 3. Assigned for today (Maria, E1001), in half an hour: she can start it now (the Active tab)
     ('5a1d0000-0000-4000-8203-000000000003', '5a1d0000-0000-4000-8000-000000000001'::uuid, 'residential_cleaning', 'estimate', '{"rooms": 1, "bathrooms": 1, "size": 0, "workers": 1, "hours": {}, "materials": "company", "wantsQuote": false, "propertyType": "apartment", "frequency": "once", "equipment": "cleany"}',
-     NULL, pg_temp.qa(0, '14:00'), 'afternoon', 3.0, 1, true, 'assigned', NULL, NULL, NULL, NULL, NULL, NULL, 141.0, 'due', now() - interval '2 days'),
+     NULL, pg_temp.soon(), pg_temp.win(pg_temp.soon()), 3.0, 1, true, 'assigned', NULL, NULL, NULL, NULL, NULL, NULL, 141.0, 'due', now() - interval '2 days'),
     -- 4. Under way with Cleany's team (Ana, E1003)
     ('5a1d0000-0000-4000-8203-000000000004', NULL::uuid, 'residential_cleaning', 'estimate', '{"rooms": 2, "bathrooms": 1, "size": 0, "workers": 1, "hours": {}, "materials": "company", "wantsQuote": false, "propertyType": "apartment", "frequency": "monthly", "equipment": "cleany"}',
      NULL, pg_temp.qa(0, '09:00'), 'morning', 3.0, 1, true, 'in_progress', pg_temp.qa(0, '08:40'), pg_temp.qa(0, '09:02'), pg_temp.qa(0, '09:05'), NULL, NULL, NULL, 150.0, 'due', now() - interval '3 days'),
@@ -102,7 +128,25 @@ SELECT v.id::uuid, COALESCE(v.company_id, (SELECT id FROM companies WHERE kind =
      NULL, pg_temp.qa(pg_temp.workday(1), '14:00'), 'afternoon', 2.0, 1, false, 'visit_scheduled', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'due', now() - interval '1 day'),
     -- 10. A leak repair request (Cleany, an inspection service): new, waiting for the company to book the visit
     ('5a1d0000-0000-4000-8203-000000000010', NULL::uuid, 'plumbing', 'quote', '{"workers": "auto", "hours": {}, "materials": "company", "wantsQuote": true, "propertyType": "apartment", "description": "Water under the kitchen sink, the cabinet floor is wet.", "started": "today", "urgency": "urgent", "units": 1}',
-     'The water valve is closed for now', pg_temp.qa(pg_temp.workday(1), '16:00'), 'evening', 2.0, 1, false, 'received', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'due', now() - interval '15 minutes')
+     'The water valve is closed for now', pg_temp.qa(pg_temp.workday(1), '16:00'), 'evening', 2.0, 1, false, 'received', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'due', now() - interval '15 minutes'),
+    -- 11. Sidra: a sofa and carpet cleaning request (priced by quotation), new: waiting for Sidra to book the site visit
+    ('5a1d0000-0000-4000-8203-000000000011', '5a1d0000-0000-4000-8000-000000000001'::uuid, 'deep_cleaning', 'quote', '{"workers": "auto", "hours": {}, "materials": "company", "wantsQuote": true, "propertyType": "apartment", "description": "A 3-seat fabric sofa with coffee stains, and a 2 x 3 m rug.", "started": "days", "urgency": "soon", "units": 2}',
+     NULL, pg_temp.qa(pg_temp.workday(1), '11:00'), 'morning', 2.0, 1, false, 'received', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'due', now() - interval '20 minutes'),
+    -- 12. Sidra: a mattress and carpet cleaning request with the site visit booked with Joy (E1002)
+    ('5a1d0000-0000-4000-8203-000000000012', '5a1d0000-0000-4000-8000-000000000001'::uuid, 'deep_cleaning', 'quote', '{"workers": "auto", "hours": {}, "materials": "company", "wantsQuote": true, "propertyType": "apartment", "description": "Two king-size mattresses and the majlis carpet.", "started": "unsure", "urgency": "flexible", "units": 3}',
+     NULL, pg_temp.qa(pg_temp.workday(2), '10:00'), 'morning', 2.0, 1, false, 'visit_scheduled', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'due', now() - interval '1 day'),
+    -- 13. Sidra: assigned to Joy (E1002) in half an hour: she can start it now
+    ('5a1d0000-0000-4000-8203-000000000013', '5a1d0000-0000-4000-8000-000000000001'::uuid, 'residential_cleaning', 'estimate', '{"rooms": 2, "bathrooms": 1, "size": 0, "workers": 1, "hours": {}, "materials": "company", "wantsQuote": false, "propertyType": "apartment", "frequency": "once", "equipment": "cleany"}',
+     NULL, pg_temp.soon(), pg_temp.win(pg_temp.soon()), 3.0, 1, true, 'assigned', NULL, NULL, NULL, NULL, NULL, NULL, 141.0, 'due', now() - interval '1 day'),
+    -- 14. Cleany: assigned to Ana (E1003) in half an hour: she can start it now
+    ('5a1d0000-0000-4000-8203-000000000014', NULL::uuid, 'residential_cleaning', 'estimate', '{"rooms": 1, "bathrooms": 1, "size": 0, "workers": 1, "hours": {}, "materials": "company", "wantsQuote": false, "propertyType": "apartment", "frequency": "once", "equipment": "cleany"}',
+     NULL, pg_temp.soon(), pg_temp.win(pg_temp.soon()), 3.0, 1, true, 'assigned', NULL, NULL, NULL, NULL, NULL, NULL, 150.0, 'due', now() - interval '1 day'),
+    -- 15. Cleany: an AC service whose final quotation the customer accepted, assigned to Rahul (E1004) in half an hour
+    ('5a1d0000-0000-4000-8203-000000000015', NULL::uuid, 'ac_maintenance', 'quote', '{"workers": "auto", "hours": {}, "materials": "company", "wantsQuote": true, "propertyType": "apartment", "description": "Two split units cool badly; the yearly service is due.", "started": "weeks", "urgency": "soon", "units": 2}',
+     NULL, pg_temp.soon(), pg_temp.win(pg_temp.soon()), 2.0, 1, true, 'assigned', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'due', now() - interval '4 days'),
+    -- 16. Cleany: a new home cleaning, waiting for Cleany to accept it (the next working day's morning)
+    ('5a1d0000-0000-4000-8203-000000000016', NULL::uuid, 'residential_cleaning', 'estimate', '{"rooms": 2, "bathrooms": 2, "size": 0, "workers": 1, "hours": {}, "materials": "company", "wantsQuote": false, "propertyType": "apartment", "frequency": "weekly", "equipment": "cleany"}',
+     'Please call me when you arrive', pg_temp.qa(pg_temp.workday(1), '10:00'), 'morning', 3.0, 1, false, 'received', NULL, NULL, NULL, NULL, NULL, NULL, 150.0, 'due', now() - interval '10 minutes')
   ) AS v(id, company_id, category, pricing, answers, instructions, start_at, time_window, hours, workers, confirmed, status, on_the_way_at, arrived_at, started_at, completed_at, cancelled_at, cancel_reason, total, payment_status, created_at)
  WHERE EXISTS (SELECT 1 FROM service_categories c WHERE c.key = v.category);
 
@@ -114,7 +158,10 @@ SELECT b.id, l.type_key, t.name_en, t.name_ar, l.hours, l.rate, l.amount, 0
     ('5a1d0000-0000-4000-8203-000000000003', 'res_regular', 3.0, 37.0, 111.0), ('5a1d0000-0000-4000-8203-000000000004', 'res_regular', 3.0, 40.0, 120.0),
     ('5a1d0000-0000-4000-8203-000000000005', 'res_regular', 3.0, 37.0, 111.0), ('5a1d0000-0000-4000-8203-000000000006', 'res_regular', 3.0, 40.0, 120.0),
     ('5a1d0000-0000-4000-8203-000000000007', 'res_regular', 3.0, 37.0, 111.0), ('5a1d0000-0000-4000-8203-000000000008', 'ac_repair', NULL, NULL, NULL),
-    ('5a1d0000-0000-4000-8203-000000000009', 'ac_service', NULL, NULL, NULL), ('5a1d0000-0000-4000-8203-000000000010', 'pl_leak', NULL, NULL, NULL)
+    ('5a1d0000-0000-4000-8203-000000000009', 'ac_service', NULL, NULL, NULL), ('5a1d0000-0000-4000-8203-000000000010', 'pl_leak', NULL, NULL, NULL),
+    ('5a1d0000-0000-4000-8203-000000000011', 'deep_upholstery', NULL, NULL, NULL), ('5a1d0000-0000-4000-8203-000000000012', 'deep_upholstery', NULL, NULL, NULL),
+    ('5a1d0000-0000-4000-8203-000000000013', 'res_regular', 3.0, 37.0, 111.0), ('5a1d0000-0000-4000-8203-000000000014', 'res_regular', 3.0, 40.0, 120.0),
+    ('5a1d0000-0000-4000-8203-000000000015', 'ac_service', NULL, NULL, NULL), ('5a1d0000-0000-4000-8203-000000000016', 'res_regular', 3.0, 40.0, 120.0)
   ) AS l(booking_id, type_key, hours, rate, amount)
   JOIN bookings b ON b.id = l.booking_id::uuid
   JOIN service_types t ON t.key = l.type_key;
@@ -123,7 +170,9 @@ SELECT b.id, l.type_key, t.name_en, t.name_ar, l.hours, l.rate, l.amount, 0
 INSERT INTO booking_assignments (booking_id, staff_id, assigned_by_type, assigned_at)
 SELECT a.booking_id::uuid, a.staff_id::uuid, 'company_user', now() - interval '1 day'
   FROM (VALUES ('5a1d0000-0000-4000-8203-000000000003', '5a1d0000-0000-4000-8002-000000000001'), ('5a1d0000-0000-4000-8203-000000000004', '5a1d0000-0000-4000-8102-000000000001'),
-               ('5a1d0000-0000-4000-8203-000000000005', '5a1d0000-0000-4000-8002-000000000002'), ('5a1d0000-0000-4000-8203-000000000006', '5a1d0000-0000-4000-8102-000000000001')) AS a(booking_id, staff_id)
+               ('5a1d0000-0000-4000-8203-000000000005', '5a1d0000-0000-4000-8002-000000000002'), ('5a1d0000-0000-4000-8203-000000000006', '5a1d0000-0000-4000-8102-000000000001'),
+               ('5a1d0000-0000-4000-8203-000000000013', '5a1d0000-0000-4000-8002-000000000002'), ('5a1d0000-0000-4000-8203-000000000014', '5a1d0000-0000-4000-8102-000000000001'),
+               ('5a1d0000-0000-4000-8203-000000000015', '5a1d0000-0000-4000-8102-000000000002')) AS a(booking_id, staff_id)
  WHERE EXISTS (SELECT 1 FROM bookings b WHERE b.id = a.booking_id::uuid) AND EXISTS (SELECT 1 FROM company_staff s WHERE s.id = a.staff_id::uuid);
 
 -- The timelines (the steps each went through)
@@ -133,7 +182,8 @@ SELECT b.id, 'status', e.status, e.actor, b.created_at + e.after
   JOIN (VALUES
     ('received', 'customer', interval '0'), ('confirmed', 'company_user', interval '20 minutes'), ('assigned', 'company_user', interval '1 hour'),
     ('in_progress', 'staff', interval '2 hours'), ('completed', 'staff', interval '3 hours'), ('cancelled', 'company_user', interval '2 hours'),
-    ('visit_scheduled', 'company_user', interval '30 minutes'), ('inspected', 'staff', interval '1 day'), ('quote_sent', 'staff', interval '1 day 1 hour')
+    ('visit_scheduled', 'company_user', interval '30 minutes'), ('inspected', 'staff', interval '1 day'), ('quote_sent', 'staff', interval '1 day 1 hour'),
+    ('quote_accepted', 'customer', interval '1 day 3 hours')
   ) AS e(status, actor, after) ON
        e.status = 'received'
     OR (e.status = 'confirmed' AND b.status IN ('confirmed', 'assigned', 'in_progress', 'completed'))
@@ -141,9 +191,11 @@ SELECT b.id, 'status', e.status, e.actor, b.created_at + e.after
     OR (e.status = 'in_progress' AND b.status IN ('in_progress', 'completed'))
     OR (e.status = 'completed' AND b.status = 'completed')
     OR (e.status = 'cancelled' AND b.status = 'cancelled')
-    OR (e.status = 'visit_scheduled' AND b.status IN ('visit_scheduled', 'inspected', 'quote_sent'))
-    OR (e.status = 'inspected' AND b.status IN ('inspected', 'quote_sent'))
-    OR (e.status = 'quote_sent' AND b.status = 'quote_sent')
+    -- a quoted request's own steps, before its work is booked
+    OR (e.status = 'visit_scheduled' AND b.pricing = 'quote' AND b.status IN ('visit_scheduled', 'inspected', 'quote_sent', 'quote_accepted', 'confirmed', 'assigned'))
+    OR (e.status = 'inspected' AND b.pricing = 'quote' AND b.status IN ('inspected', 'quote_sent', 'quote_accepted', 'confirmed', 'assigned'))
+    OR (e.status = 'quote_sent' AND b.pricing = 'quote' AND b.status IN ('quote_sent', 'quote_accepted', 'confirmed', 'assigned'))
+    OR (e.status = 'quote_accepted' AND b.pricing = 'quote' AND b.status IN ('quote_accepted', 'confirmed', 'assigned'))
  WHERE b.id::text LIKE '5a1d0000-0000-4000-8203-%';
 
 -- Cash collected on the two done visits
@@ -167,13 +219,78 @@ SELECT b.id, pg_temp.qa(-1, '14:00'), pg_temp.qa(-1, '14:45'), '5a1d0000-0000-40
        'Low gas and a blocked drain line', 'The indoor unit''s drain pipe is blocked and the gas pressure is low.', 'company_user'
   FROM bookings b WHERE b.id = '5a1d0000-0000-4000-8203-000000000008' AND EXISTS (SELECT 1 FROM company_staff s WHERE s.id = '5a1d0000-0000-4000-8102-000000000002');
 INSERT INTO booking_quotes (booking_id, kind, amount, issue_en, work, materials, parts, labour, duration_value, duration_unit, valid_until, status, sent_by_type, sent_at)
-SELECT b.id, 'final', 357.0, 'Low gas and a blocked drain line',
+SELECT b.id, 'final', 340.0 + pg_temp.vat(340.0), 'Low gas and a blocked drain line',
        '[{"en": "Clear the drain line and flush it"}, {"en": "Refill the gas (R410A) and check for leaks"}]'::jsonb,
        '[{"name": {"en": "R410A gas (1 kg)"}, "qty": 1, "price": 120, "amount": 120}, {"name": {"en": "Drain cleaner"}, "qty": 1, "price": 25, "amount": 25}]'::jsonb,
-       145.0, 195.0, 2, 'hours', now() + interval '3 days', 'sent', 'company_user', now() - interval '20 hours'
+       145.0, 195.0, 2, 'hours', pg_temp.qa(-1, '15:30') + interval '3 days', 'sent', 'company_user', pg_temp.qa(-1, '15:30')
   FROM bookings b WHERE b.id = '5a1d0000-0000-4000-8203-000000000008';
 
 -- The AC service: the site visit with Rahul on the next working day
 INSERT INTO booking_site_visits (booking_id, start_at, end_at, staff_id, status, created_by_type)
 SELECT b.id, pg_temp.qa(pg_temp.workday(1), '14:00'), pg_temp.qa(pg_temp.workday(1), '14:45'), '5a1d0000-0000-4000-8102-000000000002', 'scheduled', 'company_user'
   FROM bookings b WHERE b.id = '5a1d0000-0000-4000-8203-000000000009' AND EXISTS (SELECT 1 FROM company_staff s WHERE s.id = '5a1d0000-0000-4000-8102-000000000002');
+
+-- Sidra's mattress and carpet cleaning: the site visit with Joy two working days ahead
+INSERT INTO booking_site_visits (booking_id, start_at, end_at, staff_id, status, created_by_type)
+SELECT b.id, pg_temp.qa(pg_temp.workday(2), '10:00'), pg_temp.qa(pg_temp.workday(2), '10:45'), '5a1d0000-0000-4000-8002-000000000002', 'scheduled', 'company_user'
+  FROM bookings b WHERE b.id = '5a1d0000-0000-4000-8203-000000000012' AND EXISTS (SELECT 1 FROM company_staff s WHERE s.id = '5a1d0000-0000-4000-8002-000000000002');
+
+-- The accepted AC service: Rahul's site visit three days ago, the final quotation the customer accepted two days ago,
+-- and the booking's price from it
+INSERT INTO booking_site_visits (booking_id, start_at, end_at, staff_id, status, inspected_at, issue_en, findings, created_by_type)
+SELECT b.id, pg_temp.qa(-3, '14:00'), pg_temp.qa(-3, '14:45'), '5a1d0000-0000-4000-8102-000000000002', 'done', pg_temp.qa(-3, '14:40'),
+       'Dirty coils and filters', 'Both units have clogged filters and dirty coils; the gas pressure is fine.', 'company_user'
+  FROM bookings b WHERE b.id = '5a1d0000-0000-4000-8203-000000000015' AND EXISTS (SELECT 1 FROM company_staff s WHERE s.id = '5a1d0000-0000-4000-8102-000000000002');
+INSERT INTO booking_quotes (booking_id, kind, amount, issue_en, work, materials, parts, labour, duration_value, duration_unit, valid_until, status, sent_by_type, sent_at, decided_at)
+SELECT b.id, 'final', 210.0 + pg_temp.vat(210.0), 'Dirty coils and filters',
+       '[{"en": "Clean the filters, coils and drain lines of both units"}, {"en": "Check the gas pressure and the thermostats"}]'::jsonb,
+       '[{"name": {"en": "Coil cleaner"}, "qty": 2, "price": 15, "amount": 30}]'::jsonb,
+       30.0, 180.0, 2, 'hours', pg_temp.qa(-3, '16:00') + interval '3 days', 'accepted', 'company_user', pg_temp.qa(-3, '16:00'), pg_temp.qa(-2, '10:00')
+  FROM bookings b WHERE b.id = '5a1d0000-0000-4000-8203-000000000015';
+UPDATE bookings b SET subtotal = 210.0, vat_amount = pg_temp.vat(210.0), total = 210.0 + pg_temp.vat(210.0), time_confirmed_at = pg_temp.qa(-2, '10:20')
+ WHERE b.id = '5a1d0000-0000-4000-8203-000000000015';
+
+-- A quoted request's steps at the times of its site visit and its quotation: the inspection when it was recorded, the
+-- quotation when it was sent, then the customer's acceptance and the work booked
+UPDATE booking_events e
+   SET created_at = COALESCE(CASE e.status WHEN 'inspected' THEN v.inspected_at WHEN 'quote_sent' THEN q.sent_at WHEN 'quote_accepted' THEN q.decided_at
+                                           WHEN 'confirmed' THEN q.decided_at + interval '20 minutes' WHEN 'assigned' THEN q.decided_at + interval '1 hour' END,
+                             e.created_at)
+  FROM bookings b
+  JOIN booking_site_visits v ON v.booking_id = b.id AND v.status = 'done'
+  JOIN booking_quotes q ON q.booking_id = b.id AND q.kind = 'final'
+ WHERE e.booking_id = b.id AND b.id::text LIKE '5a1d0000-0000-4000-8203-%' AND b.pricing = 'quote';
+
+-- ---------------------------------------------------------------- unread notices (made again every time)
+DELETE FROM company_notices WHERE id::text LIKE '5a1d0000-0000-4000-8204-%';
+DELETE FROM staff_notices WHERE id::text LIKE '5a1d0000-0000-4000-8205-%';
+
+-- The admins' bell: the new orders, and Cleany's rating
+INSERT INTO company_notices (id, company_id, kind, title_en, title_ar, body_en, body_ar, data, created_at)
+SELECT n.id::uuid, b.company_id, n.kind, n.title_en, n.title_ar, b.ref || ': ' || n.body_en, b.ref || ': ' || n.body_ar, jsonb_build_object('bookingId', b.id), now() - n.ago::interval
+  FROM (VALUES
+    ('5a1d0000-0000-4000-8204-000000000001', '5a1d0000-0000-4000-8203-000000000001', 'order_new', 'New order', 'طلب جديد', 'accept it at an exact arrival time.', 'اقبله وحدّد موعد الوصول.', '25 minutes'),
+    ('5a1d0000-0000-4000-8204-000000000002', '5a1d0000-0000-4000-8203-000000000011', 'order_new', 'New order', 'طلب جديد', 'book the site visit.', 'احجز زيارة الموقع.', '20 minutes'),
+    ('5a1d0000-0000-4000-8204-000000000003', '5a1d0000-0000-4000-8203-000000000010', 'order_new', 'New order', 'طلب جديد', 'book the site visit.', 'احجز زيارة الموقع.', '15 minutes'),
+    ('5a1d0000-0000-4000-8204-000000000004', '5a1d0000-0000-4000-8203-000000000016', 'order_new', 'New order', 'طلب جديد', 'accept it at an exact arrival time.', 'اقبله وحدّد موعد الوصول.', '10 minutes'),
+    ('5a1d0000-0000-4000-8204-000000000005', '5a1d0000-0000-4000-8203-000000000006', 'review_added', 'New rating', 'تقييم جديد', 'the customer rated the visit 5/5.', 'قيّم العميل الزيارة 5/5.', '2 hours')
+  ) AS n(id, booking_id, kind, title_en, title_ar, body_en, body_ar, ago)
+  JOIN bookings b ON b.id = n.booking_id::uuid;
+
+-- The employees' bell: their jobs and site visits
+INSERT INTO staff_notices (id, staff_id, company_id, kind, title_en, title_ar, body_en, body_ar, data, created_at)
+SELECT n.id::uuid, s.id, s.company_id, n.kind, n.title_en, n.title_ar,
+       b.ref || ', ' || to_char(w.at AT TIME ZONE 'Asia/Qatar', 'Dy FMDD Mon, HH24:MI') || ': ' || n.body_en,
+       b.ref || '، ' || to_char(w.at AT TIME ZONE 'Asia/Qatar', 'FMDD/FMMM HH24:MI') || ': ' || n.body_ar,
+       jsonb_build_object('bookingId', b.id, 'ref', b.ref, 'start', w.at), now() - n.ago::interval
+  FROM (VALUES
+    ('5a1d0000-0000-4000-8205-000000000001', '5a1d0000-0000-4000-8002-000000000001', '5a1d0000-0000-4000-8203-000000000003', 'job_assigned', 'New job', 'مهمة جديدة', 'you''re on the team.', 'أنت ضمن الفريق.', '1 hour'),
+    ('5a1d0000-0000-4000-8205-000000000002', '5a1d0000-0000-4000-8002-000000000002', '5a1d0000-0000-4000-8203-000000000013', 'job_assigned', 'New job', 'مهمة جديدة', 'you''re on the team.', 'أنت ضمن الفريق.', '1 hour'),
+    ('5a1d0000-0000-4000-8205-000000000003', '5a1d0000-0000-4000-8002-000000000002', '5a1d0000-0000-4000-8203-000000000012', 'visit_assigned', 'New site visit', 'زيارة موقع جديدة', 'inspect it and send the quotation.', 'عاين الموقع وأرسل عرض السعر.', '50 minutes'),
+    ('5a1d0000-0000-4000-8205-000000000004', '5a1d0000-0000-4000-8102-000000000001', '5a1d0000-0000-4000-8203-000000000014', 'job_assigned', 'New job', 'مهمة جديدة', 'you''re on the team.', 'أنت ضمن الفريق.', '1 hour'),
+    ('5a1d0000-0000-4000-8205-000000000005', '5a1d0000-0000-4000-8102-000000000002', '5a1d0000-0000-4000-8203-000000000015', 'job_assigned', 'New job', 'مهمة جديدة', 'you''re on the team.', 'أنت ضمن الفريق.', '1 hour'),
+    ('5a1d0000-0000-4000-8205-000000000006', '5a1d0000-0000-4000-8102-000000000002', '5a1d0000-0000-4000-8203-000000000009', 'visit_assigned', 'New site visit', 'زيارة موقع جديدة', 'inspect it and send the quotation.', 'عاين الموقع وأرسل عرض السعر.', '50 minutes')
+  ) AS n(id, staff_id, booking_id, kind, title_en, title_ar, body_en, body_ar, ago)
+  JOIN company_staff s ON s.id = n.staff_id::uuid
+  JOIN bookings b ON b.id = n.booking_id::uuid
+  CROSS JOIN LATERAL (SELECT COALESCE((SELECT v.start_at FROM booking_site_visits v WHERE v.booking_id = b.id AND v.status = 'scheduled' AND n.kind = 'visit_assigned' LIMIT 1), b.start_at) AS at) w;

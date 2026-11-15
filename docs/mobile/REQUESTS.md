@@ -3,6 +3,26 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## The list of 15 November ("what's still needed")
+
+Answered in four deliveries, in your list's order. **Done** = on the server once that delivery is deployed.
+Decided by Cleany (15 November): an Immediate order takes any free time today (P37); durations are whole numbers and
+quantities may have decimals (P25); the team size the customer picks decides the free times (C124); Home's brand line
+and welcome texts come from the dashboard (C123).
+
+| # | What | Status |
+| --- | --- | --- |
+| P34 | Fresh test data | **Done (delivery 1).** Run the test data again on the server (`deploy/hostinger/README.md`). For Sidra and for Cleany: a new cleaning order, a new request priced by quotation (Sidra: sofa and carpet cleaning, the quotation service Sidra offers; Cleany: the leak repair), one with its site visit booked; one job per employee (E1001–E1004) that can start now (it starts half an hour after the data is loaded); unread notices for both admins and the four employees. Each run also gives the five test accounts their password back (`cleany123`). See README section 7. |
+| C128 | CLN-40010's timeline | **Done (delivery 1):** the sample quotations' steps now follow their site visit (the inspection when it was recorded, the quotation after it). |
+| P33, C106 | `quotes.final` amounts | Sample data **done (delivery 1):** CLN-40008's amount now agrees with its lines and the VAT rate in force (340 with VAT 0). `subtotal`, `vat`, `vatRate`, `total` and `parts`: delivery 2. |
+| C126, C127, C129, P24, P32, P29, P27, P35, C120, P31, P36, P37 | The server does something wrong | Delivery 2 |
+| C130, C103, C104, C105, C113, C124, C111, C125, C112, C107, C114, C121, C122, C100, C101, C102 | Customer API fields | Delivery 3 |
+| P19, P23, P30, P25, P26, P20, P21, P22, P28 | Partner API fields | Delivery 4 |
+| C27, C131, B1, C117, C109, C37, C108, C110, C116, C118, C119, C18, C53 | Cleany's team (content, no code) | Content. C131: Cleany's team either trains a team member for Taps/sinks, Water heater and Water pump (Team → skills) or switches those services off. |
+| C123 | Home's brand line and welcome texts | Delivery 3 (set in the dashboard, served by `/app/config`) |
+
+## The list of 14 November
+
 **Status:** **Done** (on the server once this step is deployed) · **Answer** (it already works this way) ·
 **Decided** (Cleany's decision) · **Step 2** (the Partner app, next) · **Step 3** (Cleany Shop in the Partner app) ·
 **Later** (after steps 2 and 3, in this list's order) · **Content** (Cleany's team fills it in the dashboard; no code).

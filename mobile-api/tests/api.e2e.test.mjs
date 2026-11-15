@@ -1353,8 +1353,8 @@ describe("[step2b] the end of a job: photos when finishing, cash against the tot
 
 describe("[step2c] the employee's My jobs and notices", () => {
   const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
-  // A Wednesday further ahead than the other tests' days
-  const day = nextDay(3, 9);
+  // A Wednesday further ahead than the other tests' days (11 days or more, so never the same as nextDay(3, 4))
+  const day = nextDay(3, 11);
   let sidra, id, first, second, firstToken, secondToken;
   const O = () => `/api/v1/orders/${id}`;
   const signIn = async (staffId) => {

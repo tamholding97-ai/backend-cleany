@@ -143,7 +143,8 @@ su - cleany && cd ~/cleany && bash deploy/hostinger/deploy.sh main
   `pm2 reload cleany-mobile-api --update-env`.
 - **Test accounts for the apps' developers (a test server with the sample companies only, never with real
   customers):** `psql "$(grep '^DATABASE_URL=' mobile-api/.env.production | cut -d= -f2-)" -v ON_ERROR_STOP=1 -1 -f database/seeds/demo/006_app_testing_demo.sql`.
-  Run it again any time to make the sample bookings again with fresh dates (`docs/mobile/README.md` lists the accounts).
+  Run it again any time to make the sample bookings and unread notices again with fresh dates; it also gives the test
+  accounts their password back (`docs/mobile/README.md` lists the accounts).
 
 Each deploy backs up the database to `~/backups` (kept 14 days) before migrating. To restore one: `pg_restore --clean -d "$DATABASE_URL" ~/backups/<file>.dump`. Copy backups off the server now and then (Hostinger's VPS backups cover the whole disk weekly).
 
