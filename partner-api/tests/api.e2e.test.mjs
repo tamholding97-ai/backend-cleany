@@ -447,7 +447,8 @@ describe("the partner program, from the website's application to an active partn
   let crDocument;
   let admin = null;
   const app = async () => data(await call("GET", "/api/v1/apply/application", { token: applicant }));
-  const inbox = async () => data(await call("GET", "/api/v1/notices", { token: owner })).notices[0];
+  // The dashboard's bell (the wallet's notices too; the Team app's leaves them out)
+  const inbox = async () => data(await call("GET", "/api/v1/notices", { token: owner, headers: { "X-Client": "dashboard" } })).notices[0];
   const asTeam = async (method, path, body) => data(await team(method, path, { token: admin, body }));
 
   before(async () => {
@@ -626,6 +627,10 @@ describe("the partner program, from the website's application to an active partn
     const right = data(await send({ amount: 500, reference: "FT-E2E-2" }, { slip: { body: png(400, 300), type: "image/png", name: "slip.png" } }), 201);
     assert.ok(right.transfer.slip, "the slip is kept with it");
     assert.equal((await inbox()).kind, "transfer_received");
+    const teamApp = data(await call("GET", "/api/v1/notices", { token: owner }));
+    assert.ok(!teamApp.notices.some((n) => n.kind === "transfer_received"), "the Team app's bell has no wallet notices");
+    const [inApp, inDashboard] = [data(await call("GET", "/api/v1/me", { token: owner })), data(await call("GET", "/api/v1/me", { token: owner, headers: { "X-Client": "dashboard" } }))];
+    assert.ok(inDashboard.unreadNotices > inApp.unreadNotices, "the dashboard counts them unread");
 
     const pending = (await asTeam("GET", `/api/v1/transfers?companyId=${companyId}`)).transfers;
     assert.equal(pending.length, 2);

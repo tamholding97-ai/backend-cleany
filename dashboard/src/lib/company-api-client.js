@@ -29,6 +29,8 @@ async function send({ method, path, body, locale, token, headers, signal }) {
     headers: {
       ...(isForm ? {} : { "Content-Type": "application/json" }),
       "Accept-Language": locale,
+      // The wallet's notices are in the dashboard's bell (the Team app leaves them out)
+      "X-Client": "dashboard",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...headers,
     },

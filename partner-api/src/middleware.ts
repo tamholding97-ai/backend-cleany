@@ -13,7 +13,7 @@ const allowedOrigins = [...(process.env.CORS_ORIGINS ?? "").split(","), website]
 
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Authorization, Content-Type, Accept, Accept-Language, X-App-Version, X-Device-Id, X-Platform, X-Locale",
+  "Access-Control-Allow-Headers": "Authorization, Content-Type, Accept, Accept-Language, X-App-Version, X-Device-Id, X-Platform, X-Locale, X-Client",
   "Access-Control-Max-Age": "86400",
   // The app's web version reads the server's time from Date (a browser hides other response headers)
   "Access-Control-Expose-Headers": "Date",

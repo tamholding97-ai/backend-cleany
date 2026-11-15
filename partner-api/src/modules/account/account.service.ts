@@ -40,7 +40,13 @@ interface AccountRow {
   open_categories: number;
 }
 
-export async function loadAccount(userId: string) {
+/** The dashboard's company pages send `X-Client: dashboard`: they show the wallet's notices, which the Team app
+ *  (no wallet) leaves out */
+export const walletNoticesFor = (req: Request) => req.headers.get("x-client") === "dashboard";
+/** The notice kinds a caller leaves out of its bell and its unread count */
+export const hiddenNoticeKinds = (req: Request) => (walletNoticesFor(req) ? [] : WALLET_NOTICE_KINDS);
+
+export async function loadAccount(userId: string, { walletNotices = false }: { walletNotices?: boolean } = {}) {
   const r = await queryOne<AccountRow>(
     `SELECT u.id AS user_id, u.email, u.name, u.name_ar AS user_name_ar, u.phone, u.role, u.lang AS user_lang,
             c.id AS company_id, c.kind, c.ref, c.legal_name, c.name_en, c.name_ar, c.partner_status, c.partner_status_at,
@@ -54,7 +60,7 @@ export async function loadAccount(userId: string) {
        FROM company_users u
        JOIN companies c ON c.id = u.company_id
       WHERE u.id = $1`,
-    [userId, WALLET_NOTICE_KINDS],
+    [userId, walletNotices ? [] : WALLET_NOTICE_KINDS],
   );
   if (!r) return null;
   const balance = toNumber(r.wallet_balance) ?? 0;

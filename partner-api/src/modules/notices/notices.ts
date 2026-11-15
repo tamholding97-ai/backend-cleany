@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { WALLET_NOTICE_KINDS } from "@cleany/rules/partners";
 import { db, queryOne, queryRows } from "@/lib/db";
 import { ok } from "@/lib/response";
 import { parseQuery, route } from "@/middleware/route";
+import { hiddenNoticeKinds } from "@/modules/account/account.service";
 import { toIso } from "@/utils/validation";
 
 // The company's inbox (the bell): orders and account changes, newest first, in the login's language. The wallet's
-// notices stay in the dashboard (the Team app has no wallet).
+// notices are the dashboard's only (it sends X-Client: dashboard); the Team app has no wallet.
 
 const listQuery = z.object({ limit: z.coerce.number().int().min(1).max(100).default(30), before: z.string().datetime().optional() });
 
@@ -14,16 +14,17 @@ const listQuery = z.object({ limit: z.coerce.number().int().min(1).max(100).defa
 export const listNoticesRoute = route(
   async ({ req, user, locale }) => {
     const { limit, before } = parseQuery(req, listQuery);
+    const hidden = hiddenNoticeKinds(req);
     const rows = await queryRows<{ id: string; kind: string; title_en: string; title_ar: string; body_en: string; body_ar: string; data: unknown; read_at: Date | null; created_at: Date }>(
       `SELECT id, kind, title_en, title_ar, body_en, body_ar, data, read_at, created_at
          FROM company_notices
         WHERE company_id = $1 AND ($2::timestamptz IS NULL OR created_at < $2::timestamptz) AND kind <> ALL($4::text[])
         ORDER BY created_at DESC LIMIT $3`,
-      [user.companyId, before ?? null, limit, WALLET_NOTICE_KINDS],
+      [user.companyId, before ?? null, limit, hidden],
     );
     const unread = await queryOne<{ n: string }>(`SELECT count(*) AS n FROM company_notices WHERE company_id = $1 AND read_at IS NULL AND kind <> ALL($2::text[])`, [
       user.companyId,
-      WALLET_NOTICE_KINDS,
+      hidden,
     ]);
     return ok({
       notices: rows.map((r) => ({

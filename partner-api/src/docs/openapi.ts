@@ -608,7 +608,7 @@ const ROUTES: RouteDoc[] = [
       "`kind` says what happened; `data.bookingId` (with orders) opens the order. Orders: `order_new` (a new request: accept it, or book the site visit), " +
       "`cancel_requested` (the customer asks to cancel), `order_rescheduled` (the customer moved it: accept it again), `quote_accepted` / `quote_declined` " +
       "(the customer's answer to the final quotation), `review_added`, `staff_issue` (a team member reported an issue; `data.staffId`), " +
-      "`cancel_decided_by_cleany`. The wallet's notices (transfers, funds, adjustments, low balance, order fees) aren't listed here (the Team app has no wallet; they stay in the dashboard), nor counted in `unread`. Older requests: " +
+      "`cancel_decided_by_cleany`. The wallet's notices (transfers, funds, adjustments, low balance, order fees) aren't listed here (the Team app has no wallet), nor counted in `unread` or `GET /me`'s `unreadNotices`; the dashboard's company pages send `X-Client: dashboard` and get them too. Older requests: " +
       "`visit_approved` / `visit_declined`. Cleany Shop (Cleany's own company only; `data.shopOrderId` opens the order, GET /shop/orders/{id}): " +
       "`shop_new` (a new order: accept it and choose who delivers it), `shop_cancelled` (the customer or Cleany's team cancelled it), `shop_moved` " +
       "(the visit it was coming with was cancelled: it goes out in a delivery window now, so choose who delivers it), `shop_unpaid` (delivered, but " +

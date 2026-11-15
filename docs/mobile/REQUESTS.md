@@ -21,7 +21,7 @@ and welcome texts come from the dashboard (C123).
 | P24 | Passwords | **Done (delivery 2):** `PUT /staff/me/password` now has the admins' rule (`POST /me/password` already had it): 8–200 characters with a letter and a number, `WEAK_PASSWORD`. |
 | P32 | `can.start` | **Done (delivery 2):** false until `startOpensAt` (an hour before the arrival). |
 | P29 | `can.scheduleVisit` | **Done (delivery 2):** false once the visit is booked (`visit_scheduled`); `can.moveVisit` is true then (moving it: `POST /site-visit` again). `/orders` rows have `visitAt` (the site visit's time, booked or done). |
-| P27 | Wallet notices | **Done (delivery 2):** the wallet's notices (transfers, funds, adjustments, low balance, order fees) aren't in `GET /notices` or its `unread` (nor `unreadNotices` on `GET /me`); they stay in the dashboard. |
+| P27 | Wallet notices | **Done (delivery 2):** the wallet's notices (transfers, funds, adjustments, low balance, order fees) aren't in `GET /notices` or its `unread` (nor `unreadNotices` on `GET /me`); they stay in the dashboard (which sends `X-Client: dashboard` to get them). |
 | P35 | One language | **Done (delivery 2):** `GET /me` has `user.lang` only (`company.lang` is gone). |
 | C120 | Cash only | **Done (delivery 2):** only `cash` is `available` in `values.paymentMethods`; the website's booking form offers cash only too (delivery 3). |
 | P31 | The quotation's most | **Done (delivery 2):** up to QAR 1,000,000 in all (`QUOTE_TOO_HIGH`). |

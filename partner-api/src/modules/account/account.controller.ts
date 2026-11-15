@@ -6,10 +6,10 @@ import { ok } from "@/lib/response";
 import { parseBody, route } from "@/middleware/route";
 import { findUserById, revokeAllSessions, setPassword } from "@/modules/auth/auth.repository";
 import { lang, password, personName, phone } from "@/utils/validation";
-import { loadAccount } from "./account.service";
+import { loadAccount, walletNoticesFor } from "./account.service";
 
 // GET /api/v1/me -> the login, its company, the activation checklist and whether customers can see it
-export const meRoute = route(async ({ user }) => ok(await loadAccount(user.id)));
+export const meRoute = route(async ({ req, user }) => ok(await loadAccount(user.id, { walletNotices: walletNoticesFor(req) })));
 
 export const updateBody = z
   .object({
@@ -33,7 +33,7 @@ export const updateMeRoute = route(async ({ req, user }) => {
       WHERE id = $1`,
     [user.id, body.name ?? null, body.phone !== undefined, body.phone ?? null, body.lang ?? null, body.nameAr ?? null],
   );
-  return ok(await loadAccount(user.id));
+  return ok(await loadAccount(user.id, { walletNotices: walletNoticesFor(req) }));
 });
 
 export const passwordBody = z.object({ currentPassword: z.string().min(1).max(200), newPassword: password });
