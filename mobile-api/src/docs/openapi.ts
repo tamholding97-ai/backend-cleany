@@ -247,13 +247,13 @@ const CONTACT = {
       "…or this: 7–15 digits; spaces, dashes, brackets and a leading + are fine",
   },
 };
-// Forgot / reset password: the email or mobile number must belong to an active member
-// Before the member proves the account is theirs, nothing about it is told: an unknown email / number
-// and an account that can't sign in (suspended, deactivated...) get the same answer
+// Forgot password and sign-in with a code: before the member proves the account is theirs, nothing about it is
+// told. An unknown email / number and an account that can't sign in (suspended, deactivated...) get the same
+// "sent" answer as a real one, but no code goes out; the next step then answers OTP_INVALID (C134)
 const NOT_REGISTERED: [string, string][] = [
   [
     "INVALID_CREDENTIALS",
-    "Unknown or badly written email / mobile number, or an account that can't sign in (no reason given)",
+    "Badly written email / mobile number only (an unknown one is answered as sent)",
   ],
 ];
 
@@ -1032,8 +1032,9 @@ export const openApiSpec = {
         tags: ["Auth"],
         summary: "Sign in with a code, step 1: send it",
         description:
-          "Sends a 6-digit code to the member's email or mobile number. An unknown or badly written email / number, and an " +
-          "account that can't sign in, answer `INVALID_CREDENTIALS` (no reason given). Next: `/auth/otp/verify`.",
+          "Sends a 6-digit code to the member's email or mobile number. An unknown email / number, or an account that can't " +
+          "sign in, gets the same answer but no code (`/auth/otp/verify` then answers `OTP_INVALID`), so the answer never tells " +
+          "which numbers have an account. A badly written one: `INVALID_CREDENTIALS`. Next: `/auth/otp/verify`.",
         requestBody: jsonBody(
           { type: "object", properties: { ...CONTACT, ...APP_SIGNATURE } },
           { phone: "+1 555 123 4567", appSignature: "FA+9qCX9VSu" },
@@ -1485,7 +1486,8 @@ export const openApiSpec = {
         summary: "Forgot password: send a code",
         description:
           "Sends a 6-digit code to the email or mobile number; asking again (after `resendAfterSeconds`) replaces it. The email / number " +
-          "must belong to a member who can sign in; otherwise `INVALID_CREDENTIALS`, without the reason. " +
+          "gets the same answer whether or not it has an account (none: no code goes out, and the next steps answer `OTP_INVALID`), " +
+          "so it never tells which numbers have one. " +
           "Next: `/auth/forgot-password/verify`.",
         requestBody: jsonBody(
           { type: "object", properties: { ...CONTACT, ...APP_SIGNATURE } },

@@ -96,6 +96,16 @@ describe("public", () => {
     assert.match(ar.body.message, /[؀-ۿ]/);
   });
 
+  test("an unknown number gets the same answer as a real one (forgot password, sign-in by code), then a wrong code", async () => {
+    const phone = "+97455990001";
+    for (const path of ["/api/v1/auth/forgot-password", "/api/v1/auth/otp/send"]) {
+      const sent = data(await call("POST", path, { body: { phone } }));
+      assert.deepEqual([sent.otpSent, sent.channel, typeof sent.resendAfterSeconds], [true, "sms", "number"], path);
+    }
+    expectError(await call("POST", "/api/v1/auth/forgot-password/verify", { body: { phone, code: "123456" } }), 400, "OTP_INVALID");
+    expectError(await call("POST", "/api/v1/auth/otp/verify", { body: { phone, code: "123456" } }), 400, "OTP_INVALID");
+  });
+
   test("Sign in with Apple answers its own code when it isn't set up", async (t) => {
     const res = await call("POST", "/api/v1/auth/apple", { body: { identityToken: "x".repeat(40) } });
     if (res.body.code !== "APPLE_SIGN_IN_DISABLED") return t.skip("Apple is set up on this API");

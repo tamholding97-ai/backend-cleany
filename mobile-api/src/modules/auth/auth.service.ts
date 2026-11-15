@@ -546,15 +546,16 @@ export async function login(input: LoginBody, req: SignInRequest, locale: Locale
 
 /**
  * Sign-in with a code, step 1: sends a 6-digit code to the email / number. An unknown email / number
- * and a member who can't sign in (suspended, deactivated...) get the same INVALID_CREDENTIALS: nothing
- * about an account is told before the member proves it's theirs.
+ * and a member who can't sign in (suspended, deactivated...) get the same answer as when a code is sent,
+ * but nothing is sent (step 2 then answers OTP_INVALID): nothing about an account is told before the member
+ * proves it's theirs.
  */
 export async function sendLoginCode(input: ContactInput, ip: string, locale: Locale) {
   limit(`otp:ip:${ip}`, 60, 15);
   const contact = contactOf(input);
   assertChannelAvailable(contact.channel);
   const member = await findMemberByContact(contact);
-  if (!member || inactiveError(member.status)) throw invalidCredentials();
+  if (!member || inactiveError(member.status)) return sentAnswer(contact);
   return sendCode({ purpose: "login", contact, memberId: member.id, name: member.name, ip, locale, appSignature: input.appSignature });
 }
 
@@ -753,10 +754,10 @@ export async function logout(refreshToken: string, client: ClientInfo) {
  * mobile number and one that can't (suspended, deactivated...) get the same INVALID_CREDENTIALS, so
  * nothing about an account is told to someone who hasn't proved it's theirs.
  */
+/** The account a password reset is for; null when there's none (or it's closed or suspended) */
 async function resetTarget(contact: Contact) {
   const member = await findMemberByContact(contact);
-  if (!member || inactiveError(member.status)) throw invalidCredentials();
-  return member;
+  return !member || inactiveError(member.status) ? null : member;
 }
 
 export async function forgotPassword(input: ContactInput, ip: string, locale: Locale) {
@@ -764,6 +765,8 @@ export async function forgotPassword(input: ContactInput, ip: string, locale: Lo
   const contact = contactOf(input);
   assertChannelAvailable(contact.channel);
   const member = await resetTarget(contact);
+  // No account: the same answer as when a code is sent, so the answer never tells which numbers have one (C134)
+  if (!member) return { sent: true, ...sentAnswer(contact) };
   const answer = await sendCode({
     purpose: "reset_password",
     contact,
@@ -784,7 +787,8 @@ export async function forgotPassword(input: ContactInput, ip: string, locale: Lo
 export async function verifyResetCode(input: ContactInput & { code: string }, ip: string) {
   limit(`reset:${ip}`, 60, 15);
   const contact = contactOf(input);
-  await resetTarget(contact);
+  // No account: answered as a wrong code
+  if (!(await resetTarget(contact))) throw otpInvalid();
   await useCode("reset_password", contact, input.code, { consume: false });
   return { verified: true, expiresInSeconds: RESET_WINDOW_SECONDS };
 }
@@ -793,7 +797,7 @@ export async function verifyResetCode(input: ContactInput & { code: string }, ip
 export async function resetPassword(input: ResetPasswordBody, ip: string) {
   limit(`reset:${ip}`, 60, 15);
   const contact = contactOf(input);
-  await resetTarget(contact);
+  if (!(await resetTarget(contact))) throw otpInvalid();
   const otp = await useCode("reset_password", contact, input.code, { afterCheck: true });
   if (!otp.member_id) throw otpInvalid();
   const newHash = await hashPassword(input.newPassword);
