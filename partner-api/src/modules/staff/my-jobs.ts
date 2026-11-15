@@ -117,14 +117,15 @@ export const jobsRoute = staffRoute(
         : new Map<string, number>(),
       deliveryIds.length
         ? db
-            .query<{ id: string; slot: string | null; total: string; pay_method: string; payment_status: string; items: number }>(
-              `SELECT o.id, o.delivery_slot AS slot, o.total, o.pay_method, o.payment_status,
+            .query<{ id: string; slot: string | null; total: string; pay_method: string; payment_status: string; items: number; delivery_type: string; phone: string | null }>(
+              `SELECT o.id, o.delivery_slot AS slot, o.total, o.pay_method, o.payment_status, o.delivery_type,
+                      COALESCE(NULLIF(o.contact_phone, ''), (SELECT m.phone FROM members m WHERE m.id = o.member_id)) AS phone,
                       (SELECT COALESCE(sum(i.qty), 0)::int FROM shop_order_items i WHERE i.order_id = o.id) AS items
                  FROM shop_orders o WHERE o.id = ANY($1::uuid[])`,
               [deliveryIds],
             )
             .then((r) => new Map(r.rows.map((x) => [x.id, x])))
-        : new Map<string, { id: string; slot: string | null; total: string; pay_method: string; payment_status: string; items: number }>(),
+        : new Map<string, { id: string; slot: string | null; total: string; pay_method: string; payment_status: string; items: number; delivery_type: string; phone: string | null }>(),
     ]);
     const total = Number(rows.rows[0]?.total ?? 0);
     return ok({
@@ -159,8 +160,9 @@ export const jobsRoute = staffRoute(
           /** A job: the shop orders coming with the visit, still to hand over (on the job: `shopOrders`) */
           shopOrders: r.kind === "job" ? (shop.get(r.id) ?? 0) : 0,
           /** A delivery: what to bring and collect, and the delivery time's hours */
-          delivery: d ? { itemCount: d.items, total: Number(d.total), payment: { method: d.pay_method, status: d.payment_status }, window: shopWindow(d.slot) } : null,
-          customer: { name: r.contact_name },
+          delivery: d ? { type: d.delivery_type, itemCount: d.items, total: Number(d.total), payment: { method: d.pay_method, status: d.payment_status }, window: shopWindow(d.slot) } : null,
+          /** A delivery's row has the phone to call (the order's contact number, else the customer's); a job's: GET /staff/jobs/{id} */
+          customer: { name: r.contact_name, phone: d?.phone ?? null },
           area: r.area_key ? { key: r.area_key, nameEn: r.area_en, nameAr: r.area_ar } : null,
           address: { zone: a.zone ?? "", street: a.street ?? "", building: a.building ?? "", buildingName: a.buildingName ?? "", unit: a.unit ?? "", floor: a.floor ?? "" },
         };

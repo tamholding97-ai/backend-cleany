@@ -15,6 +15,7 @@ import {
   stockState,
   visitFits,
   windowLabel,
+  shopStatusLabel,
   type DeliveryType,
   type ShopSettings,
 } from "@cleany/rules/shop";
@@ -422,6 +423,8 @@ async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = 
       id: o.id,
       ref: o.ref,
       status: o.status,
+      /** The status in words, in the request's language (show it for a status the app doesn't know) */
+      statusLabel: shopStatusLabel(o.status, o.delivery.type)[locale],
       delivery: { ...o.delivery, label: o.delivery.label[locale] },
       address: { ...o.address, area: o.address.area ? { key: o.address.area.key, name: pick(locale, o.address.area.nameEn ?? "", o.address.area.nameAr ?? "") } : null },
       /** The delivery address on a map (null without a pin; there's no live position of the driver) */
@@ -482,6 +485,8 @@ export const placeRoute = route(async ({ req, member, locale }) =>
     }
     // Online payment comes with the card gateway (Go live): until then it's refused, nothing is placed
     if (b.payMethod === "online") throw new AppError("ONLINE_PAYMENT_OFF", "Online payment isn't available yet");
+    // Cash only for now (decided 15 November): a card on delivery comes with the card gateway too
+    if (b.payMethod === "card_on_delivery") throw new AppError("CARD_PAYMENT_OFF", "Card payment isn't available yet: pay in cash");
     const address = b.delivery.type === "visit" ? null : b.addressId ? await savedAddress(member.id, b.addressId) : null;
     if (b.delivery.type !== "visit" && !address) throw new AppError("ADDRESS_REQUIRED", "Choose a saved address");
 
@@ -550,7 +555,10 @@ export const placeRoute = route(async ({ req, member, locale }) =>
       }
       // Placed: it waits for Cleany's company to accept it (the Team app's bell says so)
       await tx.query(`INSERT INTO shop_order_events (order_id, kind, status, actor_type, actor_id) VALUES ($1, 'status', 'placed', 'customer', $2)`, [id, member.id]);
-      await tx.query(`DELETE FROM shop_cart_lines WHERE cart_id = $1`, [cart]);
+      // Only what was ordered leaves the cart: a line added (or raised) meanwhile stays, with what's left of it
+      const ordered = [cart, lines.map((l) => l.id), lines.map((l) => l.qty)];
+      await tx.query(`DELETE FROM shop_cart_lines l USING unnest($2::uuid[], $3::int[]) AS o(product_id, qty) WHERE l.cart_id = $1 AND l.product_id = o.product_id AND l.qty <= o.qty`, ordered);
+      await tx.query(`UPDATE shop_cart_lines l SET qty = l.qty - o.qty FROM unnest($2::uuid[], $3::int[]) AS o(product_id, qty) WHERE l.cart_id = $1 AND l.product_id = o.product_id`, ordered);
       await noticeShopCustomer(tx, member.id, "shop_placed", { ref: row!.ref, when: windowLabel(day, slot), visit: !!bookingId }, id);
       await noticeShopCompany(tx, "shop_new", { id, ref: row!.ref });
       return id;

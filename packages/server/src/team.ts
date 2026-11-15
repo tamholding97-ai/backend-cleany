@@ -134,8 +134,16 @@ export async function teamServices(q: Queryable, companyId: string) {
   return rows.map((r) => ({ key: r.key, categoryKey: r.category_key, nameEn: r.name_en, nameAr: r.name_ar, categoryEn: r.category_en, categoryAr: r.category_ar }));
 }
 
-/** The company's team (not the removed ones) and the services they can be trained for */
-export async function listTeam(q: Queryable, companyId: string) {
+export const teamListQuery = z.object({
+  /** A name (English or Arabic), Team app ID (E1001), phone or job title */
+  q: z.preprocess((v) => (v === "" || v === null ? undefined : v), z.string().trim().max(100).optional()),
+  page: z.coerce.number().int().min(1).default(1),
+  /** Leave it out for the whole team */
+  pageSize: z.preprocess((v) => (v === "" || v === null ? undefined : v), z.coerce.number().int().min(1).max(200).optional()),
+});
+
+/** The company's team (not the removed ones) and the services they can be trained for; `q` and pages for a big team */
+export async function listTeam(q: Queryable, companyId: string, query: Partial<z.infer<typeof teamListQuery>> = {}) {
   const [{ rows }, services] = await Promise.all([
     q.query<StaffRow>(`SELECT ${STAFF_COLUMNS} FROM company_staff WHERE company_id = $1 AND status <> 'removed' ORDER BY status, name`, [companyId]),
     teamServices(q, companyId),
@@ -161,7 +169,23 @@ export async function listTeam(q: Queryable, companyId: string) {
     [companyId],
   );
   const load = new Map(today.rows.map((r) => [r.staff_id, r.n]));
-  return { members: rows.map((r) => ({ ...presentMember(r), jobsToday: load.get(r.id) ?? 0 })), services, days: DAY_KEYS, uncovered };
+  const needle = query.q?.toLowerCase().replace(/s+/g, "");
+  const found = needle
+    ? rows.filter((r) => [r.name, r.name_ar, r.login_id, r.phone, r.job_title, r.job_title_ar].some((v) => v && v.toLowerCase().replace(/s+/g, "").includes(needle)))
+    : rows;
+  const page = query.page ?? 1;
+  const pageSize = query.pageSize ?? Math.max(1, found.length);
+  const shown = found.slice((page - 1) * pageSize, page * pageSize);
+  return {
+    members: shown.map((r) => ({ ...presentMember(r), jobsToday: load.get(r.id) ?? 0 })),
+    total: found.length,
+    page,
+    pageSize,
+    pages: Math.max(1, Math.ceil(found.length / pageSize)),
+    services,
+    days: DAY_KEYS,
+    uncovered,
+  };
 }
 
 async function loadMember(q: Queryable, companyId: string, id: string, lock = false) {

@@ -192,8 +192,8 @@ export const candidatesRoute = route<{ id: string }>(
     const end = qatarTime(o.day, o.window.to);
     const [inputs, staff, deliveries] = await Promise.all([
       availabilityInputs(db, user.companyId, start, end),
-      queryRows<{ id: string; name: string; name_ar: string; job_title: string; phone: string | null; app: boolean }>(
-        `SELECT id, name, name_ar, job_title, phone, (login_enabled AND login_id IS NOT NULL) AS app FROM company_staff WHERE company_id = $1 AND status = 'active' ORDER BY name`,
+      queryRows<{ id: string; name: string; name_ar: string; job_title: string; phone: string | null; app: boolean; login_id: string | null }>(
+        `SELECT id, name, name_ar, job_title, phone, login_id, (login_enabled AND login_id IS NOT NULL) AS app FROM company_staff WHERE company_id = $1 AND status = 'active' ORDER BY name`,
         [user.companyId],
       ),
       queryRows<{ staff_id: string; n: number }>(
@@ -210,6 +210,8 @@ export const candidatesRoute = route<{ id: string }>(
       const hours = m ? hoursOn(m, o.day) : null;
       return {
         id: s.id,
+        /** The Team app ID (E1001), for the driver search; null until a login is given */
+        employeeId: s.login_id,
         name: s.name,
         nameAr: s.name_ar || null,
         jobTitle: s.job_title || null,

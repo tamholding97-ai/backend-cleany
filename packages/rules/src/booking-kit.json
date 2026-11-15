@@ -697,8 +697,8 @@
     "mobile": {
       "en": "Mobile number",
       "ar": "رقم الجوال",
-      "ph_en": "5512 3456",
-      "ph_ar": "5512 3456",
+      "ph_en": "XXXX XXXX",
+      "ph_ar": "XXXX XXXX",
       "hint_en": "Qatar mobile, 8 digits",
       "hint_ar": "جوال قطري من 8 أرقام"
     },
@@ -1561,9 +1561,9 @@
     "days_ahead": 30
   },
   "limits": {
-    "files": 6,
+    "files": 4,
     "image_mb": 10,
-    "total_mb": 60,
+    "total_mb": 40,
     "description": 2000,
     "instructions": 1000,
     "image_types": [

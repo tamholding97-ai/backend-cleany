@@ -103,10 +103,12 @@ export interface CustomerNotice {
 }
 
 /** The customer's notification at each step (the app's bell and push), with the booking's reference */
-export function customerNotice(kind: string, v: { ref: string; company: { en: string; ar: string }; when?: { en: string; ar: string } }): CustomerNotice {
+export function customerNotice(kind: string, v: { ref: string; company: { en: string; ar: string }; when?: { en: string; ar: string }; quote?: boolean }): CustomerNotice {
   const c = v.company;
   switch (kind) {
     case "booking_received":
+      // A request priced by quotation: the company books the free site visit first
+      if (v.quote) return { kind, title: { en: "Quotation request received", ar: "استلمنا طلب عرض السعر" }, body: { en: `${v.ref}: ${c.en} will book a free site visit with you.`, ar: `${v.ref}: ستحجز ${c.ar} معك زيارة معاينة مجانية.` } };
       return { kind, title: { en: "Booking request received", ar: "استلمنا طلب الحجز" }, body: { en: `${v.ref}: ${c.en} will confirm your arrival time.`, ar: `${v.ref}: ستؤكد ${c.ar} موعد الوصول.` } };
     case "booking_confirmed":
       return {
@@ -205,7 +207,9 @@ export const START_OPENS_MINUTES = 60;
 
 /** "Sun 23 Nov, 09:30" in the reader's language (Qatar time) */
 export function formatArrival(at: Date, lang: Lang) {
-  return new Intl.DateTimeFormat(lang === "ar" ? "ar-u-nu-latn" : "en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Qatar" }).format(at);
+  // 12-hour, as the apps show times: "Mon 16 Nov, 1:00 PM" / "الاثنين، 16 نوفمبر، 1:00 م"
+  const text = new Intl.DateTimeFormat(lang === "ar" ? "ar-u-nu-latn" : "en-GB", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Qatar" }).format(at);
+  return lang === "ar" ? text : text.replace(/\b(am|pm)\b/, (m) => m.toUpperCase());
 }
 
 // ---------------------------------------------------------------- quotations

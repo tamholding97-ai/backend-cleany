@@ -278,10 +278,12 @@ export const createRoute = publicRoute(async ({ req, ip, locale }) => {
     // The company's bell
     await tx.query(
       `INSERT INTO company_notices (company_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, 'order_new', $2, $3, $4, $5, $6)`,
-      [company.id, "New order", "طلب جديد", `${row!.ref}: accept it at an exact arrival time.`, `${row!.ref}: اقبله وحدّد موعد الوصول.`, JSON.stringify({ bookingId: id })],
+      result.pricing === "quote"
+        ? [company.id, "New quotation request", "طلب عرض سعر جديد", `${row!.ref}: book the free site visit.`, `${row!.ref}: احجز زيارة المعاينة المجانية.`, JSON.stringify({ bookingId: id })]
+        : [company.id, "New order", "طلب جديد", `${row!.ref}: accept it at an exact arrival time.`, `${row!.ref}: اقبله وحدّد موعد الوصول.`, JSON.stringify({ bookingId: id })],
     );
     if (member) {
-      const n = customerNotice("booking_received", { ref: row!.ref, company: { en: company.name_en, ar: company.name_ar || company.name_en } });
+      const n = customerNotice("booking_received", { ref: row!.ref, company: { en: company.name_en, ar: company.name_ar || company.name_en }, quote: result.pricing === "quote" });
       await tx.query(`INSERT INTO notifications (member_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [
         member.id,
         n.kind,
@@ -452,9 +454,9 @@ async function ownBooking(id: string, who: Awaited<ReturnType<typeof bookingOwne
   return b;
 }
 
-// POST /api/v1/bookings/:id/files  multipart: files (1–6 photos or videos) -> 201 { files: [{ id, kind, name, mimeType, sizeBytes, width, height, url }] }
-//   Right after the booking request (step 5's photos and videos), until the work starts. Up to 6 in all; a photo up to
-//   10 MB (JPG, PNG or WebP: kept as WebP), a video up to 40 MB (MP4, MOV, WebM), 100 MB in all.
+// POST /api/v1/bookings/:id/files  multipart: files (1–4 photos) -> 201 { files: [{ id, kind, name, mimeType, sizeBytes, width, height, url }] }
+//   Right after the booking request (step 5's photos and videos), until the work starts. Up to 4 in all (BOOKING_KIT.limits); a photo up to
+//   10 MB (JPG, PNG or WebP: kept as WebP).
 export const uploadFilesRoute = publicRoute<{ id: string }>(async ({ req, params, ip }) => {
   if (hitRateLimit(`booking-files:${ip}`, 30, 60 * 60_000)) throw Errors.tooManyAttempts();
   const who = await bookingOwner(req);

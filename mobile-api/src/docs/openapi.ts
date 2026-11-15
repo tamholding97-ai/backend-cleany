@@ -2064,13 +2064,15 @@ export const openApiSpec = {
           "`{ key, required, when }`; a `when` is asked (and required) only when that condition holds (`conditions`: scheduled, " +
           "business, home, size: which answer turns it on). `common`: the customer, location and review steps every booking has. " +
           "`fields`: each question's `name`, `placeholder`, `hint`, `unit`. `options`: every list (`{ key, name, subtitle? }`). " +
-          "`limits`: the photos (`files`, `image_mb`, `total_mb`, `image_types`: photos only since 15 November, no videos), `fields` " +
+          "`limits`: the photos (`files`: 4, `image_mb`: 10, `total_mb`: 40, `image_types`: photos only since 15 November, no videos), `fields` " +
           "(each question's `max` characters, or `min` / `max` for numbers, as POST /bookings checks them), `saved_address` (POST " +
           "/addresses' own), `cancel_note`, `review_comment`. `options` also has `access_suggestions` and `request_suggestions`: " +
           "lines to tap under the access and special instructions (the text then goes in as typed). `workers` is asked before the " +
           "schedule (the team the customer picks decides the free times); the location has no map link (the address's pin). `text`: " +
-          "the estimate's and the confirmation's sentences ({h}, {n}, {rate}, {company}: the company's name, filled in " +
-          "by the app). A category asks its family's questions, so a new category needs no app update. The categories and their " +
+          "the estimate's and the confirmation's sentences, with placeholders the app fills in: `{h}` the hours (est_line, est_line_1, est_team, " +
+          "est_team_1), `{n}` the workers (est_line, est_team), `{rate}` the hourly rate in QAR (est_line, est_line_1) or the VAT percent " +
+          "(est_vat), `{company}` the company's name (est_note, confirm_note). Replace each one wherever it appears; the other sentences " +
+          "have none. A category asks its family's questions, so a new category needs no app update. The categories and their " +
           "services: GET /catalog.",
         responses: {
           200: ok("The form", { type: "object" }, {
@@ -2082,8 +2084,8 @@ export const openApiSpec = {
             conditions: { home: { field: "property_type", in: ["apartment", "villa"] }, scheduled: { field: "booking_type", in: ["scheduled"] } },
             fields: { size: { name: "Property size", unit: "m²", placeholder: "e.g. 150", hint: "Required for offices and commercial places" } },
             options: { booking_type: [{ key: "immediate", name: "Immediate", subtitle: "The first available team" }] },
-            limits: { files: 6, image_mb: 10, video_mb: 40, total_mb: 100, description: 2000, instructions: 1000 },
-            text: { confirm_note: { name: "Cleany confirms the exact arrival time within your preferred time of day." } },
+            limits: { files: 4, image_mb: 10, total_mb: 40, description: 2000, instructions: 1000 },
+            text: { confirm_note: { name: "{company} confirms the exact arrival time within your preferred time of day." }, est_line: { name: "{h} h × {n} workers × QAR {rate}" } },
           }),
         },
       },
@@ -2296,8 +2298,8 @@ export const openApiSpec = {
         tags: ["Bookings"],
         summary: "Add the request's photos (step 5 of the booking form), right after POST /bookings",
         description:
-          "multipart/form-data, field `files` (one or more). **Photos only** (since 15 November: a video answers `MEDIA_NOT_ALLOWED`). Up to **6** per booking in all; a photo up to **10 MB** (JPG, PNG or WebP: kept as " +
-          "WebP; send iPhone HEIC photos as JPEG), **60 MB** in all. The type is read from the file itself, not its name. Until the work " +
+          "multipart/form-data, field `files` (one or more). **Photos only** (since 15 November: a video answers `MEDIA_NOT_ALLOWED`). Up to **4** per booking in all; a photo up to **10 MB** (JPG, PNG or WebP: kept as " +
+          "WebP; send iPhone HEIC photos as JPEG), **40 MB** in all. The type is read from the file itself, not its name. Until the work " +
           "starts. The company, its team member and Cleany's team see them with the order. Same owner rules as GET /bookings/{id}.",
         requestBody: { required: true, content: { "multipart/form-data": { schema: { type: "object", required: ["files"], properties: { files: { type: "array", items: { type: "string", format: "binary" } } } } } } },
         responses: {
@@ -2580,7 +2582,7 @@ export const openApiSpec = {
         summary: "The customer's orders, newest first; `tab=active`: the ones on their way (Bookings → Upcoming), soonest first; `tab=past`: the order history (delivered or cancelled)",
         description:
           "`status`: `placed` (waiting for Cleany to accept it) → `confirmed` (accepted: being prepared) → `packed` → `out_for_delivery` → `delivered`, or `cancelled` (by the customer until it's packed, " +
-          "or by Cleany: the reason is in the notification). `can.cancel` while it's placed or confirmed; `can.receipt` once it's delivered or paid online. `counts { active, past }` for the tabs' badges " +
+          "or by Cleany: the reason is in the notification): the full list, the first status included. `statusLabel`: the status in words in the request's language (With your team for an order coming with a visit); show it for any status the app doesn't know. `can.cancel` while it's placed or confirmed; `can.receipt` once it's delivered or paid online. `counts { active, past }` for the tabs' badges " +
           "(`active=true` still works: the same as `tab=active`). `steps`: the timeline (placed → accepted → packed → on the way, \"With your team\" for an order coming with a visit → delivered; " +
           "a cancelled order ends with `cancelled`), each with its time, `done` and the `current` one. `delivery.window`: the delivery time's hours. `driver` while it's on its way: a Cleany team " +
           "member by name only (`phone` and `plate` null). `times.pickedUp`: when the driver picked it up. `summary { items: [{ productId, name, qty }] (the first three), more }`: " +
@@ -2599,7 +2601,7 @@ export const openApiSpec = {
         requestBody: jsonBody({ type: "object", required: ["delivery", "payMethod"] }, { delivery: { type: "window", day: "2026-11-21", slot: "w14" }, addressId: "…", payMethod: "cash", expectTotal: 46 }),
         responses: {
           201: ok("The order", { type: "object" }, { id: "…", ref: "CS-2026-0141", status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false } }),
-          400: errors(400, [["CART_EMPTY", "Nothing in the cart"], ["OUT_OF_STOCK", "data: { items: [{ id, left }] }"], ["WINDOW_CLOSED", "That time isn't open"], ["NO_DELIVERY_TIME", "Nothing free in two weeks"], ["VISIT_UNAVAILABLE", "Not a visit that can bring it"], ["ADDRESS_REQUIRED", "No addressId"], ["AREA_NOT_FOUND", "An area Cleany doesn't serve"], ["PRICE_CHANGED", "data: { total, subtotal, fee }"], ["ONLINE_PAYMENT_OFF", "Online payment isn't on yet"], ["SHOP_CLOSED", "The Shop is off"]]),
+          400: errors(400, [["CARD_PAYMENT_OFF", "card_on_delivery: cash only until the card gateway (values.shopPaymentMethods)"], ["CART_EMPTY", "Nothing in the cart"], ["OUT_OF_STOCK", "data: { items: [{ id, left }] }"], ["WINDOW_CLOSED", "That time isn't open"], ["NO_DELIVERY_TIME", "Nothing free in two weeks"], ["VISIT_UNAVAILABLE", "Not a visit that can bring it"], ["ADDRESS_REQUIRED", "No addressId"], ["AREA_NOT_FOUND", "An area Cleany doesn't serve"], ["PRICE_CHANGED", "data: { total, subtotal, fee }"], ["ONLINE_PAYMENT_OFF", "Online payment isn't on yet"], ["SHOP_CLOSED", "The Shop is off"]]),
         },
       },
     },
@@ -2670,7 +2672,7 @@ export const openApiSpec = {
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
         requestBody: jsonBody({ type: "object" }, { reason: "Changed my mind" }),
-        responses: { 200: ok("The order", { type: "object" }, { status: "cancelled", payment: { method: "cash", status: "void" } }), 400: errors(400, [["TOO_LATE", "Packed already"], ["SHOP_ORDER_NOT_FOUND", "Not this customer's"]]) },
+        responses: { 200: ok("The order", { type: "object" }, { status: "cancelled", payment: { method: "cash", status: "void" } }), 400: errors(400, [["TOO_LATE", "Packed already"], ["ALREADY_CANCELLED", "Cancelled already (by you, Cleany or the company)"], ["SHOP_ORDER_NOT_FOUND", "Not this customer's"]]) },
       },
     },
     "/api/v1/shop/orders/{id}/buy-again": {
@@ -2875,7 +2877,7 @@ export const openApiSpec = {
         description:
           "No sign-in. `texts`: Home's `brandLine` and the welcome screen's `welcomeTitle` and `welcomeText`, in the request's language (set in the dashboard: Customer app → Home & pop-up). `nextAvailable.when`: open (when the app opens) · browse (back on Home after looking at a service); `who`: all · no_upcoming; at most once every `everyDays`; free times looked for `aheadDays` ahead (GET /api/v1/availability); `max`: how many times to show. " +
           "`options`: the allowed values of those settings. `defaults`: a new visitor's category (the first shown on Home) and its first service type. `values`: every list the app shows, each item `{ key, name }` in the request's language (`Accept-Language`) with its extras: " +
-          "`families` (+ `pricing`: estimate · quote), `windows` (the times of day, + `from`, `to` as set in the dashboard), `propertyTypes`, `customerTypes`, `frequencies`, `addressKinds`, `paymentMethods` (+ `available`: only cash for now, card payments wait for the card gateway), " +
+          "`families` (+ `pricing`: estimate · quote), `windows` (the times of day, + `from`, `to` as set in the dashboard), `propertyTypes`, `customerTypes`, `frequencies`, `addressKinds`, `paymentMethods` (+ `available`: only cash for now, card payments wait for the card gateway), `shopPaymentMethods` (a Cleany Shop order's: cash, card_on_delivery, online, + `available`: only cash for now), " +
           "`cancelReasons` (a cancellation request's `reason`), `declineReasons` (a quotation decline's `reasonKey`), `reviewTags` (+ `positive`; a review's `tags` are these keys).",
         responses: {
           200: ok("The config", { type: "object" }, {
@@ -2892,6 +2894,7 @@ export const openApiSpec = {
               frequencies: [{ key: "once", name: "One-time" }],
               addressKinds: [{ key: "home", name: "Home" }],
               paymentMethods: [{ key: "cash", available: true, name: "Cash" }],
+              shopPaymentMethods: [{ key: "cash", available: true, name: "Cash on delivery" }, { key: "card_on_delivery", available: false, name: "Card on delivery" }],
               cancelReasons: [{ key: "plans", name: "My plans changed" }],
               declineReasons: [{ key: "price", name: "Too expensive" }],
               reviewTags: [{ key: "punctual", positive: true, name: "On time" }],

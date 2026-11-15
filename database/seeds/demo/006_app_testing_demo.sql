@@ -79,6 +79,11 @@ UPDATE company_users u SET name_ar = v.name_ar
 UPDATE company_staff SET skills = array_append(skills, 'deep_upholstery')
  WHERE id = '5a1d0000-0000-4000-8002-000000000002' AND NOT ('deep_upholstery' = ANY (skills));
 
+-- Rahul (Cleany's technician) does every plumbing service Cleany lists, so each can be booked in the test data (C137;
+-- Cleany's real team: Team → skills, C131)
+UPDATE company_staff SET skills = ARRAY(SELECT DISTINCT unnest(skills || ARRAY['pl_leak', 'pl_block', 'pl_heater', 'pl_fixtures', 'pl_pump']))
+ WHERE id = '5a1d0000-0000-4000-8102-000000000002' AND NOT (skills @> ARRAY['pl_leak', 'pl_block', 'pl_heater', 'pl_fixtures', 'pl_pump']);
+
 -- Najma's team
 INSERT INTO company_staff (id, company_id, name, name_ar, phone, job_title, skills, shift) VALUES
   ('5a1d0000-0000-4000-8202-000000000001', '5a1d0000-0000-4000-8000-000000000003', 'Lina Haddad', 'لينا حداد', '+974 5512 2001', 'Team leader',

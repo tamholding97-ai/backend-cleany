@@ -389,6 +389,8 @@ describe("a booking priced by estimate, from the request to paid (Sidra)", () =>
     assert.equal(order.can.accept, true);
     expectError(await company("POST", `${O}/accept`, { token: sidra, body: { start: `${day}T13:00:00+03:00` } }), 400, "TIME_OUTSIDE_WINDOW");
     assert.equal(data(await company("POST", `${O}/accept`, { token: sidra, body: { start: `${day}T09:00:00+03:00` } })).order.status, "confirmed");
+    // Sent again (a retry): the order as it is, not WRONG_STEP
+    assert.equal(data(await company("POST", `${O}/accept`, { token: sidra, body: { start: `${day}T09:00:00+03:00` } })).order.status, "confirmed");
     const c = data(await company("GET", `${O}/candidates`, { token: sidra }));
     const free = c.members.filter((m) => m.free).map((m) => m.id);
     assert.ok(free.length >= c.needed);
@@ -839,6 +841,7 @@ describe("Cleany Shop: the catalogue, a guest's cart joining the customer's, che
     const slot = day.slots.find((s) => s.open).id;
     const body = { delivery: { type: "window", day: day.day, slot }, addressId: address.id, payMethod: "cash", expectTotal: 46 };
     expectError(await shop("POST", "/orders", { token, body: { ...body, payMethod: "online" } }), 400, "ONLINE_PAYMENT_OFF");
+    expectError(await shop("POST", "/orders", { token, body: { ...body, payMethod: "card_on_delivery" } }), 400, "CARD_PAYMENT_OFF");
     expectError(await shop("POST", "/orders", { token, body: { ...body, addressId: undefined } }), 400, "ADDRESS_REQUIRED");
     const closed = times.days[0].slots.find((s) => !s.open);
     if (closed) expectError(await shop("POST", "/orders", { token, body: { ...body, delivery: { type: "window", day: times.days[0].day, slot: closed.id } } }), 400, "WINDOW_CLOSED");
@@ -863,7 +866,7 @@ describe("Cleany Shop: the catalogue, a guest's cart joining the customer's, che
   test("cancelled until packed (the stock back), then bought again", async () => {
     const cancelled = data(await shop("POST", `/orders/${order.id}/cancel`, { token, body: { reason: "Changed my mind" } }));
     assert.deepEqual([cancelled.status, cancelled.payment.status, cancelled.can.buyAgain], ["cancelled", "void", true]);
-    expectError(await shop("POST", `/orders/${order.id}/cancel`, { token, body: {} }), 400, "TOO_LATE");
+    expectError(await shop("POST", `/orders/${order.id}/cancel`, { token, body: {} }), 400, "ALREADY_CANCELLED");
     const again = data(await shop("POST", `/orders/${order.id}/buy-again`, { token }));
     assert.deepEqual([again.added, again.cart.count], [[degreaser.id], 2]);
     data(await shop("POST", "/cart", { token, body: { productId: degreaser.id, qty: 0 } }));
@@ -970,7 +973,7 @@ describe("Cleany Shop: Cleany's team packs the order, sends it with a driver and
     const product = data(await call("GET", "/api/v1/shop?q=Microfiber")).products[0];
     data(await call("POST", "/api/v1/shop/cart", { token, body: { productId: product.id, qty: 1 } }));
     const address = data(await call("POST", "/api/v1/addresses", { token, body: { area: "al_sadd", street: "Driver St" } }), 201);
-    const order = data(await call("POST", "/api/v1/shop/orders", { token, body: { delivery: { type: "standard" }, addressId: address.id, payMethod: "card_on_delivery" } }), 201);
+    const order = data(await call("POST", "/api/v1/shop/orders", { token, body: { delivery: { type: "standard" }, addressId: address.id, payMethod: "cash" } }), 201);
     assert.deepEqual([order.fee, order.delivery.type, order.payment.status], [0, "standard", "due"]);
 
     const driver = data(await admin("POST", "/api/v1/shop/drivers", { token: adminToken, body: { name: "E2E Rashid", phone: "+974 5555 0201", vanPlate: "777777" } }), 201);
@@ -1231,7 +1234,7 @@ describe("[step1] the booking's answers, address details, photos and videos, and
     assert.deepEqual([photo.status, photo.type], [200, "image/webp"]);
     const theirs = await fileAt(API_URL, sent.files[0].url, other);
     assert.equal(theirs.json?.code, "BOOKING_NOT_FOUND", "another customer can't open it");
-    expectError(await upload(P, token, Array.from({ length: 5 }, (_, i) => ({ name: `p${i}.png`, type: "image/png", body: png(20, 20) }))), 400, "TOO_MANY_FILES");
+    expectError(await upload(P, token, Array.from({ length: 3 }, (_, i) => ({ name: `p${i}.png`, type: "image/png", body: png(20, 20) }))), 400, "TOO_MANY_FILES");
     assert.equal(data(await call("GET", `/api/v1/bookings/${id}`, { token })).files.length, 2, "a refused upload saves none");
   });
 
@@ -1351,6 +1354,7 @@ describe("[step2b] the end of a job: photos when finishing, cash against the tot
     assert.deepEqual([mine.booking.money.collected, mine.booking.money.balance], [part, 20]);
     const events = data(await company("GET", O(), { token: sidra })).events;
     assert.ok(events.some((e) => e.kind === "payment.collected" && e.data.difference === -20), "the difference is in the timeline");
+    expectError(await company("POST", `${J()}/payment`, { token: staff, body: { method: "cash", amount: 20.01 } }), 400, "AMOUNT_TOO_HIGH");
     job = data(await company("POST", `${J()}/payment`, { token: staff, body: { method: "cash", amount: 20 } }));
     assert.deepEqual([job.order.money.paymentStatus, job.order.money.balance, job.can.collect], ["collected", 0, false]);
     mine = data(await call("GET", `/api/v1/bookings/${id}`, { token }));
@@ -1571,7 +1575,8 @@ describe("[step3a] Cleany Shop in the Team app: Cleany's company accepts or reje
     assert.deepEqual([accepted.status, accepted.tab, accepted.can], ["confirmed", "current", { accept: false, reject: true, assign: true }]);
     assert.ok(accepted.times.accepted);
     assert.deepEqual(accepted.events.at(-1).by, { type: "company_user", name: accepted.events.at(-1).by.name });
-    expectError(await company("POST", S("/accept"), { token: cleany }), 400, "WRONG_STEP");
+    // Sent again (a retry): the order as it is, nothing done twice
+    assert.equal(data(await company("POST", S("/accept"), { token: cleany })).status, "confirmed");
     const mine = data(await call("GET", `/api/v1/shop/orders/${order.id}`, { token }));
     assert.deepEqual([mine.status, mine.can.cancel], ["confirmed", true]);
     assert.ok(data(await call("GET", "/api/v1/notifications", { token })).items.some((n) => n.kind === "shop_accepted"));
@@ -1604,7 +1609,7 @@ describe("[step3a] Cleany Shop in the Team app: Cleany's company accepts or reje
     const reason = "Sorry, this product just ran out of stock.";
     const rejected = data(await company("POST", S("/reject"), { token: cleany, body: { reason } }));
     assert.deepEqual([rejected.status, rejected.tab, rejected.cancel.by, rejected.cancel.reason, rejected.payment.status, rejected.can], ["cancelled", "past", "company", reason, "void", { accept: false, reject: false, assign: false }]);
-    expectError(await company("POST", S("/reject"), { token: cleany, body: { reason } }), 400, "TOO_LATE");
+    expectError(await company("POST", S("/reject"), { token: cleany, body: { reason } }), 400, "ALREADY_CANCELLED");
     expectError(await company("POST", S("/assign"), { token: cleany, body: { staffId: ANA } }), 400, "WRONG_STEP");
     const told = data(await call("GET", "/api/v1/notifications", { token })).items.find((n) => n.kind === "shop_cancelled");
     assert.ok(told && told.body.includes(reason), "the customer sees the reason");
@@ -1691,7 +1696,7 @@ describe("[step3b] Cleany Shop's deliveries: the driver's steps, the visit's tea
 
     d = data(await company("POST", D(order.id, "/picked-up"), { token: ana }));
     assert.deepEqual([d.status, d.can.pickUp, Boolean(d.times.pickedUp)], ["packed", false, true]);
-    expectError(await company("POST", D(order.id, "/picked-up"), { token: ana }), 400, "WRONG_STEP");
+    assert.equal(data(await company("POST", D(order.id, "/picked-up"), { token: ana })).status, "packed", "sent again: the delivery as it is");
     assert.ok((await kinds()).includes("shop_packed"));
 
     d = data(await company("POST", D(order.id, "/on-the-way"), { token: ana }));
@@ -1709,7 +1714,7 @@ describe("[step3b] Cleany Shop's deliveries: the driver's steps, the visit's tea
     d = data({ status: res.status, body: await res.json() });
     assert.deepEqual([d.status, d.payment, d.deliveryPhotos.length, d.can.deliver], ["delivered", { method: "card_on_delivery", status: "collected" }, 2, false]);
     assert.equal((await fileAt(PARTNER_API_URL, d.deliveryPhotos[0].url, ana)).type, "image/webp");
-    expectError(await company("POST", D(order.id, "/delivered"), { token: ana }), 400, "WRONG_STEP");
+    assert.equal(data(await company("POST", D(order.id, "/delivered"), { token: ana })).status, "delivered", "sent again: the delivery as it is");
     assert.ok(data(await company("GET", "/api/v1/staff/jobs?tab=past&pageSize=100", { token: ana })).items.some((r) => r.shopOrderId === order.id && r.doneAt));
 
     const admin = data(await company("GET", `/api/v1/shop/orders/${order.id}`, { token: cleany }));
@@ -2180,7 +2185,7 @@ describe("[g5] booking: the form, availability by the form's answers and area, t
     assert.deepEqual(f.families.map((x) => x.key), ["cleaning", "maintenance", "repair", "facility", "other"]);
     assert.deepEqual(f.form.cleaning.property.find((q) => q.key === "rooms"), { key: "rooms", required: true, when: "home" });
     assert.deepEqual(f.conditions.home, { field: "property_type", in: ["apartment", "villa"] });
-    assert.deepEqual([f.fields.size.unit, f.options.booking_type[1].key, f.limits.files], ["م²", "scheduled", 6]);
+    assert.deepEqual([f.fields.size.unit, f.options.booking_type[1].key, f.limits.files], ["م²", "scheduled", 4]);
   });
 
   test("[g5] availability: hours and team from the form's answers, the customer's area, the morning promo; the estimate checks the area", async () => {

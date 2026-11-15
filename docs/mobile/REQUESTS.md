@@ -3,6 +3,40 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## The second list of 15 November ("what's still needed from the backend")
+
+Only the new numbers are here. The others in that list (C126–C128, P24, P27, P29, P31–P37, C100–C125, P19–P30) were
+answered in the four deliveries below and are on the server; if one still behaves differently on a release build,
+send the request and the answer.
+
+| # | What | Status |
+| --- | --- | --- |
+| C143 | Clean-up on the live server | **Cleany's team, in the dashboard (no code):** CS-2026-0148: Cleany Shop → the order → Cancel (until it's delivered; the stock goes back). CLN-40016: Operations → Cancellations → accept or decline (a Super admin answers a request a company left waiting). |
+| P51 | Two assigns at once | **Done:** accepting, assigning and booking a site visit run one at a time per company (with new bookings and moves), so two at once can't both take one member for overlapping visits: the second answers `MEMBER_NOT_FREE` (or `NO_TEAM_FREE`). A Shop driver: the last choice stands; each answer is the order then (read it again to see who has it). |
+| P52 | Steps sent twice | **Done:** an order's accept, on the way, arrived, start and finish, a Shop order's accept, and a delivery's picked up, on the way and delivered answer **200 with the order as it is** once that step is done (nothing done or told twice). `WRONG_STEP` is only for a step that isn't open; its message no longer says "refresh the page". |
+| C141 | The cart after ordering | **Done:** `POST /shop/orders` takes off the cart only what it ordered; a line added (or raised) meanwhile stays, with what's left of it. |
+| C142 | Cancelling a cancelled order | **Done:** `ALREADY_CANCELLED` ("This order is already cancelled"), for the customer's cancel and the company's reject. `TOO_LATE` is only for packed / picked up. |
+| C137 | Plumbing: no team | **Test data:** only Water leak and Blocked drains had a trained Cleany technician. The test data now trains Rahul for all five plumbing services (run it again on the server). For go-live it's C131: Cleany's team trains its own staff or switches those services off. |
+| C136 | `POST /profile/password` | **Answer:** the route is `POST /auth/change-password { currentPassword, newPassword }` (documented under Auth); there's no `/profile/password`. |
+| C133 | Quotation request notices | **Done:** a quotation request's notice is "Quotation request received · {ref}: {company} will book a free site visit with you" (the company's name; the company's bell: "book the free site visit"). Times in every booking notice are 12-hour: "Mon 16 Nov, 1:00 PM" / "1:00 م". |
+| C135 | CLN-40011's text | **Answer:** not in the test data: a booking made on the live server during testing, with the text as it was typed. |
+| P50 | 12-hour times in notices | **Done:** see C133 (Shop windows were already "2 PM–6 PM"). |
+| C138 | The mobile placeholder | **Done:** `XXXX XXXX`. |
+| C139 | The texts' placeholders | **Done (documented):** `{h}` hours (est_line, est_line_1, est_team, est_team_1), `{n}` workers (est_line, est_team), `{rate}` the hourly rate (est_line, est_line_1) or the VAT percent (est_vat), `{company}` (est_note, confirm_note). |
+| C140 | 4 photos | **Done:** `limits.files` 4 (40 MB in all); a fifth answers `TOO_MANY_FILES`. |
+| C132 | Shop statuses | **Done:** the full list is documented (`placed` → `confirmed` → `packed` → `out_for_delivery` → `delivered`, or `cancelled`), and each order has `statusLabel` in the request's language: show it for a status the app doesn't know. |
+| P38, P40 | `employeeId` on candidates | **Done:** on `/orders/{id}/candidates`, `/orders/{id}/visit-candidates` and `/shop/orders/{id}/candidates` (null without a Team app login). |
+| P39 | Searching the team | **Done:** `GET /team?q&page&pageSize` (`q`: a name in English or Arabic, the employee ID, phone or job title); `total`, `page`, `pageSize`, `pages`. Without `pageSize`: the whole team, as before. |
+| P41 | Collected on delivery | **Answer:** yes, all or nothing (`collected: true` = the order's total; `false` = all of it still owed). No part payments for a Shop order. |
+| P42 | `delivery.visit` | **Documented:** `{ id, ref, status, startAt }` (not `bookingId` / `start`): the visit's booking id, reference, status and arrival time. |
+| P43 | Product photos | **Content (C37):** an item's `photo` is its product's photo; none are uploaded on the live server yet. |
+| P44 | Runs the Shop | **Done:** `GET /me` › `company.shop` (true for Cleany's own company). |
+| P45 | Card on delivery | **Done:** cash only: `POST /shop/orders` with `card_on_delivery` answers `CARD_PAYMENT_OFF`; `/app/config` › `values.shopPaymentMethods` (with `available`). CS-2026-0141 was placed before this. |
+| P46 | Delivery rows | **Done:** My jobs' delivery rows have `customer.phone` and `delivery.type`. |
+| P47 | Lines and the total | **Done:** the order's `money` adds `services` (the lines' amounts) and `materials` (the cleaning materials): services + materials = subtotal; subtotal − discount + vat = total. |
+| P48 | Lines done | **Done:** once the job is completed, every line not skipped is `done: true`, state `done` (jobs finished before too). |
+| P49 | Paying too much | **Done:** more than `money.balance` answers `AMOUNT_TOO_HIGH`. |
+
 ## The list of 15 November ("what's still needed")
 
 Answered in four deliveries, in your list's order. **Done** = on the server once that delivery is deployed.

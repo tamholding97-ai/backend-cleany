@@ -56,6 +56,13 @@ export const REVIEW_TAG_NAMES: Array<Named & { positive: boolean }> = [
   { key: "late", en: "Arrived late", ar: "تأخّر في الوصول", positive: false },
 ];
 
+/** How a Cleany Shop order is paid: cash only until the card gateway is connected (decided 15 November) */
+export const SHOP_PAYMENT_METHOD_NAMES: Array<Named & { available: boolean }> = [
+  { key: "cash", en: "Cash on delivery", ar: "نقدًا عند الاستلام", available: true },
+  { key: "card_on_delivery", en: "Card on delivery", ar: "بطاقة عند الاستلام", available: false },
+  { key: "online", en: "Online", ar: "عبر الإنترنت", available: false },
+];
+
 /** The lists, both languages; each API picks the request's language */
 export function appValues() {
   return {
@@ -66,6 +73,7 @@ export function appValues() {
     frequencies: fromKit(opts.frequency ?? []),
     addressKinds: ADDRESS_KINDS,
     paymentMethods: PAYMENT_METHOD_NAMES,
+    shopPaymentMethods: SHOP_PAYMENT_METHOD_NAMES,
     cancelReasons: CANCEL_REASON_NAMES,
     declineReasons: DECLINE_REASON_NAMES,
     reviewTags: REVIEW_TAG_NAMES,

@@ -70,6 +70,8 @@ export async function loadAccount(userId: string, { walletNotices = false }: { w
     company: {
       id: r.company_id,
       kind: r.kind,
+      /** Runs Cleany Shop (Cleany's own company): the Shop's orders and deliveries are open to it */
+      shop: r.kind === "cleany",
       ref: r.ref,
       legalName: r.legal_name,
       nameEn: r.name_en,

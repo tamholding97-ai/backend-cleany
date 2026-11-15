@@ -46,6 +46,7 @@ export const configRoute = publicRoute(async ({ locale }) => {
       frequencies: v.frequencies.map(name),
       addressKinds: v.addressKinds.map(name),
       paymentMethods: v.paymentMethods.map(name),
+      shopPaymentMethods: v.shopPaymentMethods.map(name),
       cancelReasons: v.cancelReasons.map(name),
       declineReasons: v.declineReasons.map(name),
       reviewTags: v.reviewTags.map(name),

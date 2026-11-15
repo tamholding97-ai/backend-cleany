@@ -135,7 +135,7 @@ async function lockOrder(q: Queryable, companyId: string, id: string) {
   return row;
 }
 
-const wrongStep = () => new AppError("WRONG_STEP", "This step isn't open for this order now: refresh to see where it stands");
+const wrongStep = () => new AppError("WRONG_STEP", "This step isn't open for this order now");
 
 /** A line in the booking's timeline */
 async function addEvent(q: Queryable, bookingId: string, actor: OrderActor, kind: string, extra: { status?: BookingStatus | null; note?: string | null; data?: Record<string, unknown> } = {}) {
@@ -392,8 +392,9 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
   const cancelPending = cancel?.status === "pending";
   // The checklist: the visit's services, each ticked when done, or skipped with the reason
   const checklist = events.rows.find((e) => e.kind === "checklist")?.data as { done?: string[]; skipped?: Array<{ id: string; reason: string }> } | undefined;
-  const ticked = new Set(checklist?.done ?? []);
   const skipped = new Map((checklist?.skipped ?? []).map((x) => [x.id, x.reason]));
+  // Once finished, every service not skipped is done (whether or not the team ticked it)
+  const ticked = new Set(o.status === "completed" ? lines.rows.map((l) => l.id).filter((id) => !skipped.has(id)) : (checklist?.done ?? []));
   // What the team collected so far, against the total (less: the rest is still owed)
   const collected = Math.round(payments.rows.filter((p) => p.kind === "charge" && p.status === "succeeded").reduce((n, p) => n + Number(p.amount), 0) * 100) / 100;
   const can = Object.fromEntries((Object.keys(ORDER_MOVES) as OrderMove[]).map((m) => [m, canOrder(m, o.status)])) as Record<OrderMove, boolean>;
@@ -458,6 +459,11 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
       /** The Terms version the customer accepted when booking (null: before it was kept) */
       termsVersion: o.terms_version,
       money: {
+        /** An estimate's parts, so they add up: services (the lines' amounts) + materials = subtotal; subtotal − discount + vat = total.
+         *  Null for a request priced by quotation (its final quotation has the parts) */
+        services: o.pricing === "estimate" && o.subtotal !== null ? Math.round(lines.rows.reduce((n, l) => n + Number(l.amount ?? 0), 0) * 100) / 100 : null,
+        materials:
+          o.pricing === "estimate" && o.subtotal !== null ? Math.max(0, Math.round((Number(o.subtotal) - lines.rows.reduce((n, l) => n + Number(l.amount ?? 0), 0)) * 100) / 100) : null,
         subtotal: num(o.subtotal),
         discountKind: o.discount_kind,
         discount: Number(o.discount_amount),
@@ -536,10 +542,28 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
 
 // ---------------------------------------------------------------- the steps
 
+/** A step sent again once it is already done (a retry, a second tap): answered with the order as it is, not WRONG_STEP */
+function alreadyDone(move: OrderMove, o: OrderRow) {
+  const at = (...statuses: string[]) => statuses.includes(o.status);
+  if (move === "accept") return Boolean(o.time_confirmed_at) && at("confirmed", "assigned", "in_progress", "completed");
+  if (move === "onTheWay") return Boolean(o.on_the_way_at) && at("assigned", "in_progress", "completed");
+  if (move === "arrive") return Boolean(o.arrived_at) && at("assigned", "in_progress", "completed");
+  if (move === "start") return at("in_progress", "completed");
+  if (move === "finish") return at("completed");
+  return false;
+}
+
+/** The steps that take team members' time: one at a time per company (as new bookings and moves are), so two at once can't both take someone */
+const STAFFING: readonly OrderMove[] = ["accept", "assign", "scheduleVisit"];
+
 /** One step: lock the order, check the step is open, do it, write the timeline */
-async function step<T>(q: Queryable, companyId: string, id: string, move: OrderMove, fn: (o: OrderRow) => Promise<T>) {
+async function step<T>(q: Queryable, companyId: string, id: string, move: OrderMove, fn: (o: OrderRow) => Promise<T>): Promise<T | undefined> {
   const o = await lockOrder(q, companyId, id);
-  if (!canOrder(move, o.status)) throw wrongStep();
+  if (!canOrder(move, o.status)) {
+    if (alreadyDone(move, o)) return undefined;
+    throw wrongStep();
+  }
+  if (STAFFING.includes(move)) await q.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [companyId]);
   // A quoted request: its own steps first; the work is booked once the final quotation is accepted
   if (move === "accept" && o.pricing === "quote" && o.status !== "quote_accepted") throw wrongStep();
   if (["scheduleVisit", "inspect", "sendFinal"].includes(move) && o.pricing !== "quote") throw wrongStep();
@@ -729,14 +753,16 @@ export async function orderCandidates(q: Queryable, companyId: string, id: strin
   const types = (await q.query<{ type_key: string }>(`SELECT type_key FROM booking_lines WHERE booking_id = $1`, [o.id])).rows.map((r) => r.type_key);
   const inputs = await availabilityInputs(q, companyId, new Date(o.start_at.getTime() - 86_400_000), new Date(o.end_at.getTime() + 86_400_000), o.id);
   const free = new Set(availableMembers(inputs.members, inputs.busy, { start: o.start_at, end: o.end_at, types }).map((m) => m.id));
-  const staff = await q.query<{ id: string; name: string; name_ar: string; job_title: string; job_title_ar: string; skills: string[] }>(
-    `SELECT id, name, name_ar, job_title, job_title_ar, skills FROM company_staff WHERE company_id = $1 AND status = 'active' ORDER BY name`,
+  const staff = await q.query<{ id: string; name: string; name_ar: string; job_title: string; job_title_ar: string; skills: string[]; login_id: string | null }>(
+    `SELECT id, name, name_ar, job_title, job_title_ar, skills, login_id FROM company_staff WHERE company_id = $1 AND status = 'active' ORDER BY name`,
     [companyId],
   );
   return {
     needed: o.workers ?? 1,
     members: staff.rows.map((s) => ({
       id: s.id,
+      /** The Team app ID (E1001), for the admin's search; null until a login is given */
+      employeeId: s.login_id,
       name: s.name,
       nameAr: s.name_ar,
       jobTitle: s.job_title,
@@ -836,14 +862,19 @@ async function collectedOf(q: Queryable, bookingId: string) {
 }
 
 /**
- * Cash or card taken by the team on site. Any amount is kept as taken (decided 14 November): less than the total, the
- * rest stays owed (payment `outstanding`: the order shows "collected X of Y", the customer's booking `due`) and can be
- * collected later the same way; the total or more, it's `collected`.
+ * Cash or card taken by the team on site. Any amount up to what's owed is kept as taken (decided 14 November): less than
+ * the total, the rest stays owed (payment `outstanding`: the order shows "collected X of Y", the customer's booking
+ * `due`) and can be collected later the same way; all of it, it's `collected`. More than what's owed answers
+ * AMOUNT_TOO_HIGH (15 November: no change or tips through the app).
  */
 export async function collectPayment(q: Queryable, companyId: string, id: string, actor: OrderActor, body: z.infer<typeof collectBody>) {
   return step(q, companyId, id, "collect", async (o) => {
     if (o.payment_status !== "due" && o.payment_status !== "outstanding") throw new AppError("ALREADY_PAID", "The payment is already recorded");
     if (o.payment_method === "online" || o.payment_method === "pay_link") throw new AppError("PAID_ONLINE", "This booking is paid online");
+    if (o.total !== null) {
+      const owed = Math.round((Number(o.total) - (await collectedOf(q, o.id))) * 100) / 100;
+      if (body.amount > owed + 0.005) throw new AppError("AMOUNT_TOO_HIGH", `Collect up to QAR ${owed}: what's still owed`);
+    }
     await q.query(
       `INSERT INTO booking_payments (booking_id, kind, method, amount, status, recorded_by_type, recorded_by, note) VALUES ($1, 'charge', $2, $3, 'succeeded', $4, $5, $6)`,
       [o.id, body.method, body.amount, actor.type, actor.id, body.note || null],
@@ -967,14 +998,14 @@ export async function visitCandidates(q: Queryable, companyId: string, id: strin
   const types = (await q.query<{ type_key: string }>(`SELECT type_key FROM booking_lines WHERE booking_id = $1`, [o.id])).rows.map((r) => r.type_key);
   const inputs = await availabilityInputs(q, companyId, new Date(start.getTime() - 86_400_000), new Date(end.getTime() + 86_400_000), o.id);
   const free = new Set(availableMembers(inputs.members, inputs.busy, { start, end, types }).map((m) => m.id));
-  const staff = await q.query<{ id: string; name: string; name_ar: string; job_title: string; job_title_ar: string; skills: string[] }>(
-    `SELECT id, name, name_ar, job_title, job_title_ar, skills FROM company_staff WHERE company_id = $1 AND status = 'active' ORDER BY name`,
+  const staff = await q.query<{ id: string; name: string; name_ar: string; job_title: string; job_title_ar: string; skills: string[]; login_id: string | null }>(
+    `SELECT id, name, name_ar, job_title, job_title_ar, skills, login_id FROM company_staff WHERE company_id = $1 AND status = 'active' ORDER BY name`,
     [companyId],
   );
   return {
     start: start.toISOString(),
     end: end.toISOString(),
-    members: staff.rows.map((s) => ({ id: s.id, name: s.name, nameAr: s.name_ar, jobTitle: s.job_title, free: free.has(s.id), reason: free.has(s.id) ? null : types.every((t) => s.skills.includes(t)) ? "busy" : "not_trained" })),
+    members: staff.rows.map((s) => ({ id: s.id, employeeId: s.login_id, name: s.name, nameAr: s.name_ar, jobTitle: s.job_title, jobTitleAr: s.job_title_ar, free: free.has(s.id), reason: free.has(s.id) ? null : types.every((t) => s.skills.includes(t)) ? "busy" : "not_trained" })),
   };
 }
 

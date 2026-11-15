@@ -7,6 +7,7 @@ import {
   setStaffLogin,
   staffLoginBody,
   listTeam,
+  teamListQuery,
   memberCreateBody,
   memberUpdateBody,
   removeMember,
@@ -25,7 +26,8 @@ import { parseBody, parseQuery, route } from "@/middleware/route";
 // packages/server/src/team.ts; the availability rules in @cleany/rules/team.
 
 // GET /api/v1/team -> { members, services (what they can be trained for), days }
-export const listRoute = route(async ({ user }) => ok(await listTeam(db, user.companyId)), { empty: { members: [], services: [], days: [] } });
+// GET /api/v1/team?q&page&pageSize -> { members, total, page, pageSize, pages, services, days, uncovered } (no pageSize: the whole team)
+export const listRoute = route(async ({ req, user }) => ok(await listTeam(db, user.companyId, parseQuery(req, teamListQuery))), { empty: { members: [], services: [], days: [] } });
 
 // POST /api/v1/team { name, nameAr?, phone?, jobTitle?, skills?, shift: { days, from, to }, daysOff?, status?, notes? } -> 201 the member
 export const createRoute = route(async ({ req, user }) => {

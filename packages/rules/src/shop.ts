@@ -219,6 +219,12 @@ const STEP_TEXT: Record<(typeof STEP_KEYS)[number] | "cancelled" | "with_team", 
   cancelled: { en: "Cancelled", ar: "تم الإلغاء" },
 };
 
+/** The order's status in words, for the customer (any status, a new one too: its key when it has no words yet) */
+export function shopStatusLabel(status: string, deliveryType: string) {
+  if (status === "out_for_delivery" && deliveryType === "visit") return STEP_TEXT.with_team;
+  return STEP_TEXT[status as keyof typeof STEP_TEXT] ?? { en: status, ar: status };
+}
+
 /**
  * The order's steps for the customer's timeline: each with its time (null when it wasn't recorded, e.g. an order
  * accepted before acceptance existed), `done` and the `current` one. A cancelled order ends with its cancellation.

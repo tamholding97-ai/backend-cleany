@@ -94,7 +94,7 @@ REQUEST_NOT_FOUND: { en: "This request doesn't exist.", ar: "هذا الطلب �
   // A booking's photos and videos
   VIDEO_TOO_LARGE: { en: "Each video can be up to 40 MB.", ar: "يمكن أن يصل حجم كل فيديو إلى 40 ميغابايت." },
   MEDIA_NOT_ALLOWED: { en: "Add photos (JPG, PNG or WebP) or videos (MP4, MOV or WebM).", ar: "أضف صورًا (JPG أو PNG أو WebP) أو مقاطع فيديو (MP4 أو MOV أو WebM)." },
-  TOO_MANY_FILES: { en: "You can add up to 6 photos or videos.", ar: "يمكنك إضافة 6 صور أو مقاطع فيديو كحد أقصى." },
+  TOO_MANY_FILES: { en: "You can add up to 4 photos.", ar: "يمكنك إضافة 4 صور كحد أقصى." },
   FILES_TOO_LARGE: { en: "Photos and videos can be up to 100 MB in all.", ar: "يمكن أن يصل الحجم الإجمالي للصور ومقاطع الفيديو إلى 100 ميغابايت." },
   FILES_CLOSED: { en: "Photos and videos can't be added once the work has started.", ar: "لا يمكن إضافة الصور ومقاطع الفيديو بعد بدء العمل." },
   // The email given at sign-up, confirmed afterwards
@@ -118,6 +118,8 @@ REQUEST_NOT_FOUND: { en: "This request doesn't exist.", ar: "هذا الطلب �
   PRICE_CHANGED: { en: "The total has changed: check it and place the order again.", ar: "تغيّر الإجمالي: راجعه ثم قدّم الطلب مجددًا." },
   ONLINE_PAYMENT_OFF: { en: "Online payment isn't available yet: pay by card or cash on delivery.", ar: "الدفع الإلكتروني غير متاح بعد: ادفع بالبطاقة أو نقدًا عند التوصيل." },
   SHOP_ORDER_NOT_FOUND: { en: "This order doesn't exist.", ar: "هذا الطلب غير موجود." },
+  CARD_PAYMENT_OFF: { en: "Card payment isn't available yet. Please pay in cash.", ar: "الدفع بالبطاقة غير متاح بعد. يُرجى الدفع نقدًا." },
+  ALREADY_CANCELLED: { en: "This order is already cancelled.", ar: "هذا الطلب ملغى بالفعل." },
   TOO_LATE: { en: "It's packed already, so it can't be cancelled.", ar: "تم تجهيز الطلب، لذا لا يمكن إلغاؤه." },
   SHOP_RECEIPT_NOT_READY: { en: "The receipt is ready once the order is delivered or paid.", ar: "يصبح الإيصال جاهزًا بعد توصيل الطلب أو دفعه." },
   ALREADY_REVIEWED: { en: "You've already rated this visit.", ar: "لقد قيّمت هذه الزيارة من قبل." },

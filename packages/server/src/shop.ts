@@ -263,11 +263,13 @@ export async function acceptShopOrder(tx: Queryable, id: string, by: ShopActor, 
   const { rows } = await tx.query<{ id: string; ref: string; member_id: string; status: string }>(`SELECT id, ref, member_id, status FROM shop_orders WHERE id = $1 FOR UPDATE`, [id]);
   const o = rows[0];
   if (!o) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
-  if (o.status !== "placed") throw new AppError("WRONG_STEP", o.status === "cancelled" ? "This order was cancelled" : "This order was already accepted");
+  // Accepted already (a retry, a second tap): nothing to do, the caller answers the order as it is
+  if (["confirmed", "packed", "out_for_delivery", "delivered"].includes(o.status)) return { id: o.id, ref: o.ref, memberId: o.member_id, already: true };
+  if (o.status !== "placed") throw new AppError("WRONG_STEP", o.status === "cancelled" ? "This order was cancelled" : "This order can't be accepted now");
   await tx.query(`UPDATE shop_orders SET status = 'confirmed', accepted_at = now() WHERE id = $1`, [o.id]);
   await tx.query(`INSERT INTO shop_order_events (order_id, kind, status, actor_type, actor_id) VALUES ($1, 'status', 'confirmed', $2, $3)`, [o.id, actorType(by), by.id]);
   if (tell) await noticeShopCustomer(tx, o.member_id, "shop_accepted", { ref: o.ref }, o.id);
-  return { id: o.id, ref: o.ref, memberId: o.member_id };
+  return { id: o.id, ref: o.ref, memberId: o.member_id, already: false };
 }
 
 /** The photos taken when it was delivered (kept private: each API serves them to who may see them) */
@@ -299,6 +301,10 @@ export async function shopDeliveryStep(
   const event = (kind: string, status: string | null, note: string | null = null) =>
     tx.query(`INSERT INTO shop_order_events (order_id, kind, status, note, actor_type, actor_id) VALUES ($1, $2, $3, $4, $5, $6)`, [o.id, kind, status, note, actorType(by), by.id]);
   const visit = o.delivery_type === "visit";
+  // The step done already (a retry, a second tap): nothing to do, the caller answers the order as it is
+  const done =
+    step === "pick_up" ? Boolean(o.picked_up_at) || ["out_for_delivery", "delivered"].includes(o.status) : step === "on_the_way" ? ["out_for_delivery", "delivered"].includes(o.status) : o.status === "delivered";
+  if (done) return { id: o.id, ref: o.ref };
   // Packed on the way, when nobody marked it
   const pack = async () => {
     if (o.status !== "confirmed") return false;
@@ -352,12 +358,11 @@ export async function cancelShopOrder(tx: Queryable, id: string, by: ShopActor &
   const o = rows[0];
   if (!o) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
   const allowed = by.type === "customer" ? customerCanCancel(o.status) : by.type === "company" ? companyCanReject(o.status) : teamCanCancel(o.status);
+  if (o.status === "cancelled") throw new AppError("ALREADY_CANCELLED", "This order is already cancelled");
   if (!allowed)
     throw new AppError(
       "TOO_LATE",
-      o.status === "cancelled"
-        ? "This order is already cancelled"
-        : by.type === "customer"
+      by.type === "customer"
           ? "It's packed already, so it can't be cancelled"
           : by.type === "company"
             ? "It's picked up already, so it can't be rejected"

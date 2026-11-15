@@ -55,13 +55,15 @@ const ERRORS: Record<string, Text> = {
   WALLET_NOT_NEEDED: { en: "Cleany's categories are always open: there's no money to move.", ar: "فئات كليني مفتوحة دائمًا: لا حاجة إلى تحويل أي مبلغ." },
   // The partner program
   NOT_A_PARTNER: { en: "Cleany's own company doesn't apply to the partner program.", ar: "شركة كليني نفسها لا تقدّم طلب انضمام إلى برنامج الشركاء." },
-  WRONG_STEP: { en: "This step isn't open now. Refresh the page to see where it stands.", ar: "هذه الخطوة غير متاحة الآن. حدّث الصفحة لترى آخر حالة." },
+  WRONG_STEP: { en: "This step isn't open for this order now.", ar: "هذه الخطوة غير متاحة لهذا الطلب الآن." },
   NO_CANCEL_REQUEST: { en: "There's no cancellation request waiting: refresh the page.", ar: "لا يوجد طلب إلغاء بانتظار الرد: حدّث الصفحة." },
   TX_NOT_FOUND: { en: "This transaction doesn't exist.", ar: "هذه العملية غير موجودة." },
   NO_RECEIPT: { en: "Only a successful transaction has a receipt.", ar: "الإيصال متاح للعمليات الناجحة فقط." },
   REVIEW_NOT_FOUND: { en: "This review doesn't exist.", ar: "هذا التقييم غير موجود." },
   // Cleany Shop's orders (Cleany's own company)
   SHOP_ORDER_NOT_FOUND: { en: "This order doesn't exist.", ar: "هذا الطلب غير موجود." },
+  AMOUNT_TOO_HIGH: { en: "That's more than the customer still owes.", ar: "هذا أكثر مما يدين به العميل." },
+  ALREADY_CANCELLED: { en: "This order is already cancelled.", ar: "هذا الطلب ملغى بالفعل." },
   TOO_LATE: { en: "It's too late: this order is already picked up, delivered or cancelled.", ar: "فات الأوان: هذا الطلب استُلم أو سُلِّم أو أُلغي بالفعل." },
   VISIT_DELIVERY: { en: "This order comes with the customer's visit: the visit's team brings it.", ar: "يصل هذا الطلب مع زيارة العميل: يحضره فريق الزيارة." },
   WRONG_EMPLOYEE_LOGIN: { en: "Wrong employee ID or password.", ar: "رقم الموظف أو كلمة المرور غير صحيحة." },

@@ -135,7 +135,10 @@ export const statusRoute = route<{ id: string }>(
       if (b.driverId && !(await queryOne(`SELECT 1 FROM shop_drivers WHERE id = $1 AND is_active AND deleted_at IS NULL`, [b.driverId]))) throw new AppError("DRIVER_NOT_FOUND", "This driver doesn't exist");
     }
     await withTransaction(async (tx) => {
-      if (b.status === "confirmed") return void (await acceptShopOrder(tx, cur.id, { type: "admin", id: user.id }, false));
+      if (b.status === "confirmed") {
+        if ((await acceptShopOrder(tx, cur.id, { type: "admin", id: user.id }, false)).already) throw new AppError("WRONG_STEP", "This order has just changed. Refresh to see where it stands.");
+        return;
+      }
       const locked = await tx.query<{ status: string; payment_status: string }>(`SELECT status, payment_status FROM shop_orders WHERE id = $1 FOR UPDATE`, [cur.id]);
       if (locked.rows[0]?.status !== cur.status) throw new AppError("WRONG_STEP", "This order has just changed. Refresh to see where it stands.");
       if (b.status === "packed") await tx.query(`UPDATE shop_orders SET status = 'packed', packed_at = now() WHERE id = $1`, [cur.id]);
