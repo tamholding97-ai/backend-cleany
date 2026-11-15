@@ -90,7 +90,7 @@ export const listRoute = route(
   { empty: { average: null, count: 0, spread: {}, unanswered: 0, items: [], total: 0, page: 1, pageSize: 20, pages: 1 } },
 );
 
-const replyBody = z.object({ reply: z.string().trim().max(1000) });
+export const replyBody = z.object({ reply: z.string().trim().max(1000) });
 
 // PUT /api/v1/reviews/:id/reply { reply } -> the review (customers see the reply under it; empty removes it)
 export const replyRoute = route<{ id: string }>(async ({ req, params, user }) => {

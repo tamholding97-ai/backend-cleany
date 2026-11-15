@@ -43,7 +43,15 @@ and welcome texts come from the dashboard (C123).
 | C100 | `vatRate`'s unit | **Done (delivery 3, documented):** a percent (5 = 5 %); 0 today. |
 | C101 | Always there | **Done (delivery 3):** `booking.leadMinutes` and `booking.daysAhead` are required in Swagger (always sent). |
 | C102 | The delivery's hours | **Done (delivery 3):** `delivery.window { from, to }` was on the order already; now on the orders list's rows too (null with a visit). |
-| P19, P23, P30, P25, P26, P20, P21, P22, P28 | Partner API fields | Delivery 4 |
+| P19 | Field limits in Swagger | **Done (delivery 4):** each Team app request body's schema is the server's own rules: `maxLength`, `minimum`, `maximum`, patterns (issue 1000, findings 4000, work 1–30 lines of 300, material name 120, qty above 0 to 10,000, price and labour 0–1,000,000, duration 1–365, reasons 500, passwords 8–200…), and `employeeId`: E and digits (E1001). |
+| P23 | Money on My jobs | **Done (delivery 4):** a job done with cash still owed stays in Past; its row has `money { total, collected, balance }` (balance above 0: still to collect, `POST /staff/jobs/{id}/payment`). |
+| P30 | Errors naming the row, in Arabic | **Done (delivery 4):** `VALIDATION_ERROR` answers `field` (`materials[1].price`) and a `message` naming it, in Arabic with `Accept-Language: ar`. |
+| P25 | Whole numbers? | **Decided and done (delivery 4):** `duration.value` is whole hours or days (1–365); a material's `qty` may have decimals (2.5 m of pipe). |
+| P26 | Arabic titles | **Done (delivery 4):** `jobTitleAr` on `/team`, `/staff/me`, the order's `team` and the candidates (set in `POST` / `PATCH /team` and the dashboard), and the admin's `user.nameAr` (`PATCH /me { nameAr }`). The test accounts have them. |
+| P20 | Dates | **Done (delivery 4):** My jobs' rows add `createdAt` (with `doneAt`); orders' rows and the order always have `createdAt` and `preferredDate`, a done job `completedAt`. |
+| P21 | Icons; QAR and Qatar time | **Done (delivery 4):** `icon` on each service and catalogue type of `/services`. Money is always QAR; times are UTC (ISO 8601), shown in Qatar time; days are Qatar days. |
+| P22 | How far ahead | **Answer:** a new order is accepted only on the customer's day or alternative day (quoted work: up to 14 days from the day after the visit; Immediate: today or tomorrow). Once they've passed every slot is `past`: ask the customer to move it, or `POST /unable`. |
+| P28 | `login.employeeId` | **Done (delivery 4, documented):** `login { employeeId, enabled, lastLoginAt }` on each `/team` member: the Team app sign-in, E and digits, null until turned on (`POST /team/{id}/login`). |
 | C27, C131, B1, C117, C109, C37, C108, C110, C116, C118, C119, C18, C53 | Cleany's team (content, no code) | Content. C131: Cleany's team either trains a team member for Taps/sinks, Water heater and Water pump (Team → skills) or switches those services off. |
 | C123 | Home's brand line and welcome texts | **Done (delivery 3):** `GET /app/config` › `texts { brandLine, welcomeTitle, welcomeText }` in the request's language, set in the dashboard (Customer app → Home & pop-up → Home's texts); Cleany's defaults until the team changes them. |
 

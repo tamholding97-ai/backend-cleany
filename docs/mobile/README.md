@@ -71,6 +71,8 @@ their examples.
 - **429** `TOO_MANY_REQUESTS` from the server's front door when one address floods it; `TOO_MANY_ATTEMPTS` (HTTP 400)
   for per-account limits. Treat both as "wait a moment".
 - `message` is ready to show, in the `Accept-Language` language. Each endpoint's codes are listed in Swagger.
+- Companies API: a refused field (`VALIDATION_ERROR`) also has `field`, its path (`materials[1].price`), which
+  `message` names too, in English or Arabic. Every request body's limits are in its Swagger schema.
 
 ### On any call
 
@@ -887,6 +889,18 @@ Swagger (C105); `cancellation.companyNote` (C107); `lines[].skipReason` is the t
 (C122); the orders list's rows have `delivery.window` like the order (C102). `GET /catalog`: `booking.vatRate` is a
 percent, `leadMinutes` and `daysAhead` always there (C100, C101). `GET /app/config`: `texts` (Home's `brandLine`, the
 welcome screen's `welcomeTitle` and `welcomeText`), set in the dashboard: Customer app → Home & pop-up (C123).
+
+### The list of 15 November, delivery 4: the Companies API's fields (15 November)
+
+Swagger: every request body of the Team app's work has its limits (`maxLength`, `minimum`, `maximum`, patterns),
+from the server's own rules, and the employee ID's format (P19). A refused field answers `field` (its path,
+`materials[1].price`) and a `message` that names it, in Arabic with `Accept-Language: ar` (P30). `duration.value`
+is whole hours or days; a material's `qty` may have decimals (P25). Arabic: a team member's `jobTitleAr` (`/team`,
+`/staff/me`, the order's team, the candidates) and the admin's `user.nameAr` (`GET` / `PATCH /me`), with a migration
+(026) and the dashboard's team form (P26). My jobs' rows: `money { total, collected, balance }` (a job done with cash
+still owed stays in Past with its balance) and `createdAt` (P23, P20). `/services`: each service's and catalogue
+type's `icon` (P21). Documented: money in QAR and times in UTC shown in Qatar time (P21); accepting once the
+customer's days have passed (P22); `login.employeeId` on `/team` (P28).
 
 ## 9. What comes next
 

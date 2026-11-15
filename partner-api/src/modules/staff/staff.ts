@@ -39,13 +39,13 @@ import { inspectionInput } from "@/modules/partner/orders";
 
 // ---------------------------------------------------------------- sign-in, refresh, sign-out
 
-const loginBody = z.object({
-  employeeId: z.string().trim().min(2).max(20),
+export const loginBody = z.object({
+  employeeId: z.string().trim().min(2).max(20).describe("E and digits, e.g. E1001 (any case): POST /team/{id}/login gives it"),
   password: z.string().min(1).max(200),
 });
-const refreshBody = z.object({ refreshToken: z.string().min(20).max(200) });
+export const refreshBody = z.object({ refreshToken: z.string().min(20).max(200) });
 // The same rule as the admins' passwords: 8–200 characters with a letter and a number (WEAK_PASSWORD otherwise)
-const passwordBody = z.object({ currentPassword: z.string().min(1).max(200), newPassword: password });
+export const passwordBody = z.object({ currentPassword: z.string().min(1).max(200), newPassword: password });
 
 interface StaffLoginRow {
   id: string;
@@ -75,8 +75,8 @@ async function newSession(q: Queryable, staffId: string, familyId: string, ctx: 
 
 /** The member as the Team app shows them: who they are and their company */
 async function me(staffId: string) {
-  const r = await queryOne<{ id: string; login_id: string; name: string; name_ar: string; job_title: string; phone: string | null; lang: string; company_id: string; company_en: string; company_ar: string; kind: string }>(
-    `SELECT s.id, s.login_id, s.name, s.name_ar, s.job_title, s.phone, s.lang, c.id AS company_id,
+  const r = await queryOne<{ id: string; login_id: string; name: string; name_ar: string; job_title: string; job_title_ar: string; phone: string | null; lang: string; company_id: string; company_en: string; company_ar: string; kind: string }>(
+    `SELECT s.id, s.login_id, s.name, s.name_ar, s.job_title, s.job_title_ar, s.phone, s.lang, c.id AS company_id,
             COALESCE(NULLIF(c.name_en, ''), c.legal_name) AS company_en, c.name_ar AS company_ar, c.kind
        FROM company_staff s JOIN companies c ON c.id = s.company_id WHERE s.id = $1`,
     [staffId],
@@ -88,6 +88,7 @@ async function me(staffId: string) {
     name: r.name,
     nameAr: r.name_ar,
     jobTitle: r.job_title,
+    jobTitleAr: r.job_title_ar,
     phone: r.phone,
     lang: r.lang,
     company: { id: r.company_id, nameEn: r.company_en, nameAr: r.company_ar || r.company_en, kind: r.kind },
@@ -310,7 +311,7 @@ export const inspectionRoute = staffRoute<{ id: string }>(async ({ req, params, 
 // technician who did the site visit; the customer accepts or declines it)
 export const finalQuoteRoute = step("visit", (q, s, id, body) => sendFinalQuote(q, s.companyId, id, actorOf(s), body as z.infer<typeof finalQuoteBody>), finalQuoteBody);
 
-const issueBody = z.object({ note: z.string().trim().min(3).max(1000) });
+export const issueBody = z.object({ note: z.string().trim().min(3).max(1000) });
 
 // POST /api/v1/staff/jobs/:id/issue { note } -> { ok } (an issue reported to the office: the order's timeline and the company's bell)
 export const issueRoute = staffRoute<{ id: string }>(async ({ req, params, staff }) => {

@@ -41,6 +41,8 @@ const fields = {
     .transform((v) => v.replace(/[^\d+]/g, ""))
     .refine((v) => v === "" || /^\+?\d{7,15}$/.test(v), "Invalid phone number"),
   jobTitle: z.string().trim().max(80),
+  /** The job title in Arabic (empty: the English one) */
+  jobTitleAr: z.string().trim().max(80),
   skills: z.array(z.string().trim().min(1).max(60)).max(60),
   shift,
   daysOff: z.array(day).max(120),
@@ -54,6 +56,7 @@ export const memberCreateBody = z.object({
   nameAr: fields.nameAr.default(""),
   phone: fields.phone.default(""),
   jobTitle: fields.jobTitle.default(""),
+  jobTitleAr: fields.jobTitleAr.default(""),
   skills: fields.skills.default([]),
   daysOff: fields.daysOff.default([]),
   status: fields.status.default("active"),
@@ -71,6 +74,7 @@ interface StaffRow {
   name_ar: string;
   phone: string | null;
   job_title: string;
+  job_title_ar: string;
   skills: string[];
   shift: { days?: DayKey[]; from?: string; to?: string; hours?: Shift["hours"]; dates?: Shift["dates"] };
   days_off: string[];
@@ -82,7 +86,7 @@ interface StaffRow {
   last_login_at: Date | null;
 }
 
-const STAFF_COLUMNS = `id, name, name_ar, phone, job_title, skills, shift, ARRAY(SELECT to_char(d, 'YYYY-MM-DD') FROM unnest(days_off) d ORDER BY d) AS days_off,
+const STAFF_COLUMNS = `id, name, name_ar, phone, job_title, job_title_ar, skills, shift, ARRAY(SELECT to_char(d, 'YYYY-MM-DD') FROM unnest(days_off) d ORDER BY d) AS days_off,
   status, notes, created_at, login_id, login_enabled, last_login_at`;
 
 const shiftOf = (r: StaffRow) => ({
@@ -100,6 +104,7 @@ export const presentMember = (r: StaffRow) => ({
   nameAr: r.name_ar,
   phone: r.phone ?? "",
   jobTitle: r.job_title,
+  jobTitleAr: r.job_title_ar,
   skills: r.skills,
   shift: { ...shiftOf(r), dates: Object.fromEntries(Object.entries(shiftOf(r).dates).filter(([d]) => d >= addDays(new Date().toISOString().slice(0, 10), -7)).sort()) },
   /** Days off from a week ago on (older ones are kept, not shown) */
@@ -181,10 +186,10 @@ export async function createMember(q: Queryable, companyId: string, body: z.infe
   if (!shiftValid(body.shift)) throw new AppError("SHIFT_INVALID", "Choose the days and the hours of the shift");
   await assertSkills(q, companyId, body.skills);
   const { rows } = await q.query<StaffRow>(
-    `INSERT INTO company_staff (company_id, name, name_ar, phone, job_title, skills, shift, days_off, status, notes)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::date[], $9, $10)
+    `INSERT INTO company_staff (company_id, name, name_ar, phone, job_title, job_title_ar, skills, shift, days_off, status, notes)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::date[], $10, $11)
      RETURNING ${STAFF_COLUMNS}`,
-    [companyId, body.name, body.nameAr, body.phone || null, body.jobTitle, uniq(body.skills), JSON.stringify(body.shift), uniq(body.daysOff), body.status, body.notes],
+    [companyId, body.name, body.nameAr, body.phone || null, body.jobTitle, body.jobTitleAr, uniq(body.skills), JSON.stringify(body.shift), uniq(body.daysOff), body.status, body.notes],
   );
   return presentMember(rows[0]);
 }
@@ -199,6 +204,7 @@ export async function updateMember(q: Queryable, companyId: string, id: string, 
     nameAr: ["name_ar", body.nameAr],
     phone: ["phone", body.phone === undefined ? undefined : body.phone || null],
     jobTitle: ["job_title", body.jobTitle],
+    jobTitleAr: ["job_title_ar", body.jobTitleAr],
     skills: ["skills", body.skills && uniq(body.skills)],
     shift: ["shift", body.shift && JSON.stringify(body.shift)],
     daysOff: ["days_off", body.daysOff && uniq(body.daysOff)],
@@ -350,6 +356,7 @@ export async function teamSchedule(q: Queryable, companyId: string, query: { fro
         name: r.name,
         nameAr: r.name_ar,
         jobTitle: r.job_title,
+        jobTitleAr: r.job_title_ar,
         status: r.status,
         days: days.map((d) => ({ day: d, shift: shiftOn(m, d), items: mine.filter((i) => dayOf(i.start_at) === d).map(present) })),
       };

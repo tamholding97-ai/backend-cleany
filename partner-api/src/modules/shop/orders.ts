@@ -152,7 +152,7 @@ export const acceptRoute = route<{ id: string }>(async ({ params, user }) => {
   return ok(await detail(params.id));
 }, cleanyOnly);
 
-const rejectBody = z.object({
+export const rejectBody = z.object({
   /** Shown to the customer with the cancellation */
   reason: z.string().trim().min(1, "Write why").max(500),
 });
@@ -230,7 +230,7 @@ export const candidatesRoute = route<{ id: string }>(
   { ...cleanyOnly, empty: { window: null, members: [] } },
 );
 
-const assignBody = z.object({ staffId: z.string().uuid() });
+export const assignBody = z.object({ staffId: z.string().uuid() });
 
 // POST /api/v1/shop/orders/:id/assign { staffId } -> the order (the team member is told in the Team app; one it was
 // taken from too) · WRONG_STEP (not accepted yet, or on its way) · VISIT_DELIVERY · STAFF_NOT_FOUND

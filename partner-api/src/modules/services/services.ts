@@ -37,6 +37,7 @@ interface CategoryRow {
 
 interface TypeRow {
   key: string;
+  icon: string | null;
   category_key: string;
   name_en: string;
   name_ar: string;
@@ -49,6 +50,7 @@ interface TypeRow {
 
 interface ServiceRow {
   id: string;
+  type_icon: string | null;
   category_key: string;
   type_key: string;
   name_en: string;
@@ -68,7 +70,7 @@ interface ServiceRow {
   live: boolean;
 }
 
-const SERVICE_COLUMNS = `s.id, s.category_key, s.type_key, s.name_en, s.name_ar, s.description_en, s.description_ar, s.price_type, s.price,
+const SERVICE_COLUMNS = `s.id, s.category_key, s.type_key, t.icon AS type_icon, s.name_en, s.name_ar, s.description_en, s.description_ar, s.price_type, s.price,
   s.min_hours, s.is_active, s.review_status, s.pending_changes, s.review_note, s.submitted_at, s.reviewed_at, s.updated_at,
   ${SERVICE_SHOWS} AS live`;
 
@@ -105,6 +107,8 @@ function presentService(s: ServiceRow, photos: { photo: Photo | null; pending: P
     id: s.id,
     categoryKey: s.category_key,
     typeKey: s.type_key,
+    /** The catalogue service's icon key (the same as the customer app's), or null */
+    icon: s.type_icon,
     nameEn: s.name_en,
     nameAr: s.name_ar,
     descriptionEn: s.description_en,
@@ -153,7 +157,7 @@ async function loadServices(user: AuthUser) {
       [user.companyId, c.categories],
     ),
     queryRows<TypeRow>(
-      `SELECT t.key, c.key AS category_key, t.name_en, t.name_ar, t.description_en, t.description_ar, t.pricing, t.min_hours, t.is_active
+      `SELECT t.key, t.icon, c.key AS category_key, t.name_en, t.name_ar, t.description_en, t.description_ar, t.pricing, t.min_hours, t.is_active
        FROM service_types t JOIN service_categories c ON c.id = t.category_id
        WHERE c.key = ANY($1::text[]) ORDER BY t.sort_order, t.key`,
       [c.categories],
@@ -185,6 +189,7 @@ async function loadServices(user: AuthUser) {
             const s = byType.get(t.key);
             return {
               key: t.key,
+              icon: t.icon,
               nameEn: t.name_en,
               nameAr: t.name_ar,
               descriptionEn: t.description_en,
@@ -271,7 +276,7 @@ export const createRoute = route(async ({ req, user }) => {
   const input = await parseBody(req, createBody);
   const c = await company(user);
   const type = await queryOne<TypeRow>(
-    `SELECT t.key, c.key AS category_key, t.name_en, t.name_ar, t.description_en, t.description_ar, t.pricing, t.min_hours, t.is_active
+    `SELECT t.key, t.icon, c.key AS category_key, t.name_en, t.name_ar, t.description_en, t.description_ar, t.pricing, t.min_hours, t.is_active
      FROM service_types t JOIN service_categories c ON c.id = t.category_id WHERE t.key = $1 AND t.is_active`,
     [input.typeKey],
   );

@@ -1,8 +1,61 @@
 // OpenAPI 3 description of the Companies API, served at /api/openapi.json and shown by Swagger UI at
 // /api/docs. Built from the ROUTES table below: one line per endpoint. Add a line with every new route.
 
-import { fromExample } from "@cleany/server/openapi-schema";
+import type { ZodTypeAny } from "zod";
+import { fromExample, fromZod } from "@cleany/server/openapi-schema";
+import {
+  acceptBody,
+  assignBody,
+  cancelDecisionBody,
+  checklistBody,
+  collectBody,
+  finalQuoteBody,
+  inspectionBody,
+  siteVisitBody,
+  unableBody,
+} from "@cleany/server/orders";
+import { memberCreateBody, memberUpdateBody, staffLoginBody as teamLoginBody } from "@cleany/server/team";
+import { workHoursBody } from "@cleany/server/work-hours";
 import { APP_NAME } from "@/config/brand";
+import { passwordBody as mePasswordBody, updateBody as meUpdateBody } from "@/modules/account/account.controller";
+import { acceptInviteBody, forgotBody, loginBody, refreshBody, resetBody } from "@/modules/auth/auth.validation";
+import { replyBody } from "@/modules/partner/reviews";
+import { assignBody as shopAssignBody, rejectBody as shopRejectBody } from "@/modules/shop/orders";
+import { issueBody, loginBody as staffLoginBody, passwordBody as staffPasswordBody, refreshBody as staffRefreshBody } from "@/modules/staff/staff";
+
+/** The bodies whose schema is the server's own rules (every limit: maxLength, minimum, maximum, patterns) */
+const RULES: Record<string, ZodTypeAny> = {
+  "post /api/v1/auth/login": loginBody,
+  "post /api/v1/auth/refresh": refreshBody,
+  "post /api/v1/auth/forgot-password": forgotBody,
+  "post /api/v1/auth/reset-password": resetBody,
+  "post /api/v1/auth/accept-invite": acceptInviteBody,
+  "patch /api/v1/me": meUpdateBody,
+  "post /api/v1/me/password": mePasswordBody,
+  "post /api/v1/team": memberCreateBody,
+  "patch /api/v1/team/{id}": memberUpdateBody,
+  "post /api/v1/team/{id}/login": teamLoginBody,
+  "put /api/v1/work-hours": workHoursBody,
+  "post /api/v1/orders/{id}/accept": acceptBody,
+  "post /api/v1/orders/{id}/assign": assignBody,
+  "post /api/v1/orders/{id}/payment": collectBody,
+  "post /api/v1/orders/{id}/unable": unableBody,
+  "post /api/v1/orders/{id}/site-visit": siteVisitBody,
+  "post /api/v1/orders/{id}/inspection": inspectionBody,
+  "post /api/v1/orders/{id}/final-quote": finalQuoteBody,
+  "post /api/v1/orders/{id}/cancellation": cancelDecisionBody,
+  "put /api/v1/reviews/{id}/reply": replyBody,
+  "post /api/v1/staff/auth/login": staffLoginBody,
+  "post /api/v1/staff/auth/refresh": staffRefreshBody,
+  "put /api/v1/staff/me/password": staffPasswordBody,
+  "post /api/v1/staff/jobs/{id}/checklist": checklistBody,
+  "post /api/v1/staff/jobs/{id}/payment": collectBody,
+  "post /api/v1/staff/jobs/{id}/inspection": inspectionBody,
+  "post /api/v1/staff/jobs/{id}/final-quote": finalQuoteBody,
+  "post /api/v1/staff/jobs/{id}/issue": issueBody,
+  "post /api/v1/shop/orders/{id}/reject": shopRejectBody,
+  "post /api/v1/shop/orders/{id}/assign": shopAssignBody,
+};
 
 type Method = "get" | "post" | "put" | "patch" | "delete";
 /**
@@ -139,7 +192,7 @@ const TOKENS_EXAMPLE = {
 };
 
 const ME_EXAMPLE = {
-  user: { id: "…", email: "ops@sidra.qa", name: "Hamad Al Kuwari", phone: "+97455120001", role: "owner", lang: "en" },
+  user: { id: "…", email: "ops@sidra.qa", name: "Hamad Al Kuwari", nameAr: "حمد الكواري", phone: "+97455120001", role: "owner", lang: "en" },
   company: {
     id: "…",
     kind: "partner",
@@ -517,8 +570,8 @@ const ROUTES: RouteDoc[] = [
     path: "/api/v1/me",
     tag: "Account",
     access: "signedIn",
-    summary: "Change my name, mobile number or language",
-    body: { name: "Hamad Al Kuwari", phone: "+974 5512 0001", lang: "ar" },
+    summary: "Change my name (and in Arabic: `nameAr`), mobile number or language",
+    body: { name: "Hamad Al Kuwari", nameAr: "حمد الكواري", phone: "+974 5512 0001", lang: "ar" },
     example: ME_EXAMPLE,
   },
   {
@@ -572,7 +625,7 @@ const ROUTES: RouteDoc[] = [
     access: "signedIn",
     summary: "The company's categories, each with its wallet and the catalogue's services, and the company's own service and price for each",
     description:
-      "A category is `open` while its wallet holds money (Cleany's own company: always): only then do its services show in the app (`live`), and only then can they be changed. `service` is null for a catalogue service the company doesn't offer. `priceTypes`: the ways the service can be priced (the booking form estimates only `pricing: estimate` services, which can be hourly or fixed).",
+      "Each service and catalogue type has `icon` (the catalogue's icon key, as in the customer app; null when none). A category is `open` while its wallet holds money (Cleany's own company: always): only then do its services show in the app (`live`), and only then can they be changed. `service` is null for a catalogue service the company doesn't offer. `priceTypes`: the ways the service can be priced (the booking form estimates only `pricing: estimate` services, which can be hourly or fixed).",
     example: {
       company: { kind: "partner", materialsPerHour: 12 },
       categories: [
@@ -962,7 +1015,7 @@ const ROUTES: RouteDoc[] = [
     tag: "Team & schedule",
     access: "signedIn",
     summary: "The company's team (not the removed), the services they can be trained for (its categories'; Cleany's: all), and the services it sells that nobody active is trained for",
-    description: "Each member's `jobsToday`: their jobs and site visits today (Qatar), done or still to come.",
+    description: "Each member's `jobsToday`: their jobs and site visits today (Qatar), done or still to come. `jobTitleAr`: the job title in Arabic (empty: show `jobTitle`). `login`: the Team app sign-in, `{ employeeId, enabled, lastLoginAt }`: `employeeId` is E and digits (E1001), given by POST /team/{id}/login and kept for the member; null until a sign-in is turned on.",
     example: {
       members: [{ id: "…", name: "Maria Santos", nameAr: "ماريا سانتوس", phone: "+97455121001", jobTitle: "Team leader", skills: ["res_regular", "deep_home"], shift: { days: ["sat", "sun", "mon", "tue", "wed", "thu"], from: "08:00", to: "17:00", hours: { thu: { from: "08:00", to: "13:00" } }, dates: { "2026-11-20": { from: "14:00", to: "19:00" } } }, daysOff: ["2026-12-01"], status: "active", notes: "", jobsToday: 2 }],
       services: [{ key: "res_regular", categoryKey: "residential_cleaning", nameEn: "Regular home cleaning", nameAr: "…", categoryEn: "Residential Cleaning", categoryAr: "…" }],
@@ -1067,7 +1120,7 @@ const ROUTES: RouteDoc[] = [
     access: "signedIn",
     summary: "The arrival times to offer when accepting: every half hour inside the customer's time of day, each free when a trained team is free for the whole visit",
     description:
-      "`days`: the days it can be accepted on (the customer's day and alternative day; **immediate**: any free time today, or tomorrow, whatever the time of day: `window` null; **quoted work**: from the day after the site visit, the customer's day and alternative day first and then the next 14 days, in the customer's time of day: `window`). Query `day` (YYYY-MM-DD; default the first of them). Each slot: `start`, `free`, else `reason`: `past` · `closed` · `outside_window` · `no_team` (the shifts can't make the team then) · `full` (they're busy). `hours`: the visit's length; `needed`: the team size. Then POST /accept with a free `start`.",
+      "`days`: the days it can be accepted on (the customer's day and alternative day; **immediate**: any free time today, or tomorrow, whatever the time of day: `window` null; **quoted work**: from the day after the site visit, the customer's day and alternative day first and then the next 14 days, in the customer's time of day: `window`). Query `day` (YYYY-MM-DD; default the first of them). Each slot: `start`, `free`, else `reason`: `past` · `closed` · `outside_window` · `no_team` (the shifts can't make the team then) · `full` (they're busy). `hours`: the visit's length; `needed`: the team size. Then POST /accept with a free `start`. A new order is accepted only on the customer's day or alternative day (a quoted request's work: up to 14 days ahead); once they've passed, every slot is `past`: ask the customer to move it, or answer POST /unable.",
     query: ["day"],
     example: { days: ["2026-11-16", "2026-11-17"], day: "2026-11-16", window: { key: "afternoon", from: "12:00", to: "16:00" }, hours: 4, needed: 2, slots: [{ start: "2026-11-16T09:00:00.000Z", free: true, reason: null }, { start: "2026-11-16T09:30:00.000Z", free: false, reason: "full" }] },
     errors: [["ORDER_NOT_FOUND", "Not this company's"], ["WRONG_STEP", "Not waiting to be accepted (a quoted request: once its quotation is accepted)"]],
@@ -1179,7 +1232,7 @@ const ROUTES: RouteDoc[] = [
     tag: "Orders",
     access: "signedIn",
     summary: "Send the final quotation (after the inspection; a new one replaces it): the work line by line, materials and parts (qty × price), labour, the time it takes; valid 3 days: → quote_sent",
-    description: "The total is worked out here (materials and labour, with VAT from Booking form & rates: `quoteRules`), up to QAR 1,000,000 (`QUOTE_TOO_HIGH`). `quotes.final` then has `subtotal` (parts + labour) + `vat` = `total` (= `amount`), `vatRate` (a percent) and `parts` (a number: the materials' total). Accepted by the customer (→ quote_accepted) it becomes the booking's price and a partner's order fee is taken; the company then books the work (POST /accept) from the day after the site visit. The technician who did the visit sends it from the Team app: POST /staff/jobs/{id}/final-quote.",
+    description: "`duration.value`: whole hours or days (1–365); a material's `qty` may have decimals (2.5 m of pipe). The total is worked out here (materials and labour, with VAT from Booking form & rates: `quoteRules`), up to QAR 1,000,000 (`QUOTE_TOO_HIGH`). `quotes.final` then has `subtotal` (parts + labour) + `vat` = `total` (= `amount`), `vatRate` (a percent) and `parts` (a number: the materials' total). Accepted by the customer (→ quote_accepted) it becomes the booking's price and a partner's order fee is taken; the company then books the work (POST /accept) from the day after the site visit. The technician who did the visit sends it from the Team app: POST /staff/jobs/{id}/final-quote.",
     body: { issue: "Blocked drain line, cracked drain tray", work: ["Clear the drain line", "Replace the drain tray"], materials: [{ name: "Drain tray", qty: 1, price: 85 }], labour: 180, duration: { value: 3, unit: "hours" } },
     errors: [["QUOTE_EMPTY", "Adds up to nothing"], ["QUOTE_TOO_HIGH", "More than QAR 1,000,000 in all"], ["WRONG_STEP", "Before the inspection"]],
   },
@@ -1204,12 +1257,12 @@ const ROUTES: RouteDoc[] = [
   {"method":"post","path":"/api/v1/staff/auth/login","tag":"Team app: employees","access":"public","summary":"A team member signs in with the employee ID and password their company set","body":{"employeeId":"E1001","password":"Team-pass-123"},"example":{"accessToken":"…","expiresIn":900,"refreshToken":"…","refreshExpiresAt":"2026-12-11T10:00:00.000Z","staff":{"id":"…","employeeId":"E1001","name":"Grace Wanjiru","company":{"nameEn":"Sidra Cleaning"}}},"errors":[["WRONG_EMPLOYEE_LOGIN","Wrong employee ID or password"],["STAFF_LOGIN_OFF","The company turned the sign-in off, or the member is inactive"],["TOO_MANY_ATTEMPTS","Too many tries: wait 15 minutes"]]},
   {"method":"post","path":"/api/v1/staff/auth/refresh","tag":"Team app: employees","access":"public","summary":"New tokens for the refresh token (replaced each time; reusing an old one ends the sign-in: 401 SESSION_ENDED)","body":{"refreshToken":"…"}},
   {"method":"post","path":"/api/v1/staff/auth/logout","tag":"Team app: employees","access":"staff","summary":"Sign out (this sign-in)"},
-  {"method":"get","path":"/api/v1/staff/me","tag":"Team app: employees","access":"staff","summary":"The signed-in member and their company","example":{"id":"…","employeeId":"E1001","name":"Grace Wanjiru","nameAr":"غريس وانجيرو","jobTitle":"Cleaner","phone":null,"lang":"en","company":{"id":"…","nameEn":"Sidra Cleaning","nameAr":"سدرة","kind":"partner"}}},
+  {"method":"get","path":"/api/v1/staff/me","tag":"Team app: employees","access":"staff","summary":"The signed-in member and their company","example":{"id":"…","employeeId":"E1001","name":"Grace Wanjiru","nameAr":"غريس وانجيرو","jobTitle":"Cleaner","jobTitleAr":"عاملة نظافة","phone":null,"lang":"en","company":{"id":"…","nameEn":"Sidra Cleaning","nameAr":"سدرة","kind":"partner"}}},
   {"method":"put","path":"/api/v1/staff/me/password","tag":"Team app: employees","access":"staff","summary":"Change the member's own password (their other sign-ins end)","body":{"currentPassword":"Team-pass-123","newPassword":"New-pass-456"},"errors":[["WRONG_PASSWORD","The current password isn't right"],["WEAK_PASSWORD","8–200 characters with a letter and a number"]]},
   {"method":"get","path":"/api/v1/staff/schedule","tag":"Team app: employees","access":"staff","summary":"The member's own days: shift (or off) and their jobs and site visits, in order","description":"Query: `from` (YYYY-MM-DD, default today in Qatar), `days` (1–31, default 7).","query":["from","days"],"example":{"from":"2026-11-12","today":"2026-11-12","open":[],"days":[{"day":"2026-11-12","shift":{"from":"08:00","to":"17:00"},"items":[{"kind":"job","bookingId":"…","ref":"CLN-40012","status":"assigned","start":"…","end":"…"}]}]}},
   {"method":"get","path":"/api/v1/staff/jobs/{id}","tag":"Team app: employees","access":"staff","summary":"One of the member's jobs (the booking id): the visit, customer, address, services, payment, the customer's photos and videos, and the steps open to them","description":"`role`: `work` (assigned to the job) or `site_visit` (the inspection before a quotation). No order fee, no customer email and no internal timeline. `order.answers`: the booking form's answers; `files`: the customer's photos and videos (GET each `url` with the member's token). `can.start` is true from `assigned`: On the way and Arrived are optional. A site visit (`role: site_visit`): `can.inspect`, then `can.sendFinal` (the final quotation, with `quoteRules` for its preview). `shopOrders`: Cleany Shop orders the customer asked to come with this visit (Cleany's own visits): bring them and hand them over with GET /staff/deliveries/{id} and its steps (`can` once Cleany's company accepted them). Another job answers ORDER_NOT_FOUND.","example":JOB_EXAMPLE,"errors":[["ORDER_NOT_FOUND","Not one of the member's jobs"]]},
   {"method":"get","path":"/api/v1/staff/jobs/{id}/files/{fileId}","tag":"Team app: employees","access":"staff","summary":"One of the customer's photos or videos on the member's job","description":FILE_TEXT,"file":true,"errors":[["ORDER_NOT_FOUND","Not one of the member's jobs"],["FILE_NOT_FOUND","Not this job's"]]},
-  {"method":"get","path":"/api/v1/staff/jobs","tag":"Team app: employees","access":"staff","summary":"My jobs: the member's own work, site visits and Cleany Shop deliveries, Active (soonest first) or Past (latest first), with each tab's count","description":"Active: the jobs they're on that are assigned or under way, the site visits booked with them, and the deliveries given to them (`kind: delivery`: `shopOrderId` opens it, GET /staff/deliveries/{id}; `bookingId` is null; `start` and `end` are the delivery time; `delivery { itemCount, total, payment, window }`; no `category` or `services`). Past: the jobs done, the visits inspected and the orders delivered. A job taken off them, moved or cancelled leaves the list (their notices say so); so does a delivery. A job's `shopOrders`: how many Cleany Shop orders come with the visit, still to hand over (they're on the job, not separate rows). `startOpensAt`: when the app shows Start (an hour before the arrival time; the API doesn't refuse an earlier start). Query: `tab` (active · past), `page`, `pageSize` (20, up to 100).","query":["tab","page","pageSize"],"example":{"items":[{"bookingId":"…","shopOrderId":null,"ref":"CLN-40003","kind":"job","status":"assigned","start":"2026-11-16T10:00:00.000Z","end":"2026-11-16T14:00:00.000Z","startOpensAt":"2026-11-16T09:00:00.000Z","doneAt":null,"category":{"key":"residential_cleaning","nameEn":"Residential Cleaning","nameAr":"تنظيف المنازل"},"services":[{"typeKey":"res_regular","nameEn":"Regular home cleaning","nameAr":"تنظيف منزلي دوري"}],"customer":{"name":"Mariam Al Thani"},"area":{"key":"the_pearl","nameEn":"The Pearl","nameAr":"اللؤلؤة"},"address":{"zone":"66","street":"Porto Arabia Drive","building":"12","buildingName":"Tower 12","unit":"1504","floor":"15"},"shopOrders":0,"delivery":null},{"bookingId":null,"shopOrderId":"…","ref":"CS-2026-0141","kind":"delivery","status":"confirmed","start":"2026-11-21T11:00:00.000Z","end":"2026-11-21T15:00:00.000Z","startOpensAt":null,"doneAt":null,"category":null,"services":[],"customer":{"name":"Aisha"},"area":{"key":"al_sadd","nameEn":"Al Sadd","nameAr":"السد"},"address":{"zone":"38","street":"Al Sadd St","building":"12","buildingName":"","unit":"4","floor":"2"},"shopOrders":0,"delivery":{"itemCount":3,"total":111,"payment":{"method":"cash","status":"due"},"window":{"from":"14:00","to":"18:00"}}}],"counts":{"active":4,"past":12},"total":4,"page":1,"pageSize":20,"pages":1}},
+  {"method":"get","path":"/api/v1/staff/jobs","tag":"Team app: employees","access":"staff","summary":"My jobs: the member's own work, site visits and Cleany Shop deliveries, Active (soonest first) or Past (latest first), with each tab's count","description":"Active: the jobs they're on that are assigned or under way, the site visits booked with them, and the deliveries given to them (`kind: delivery`: `shopOrderId` opens it, GET /staff/deliveries/{id}; `bookingId` is null; `start` and `end` are the delivery time; `delivery { itemCount, total, payment, window }`; no `category` or `services`). Past: the jobs done, the visits inspected and the orders delivered. A job taken off them, moved or cancelled leaves the list (their notices say so); so does a delivery. A job's `shopOrders`: how many Cleany Shop orders come with the visit, still to hand over (they're on the job, not separate rows). `startOpensAt`: when the app shows Start (an hour before the arrival time). `money` (a job): `{ total, collected, balance }`; a job done with cash still owed is in **Past** with `balance` above 0 (POST /staff/jobs/{id}/payment still records it). `createdAt`: when the order was made; `doneAt`: when the job was done, or the visit inspected or the order delivered. Query: `tab` (active · past), `page`, `pageSize` (20, up to 100).","query":["tab","page","pageSize"],"example":{"items":[{"bookingId":"…","shopOrderId":null,"ref":"CLN-40003","kind":"job","status":"assigned","start":"2026-11-16T10:00:00.000Z","end":"2026-11-16T14:00:00.000Z","startOpensAt":"2026-11-16T09:00:00.000Z","doneAt":null,"createdAt":"2026-11-14T08:12:00.000Z","money":{"total":141,"collected":0,"balance":141},"category":{"key":"residential_cleaning","nameEn":"Residential Cleaning","nameAr":"تنظيف المنازل"},"services":[{"typeKey":"res_regular","nameEn":"Regular home cleaning","nameAr":"تنظيف منزلي دوري"}],"customer":{"name":"Mariam Al Thani"},"area":{"key":"the_pearl","nameEn":"The Pearl","nameAr":"اللؤلؤة"},"address":{"zone":"66","street":"Porto Arabia Drive","building":"12","buildingName":"Tower 12","unit":"1504","floor":"15"},"shopOrders":0,"delivery":null},{"bookingId":null,"shopOrderId":"…","ref":"CS-2026-0141","kind":"delivery","status":"confirmed","start":"2026-11-21T11:00:00.000Z","end":"2026-11-21T15:00:00.000Z","startOpensAt":null,"doneAt":null,"category":null,"services":[],"customer":{"name":"Aisha"},"area":{"key":"al_sadd","nameEn":"Al Sadd","nameAr":"السد"},"address":{"zone":"38","street":"Al Sadd St","building":"12","buildingName":"","unit":"4","floor":"2"},"shopOrders":0,"delivery":{"itemCount":3,"total":111,"payment":{"method":"cash","status":"due"},"window":{"from":"14:00","to":"18:00"}}}],"counts":{"active":4,"past":12},"total":4,"page":1,"pageSize":20,"pages":1}},
   {"method":"get","path":"/api/v1/staff/notices","tag":"Team app: employees","access":"staff","summary":"The member's own notices (their bell), newest first","description":"`kind`: `job_assigned` (a job given to them; `data.start`), `job_removed` (the office gave it to someone else), `job_moved` (the customer moved it: the office sets the new time and team), `job_cancelled` (it won't go ahead), `visit_assigned` / `visit_moved` (a site visit with them; `data.start`), `quote_accepted` / `quote_declined` (the customer's answer to their quotation). `data.bookingId` opens the job (GET /staff/jobs/{id}); `data.ref` is its reference. Cleany's own team, Cleany Shop's deliveries (`data.shopOrderId`, `data.day`, `data.slot`): `delivery_assigned` (a delivery given to them), `delivery_removed` (given to someone else), `delivery_cancelled` (it won't go out). Texts in `Accept-Language`. Query: `limit` (30, up to 100), `before` (a `createdAt`, for the next page).","query":["limit","before"],"example":{"notices":[{"id":"…","kind":"job_assigned","title":"New job","body":"CLN-40003, Mon 16 Nov, 13:00: you're on the team.","data":{"bookingId":"…","ref":"CLN-40003","start":"2026-11-16T10:00:00.000Z"},"read":false,"createdAt":"…"}],"unread":1,"more":false}},
   {"method":"post","path":"/api/v1/staff/notices/read-all","tag":"Team app: employees","access":"staff","summary":"Mark all the member's notices read","example":{"unread":0}},
   {"method":"post","path":"/api/v1/staff/devices/register","tag":"Team app: employees","access":"staff","summary":"The member's install and push token (headers X-Device-Id and X-Platform), after sign-in and whenever the token changes","description":"Push goes out once Firebase is connected (the same notices as GET /staff/notices).","body":{"fcmToken":"fcm-token-from-firebase…"},"example":{"ok":true},"errors":[["INVALID_DEVICE_HEADERS","X-Device-Id or X-Platform missing"]]},
@@ -1404,7 +1457,7 @@ function operation(r: RouteDoc) {
           requestBody: {
             required: !r.optionalBody,
             content: {
-              ...(r.body ? { "application/json": { schema: fromExample(r.body), example: r.body } } : {}),
+              ...(r.body ? { "application/json": { schema: RULES[`${r.method} ${r.path}`] ? fromZod(RULES[`${r.method} ${r.path}`]) : fromExample(r.body), example: r.body } } : {}),
               ...(r.multipart
                 ? {
                     "multipart/form-data": {
@@ -1477,7 +1530,10 @@ export const openApiSpec = {
       "",
       '- Success: `{ "success": true, "data": … }` (HTTP 200, or 201 when something is made).',
       '- Error: `{ "success": false, "message": "…", "code": "ERROR_CODE" }`: HTTP 400 (GET: 200 with empty `data`), or',
-      "  401 for sign-in problems. Branch on `code`; `message` is ready to show, in the `Accept-Language` language.",
+      "  401 for sign-in problems. Branch on `code`; `message` is ready to show, in the `Accept-Language` language (en, ar).",
+      "  A refused field (`VALIDATION_ERROR`) also has `field`: its path, e.g. `materials[1].price`, named in `message` too.",
+      "- Money is always QAR (numbers with up to 2 decimals). Times are ISO 8601 in UTC: show them in Qatar time (UTC+3);",
+      "  days (`YYYY-MM-DD`) are Qatar days. Each request body's limits (lengths, numbers, patterns) are in its schema.",
       "",
       "**Applying:** companies apply without a login (the website's partner page, the Team app): `POST /apply/start` emails a code,",
       "`POST /apply/verify` answers the applicant token for the /apply endpoints. The company's first login comes with Cleany's approval",

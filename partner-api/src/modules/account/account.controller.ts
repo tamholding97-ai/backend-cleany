@@ -11,25 +11,32 @@ import { loadAccount } from "./account.service";
 // GET /api/v1/me -> the login, its company, the activation checklist and whether customers can see it
 export const meRoute = route(async ({ user }) => ok(await loadAccount(user.id)));
 
-const updateBody = z
-  .object({ name: personName.optional(), phone: phone.nullable().optional(), lang: lang.optional() })
+export const updateBody = z
+  .object({
+    name: personName.optional(),
+    /** The name in Arabic (empty: the English one) */
+    nameAr: z.string().trim().max(100).optional(),
+    phone: phone.nullable().optional(),
+    lang: lang.optional(),
+  })
   .refine((b) => Object.keys(b).length > 0, "Nothing to change");
 
-// PATCH /api/v1/me { name?, phone?, lang? } -> the account
+// PATCH /api/v1/me { name?, nameAr?, phone?, lang? } -> the account
 export const updateMeRoute = route(async ({ req, user }) => {
   const body = await parseBody(req, updateBody);
   await db.query(
     `UPDATE company_users
         SET name = COALESCE($2, name),
             phone = CASE WHEN $3::boolean THEN $4 ELSE phone END,
-            lang = COALESCE($5, lang)
+            lang = COALESCE($5, lang),
+            name_ar = COALESCE($6, name_ar)
       WHERE id = $1`,
-    [user.id, body.name ?? null, body.phone !== undefined, body.phone ?? null, body.lang ?? null],
+    [user.id, body.name ?? null, body.phone !== undefined, body.phone ?? null, body.lang ?? null, body.nameAr ?? null],
   );
   return ok(await loadAccount(user.id));
 });
 
-const passwordBody = z.object({ currentPassword: z.string().min(1).max(200), newPassword: password });
+export const passwordBody = z.object({ currentPassword: z.string().min(1).max(200), newPassword: password });
 
 // POST /api/v1/me/password { currentPassword, newPassword } -> { ok } (every other sign-in ends)
 export const changePasswordRoute = route(async ({ req, user }) => {

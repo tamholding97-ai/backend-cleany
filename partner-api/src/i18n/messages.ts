@@ -192,10 +192,32 @@ const FIELDS: Record<string, Text> = {
   kind: { en: "Document type", ar: "نوع المستند" },
 };
 
-export function errorMessage(code: string, locale: Locale, fallback: string, validation?: { field?: string; missing?: boolean }) {
+/** Why a field was refused, in Arabic (English: zod's own words) */
+function arabicReason(i: { code: string; type?: string; minimum?: number; maximum?: number } | undefined, missing?: boolean) {
+  if (missing) return "مطلوب";
+  if (!i) return "قيمة غير صالحة";
+  const n = (v?: number) => (v === undefined ? "" : String(v));
+  if (i.code === "too_small")
+    return i.type === "string" ? `${n(i.minimum)} أحرف على الأقل` : i.type === "array" ? `${n(i.minimum)} على الأقل` : `يجب ألا يقل عن ${n(i.minimum)}`;
+  if (i.code === "too_big")
+    return i.type === "string" ? `${n(i.maximum)} حرفًا على الأكثر` : i.type === "array" ? `${n(i.maximum)} على الأكثر` : `يجب ألا يزيد على ${n(i.maximum)}`;
+  if (i.code === "invalid_type") return "نوع القيمة غير صحيح";
+  if (i.code === "invalid_enum_value" || i.code === "invalid_literal") return "اختر قيمة من القائمة";
+  if (i.code === "invalid_string") return "الصيغة غير صحيحة";
+  return "قيمة غير صالحة";
+}
+
+export function errorMessage(
+  code: string,
+  locale: Locale,
+  fallback: string,
+  validation?: { field?: string; missing?: boolean; path?: string; issue?: { code: string; type?: string; minimum?: number; maximum?: number } },
+) {
   if (code === "VALIDATION_ERROR" && validation?.field) {
-    const field = FIELDS[validation.field]?.[locale] ?? validation.field;
-    if (locale === "ar") return `${field}: ${validation.missing ? "مطلوب" : "قيمة غير صالحة"}`;
+    // A field inside a list or object is named by its path (materials[1].price); a top-level one by its name
+    const nested = validation.path && validation.path !== validation.field;
+    const field = nested ? validation.path : (FIELDS[validation.field]?.[locale] ?? validation.field);
+    if (locale === "ar") return `${field}: ${arabicReason(validation.issue, validation.missing)}`;
     return `${field}: ${validation.missing ? "Required" : fallback.replace(/^[^:]+:\s*/, "")}`;
   }
   return ERRORS[code]?.[locale] ?? fallback;

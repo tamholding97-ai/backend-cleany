@@ -88,7 +88,7 @@ export const pickedUpRoute = step("pick_up");
 // POST /api/v1/staff/deliveries/:id/on-the-way -> the delivery (out for delivery: the customer tracks it; not with a visit)
 export const onTheWayRoute = step("on_the_way");
 
-const deliveredBody = z.object({
+export const deliveredBody = z.object({
   /** Paid on delivery: false when the money couldn't be collected (it stays owed; Cleany's company is told) */
   collected: z.preprocess((v) => (v === "true" ? true : v === "false" ? false : blank(v)), z.boolean().default(true)),
   /** How the customer paid, when it isn't the way they chose at checkout */

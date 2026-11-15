@@ -323,10 +323,10 @@ describe("free times of day (Team & schedule)", () => {
 // ---------------------------------------------------------------- bookings, run by the company (the Companies API)
 
 const PARTNER_API_URL = (process.env.PARTNER_API_URL || "http://localhost:4230").replace(/\/$/, "");
-async function company(method, path, { token, body } = {}) {
+async function company(method, path, { token, body, lang } = {}) {
   const res = await fetch(`${PARTNER_API_URL}${path}`, {
     method,
-    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(lang ? { "Accept-Language": lang } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
@@ -2351,5 +2351,29 @@ describe("[d3] the list of 15 November, delivery 3: the booking form, a repair's
     const seen = data(await call("GET", `/api/v1/bookings/${b.id}`, { token }));
     assert.deepEqual(seen.booking.answers.problemLocation, ["kitchen", "bathroom"]);
     assert.equal(seen.booking.address.notes, "Ask the concierge · Gate code 4512");
+  });
+});
+
+describe("[d4] the list of 15 November, delivery 4: the Companies API's fields", () => {
+  test("[d4] refused fields named by their path, in Arabic too; whole durations; Arabic titles; icons; My jobs' money", async () => {
+    const cleany = await companyLogin("ops@cleany.qa");
+    const O = `/api/v1/orders/${randomUUID()}/final-quote`;
+    const quote = { issue: "A leak", work: ["Fix it"], materials: [{ name: "Pipe", qty: 2.5, price: 10 }, { name: "Tape", qty: 1, price: -5 }], labour: 100, duration: { value: 2, unit: "hours" } };
+    let res = await company("POST", O, { token: cleany, body: quote, lang: "ar" });
+    assert.deepEqual([res.status, res.body.code, res.body.field], [400, "VALIDATION_ERROR", "materials[1].price"]);
+    assert.ok(res.body.message.startsWith("materials[1].price: ") && /[\u0600-\u06FF]/.test(res.body.message), res.body.message);
+    res = await company("POST", O, { token: cleany, body: { ...quote, materials: [quote.materials[0]], duration: { value: 1.5, unit: "hours" } } });
+    assert.deepEqual([res.body.code, res.body.field], ["VALIDATION_ERROR", "duration.value"], "whole hours or days");
+    const me = data(await company("PATCH", "/api/v1/me", { token: cleany, body: { nameAr: "نورة" } }));
+    assert.equal(me.user.nameAr, "نورة");
+    const team = data(await company("GET", "/api/v1/team", { token: cleany }));
+    assert.ok(team.members.every((m) => typeof m.jobTitleAr === "string"));
+    const services = data(await company("GET", "/api/v1/services", { token: cleany }));
+    assert.ok(services.categories.some((c) => c.types?.some((t) => "icon" in t)), "the catalogue's icon key");
+    const staff = data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: "E1003", password: "cleany123" } })).accessToken;
+    assert.equal(typeof data(await company("GET", "/api/v1/staff/me", { token: staff })).jobTitleAr, "string");
+    const jobs = data(await company("GET", "/api/v1/staff/jobs?tab=active", { token: staff })).items;
+    const job = jobs.find((j) => j.kind === "job");
+    assert.ok(job && job.createdAt && job.money && job.money.balance === Math.round((job.money.total - job.money.collected) * 100) / 100);
   });
 });

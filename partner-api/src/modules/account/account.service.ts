@@ -12,6 +12,7 @@ interface AccountRow {
   user_id: string;
   email: string;
   name: string;
+  user_name_ar: string;
   phone: string | null;
   role: CompanyRole;
   user_lang: "en" | "ar";
@@ -41,7 +42,7 @@ interface AccountRow {
 
 export async function loadAccount(userId: string) {
   const r = await queryOne<AccountRow>(
-    `SELECT u.id AS user_id, u.email, u.name, u.phone, u.role, u.lang AS user_lang,
+    `SELECT u.id AS user_id, u.email, u.name, u.name_ar AS user_name_ar, u.phone, u.role, u.lang AS user_lang,
             c.id AS company_id, c.kind, c.ref, c.legal_name, c.name_en, c.name_ar, c.partner_status, c.partner_status_at,
             c.account_status, c.activated_at, c.suspended_at, c.suspend_reason, c.commission_pct, c.settlement_days,
             c.profile_status, c.wallet_balance, c.created_at AS company_created_at,
@@ -59,7 +60,7 @@ export async function loadAccount(userId: string) {
   const balance = toNumber(r.wallet_balance) ?? 0;
   const activationAmount = Number(r.activation_amount ?? 500);
   return {
-    user: { id: r.user_id, email: r.email, name: r.name, phone: r.phone, role: r.role, lang: r.user_lang },
+    user: { id: r.user_id, email: r.email, name: r.name, nameAr: r.user_name_ar, phone: r.phone, role: r.role, lang: r.user_lang },
     company: {
       id: r.company_id,
       kind: r.kind,

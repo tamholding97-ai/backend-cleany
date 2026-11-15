@@ -344,8 +344,8 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
       `SELECT id, type_key, name_en, name_ar, hours, rate, amount FROM booking_lines WHERE booking_id = $1 ORDER BY sort_order`,
       [o.id],
     ),
-    q.query<{ id: string; name: string; name_ar: string; phone: string | null; job_title: string }>(
-      `SELECT s.id, s.name, s.name_ar, s.phone, s.job_title FROM booking_assignments a JOIN company_staff s ON s.id = a.staff_id
+    q.query<{ id: string; name: string; name_ar: string; phone: string | null; job_title: string; job_title_ar: string }>(
+      `SELECT s.id, s.name, s.name_ar, s.phone, s.job_title, s.job_title_ar FROM booking_assignments a JOIN company_staff s ON s.id = a.staff_id
         WHERE a.booking_id = $1 AND a.removed_at IS NULL ORDER BY s.name`,
       [o.id],
     ),
@@ -527,7 +527,7 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
       state: ticked.has(l.id) ? "done" : skipped.has(l.id) ? "skipped" : "todo",
       skipReason: skipped.get(l.id) ?? null,
     })),
-    team: team.rows.map((s) => ({ id: s.id, name: s.name, nameAr: s.name_ar, phone: s.phone, jobTitle: s.job_title })),
+    team: team.rows.map((s) => ({ id: s.id, name: s.name, nameAr: s.name_ar, phone: s.phone, jobTitle: s.job_title, jobTitleAr: s.job_title_ar })),
     payments: payments.rows.map((p) => ({ id: p.id, kind: p.kind, method: p.method, amount: Number(p.amount), status: p.status, createdAt: iso(p.created_at) })),
     events: events.rows.map((e) => ({ id: e.id, kind: e.kind, status: e.status, actorType: e.actor_type, by: (e.data?.by as string) ?? null, note: e.note, data: e.data, createdAt: iso(e.created_at) })),
     can: { ...can, moveVisit, decideCancel: cancelPending },
@@ -729,8 +729,8 @@ export async function orderCandidates(q: Queryable, companyId: string, id: strin
   const types = (await q.query<{ type_key: string }>(`SELECT type_key FROM booking_lines WHERE booking_id = $1`, [o.id])).rows.map((r) => r.type_key);
   const inputs = await availabilityInputs(q, companyId, new Date(o.start_at.getTime() - 86_400_000), new Date(o.end_at.getTime() + 86_400_000), o.id);
   const free = new Set(availableMembers(inputs.members, inputs.busy, { start: o.start_at, end: o.end_at, types }).map((m) => m.id));
-  const staff = await q.query<{ id: string; name: string; name_ar: string; job_title: string; skills: string[] }>(
-    `SELECT id, name, name_ar, job_title, skills FROM company_staff WHERE company_id = $1 AND status = 'active' ORDER BY name`,
+  const staff = await q.query<{ id: string; name: string; name_ar: string; job_title: string; job_title_ar: string; skills: string[] }>(
+    `SELECT id, name, name_ar, job_title, job_title_ar, skills FROM company_staff WHERE company_id = $1 AND status = 'active' ORDER BY name`,
     [companyId],
   );
   return {
@@ -740,6 +740,7 @@ export async function orderCandidates(q: Queryable, companyId: string, id: strin
       name: s.name,
       nameAr: s.name_ar,
       jobTitle: s.job_title,
+      jobTitleAr: s.job_title_ar,
       free: free.has(s.id),
       // Why not, when not: not trained for every service, or not on shift / busy then
       reason: free.has(s.id) ? null : types.every((t) => s.skills.includes(t)) ? "busy" : "not_trained",
@@ -966,8 +967,8 @@ export async function visitCandidates(q: Queryable, companyId: string, id: strin
   const types = (await q.query<{ type_key: string }>(`SELECT type_key FROM booking_lines WHERE booking_id = $1`, [o.id])).rows.map((r) => r.type_key);
   const inputs = await availabilityInputs(q, companyId, new Date(start.getTime() - 86_400_000), new Date(end.getTime() + 86_400_000), o.id);
   const free = new Set(availableMembers(inputs.members, inputs.busy, { start, end, types }).map((m) => m.id));
-  const staff = await q.query<{ id: string; name: string; name_ar: string; job_title: string; skills: string[] }>(
-    `SELECT id, name, name_ar, job_title, skills FROM company_staff WHERE company_id = $1 AND status = 'active' ORDER BY name`,
+  const staff = await q.query<{ id: string; name: string; name_ar: string; job_title: string; job_title_ar: string; skills: string[] }>(
+    `SELECT id, name, name_ar, job_title, job_title_ar, skills FROM company_staff WHERE company_id = $1 AND status = 'active' ORDER BY name`,
     [companyId],
   );
   return {
@@ -1039,7 +1040,8 @@ export const finalQuoteBody = z.object({
   work: z.array(z.string().trim().min(1).max(300)).min(1, "The work to do, line by line").max(30),
   materials: z.array(z.object({ name: z.string().trim().min(1).max(120), qty: z.coerce.number().positive().max(10_000), price: money })).max(40).default([]),
   labour: money,
-  duration: z.object({ value: z.coerce.number().positive().max(365), unit: z.enum(["hours", "days"]) }),
+  /** Whole hours or days (decided 15 November); quantities may have decimals (2.5 m of pipe) */
+  duration: z.object({ value: z.coerce.number().int("Whole hours or days").min(1).max(365), unit: z.enum(["hours", "days"]) }),
   note: z.string().trim().max(2000).optional(),
 });
 

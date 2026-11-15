@@ -31,8 +31,8 @@ export interface ErrorInfo {
   fallbackMessage: string;
   detail?: string;
   stack?: string;
-  /** For validation errors: the field, and whether it was missing */
-  validation?: { field?: string; missing?: boolean };
+  /** For validation errors: the field, whether it was missing, its full path (materials[1].price) and the issue */
+  validation?: { field?: string; missing?: boolean; path?: string; issue?: { code: string; type?: string; minimum?: number; maximum?: number } };
 }
 
 const VALIDATION_CODES = new Set(["VALIDATION_ERROR", "INVALID_REQUEST", "INVALID_EMAIL", "WEAK_PASSWORD", "INVALID_DEVICE_HEADERS"]);
@@ -67,7 +67,19 @@ export function classifyError(error: unknown): ErrorInfo {
       category: "validation",
       severity: "info",
       fallbackMessage: `${issue?.path.join(".") || "input"}: ${issue?.message ?? "Invalid input"}`,
-      validation: { field: issue?.path[0] !== undefined ? String(issue.path[0]) : undefined, missing: issue?.code === "invalid_type" },
+      validation: {
+        field: issue?.path[0] !== undefined ? String(issue.path[0]) : undefined,
+        missing: issue?.code === "invalid_type" && (issue as { received?: string }).received === "undefined",
+        path: issue ? fieldPath(issue.path) : undefined,
+        issue: issue
+          ? {
+              code: issue.code,
+              type: (issue as { type?: string }).type,
+              minimum: Number((issue as { minimum?: unknown }).minimum ?? NaN) || undefined,
+              maximum: Number((issue as { maximum?: unknown }).maximum ?? NaN) || undefined,
+            }
+          : undefined,
+      },
       detail: issue ? `${issue.code} at ${issue.path.join(".")}` : undefined,
     };
   }
@@ -163,3 +175,6 @@ export async function logError(entry: LogEntry) {
     console.error("[partner-api] could not write api_error_logs:", (error as Error).message, "| original:", entry.code, entry.detail ?? "");
   }
 }
+
+/** A field's path as the app names it: materials[1].price */
+export const fieldPath = (path: (string | number)[]) => path.map((p, i) => (typeof p === "number" ? `[${p}]` : i ? `.${p}` : p)).join("");

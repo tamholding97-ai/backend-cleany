@@ -74,6 +74,8 @@ async function toErrorResponse(error: unknown, req: NextRequest, ctx: PublicCont
   });
 
   if (status === 200) return NextResponse.json({ success: false, data: options.empty ?? null, message, code: info.code }, { status: 200 });
+  // A refused field: also its path (materials[1].price), for the app to point at it
+  if (info.code === "VALIDATION_ERROR" && info.validation?.path) return NextResponse.json({ success: false, code: info.code, message, field: info.validation.path }, { status });
   return fail(info.code, message, status);
 }
 

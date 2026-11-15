@@ -4,7 +4,22 @@ import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { useRouter } from "@/i18n/navigation";
-import { AlertCircle, AlertTriangle, CalendarDays, Check, Copy, KeyRound, Plus, Power, PowerOff, Smartphone, Trash2, UserPen, UsersRound, X } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  CalendarDays,
+  Check,
+  Copy,
+  KeyRound,
+  Plus,
+  Power,
+  PowerOff,
+  Smartphone,
+  Trash2,
+  UserPen,
+  UsersRound,
+  X,
+} from "lucide-react";
 import { ActionMenu } from "@/components/ui/action-menu";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
@@ -29,7 +44,12 @@ import { cn } from "@/lib/cn";
 export const rangeDays = (from, to) => {
   if (!from) return [];
   const out = [];
-  for (let t = Date.parse(from + "T00:00:00Z"), end = Date.parse((to || from) + "T00:00:00Z"); t <= end && out.length <= 366; t += 86_400_000) out.push(new Date(t).toISOString().slice(0, 10));
+  for (
+    let t = Date.parse(from + "T00:00:00Z"), end = Date.parse((to || from) + "T00:00:00Z");
+    t <= end && out.length <= 366;
+    t += 86_400_000
+  )
+    out.push(new Date(t).toISOString().slice(0, 10));
   return out;
 };
 
@@ -37,7 +57,8 @@ export const rangeDays = (from, to) => {
 export const groupDays = (days) =>
   [...days].sort().reduce((runs, d) => {
     const last = runs.at(-1);
-    if (last && Date.parse(d + "T00:00:00Z") - Date.parse(last[1] + "T00:00:00Z") === 86_400_000) last[1] = d;
+    if (last && Date.parse(d + "T00:00:00Z") - Date.parse(last[1] + "T00:00:00Z") === 86_400_000)
+      last[1] = d;
     else runs.push([d, d]);
     return runs;
   }, []);
@@ -46,14 +67,22 @@ export const DAYS = ["sat", "sun", "mon", "tue", "wed", "thu", "fri"];
 const pick = (locale, en, ar) => (locale === "ar" ? ar || en : en);
 
 export function useTeam(service) {
-  return useQuery({ queryKey: ["team", service.scope], queryFn: service.list, placeholderData: keepPreviousData });
+  return useQuery({
+    queryKey: ["team", service.scope],
+    queryFn: service.list,
+    placeholderData: keepPreviousData,
+  });
 }
 
 function useTeamChange(service, fn) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: fn,
-    onSuccess: () => Promise.all([queryClient.invalidateQueries({ queryKey: ["team", service.scope] }), queryClient.invalidateQueries({ queryKey: ["schedule", service.scope] })]),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["team", service.scope] }),
+        queryClient.invalidateQueries({ queryKey: ["schedule", service.scope] }),
+      ]),
   });
 }
 
@@ -66,7 +95,10 @@ export function useShiftLabel() {
     // A run of days in the week's order (Sat…Fri) reads as a range
     const first = DAYS.indexOf(days[0]);
     const run = days.every((d, i) => DAYS.indexOf(d) === first + i);
-    const label = run && days.length > 2 ? `${t(`dayShort.${days[0]}`)}–${t(`dayShort.${days.at(-1)}`)}` : days.map((d) => t(`dayShort.${d}`)).join(" ");
+    const label =
+      run && days.length > 2
+        ? `${t(`dayShort.${days[0]}`)}–${t(`dayShort.${days.at(-1)}`)}`
+        : days.map((d) => t(`dayShort.${d}`)).join(" ");
     const varies = Object.keys(shift.hours ?? {}).length > 0;
     return `${label} · ${shift.from}–${shift.to}${varies ? ` (${t("varies")})` : ""}`;
   };
@@ -108,9 +140,23 @@ export function TeamView({ service, useErrors, canManage, title, description, ba
             <Spinner label={tc("loading")} />
           </div>
         ) : isError ? (
-          <StateMessage icon={AlertCircle} title={t("loadFailed")} description={errorMessage(error)} action={<Button variant="secondary" onClick={() => refetch()}>{tc("retry")}</Button>} />
+          <StateMessage
+            icon={AlertCircle}
+            title={t("loadFailed")}
+            description={errorMessage(error)}
+            action={
+              <Button variant="secondary" onClick={() => refetch()}>
+                {tc("retry")}
+              </Button>
+            }
+          />
         ) : members.length === 0 ? (
-          <StateMessage icon={UsersRound} title={t("empty")} description={t("emptyText")} action={canManage && <Button onClick={openNew}>{t("add")}</Button>} />
+          <StateMessage
+            icon={UsersRound}
+            title={t("empty")}
+            description={t("emptyText")}
+            action={canManage && <Button onClick={openNew}>{t("add")}</Button>}
+          />
         ) : (
           <Table>
             <thead>
@@ -134,18 +180,28 @@ export function TeamView({ service, useErrors, canManage, title, description, ba
                     className="hover:bg-paper/60 focus-visible:bg-paper/60 cursor-pointer outline-none"
                   >
                     <Td>
-                      <span className="text-ink block font-medium">{pick(locale, m.name, m.nameAr)}</span>
-                      <span className="text-muted block text-[12.5px]">{[m.jobTitle, m.phone].filter(Boolean).join(" · ") || "—"}</span>
+                      <span className="text-ink block font-medium">
+                        {pick(locale, m.name, m.nameAr)}
+                      </span>
+                      <span className="text-muted block text-[12.5px]">
+                        {[m.jobTitle, m.phone].filter(Boolean).join(" · ") || "—"}
+                      </span>
                     </Td>
                     <Td className="whitespace-nowrap">
                       <span className="text-ink" dir="ltr">
                         {shiftLabel(m.shift)}
                       </span>
-                      {m.daysOff.length > 0 && <span className="text-muted block text-[12px]">{t("daysOffCount", { count: m.daysOff.length })}</span>}
+                      {m.daysOff.length > 0 && (
+                        <span className="text-muted block text-[12px]">
+                          {t("daysOffCount", { count: m.daysOff.length })}
+                        </span>
+                      )}
                     </Td>
                     <Td className="text-muted max-md:hidden">
                       {m.skills.length ? (
-                        <span className="line-clamp-2 text-[13px]">{m.skills.map(serviceName).join(", ")}</span>
+                        <span className="line-clamp-2 text-[13px]">
+                          {m.skills.map(serviceName).join(", ")}
+                        </span>
                       ) : (
                         <span className="text-warning text-[13px]">{t("noSkills")}</span>
                       )}
@@ -156,8 +212,17 @@ export function TeamView({ service, useErrors, canManage, title, description, ba
                       </Badge>
                     </Td>
                     {canManage && (
-                      <Td className="text-end" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-                        <MemberActions member={m} service={service} errorMessage={errorMessage} basePath={basePath} />
+                      <Td
+                        className="text-end"
+                        onClick={(e) => e.stopPropagation()}
+                        onKeyDown={(e) => e.stopPropagation()}
+                      >
+                        <MemberActions
+                          member={m}
+                          service={service}
+                          errorMessage={errorMessage}
+                          basePath={basePath}
+                        />
                       </Td>
                     )}
                   </tr>
@@ -171,7 +236,24 @@ export function TeamView({ service, useErrors, canManage, title, description, ba
   );
 }
 
-const EMPTY = { name: "", nameAr: "", phone: "", jobTitle: "", skills: [], shift: { days: ["sat", "sun", "mon", "tue", "wed", "thu"], from: "08:00", to: "17:00", hours: {}, dates: {} }, daysOff: [], status: "active", notes: "" };
+const EMPTY = {
+  name: "",
+  nameAr: "",
+  phone: "",
+  jobTitle: "",
+  jobTitleAr: "",
+  skills: [],
+  shift: {
+    days: ["sat", "sun", "mon", "tue", "wed", "thu"],
+    from: "08:00",
+    to: "17:00",
+    hours: {},
+    dates: {},
+  },
+  daysOff: [],
+  status: "active",
+  notes: "",
+};
 
 function MemberForm({ service, useErrors, member, services, canManage, onDone }) {
   const t = useTranslations("team");
@@ -181,15 +263,28 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
   const [confirm, confirmDialog] = useConfirm();
   const save = useTeamChange(service, member ? service.update : service.create);
   const remove = useTeamChange(service, service.remove);
-  const [v, setV] = useState(() => (member ? { ...EMPTY, ...member, shift: { ...EMPTY.shift, ...member.shift } } : EMPTY));
+  const [v, setV] = useState(() =>
+    member ? { ...EMPTY, ...member, shift: { ...EMPTY.shift, ...member.shift } } : EMPTY,
+  );
   const [dayOff, setDayOff] = useState({ from: "", to: "" });
   const format = useFormatter();
   // "1 – 14 Dec 2026", or one day
   const spanLabel = (from, to) => {
     const d = (x) => new Date(x + "T12:00:00Z");
     return from === to
-      ? format.dateTime(d(from), { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })
-      : format.dateTimeRange(d(from), d(to), { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+      ? format.dateTime(d(from), {
+          weekday: "short",
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+          timeZone: "UTC",
+        })
+      : format.dateTimeRange(d(from), d(to), {
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+          timeZone: "UTC",
+        });
   };
   // Other hours on some weekdays (shown when it has some), and the date being added with its hours
   const [perDay, setPerDay] = useState(() => Object.keys(member?.shift?.hours ?? {}).length > 0);
@@ -197,10 +292,14 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
   const [error, setError] = useState(null);
   const set = (key) => (e) => setV((s) => ({ ...s, [key]: e.target.value }));
   const setShift = (patch) => setV((s) => ({ ...s, shift: { ...s.shift, ...patch } }));
-  const toggle = (list, value) => (list.includes(value) ? list.filter((x) => x !== value) : [...list, value]);
+  const toggle = (list, value) =>
+    list.includes(value) ? list.filter((x) => x !== value) : [...list, value];
   // The services, by category
   const groups = services.reduce((acc, s) => {
-    (acc[s.categoryKey] ??= { name: pick(locale, s.categoryEn, s.categoryAr), items: [] }).items.push(s);
+    (acc[s.categoryKey] ??= {
+      name: pick(locale, s.categoryEn, s.categoryAr),
+      items: [],
+    }).items.push(s);
     return acc;
   }, {});
 
@@ -213,13 +312,20 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
       nameAr: v.nameAr.trim(),
       phone: v.phone.trim(),
       jobTitle: v.jobTitle.trim(),
+      jobTitleAr: (v.jobTitleAr ?? "").trim(),
       skills: v.skills,
       shift: {
         days: DAYS.filter((d) => v.shift.days.includes(d)),
         from: v.shift.from,
         to: v.shift.to,
         // A weekday's own hours only when it's worked and they differ (turned off: the usual hours everywhere)
-        hours: perDay ? Object.fromEntries(Object.entries(v.shift.hours ?? {}).filter(([d, h]) => v.shift.days.includes(d) && h.from < h.to)) : {},
+        hours: perDay
+          ? Object.fromEntries(
+              Object.entries(v.shift.hours ?? {}).filter(
+                ([d, h]) => v.shift.days.includes(d) && h.from < h.to,
+              ),
+            )
+          : {},
         dates: v.shift.dates ?? {},
       },
       daysOff: [...v.daysOff].sort(),
@@ -235,7 +341,14 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
     });
   };
   const removeMember = async () => {
-    if (!(await confirm({ title: t("remove.title"), description: t("remove.text", { name: member.name }), confirmLabel: t("remove.button") }))) return;
+    if (
+      !(await confirm({
+        title: t("remove.title"),
+        description: t("remove.text", { name: member.name }),
+        confirmLabel: t("remove.button"),
+      }))
+    )
+      return;
     remove.mutate(member.id, {
       onSuccess: () => {
         toast.success(t("removed", { name: member.name }));
@@ -248,7 +361,9 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
   const chip = (on) =>
     cn(
       "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[13px] font-medium transition-colors",
-      on ? "border-brand bg-brand-soft text-brand-strong" : "border-line text-ink/80 hover:bg-paper",
+      on
+        ? "border-brand bg-brand-soft text-brand-strong"
+        : "border-line text-ink/80 hover:bg-paper",
     );
   const section = "border-line bg-surface rounded-2xl border p-4 sm:p-5";
   const heading = (title, extra) => (
@@ -264,7 +379,7 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
         {/* Who: one row on wide screens */}
         <section className={section}>
           {heading(t("details"))}
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
             <Field label={`${t("name")} *`} htmlFor="tm-name">
               <Input id="tm-name" value={v.name} onChange={set("name")} />
             </Field>
@@ -272,7 +387,22 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
               <Input id="tm-name-ar" dir="rtl" value={v.nameAr} onChange={set("nameAr")} />
             </Field>
             <Field label={t("jobTitle")} htmlFor="tm-title">
-              <Input id="tm-title" value={v.jobTitle} onChange={set("jobTitle")} placeholder={t("jobTitleHint")} />
+              <Input
+                id="tm-title"
+                value={v.jobTitle}
+                onChange={set("jobTitle")}
+                placeholder={t("jobTitleHint")}
+              />
+            </Field>
+            <Field label={t("jobTitleAr")} htmlFor="tm-title-ar">
+              <Input
+                id="tm-title-ar"
+                dir="rtl"
+                lang="ar"
+                maxLength={80}
+                value={v.jobTitleAr ?? ""}
+                onChange={set("jobTitleAr")}
+              />
             </Field>
             <Field label={t("phone")} htmlFor="tm-phone">
               <Input id="tm-phone" type="tel" dir="ltr" value={v.phone} onChange={set("phone")} />
@@ -282,31 +412,57 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
 
         {/* When: the days and the hours on one row */}
         <section className={section}>
-          {heading(`${t("shift")} *`, <span className="text-muted text-[12.5px]">{t("shiftHint")}</span>)}
+          {heading(
+            `${t("shift")} *`,
+            <span className="text-muted text-[12.5px]">{t("shiftHint")}</span>,
+          )}
           <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
             <div className="flex flex-wrap gap-1.5" role="group" aria-label={t("shift")}>
               {DAYS.map((d) => (
-                <button key={d} type="button" aria-pressed={v.shift.days.includes(d)} onClick={() => setShift({ days: toggle(v.shift.days, d) })} className={cn(chip(v.shift.days.includes(d)), "min-w-14 justify-center")}>
+                <button
+                  key={d}
+                  type="button"
+                  aria-pressed={v.shift.days.includes(d)}
+                  onClick={() => setShift({ days: toggle(v.shift.days, d) })}
+                  className={cn(chip(v.shift.days.includes(d)), "min-w-14 justify-center")}
+                >
                   {t(`dayShort.${d}`)}
                 </button>
               ))}
             </div>
             <div className="flex items-end gap-2">
               <Field label={t("from")} htmlFor="tm-from" className="w-32">
-                <Input id="tm-from" type="time" dir="ltr" value={v.shift.from} onChange={(e) => setShift({ from: e.target.value })} />
+                <Input
+                  id="tm-from"
+                  type="time"
+                  dir="ltr"
+                  value={v.shift.from}
+                  onChange={(e) => setShift({ from: e.target.value })}
+                />
               </Field>
               <span className="text-muted pb-2.5" aria-hidden>
                 –
               </span>
               <Field label={t("to")} htmlFor="tm-to" className="w-32">
-                <Input id="tm-to" type="time" dir="ltr" value={v.shift.to} onChange={(e) => setShift({ to: e.target.value })} />
+                <Input
+                  id="tm-to"
+                  type="time"
+                  dir="ltr"
+                  value={v.shift.to}
+                  onChange={(e) => setShift({ to: e.target.value })}
+                />
               </Field>
             </div>
           </div>
 
           {/* Other hours on some weekdays */}
           <label className="text-ink mt-4 inline-flex cursor-pointer items-center gap-2 text-[13px] font-medium">
-            <input type="checkbox" className="size-4 accent-[var(--color-brand)]" checked={perDay} onChange={(e) => setPerDay(e.target.checked)} />
+            <input
+              type="checkbox"
+              className="size-4 accent-[var(--color-brand)]"
+              checked={perDay}
+              onChange={(e) => setPerDay(e.target.checked)}
+            />
             {t("perDay")}
           </label>
           {perDay && (
@@ -324,13 +480,35 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
                   });
                 };
                 return (
-                  <div key={d} className={cn("border-line flex items-center gap-2 rounded-xl border px-3 py-2", own && "border-brand bg-brand-soft/30")}>
-                    <span className="text-ink w-16 shrink-0 text-[13px] font-semibold">{t(`dayShort.${d}`)}</span>
-                    <Input type="time" dir="ltr" className="h-9 min-w-0 flex-1" value={h.from} onChange={(e) => setDay({ from: e.target.value })} aria-label={`${t(`dayShort.${d}`)} ${t("from")}`} />
+                  <div
+                    key={d}
+                    className={cn(
+                      "border-line flex items-center gap-2 rounded-xl border px-3 py-2",
+                      own && "border-brand bg-brand-soft/30",
+                    )}
+                  >
+                    <span className="text-ink w-16 shrink-0 text-[13px] font-semibold">
+                      {t(`dayShort.${d}`)}
+                    </span>
+                    <Input
+                      type="time"
+                      dir="ltr"
+                      className="h-9 min-w-0 flex-1"
+                      value={h.from}
+                      onChange={(e) => setDay({ from: e.target.value })}
+                      aria-label={`${t(`dayShort.${d}`)} ${t("from")}`}
+                    />
                     <span className="text-muted" aria-hidden>
                       –
                     </span>
-                    <Input type="time" dir="ltr" className="h-9 min-w-0 flex-1" value={h.to} onChange={(e) => setDay({ to: e.target.value })} aria-label={`${t(`dayShort.${d}`)} ${t("to")}`} />
+                    <Input
+                      type="time"
+                      dir="ltr"
+                      className="h-9 min-w-0 flex-1"
+                      value={h.to}
+                      onChange={(e) => setDay({ to: e.target.value })}
+                      aria-label={`${t(`dayShort.${d}`)} ${t("to")}`}
+                    />
                   </div>
                 );
               })}
@@ -342,14 +520,44 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
             <p className="text-ink text-[13px] font-semibold">{t("dates")}</p>
             <p className="text-muted mb-2.5 text-[12.5px]">{t("datesHint")}</p>
             <div className="flex flex-wrap items-center gap-2">
-              <Input type="date" dir="ltr" className="w-44" value={special.day} onChange={(e) => setSpecial((x) => ({ ...x, day: e.target.value }))} aria-label={t("date")} />
-              <Input type="time" dir="ltr" className="w-32" value={special.from} onChange={(e) => setSpecial((x) => ({ ...x, from: e.target.value }))} aria-label={t("from")} />
-              <Input type="time" dir="ltr" className="w-32" value={special.to} onChange={(e) => setSpecial((x) => ({ ...x, to: e.target.value }))} aria-label={t("to")} />
+              <Input
+                type="date"
+                dir="ltr"
+                className="w-44"
+                value={special.day}
+                onChange={(e) => setSpecial((x) => ({ ...x, day: e.target.value }))}
+                aria-label={t("date")}
+              />
+              <Input
+                type="time"
+                dir="ltr"
+                className="w-32"
+                value={special.from}
+                onChange={(e) => setSpecial((x) => ({ ...x, from: e.target.value }))}
+                aria-label={t("from")}
+              />
+              <Input
+                type="time"
+                dir="ltr"
+                className="w-32"
+                value={special.to}
+                onChange={(e) => setSpecial((x) => ({ ...x, to: e.target.value }))}
+                aria-label={t("to")}
+              />
               <Button
                 variant="secondary"
                 disabled={!special.day || !(special.from < special.to)}
                 onClick={() => {
-                  setV((s) => ({ ...s, shift: { ...s.shift, dates: { ...(s.shift.dates ?? {}), [special.day]: { from: special.from, to: special.to } } } }));
+                  setV((s) => ({
+                    ...s,
+                    shift: {
+                      ...s.shift,
+                      dates: {
+                        ...(s.shift.dates ?? {}),
+                        [special.day]: { from: special.from, to: special.to },
+                      },
+                    },
+                  }));
                   setSpecial((x) => ({ ...x, day: "" }));
                 }}
               >
@@ -362,11 +570,25 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
                 {Object.entries(v.shift.dates)
                   .sort(([a], [b]) => a.localeCompare(b))
                   .map(([d, h]) => (
-                    <span key={d} className="border-brand/40 bg-brand-soft/40 text-ink inline-flex items-center gap-1 rounded-full border py-0.5 ps-2.5 pe-1 text-[12.5px]" dir="ltr">
+                    <span
+                      key={d}
+                      className="border-brand/40 bg-brand-soft/40 text-ink inline-flex items-center gap-1 rounded-full border py-0.5 ps-2.5 pe-1 text-[12.5px]"
+                      dir="ltr"
+                    >
                       {d} · {h.from}–{h.to}
                       <button
                         type="button"
-                        onClick={() => setV((s) => ({ ...s, shift: { ...s.shift, dates: Object.fromEntries(Object.entries(s.shift.dates).filter(([x]) => x !== d)) } }))}
+                        onClick={() =>
+                          setV((s) => ({
+                            ...s,
+                            shift: {
+                              ...s.shift,
+                              dates: Object.fromEntries(
+                                Object.entries(s.shift.dates).filter(([x]) => x !== d),
+                              ),
+                            },
+                          }))
+                        }
                         aria-label={t("removeDate", { day: d })}
                         className="hover:bg-ink/10 rounded-full p-0.5"
                       >
@@ -384,7 +606,12 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
           {/* What: the services, as chips by category */}
           <section className={section}>
-            {heading(t("skills"), <span className="text-muted text-[12.5px]">{t("skillsCount", { count: v.skills.length })}</span>)}
+            {heading(
+              t("skills"),
+              <span className="text-muted text-[12.5px]">
+                {t("skillsCount", { count: v.skills.length })}
+              </span>,
+            )}
             <p className="text-muted -mt-1.5 mb-3 text-[12.5px]">{t("skillsHint")}</p>
             {services.length === 0 ? (
               <p className="text-muted text-sm">{t("noServices")}</p>
@@ -406,7 +633,14 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
                         <button
                           type="button"
                           className="text-brand text-[12.5px] font-medium hover:underline disabled:opacity-50"
-                          onClick={() => setV((x) => ({ ...x, skills: all ? x.skills.filter((k) => !keys.includes(k)) : [...new Set([...x.skills, ...keys])] }))}
+                          onClick={() =>
+                            setV((x) => ({
+                              ...x,
+                              skills: all
+                                ? x.skills.filter((k) => !keys.includes(k))
+                                : [...new Set([...x.skills, ...keys])],
+                            }))
+                          }
                         >
                           {all ? t("clearAll") : t("selectAll")}
                         </button>
@@ -415,7 +649,15 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
                         {g.items.map((s) => {
                           const on = v.skills.includes(s.key);
                           return (
-                            <button key={s.key} type="button" aria-pressed={on} onClick={() => setV((x) => ({ ...x, skills: toggle(x.skills, s.key) }))} className={chip(on)}>
+                            <button
+                              key={s.key}
+                              type="button"
+                              aria-pressed={on}
+                              onClick={() =>
+                                setV((x) => ({ ...x, skills: toggle(x.skills, s.key) }))
+                              }
+                              className={chip(on)}
+                            >
                               {on && <Check className="size-3.5" aria-hidden />}
                               {pick(locale, s.nameEn, s.nameAr)}
                             </button>
@@ -435,29 +677,66 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
               {heading(t("daysOff"))}
               <p className="text-muted -mt-1.5 mb-3 text-[12.5px]">{t("daysOffHint")}</p>
               <div className="grid grid-cols-2 gap-2">
-                <Input type="date" dir="ltr" value={dayOff.from} onChange={(e) => setDayOff((x) => ({ from: e.target.value, to: x.to && x.to >= e.target.value ? x.to : "" }))} aria-label={t("offFrom")} />
-                <Input type="date" dir="ltr" min={dayOff.from || undefined} value={dayOff.to} onChange={(e) => setDayOff((x) => ({ ...x, to: e.target.value }))} aria-label={t("offTo")} />
+                <Input
+                  type="date"
+                  dir="ltr"
+                  value={dayOff.from}
+                  onChange={(e) =>
+                    setDayOff((x) => ({
+                      from: e.target.value,
+                      to: x.to && x.to >= e.target.value ? x.to : "",
+                    }))
+                  }
+                  aria-label={t("offFrom")}
+                />
+                <Input
+                  type="date"
+                  dir="ltr"
+                  min={dayOff.from || undefined}
+                  value={dayOff.to}
+                  onChange={(e) => setDayOff((x) => ({ ...x, to: e.target.value }))}
+                  aria-label={t("offTo")}
+                />
               </div>
               <Button
                 variant="secondary"
                 className="mt-2 w-full"
-                disabled={!dayOff.from || (dayOff.to && dayOff.to < dayOff.from) || rangeDays(dayOff.from, dayOff.to).length > 92}
+                disabled={
+                  !dayOff.from ||
+                  (dayOff.to && dayOff.to < dayOff.from) ||
+                  rangeDays(dayOff.from, dayOff.to).length > 92
+                }
                 onClick={() => {
-                  setV((s) => ({ ...s, daysOff: [...new Set([...s.daysOff, ...rangeDays(dayOff.from, dayOff.to)])].sort() }));
+                  setV((s) => ({
+                    ...s,
+                    daysOff: [
+                      ...new Set([...s.daysOff, ...rangeDays(dayOff.from, dayOff.to)]),
+                    ].sort(),
+                  }));
                   setDayOff({ from: "", to: "" });
                 }}
               >
                 <Plus className="size-4" aria-hidden />
-                {dayOff.to && dayOff.to > dayOff.from ? t("addDaysOff", { count: rangeDays(dayOff.from, dayOff.to).length }) : t("addDayOff")}
+                {dayOff.to && dayOff.to > dayOff.from
+                  ? t("addDaysOff", { count: rangeDays(dayOff.from, dayOff.to).length })
+                  : t("addDayOff")}
               </Button>
               {v.daysOff.length > 0 ? (
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {groupDays(v.daysOff).map(([from, to]) => (
-                    <span key={from} className="bg-paper border-line inline-flex items-center gap-1 rounded-full border py-0.5 ps-2.5 pe-1 text-[12.5px]">
+                    <span
+                      key={from}
+                      className="bg-paper border-line inline-flex items-center gap-1 rounded-full border py-0.5 ps-2.5 pe-1 text-[12.5px]"
+                    >
                       {spanLabel(from, to)}
                       <button
                         type="button"
-                        onClick={() => setV((s) => ({ ...s, daysOff: s.daysOff.filter((x) => x < from || x > to) }))}
+                        onClick={() =>
+                          setV((s) => ({
+                            ...s,
+                            daysOff: s.daysOff.filter((x) => x < from || x > to),
+                          }))
+                        }
                         aria-label={t("removeDayOff", { day: spanLabel(from, to) })}
                         className="hover:bg-ink/10 rounded-full p-0.5"
                       >
@@ -474,7 +753,11 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
             {/* Status and notes */}
             <section className={section}>
               {heading(t("status"))}
-              <div className="bg-paper flex rounded-full p-0.5" role="radiogroup" aria-label={t("status")}>
+              <div
+                className="bg-paper flex rounded-full p-0.5"
+                role="radiogroup"
+                aria-label={t("status")}
+              >
                 {["active", "inactive"].map((s) => (
                   <button
                     key={s}
@@ -482,7 +765,10 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
                     role="radio"
                     aria-checked={v.status === s}
                     onClick={() => setV((x) => ({ ...x, status: s }))}
-                    className={cn("h-8 flex-1 rounded-full text-[13px] font-semibold", v.status === s ? "bg-surface text-ink shadow-sm" : "text-muted")}
+                    className={cn(
+                      "h-8 flex-1 rounded-full text-[13px] font-semibold",
+                      v.status === s ? "bg-surface text-ink shadow-sm" : "text-muted",
+                    )}
                   >
                     {t(`statuses.${s}`)}
                   </button>
@@ -490,7 +776,15 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
               </div>
               <p className="text-muted mt-2 text-[12.5px]">{t("statusHint")}</p>
               <Field label={t("notes")} htmlFor="tm-notes" className="mt-4">
-                <textarea id="tm-notes" rows={3} maxLength={1000} className={cn(controlClass, "h-auto min-h-20 py-2")} value={v.notes} onChange={set("notes")} dir="auto" />
+                <textarea
+                  id="tm-notes"
+                  rows={3}
+                  maxLength={1000}
+                  className={cn(controlClass, "h-auto min-h-20 py-2")}
+                  value={v.notes}
+                  onChange={set("notes")}
+                  dir="auto"
+                />
               </Field>
             </section>
           </div>
@@ -505,7 +799,12 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
       {canManage && (
         <div className="border-line bg-paper/95 sticky bottom-0 z-10 -mx-1 mt-4 flex flex-wrap items-center justify-end gap-2 rounded-2xl border px-4 py-3 backdrop-blur">
           {member && (
-            <Button variant="ghost" className="text-danger me-auto" loading={remove.isPending} onClick={removeMember}>
+            <Button
+              variant="ghost"
+              className="text-danger me-auto"
+              loading={remove.isPending}
+              onClick={removeMember}
+            >
               {t("remove.button")}
             </Button>
           )}
@@ -536,10 +835,17 @@ export function MemberPage({ service, useErrors, canManage, id, basePath, listLa
   const adding = id === "new";
   const member = adding ? null : data?.members.find((m) => m.id === id);
   const back = () => router.push(basePath);
-  const name = adding ? t("addTitle") : member ? pick(locale, member.name, member.nameAr) : t("editTitle");
+  const name = adding
+    ? t("addTitle")
+    : member
+      ? pick(locale, member.name, member.nameAr)
+      : t("editTitle");
   return (
     <>
-      <Breadcrumbs items={[{ label: listLabel, href: basePath }, { label: name }]} label={tc("breadcrumb")} />
+      <Breadcrumbs
+        items={[{ label: listLabel, href: basePath }, { label: name }]}
+        label={tc("breadcrumb")}
+      />
       <div className="mb-5 flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1">
           <h1 className="text-ink text-xl font-semibold">{name}</h1>
@@ -551,13 +857,45 @@ export function MemberPage({ service, useErrors, canManage, id, basePath, listLa
           <Spinner label={tc("loading")} />
         </div>
       ) : isError ? (
-        <StateMessage icon={AlertCircle} title={t("loadFailed")} description={errorMessage(error)} action={<Button variant="secondary" onClick={() => refetch()}>{tc("retry")}</Button>} />
+        <StateMessage
+          icon={AlertCircle}
+          title={t("loadFailed")}
+          description={errorMessage(error)}
+          action={
+            <Button variant="secondary" onClick={() => refetch()}>
+              {tc("retry")}
+            </Button>
+          }
+        />
       ) : !adding && !member ? (
-        <StateMessage icon={UsersRound} title={t("notFound")} action={<Button variant="secondary" onClick={back}>{t("back")}</Button>} />
+        <StateMessage
+          icon={UsersRound}
+          title={t("notFound")}
+          action={
+            <Button variant="secondary" onClick={back}>
+              {t("back")}
+            </Button>
+          }
+        />
       ) : (
         <div>
-          {member && service.loginOn && <AppLogin service={service} member={member} canManage={canManage} errorMessage={errorMessage} />}
-          <MemberForm key={member?.id ?? "new"} service={service} useErrors={useErrors} member={member} services={data.services} canManage={canManage && (adding || member)} onDone={back} />
+          {member && service.loginOn && (
+            <AppLogin
+              service={service}
+              member={member}
+              canManage={canManage}
+              errorMessage={errorMessage}
+            />
+          )}
+          <MemberForm
+            key={member?.id ?? "new"}
+            service={service}
+            useErrors={useErrors}
+            member={member}
+            services={data.services}
+            canManage={canManage && (adding || member)}
+            onDone={back}
+          />
         </div>
       )}
     </>
@@ -595,10 +933,20 @@ function AppLogin({ service, member, canManage, errorMessage }) {
     );
   };
   const off = async () => {
-    if (!(await confirm({ title: t("offTitle"), description: t("offText"), confirmLabel: t("off") }))) return;
-    turnOff.mutate(member.id, { onSuccess: () => toast.success(t("turnedOff")), onError: (err) => toast.error(errorMessage(err)) });
+    if (
+      !(await confirm({ title: t("offTitle"), description: t("offText"), confirmLabel: t("off") }))
+    )
+      return;
+    turnOff.mutate(member.id, {
+      onSuccess: () => toast.success(t("turnedOff")),
+      onError: (err) => toast.error(errorMessage(err)),
+    });
   };
-  const copy = (text) => navigator.clipboard?.writeText(text).then(() => toast.success(t("copied")), () => undefined);
+  const copy = (text) =>
+    navigator.clipboard?.writeText(text).then(
+      () => toast.success(t("copied")),
+      () => undefined,
+    );
   return (
     <section className="border-line bg-surface mb-4 rounded-2xl border p-4 sm:p-5">
       <div className="flex flex-wrap items-center gap-3">
@@ -608,11 +956,26 @@ function AppLogin({ service, member, canManage, errorMessage }) {
         <div className="min-w-0 flex-1">
           <h2 className="text-ink flex items-center gap-2 text-[15px] font-semibold">
             {t("title")}
-            <Badge tone={login.enabled ? "success" : "neutral"}>{t(login.enabled ? "on" : "offBadge")}</Badge>
+            <Badge tone={login.enabled ? "success" : "neutral"}>
+              {t(login.enabled ? "on" : "offBadge")}
+            </Badge>
           </h2>
           <p className="text-muted text-[12.5px]">
             {login.enabled
-              ? [t("employeeId", { id: login.employeeId }), login.lastLoginAt ? t("lastLogin", { when: format.dateTime(new Date(login.lastLoginAt), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) }) : t("neverSignedIn")].join(" · ")
+              ? [
+                  t("employeeId", { id: login.employeeId }),
+                  login.lastLoginAt
+                    ? t("lastLogin", {
+                        when: format.dateTime(new Date(login.lastLoginAt), {
+                          day: "numeric",
+                          month: "short",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                          hour12: false,
+                        }),
+                      })
+                    : t("neverSignedIn"),
+                ].join(" · ")
               : t("hint")}
           </p>
         </div>
@@ -624,7 +987,13 @@ function AppLogin({ service, member, canManage, errorMessage }) {
                   <KeyRound className="size-4" aria-hidden />
                   {t("newPassword")}
                 </Button>
-                <Button variant="ghost" size="sm" className="text-danger" loading={turnOff.isPending} onClick={off}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-danger"
+                  loading={turnOff.isPending}
+                  onClick={off}
+                >
                   {t("off")}
                 </Button>
               </>
@@ -645,14 +1014,22 @@ function AppLogin({ service, member, canManage, errorMessage }) {
               [t("employeeIdLabel"), shown.employeeId],
               [t("passwordLabel"), shown.password],
             ].map(([label, value]) => (
-              <div key={label} className="bg-surface border-line flex items-center justify-between gap-2 rounded-lg border px-3 py-2">
+              <div
+                key={label}
+                className="bg-surface border-line flex items-center justify-between gap-2 rounded-lg border px-3 py-2"
+              >
                 <div>
                   <dt className="text-muted text-[11.5px]">{label}</dt>
                   <dd className="text-ink font-mono text-[15px] font-semibold" dir="ltr">
                     {value}
                   </dd>
                 </div>
-                <button type="button" onClick={() => copy(value)} className="text-muted hover:text-ink rounded-md p-1.5" aria-label={t("copy")}>
+                <button
+                  type="button"
+                  onClick={() => copy(value)}
+                  className="text-muted hover:text-ink rounded-md p-1.5"
+                  aria-label={t("copy")}
+                >
                   <Copy className="size-4" aria-hidden />
                 </button>
               </div>
@@ -666,16 +1043,34 @@ function AppLogin({ service, member, canManage, errorMessage }) {
       )}
 
       {dialog && (
-        <Dialog open onClose={() => setDialog(false)} title={t(login.enabled ? "newPassword" : "turnOn")} description={t("dialogText")} closeLabel={tc("close")}>
+        <Dialog
+          open
+          onClose={() => setDialog(false)}
+          title={t(login.enabled ? "newPassword" : "turnOn")}
+          description={t("dialogText")}
+          closeLabel={tc("close")}
+        >
           <form onSubmit={submit} noValidate className="flex flex-col gap-4">
             <Field label={t("ownPassword")} htmlFor="tl-password" hint={t("ownPasswordHint")}>
-              <Input id="tl-password" type="text" autoComplete="off" dir="ltr" value={own} onChange={(e) => setOwn(e.target.value)} maxLength={100} />
+              <Input
+                id="tl-password"
+                type="text"
+                autoComplete="off"
+                dir="ltr"
+                value={own}
+                onChange={(e) => setOwn(e.target.value)}
+                maxLength={100}
+              />
             </Field>
             <div className="flex justify-end gap-2">
               <Button variant="secondary" onClick={() => setDialog(false)}>
                 {tc("cancel")}
               </Button>
-              <Button type="submit" loading={turnOn.isPending} disabled={own.trim().length > 0 && own.trim().length < 8}>
+              <Button
+                type="submit"
+                loading={turnOn.isPending}
+                disabled={own.trim().length > 0 && own.trim().length < 8}
+              >
                 {own.trim() ? t("save") : t("makeOne")}
               </Button>
             </div>
@@ -700,11 +1095,24 @@ function MemberActions({ member, service, errorMessage, basePath }) {
   const flip = () =>
     change.mutate(
       { id: member.id, status: active ? "inactive" : "active" },
-      { onSuccess: () => toast.success(t(active ? "deactivated" : "activated", { name })), onError: (err) => toast.error(errorMessage(err)) },
+      {
+        onSuccess: () => toast.success(t(active ? "deactivated" : "activated", { name })),
+        onError: (err) => toast.error(errorMessage(err)),
+      },
     );
   const removeMember = async () => {
-    if (!(await confirm({ title: t("remove.title"), description: t("remove.text", { name }), confirmLabel: t("remove.button") }))) return;
-    remove.mutate(member.id, { onSuccess: () => toast.success(t("removed", { name })), onError: (err) => toast.error(errorMessage(err)) });
+    if (
+      !(await confirm({
+        title: t("remove.title"),
+        description: t("remove.text", { name }),
+        confirmLabel: t("remove.button"),
+      }))
+    )
+      return;
+    remove.mutate(member.id, {
+      onSuccess: () => toast.success(t("removed", { name })),
+      onError: (err) => toast.error(errorMessage(err)),
+    });
   };
   return (
     <>
@@ -712,10 +1120,33 @@ function MemberActions({ member, service, errorMessage, basePath }) {
         title={t("action")}
         label={t("actionsFor", { name })}
         items={[
-          { key: "open", label: t("openEdit"), icon: UserPen, onClick: () => router.push(basePath + "/" + member.id) },
-          { key: "schedule", label: t("scheduleTitle"), icon: CalendarDays, onClick: () => router.push(basePath.replace(/team$/, "schedule")) },
-          { key: "status", label: t(active ? "makeInactive" : "makeActive"), icon: active ? PowerOff : Power, onClick: flip, disabled: change.isPending },
-          { key: "remove", label: t("remove.button"), icon: Trash2, onClick: removeMember, danger: true, disabled: remove.isPending },
+          {
+            key: "open",
+            label: t("openEdit"),
+            icon: UserPen,
+            onClick: () => router.push(basePath + "/" + member.id),
+          },
+          {
+            key: "schedule",
+            label: t("scheduleTitle"),
+            icon: CalendarDays,
+            onClick: () => router.push(basePath.replace(/team$/, "schedule")),
+          },
+          {
+            key: "status",
+            label: t(active ? "makeInactive" : "makeActive"),
+            icon: active ? PowerOff : Power,
+            onClick: flip,
+            disabled: change.isPending,
+          },
+          {
+            key: "remove",
+            label: t("remove.button"),
+            icon: Trash2,
+            onClick: removeMember,
+            danger: true,
+            disabled: remove.isPending,
+          },
         ]}
       />
       {confirmDialog}
@@ -730,19 +1161,31 @@ function Uncovered({ services }) {
   const [all, setAll] = useState(false);
   const shown = all ? services : services.slice(0, 8);
   return (
-    <div role="status" className="border-warning/30 bg-warning-soft/50 mb-4 flex gap-3 rounded-2xl border px-4 py-3.5">
+    <div
+      role="status"
+      className="border-warning/30 bg-warning-soft/50 mb-4 flex gap-3 rounded-2xl border px-4 py-3.5"
+    >
       <AlertTriangle className="text-warning mt-0.5 size-5 shrink-0" aria-hidden />
       <div className="min-w-0 flex-1">
-        <p className="text-ink text-[14px] font-semibold">{t("uncoveredTitle", { count: services.length })}</p>
+        <p className="text-ink text-[14px] font-semibold">
+          {t("uncoveredTitle", { count: services.length })}
+        </p>
         <p className="text-muted mt-0.5 text-[13px]">{t("uncoveredText")}</p>
         <div className="mt-2.5 flex flex-wrap gap-1.5">
           {shown.map((s) => (
-            <span key={s.key} className="border-warning/30 bg-surface text-ink rounded-full border px-2.5 py-0.5 text-[12.5px]">
+            <span
+              key={s.key}
+              className="border-warning/30 bg-surface text-ink rounded-full border px-2.5 py-0.5 text-[12.5px]"
+            >
               {pick(locale, s.nameEn, s.nameAr)}
             </span>
           ))}
           {services.length > 8 && (
-            <button type="button" onClick={() => setAll((x) => !x)} className="text-brand px-1 text-[12.5px] font-medium hover:underline">
+            <button
+              type="button"
+              onClick={() => setAll((x) => !x)}
+              className="text-brand px-1 text-[12.5px] font-medium hover:underline"
+            >
               {all ? t("showLess") : t("showMore", { count: services.length - 8 })}
             </button>
           )}

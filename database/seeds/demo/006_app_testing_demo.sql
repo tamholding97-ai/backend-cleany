@@ -67,6 +67,14 @@ UPDATE company_staff SET login_enabled = true, password_hash = '$2b$12$yxld5D.8k
                           ('5a1d0000-0000-4000-8102-000000000001', 'E1003'), ('5a1d0000-0000-4000-8102-000000000002', 'E1004'));
 UPDATE members SET password_hash = '$2b$12$yxld5D.8kzYEUy9XvfG94eQ8jEhuaixNhBJTQ7tIzsJnvot20QBby', status = 'active'
  WHERE id = '5a1d0000-0000-4000-8201-000000000001' AND email = 'demo@cleany.qa';
+-- The Team app in Arabic: the test employees' job titles and the company logins' names
+UPDATE company_staff SET job_title_ar = CASE job_title WHEN 'Team leader' THEN 'قائدة الفريق' WHEN 'Cleaner' THEN 'عاملة نظافة' WHEN 'Technician' THEN 'فني' ELSE job_title_ar END
+ WHERE id IN ('5a1d0000-0000-4000-8002-000000000001', '5a1d0000-0000-4000-8002-000000000002', '5a1d0000-0000-4000-8102-000000000001', '5a1d0000-0000-4000-8102-000000000002')
+   AND job_title_ar = '';
+UPDATE company_users u SET name_ar = v.name_ar
+  FROM (VALUES ('ops@sidra.qa', 'Hamad Al Kuwari', 'حمد الكواري'), ('desk@sidra.qa', 'Reem Haddad', 'ريم حداد'), ('ops@cleany.qa', 'Noura Al Sulaiti', 'نورة السليطي')) AS v(email, name, name_ar)
+ WHERE u.email = v.email AND u.name = v.name AND u.name_ar = '';
+
 -- Joy also cleans sofas and carpets (Sidra's service priced by quotation), so she can take its site visits
 UPDATE company_staff SET skills = array_append(skills, 'deep_upholstery')
  WHERE id = '5a1d0000-0000-4000-8002-000000000002' AND NOT ('deep_upholstery' = ANY (skills));

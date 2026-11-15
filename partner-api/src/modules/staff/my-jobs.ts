@@ -25,7 +25,9 @@ const MY_JOBS = `
   SELECT b.id, b.ref, 'job' AS kind, b.status, b.start_at AS start_at, b.end_at AS end_at, b.completed_at AS done_at,
          b.category_key, c.name_en AS category_en, c.name_ar AS category_ar, b.contact_name, b.address,
          b.area_key, ar.name_en AS area_en, ar.name_ar AS area_ar,
-         CASE WHEN b.status = 'completed' THEN 'past' ELSE 'active' END AS tab
+         CASE WHEN b.status = 'completed' THEN 'past' ELSE 'active' END AS tab,
+         b.created_at, b.total AS money_total,
+         (SELECT COALESCE(sum(p.amount), 0) FROM booking_payments p WHERE p.booking_id = b.id AND p.kind = 'charge' AND p.status = 'succeeded') AS collected
     FROM booking_assignments a
     JOIN bookings b ON b.id = a.booking_id
     JOIN service_categories c ON c.key = b.category_key
@@ -35,7 +37,8 @@ const MY_JOBS = `
   SELECT b.id, b.ref, 'site_visit', b.status, v.start_at, v.end_at, v.inspected_at,
          b.category_key, c.name_en, c.name_ar, b.contact_name, b.address,
          b.area_key, ar.name_en, ar.name_ar,
-         CASE WHEN v.status = 'done' THEN 'past' ELSE 'active' END
+         CASE WHEN v.status = 'done' THEN 'past' ELSE 'active' END,
+         b.created_at, NULL::numeric, NULL::numeric
     FROM booking_site_visits v
     JOIN bookings b ON b.id = v.booking_id
     JOIN service_categories c ON c.key = b.category_key
@@ -45,7 +48,8 @@ const MY_JOBS = `
   SELECT o.id, o.ref, 'delivery', o.status, ${windowAt("from")}, ${windowAt("to")}, o.delivered_at,
          NULL, NULL, NULL, m.name, o.address,
          o.area_key, ar.name_en, ar.name_ar,
-         CASE WHEN o.status = 'delivered' THEN 'past' ELSE 'active' END
+         CASE WHEN o.status = 'delivered' THEN 'past' ELSE 'active' END,
+         o.created_at, NULL::numeric, NULL::numeric
     FROM shop_orders o
     JOIN members m ON m.id = o.member_id
     LEFT JOIN service_areas ar ON ar.key = o.area_key
@@ -59,6 +63,9 @@ interface Row {
   start_at: Date | null;
   end_at: Date | null;
   done_at: Date | null;
+  created_at: Date;
+  money_total: string | null;
+  collected: string | null;
   category_key: string | null;
   category_en: string | null;
   category_ar: string | null;
@@ -139,6 +146,14 @@ export const jobsRoute = staffRoute(
           startOpensAt: r.kind === "job" && r.start_at ? new Date(r.start_at.getTime() - START_OPENS_MINUTES * 60_000).toISOString() : null,
           /** Past: when the job was finished, or the visit inspected */
           doneAt: iso(r.done_at),
+          /** When the order (or shop order) was made */
+          createdAt: iso(r.created_at),
+          /** A job: its total, what the team collected and what's still owed (balance above 0: collect it, a done job
+           *  in Past too); null for a site visit or a delivery (a delivery: `delivery.payment`) */
+          money:
+            r.kind === "job" && r.money_total !== null
+              ? { total: Number(r.money_total), collected: Number(r.collected ?? 0), balance: Math.round((Number(r.money_total) - Number(r.collected ?? 0)) * 100) / 100 }
+              : null,
           category: r.category_key ? { key: r.category_key, nameEn: r.category_en, nameAr: r.category_ar } : null,
           services: lines.filter((l) => l.booking_id === r.id).map((l) => ({ typeKey: l.type_key, nameEn: l.name_en, nameAr: l.name_ar })),
           /** A job: the shop orders coming with the visit, still to hand over (on the job: `shopOrders`) */

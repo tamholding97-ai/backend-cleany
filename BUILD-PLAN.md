@@ -403,6 +403,20 @@ the company pages.
       details; signed receipt links; the shop categories' tiles, stock counts, "Used by our team", the orders'
       summary, payment details, history and map link.
    Left for the connections below: card payments (C6, C92) and push (B1).
+5. **The mobile team's list of 15 November** (after testing both apps end to end): done (15 November), in four
+   deliveries, each with its tests (`[d2]`–`[d4]`) and Swagger; `docs/mobile/REQUESTS.md` answers each item.
+   1. *Fresh test data* (P34): both companies' new orders, quotation requests and site visits, a job each employee
+      can start now, unread notices, the test accounts' password back on every run (`006_app_testing_demo.sql`).
+   2. *What the server did wrong*: Qatar mobiles only at sign-up, cash only, "auto" never picks a bigger team than the
+      company has, the morning offer for scheduled visits only, the quotation's money and limit, the order's flags,
+      quoted work's slots on the customer's day, the employee's password rule, no wallet notices in the Team app.
+   3. *The customer app's fields*: the booking form (team size before the schedule, photos only, limits,
+      suggestions, `{company}`), several repair places, this visit's address notes, the company's note on a
+      cancellation, review tags as keys, the shop's cut-off, Home's brand line and welcome texts (dashboard).
+   4. *The Companies API's fields* (`026_arabic_titles`): every request body's limits in Swagger, refused fields named
+      by their path and in Arabic, whole durations, Arabic job titles and admin names, My jobs' money, service icons.
+   Left for Cleany's team (content, no code): the list's section 4 (legal texts, contact details, photos, summaries,
+   area outlines, badges, app versions; C131: train a team member for the three plumbing services or switch them off).
 
 ## Connections to choose (each has a stand-in until then)
 
