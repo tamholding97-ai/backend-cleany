@@ -323,6 +323,8 @@ the company pages.
     month, last month, 30 or 90 days, this year, chosen dates) against the one before; bookings, completion, revenue
     (Cleany's own and the partners'), payments by method and what's owed, order fees net of refunds, deposits and
     payouts; by day or month; by category, status, source and area; cancellations; each company; Cleany Shop; CSV.
+    QA handover (15 November): docs/qa/README.md (where, the accounts, what is not connected yet, what to test,
+    how to report a bug) and scripts/smoke.mjs (npm run smoke: a read-only check of the live server).
 11. **Go live:** the VPS, domains and HTTPS, email, an SMS gateway, a card gateway, Firebase, Google Maps, the
     import of real records, and the apps connected to the App API and the Companies API.
 
