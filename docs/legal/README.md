@@ -1,23 +1,26 @@
-# Terms of use and Privacy policy: drafts
+# Terms of use, Privacy policy and the Help & Support FAQs
 
-Drafts for Cleany's lawyer to review, in English and Arabic. They describe how the platform works today (accounts,
-bookings, quotations, cancellations, payments, reviews, Cleany Shop, the website's forms, the visit counting
-without cookies, the TikTok Pixel after consent). They are **not legal advice** and are not published.
+Written for Cleany from how the platform works (accounts, bookings, quotations, cancellations, payments, reviews,
+Cleany Shop, the website's forms, the visit counting without cookies, the TikTok Pixel after consent), in English and
+Arabic. **Published on 15 November 2026** by migration `027_launch_content` (version 2 of the Privacy policy and the
+next version of the Terms; the app asks customers to accept them), with Help & Support's phone, WhatsApp, address,
+hours and the FAQs below. They are not legal advice: a lawyer should still read them.
 
-| File | Paste into |
+| File | Live in |
 | --- | --- |
-| `terms.en.txt`, `terms.ar.txt` | Dashboard → Content → Legal pages → Terms of use (body, English and Arabic) |
-| `privacy.en.txt`, `privacy.ar.txt` | Dashboard → Content → Legal pages → Privacy policy |
+| `terms.en.txt`, `terms.ar.txt` | Dashboard → Content → Legal pages → Terms of use; cleany.qa/en/terms, /ar/terms; the app |
+| `privacy.en.txt`, `privacy.ar.txt` | Dashboard → Content → Legal pages → Privacy policy; cleany.qa/…/privacy; the app |
+| `faqs.json` | Dashboard → Support (the FAQs, by category); the app's Help & Support |
 
-Plain text: a blank line starts a new paragraph (that's how the app and the website show it). Saving in the
-dashboard publishes a new version, and the app asks customers to accept it, so paste only the reviewed text.
+From now on change them in the dashboard (saving a legal page publishes a new version that customers accept again);
+these files are the first versions, kept for reference.
 
-## To fill in before publishing (in [brackets])
+Plain text: a blank line starts a new paragraph (that's how the app and the website show it).
 
-- Cleany's legal name, Commercial Registration number, address, support email and phone.
-- The SMS, card payment and maps providers, once chosen (or remove the ones not used).
-- How long records are kept: accounting records (years), website messages and leads, server logs.
-- Time limits: reporting damage after a visit, a damaged shop product, answering a data request.
+## Still to add
+
+- Cleany's Commercial Registration number, if the lawyer wants it in the Terms' first paragraph.
+- The SMS, card payment and maps providers in the Privacy policy (section 4) once they're chosen.
 
 ## For the lawyer to check
 

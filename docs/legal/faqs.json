@@ -1,0 +1,122 @@
+[
+  {
+    "category": "bookings",
+    "q": ["How do I book a service?", "كيف أحجز خدمة؟"],
+    "a": [
+      "Choose a service in the app or on cleany.qa/book, answer a few questions about the place, pick the day and the time of day, and send the request. Cleaning services show a price straight away; repairs and some special cleaning are priced by a quotation. You can book on the website without an account: you get a private link to follow the booking.",
+      "اختر خدمة من التطبيق أو من cleany.qa/book، وأجب عن بضعة أسئلة عن المكان، واختر اليوم والفترة، ثم أرسل الطلب. تظهر أسعار خدمات التنظيف فورًا، أما أعمال الصيانة وبعض خدمات التنظيف الخاصة فتُسعَّر بعرض سعر. ويمكنك الحجز من الموقع دون حساب، ويصلك رابط خاص لمتابعة الحجز."
+    ]
+  },
+  {
+    "category": "bookings",
+    "q": ["When is my booking confirmed?", "متى يتأكد حجزي؟"],
+    "a": [
+      "Your booking is a request until the company accepts it. When it does, you are told the exact arrival time within the time of day you chose, and later the names of the team coming to you. If no company can take it, you are told and nothing is charged.",
+      "يبقى حجزك طلبًا إلى أن تقبله الشركة. وعند قبوله نبلغك بوقت الوصول المحدد ضمن الفترة التي اخترتها، ثم بأسماء الفريق القادم إليك. وإن لم تستطع أي شركة تلبيته نبلغك بذلك ولا يُحتسب عليك أي مبلغ."
+    ]
+  },
+  {
+    "category": "bookings",
+    "q": ["How does a quotation work?", "كيف يعمل عرض السعر؟"],
+    "a": [
+      "For repairs and some special services, the company may first book a short site visit to look at the job. It then sends you a final quotation with the work, the materials and the price. You accept or decline it in the app; the work is booked only once you accept.",
+      "في أعمال الصيانة وبعض الخدمات الخاصة قد تحجز الشركة أولًا زيارة قصيرة لمعاينة العمل، ثم ترسل إليك عرض سعر نهائيًا يبيّن العمل والمواد والسعر. تقبله أو ترفضه من التطبيق، ولا يُحجز العمل إلا بعد قبولك."
+    ]
+  },
+  {
+    "category": "bookings",
+    "q": ["Can I change the time or cancel?", "هل يمكنني تغيير الموعد أو الإلغاء؟"],
+    "a": [
+      "Yes, from the booking in the app. The booking shows until when a change or a cancellation is free and the fee for a late cancellation. Once the company has accepted the booking, a cancellation is sent to it as a request and you are told its answer.",
+      "نعم، من صفحة الحجز في التطبيق. ويبيّن الحجز المدة التي يكون فيها التغيير أو الإلغاء مجانيًا ورسوم الإلغاء المتأخر. وبعد أن تقبل الشركة الحجز يُرسل الإلغاء إليها على شكل طلب ونبلغك بردّها."
+    ]
+  },
+  {
+    "category": "bookings",
+    "q": ["Do I need to be at home during the visit?", "هل يجب أن أكون في المنزل أثناء الزيارة؟"],
+    "a": [
+      "Someone aged 18 or over should be there to let the team in and show them what to do. Please make sure water and electricity are available, and put valuables away.",
+      "يجب أن يكون هناك شخص لا يقل عمره عن 18 عامًا ليُدخل الفريق ويوضح لهم المطلوب. ويُرجى التأكد من توفر الماء والكهرباء، وإبعاد الأشياء الثمينة."
+    ]
+  },
+  {
+    "category": "bookings",
+    "q": ["Does the team bring cleaning materials?", "هل يحضر الفريق مواد التنظيف؟"],
+    "a": [
+      "You choose when you book: the team brings the materials (their cost is shown in the price), or uses yours.",
+      "تختار ذلك عند الحجز: إما أن يحضر الفريق المواد (وتظهر تكلفتها في السعر)، أو يستخدم موادك."
+    ]
+  },
+  {
+    "category": "payments",
+    "q": ["How do I pay?", "كيف أدفع؟"],
+    "a": [
+      "Today you pay the team at the visit, in cash or by card. Online payment will be added soon. Each payment has a receipt in the app.",
+      "تدفع حاليًا للفريق عند الزيارة نقدًا أو بالبطاقة، وسيُضاف الدفع الإلكتروني قريبًا. ولكل دفعة إيصال في التطبيق."
+    ]
+  },
+  {
+    "category": "payments",
+    "q": ["Is the price final?", "هل السعر نهائي؟"],
+    "a": [
+      "The price shown is based on your answers. If the place or the job turns out to be different, the company tells you a new price before carrying on, and you can accept it or stop the visit.",
+      "السعر المعروض مبني على إجاباتك. وإن تبيّن أن المكان أو العمل مختلف تبلغك الشركة بسعر جديد قبل المتابعة، ولك أن تقبله أو توقف الزيارة."
+    ]
+  },
+  {
+    "category": "account",
+    "q": ["I forgot my password", "نسيت كلمة المرور"],
+    "a": [
+      "On the sign-in screen choose Forgot password, enter your mobile number or email, and type the code we send you. You can also sign in with a code instead of your password.",
+      "اختر \"نسيت كلمة المرور\" في شاشة تسجيل الدخول، وأدخل رقم جوالك أو بريدك، ثم اكتب الرمز الذي نرسله إليك. ويمكنك أيضًا تسجيل الدخول برمز بدل كلمة المرور."
+    ]
+  },
+  {
+    "category": "account",
+    "q": ["How do I delete my account?", "كيف أحذف حسابي؟"],
+    "a": [
+      "In the app, open your profile and choose Delete account. Your profile, addresses and photos are removed; bookings and receipts are kept as the law requires.",
+      "افتح ملفك الشخصي في التطبيق واختر \"حذف الحساب\". نحذف ملفك وعناوينك وصورك، ونحتفظ بالحجوزات والإيصالات كما يتطلب القانون."
+    ]
+  },
+  {
+    "category": "shop",
+    "q": ["How does Cleany Shop delivery work?", "كيف يعمل التوصيل في متجر كليني؟"],
+    "a": [
+      "Add products to your cart, choose a delivery time, and pay on delivery. The delivery fee is shown before you order, and you can follow the order in the app. You can also have it brought with your next cleaning visit.",
+      "أضف المنتجات إلى السلة واختر وقت التوصيل وادفع عند الاستلام. وتظهر رسوم التوصيل قبل الطلب، ويمكنك متابعة الطلب من التطبيق. ويمكنك أيضًا أن تطلب إحضاره مع زيارة التنظيف القادمة."
+    ]
+  },
+  {
+    "category": "shop",
+    "q": ["Can I cancel a shop order?", "هل يمكنني إلغاء طلب من المتجر؟"],
+    "a": [
+      "Yes, until it is packed. If a product arrives damaged or is not what you ordered, send us a request from Help & Support within 7 days.",
+      "نعم، إلى أن يتم تجهيزه. وإن وصل منتج تالفًا أو مختلفًا عمّا طلبت فأرسل إلينا طلبًا من المساعدة والدعم خلال 7 أيام."
+    ]
+  },
+  {
+    "category": "partners",
+    "q": ["How can my company join Cleany?", "كيف تنضم شركتي إلى كليني؟"],
+    "a": [
+      "Apply on cleany.qa/partner with your company's details and documents. Cleany's team reviews the application, then sends the agreement to sign online; once it is signed and your profile is ready, customers can book you.",
+      "قدّم طلبك على cleany.qa/partner مع بيانات شركتك ومستنداتها. يراجع فريق كليني الطلب ثم يرسل الاتفاقية للتوقيع إلكترونيًا، وبعد توقيعها واكتمال ملف الشركة يمكن للعملاء حجز خدماتك."
+    ]
+  },
+  {
+    "category": "general",
+    "q": ["Something went wrong during my visit", "حدثت مشكلة أثناء الزيارة"],
+    "a": [
+      "Send us a request from Help & Support, choose the booking and add photos if you can. For damage, please tell us within 48 hours of the visit. We look into it with the company and answer in the app.",
+      "أرسل إلينا طلبًا من المساعدة والدعم، واختر الحجز وأضف صورًا إن أمكن. وفي حالة الأضرار يُرجى إبلاغنا خلال 48 ساعة من الزيارة. نتابع الأمر مع الشركة ونرد عليك في التطبيق."
+    ]
+  },
+  {
+    "category": "general",
+    "q": ["Which areas do you cover?", "ما المناطق التي تغطونها؟"],
+    "a": [
+      "Most of Doha and its surroundings, including Lusail, The Pearl, West Bay, Al Sadd, Al Waab, Al Rayyan, Al Wakrah and Al Khor. When you book, the app shows the companies that work in your area.",
+      "معظم الدوحة وما حولها، ومنها لوسيل واللؤلؤة والخليج الغربي والسد والوعب والريان والوكرة والخور. وعند الحجز يعرض التطبيق الشركات التي تعمل في منطقتك."
+    ]
+  }
+]

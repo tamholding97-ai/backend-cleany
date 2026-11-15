@@ -53,7 +53,8 @@ and welcome texts come from the dashboard (C123).
 | P21 | Icons; QAR and Qatar time | **Done (delivery 4):** `icon` on each service and catalogue type of `/services`. Money is always QAR; times are UTC (ISO 8601), shown in Qatar time; days are Qatar days. |
 | P22 | How far ahead | **Answer:** a new order is accepted only on the customer's day or alternative day (quoted work: up to 14 days from the day after the visit; Immediate: today or tomorrow). Once they've passed every slot is `past`: ask the customer to move it, or `POST /unable`. |
 | P28 | `login.employeeId` | **Done (delivery 4, documented):** `login { employeeId, enabled, lastLoginAt }` on each `/team` member: the Team app sign-in, E and digits, null until turned on (`POST /team/{id}/login`). |
-| C27, C131, B1, C117, C109, C37, C108, C110, C116, C118, C119, C18, C53 | Cleany's team (content, no code) | Content. C131: Cleany's team either trains a team member for Taps/sinks, Water heater and Water pump (Team → skills) or switches those services off. |
+| C27, C117 | Done (15 November) | The Terms of use and the Privacy policy published in English and Arabic (new versions with `changes`, which customers accept), and Help & Support's phone, WhatsApp, address, hours and 15 FAQs in the six categories (`GET /support`). |
+| C131, B1, C109, C37, C108, C110, C116, C118, C119, C18, C53 | Cleany's team (content, no code) | Content. C131: Cleany's team either trains a team member for Taps/sinks, Water heater and Water pump (Team → skills) or switches those services off. |
 | C123 | Home's brand line and welcome texts | **Done (delivery 3):** `GET /app/config` › `texts { brandLine, welcomeTitle, welcomeText }` in the request's language, set in the dashboard (Customer app → Home & pop-up → Home's texts); Cleany's defaults until the team changes them. |
 
 ## The list of 14 November
@@ -140,7 +141,7 @@ and welcome texts come from the dashboard (C123).
 | # | Status | Answer |
 | --- | --- | --- |
 | C22 | Done, Content | `contact.phone`, `whatsapp`, `address`, `hours` (null until set in the dashboard → Support), each FAQ's `category` and `faqCategories` (the tabs). The FAQs themselves: Cleany's team adds them in the dashboard → Support. |
-| C27 | Content | **Needed before release:** Cleany's team publishes the Terms and the Privacy policy (English and Arabic) in the dashboard → Legal pages, and the FAQs. |
+| C27 | Done | **Published (15 November):** the Terms of use and the Privacy policy in English and Arabic, and the FAQs (docs/legal). |
 | C57 | Done | `url` (`https://cleany.qa/{en\|ar}/privacy`, `/terms`: the stores' link) and `changes` (what changed, written when publishing; null if not) on `GET /legal/{kind}`, and `title`, `changes`, `url` on each `pending` item (`/legal/status`, the profile's `legalPending`). `LEGAL_NOT_FOUND` is in Swagger. |
 | C63 | Done | Rows: `createdAt`, `updatedAt` (the latest message or status), `lastMessage { from, body, createdAt }`, `resolution`. |
 | C64, C11 | Done | Swagger documents every field; `booking { id, ref, startAt, preferredDate, serviceName }`; `photos[] { id, url, thumbUrl, width, height }`; `from`: `you` · `cleany`; a status item is `{ kind: "status", status, body: null }`; `agent` (the team member's first name); `resolution { key, name }` (reclean, refund, partial_refund, credit, explained, no_action, other), set by the team in the dashboard. |

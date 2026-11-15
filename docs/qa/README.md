@@ -45,7 +45,6 @@ need fresh ones; they come back with today's dates. Only those ten are replaced.
 | Card payments online | Off: customers pay cash or by card on site; companies fund wallets by bank transfer |
 | Maps | Addresses are typed (area, street, building); no map pin or live delivery map |
 | Push notifications | Firebase is connected; test on real phones with the apps built for it |
-| Legal texts | The Terms of use and Privacy policy are placeholder texts until Cleany writes them |
 
 ## 4. What to test
 

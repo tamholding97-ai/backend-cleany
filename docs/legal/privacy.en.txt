@@ -1,4 +1,4 @@
-This Privacy policy explains what personal data [CLEANY'S LEGAL NAME] ("Cleany", "we", "us") collects through the Cleany app, the Team app and the website cleany.qa, why, who sees it, how long we keep it and the choices you have. We handle personal data in line with the laws of the State of Qatar, including Law No. 13 of 2016 on the Protection of Personal Data Privacy.
+This Privacy policy explains what personal data Cleany Facility Services W.L.L. ("Cleany", "we", "us") collects through the Cleany app, the Team app and the website cleany.qa, why, who sees it, how long we keep it and the choices you have. We handle personal data in line with the laws of the State of Qatar, including Law No. 13 of 2016 on the Protection of Personal Data Privacy.
 
 1. What we collect
 
@@ -30,17 +30,17 @@ The company that carries out your booking (Cleany's own team or a partner compan
 
 You see the name and job title of the team members coming to you; we don't give out their personal numbers.
 
-Our service providers process data for us under contract: hosting and email (Hostinger), push notifications (Google Firebase), SMS delivery ([SMS PROVIDER]), card payments ([PAYMENT PROVIDER]), maps ([MAPS PROVIDER]) and, with your permission, TikTok for advert measurement. Some of them may process data outside Qatar, with the safeguards the law requires.
+Our service providers process data for us under contract: hosting and email (Hostinger), push notifications (Google Firebase) and, with your permission, TikTok for advert measurement. When we add SMS delivery, online card payments and maps, the providers will be named here. Some of them may process data outside Qatar, with the safeguards the law requires.
 
 We may also share data when the law requires it, to protect people's safety, or if Cleany's business is transferred, in which case this policy continues to apply. We don't sell personal data.
 
 5. How long we keep it
 
-Your account data for as long as you have the account. When you delete your account we remove or anonymise your profile, addresses, photos and devices, and keep the bookings, payments and receipts for as long as the law requires for accounting and tax records ([NUMBER] years). Website messages and leads are kept for [24 months] after they are closed; visit counts for about 13 months; server logs for [90 days].
+Your account data for as long as you have the account. When you delete your account we remove or anonymise your profile, addresses, photos and devices, and keep the bookings, payments and receipts for as long as the laws of Qatar require for accounting and tax records. Website messages and leads are kept for 24 months after they are closed; visit counts for about 13 months; server logs for 90 days.
 
 6. Your choices and rights
 
-In the app you can see and change your profile, addresses and notification settings, see your signed-in devices and sign them out, and delete your account. You can also ask us for a copy of your personal data, to correct it, to delete it, or to object to its use, by writing to [EMAIL] or through Help & Support. We will answer within [30] days. If you are not satisfied with our answer you may complain to the competent authority in Qatar.
+In the app you can see and change your profile, addresses and notification settings, see your signed-in devices and sign them out, and delete your account. You can also ask us for a copy of your personal data, to correct it, to delete it, or to object to its use, by writing to info@cleany.qa or through Help & Support. We will answer within 30 days. If you are not satisfied with our answer you may complain to the competent authority in Qatar.
 
 7. Security
 
@@ -56,4 +56,4 @@ When we change this policy we publish the new version with a short note of what 
 
 10. Contact
 
-[CLEANY'S LEGAL NAME], [ADDRESS], Doha, Qatar. Email: [EMAIL]. Phone: [PHONE].
+Cleany Facility Services W.L.L., Marina Twins Tower A, Floor 23, Office 234, Lusail, Qatar. Email: info@cleany.qa. Phone and WhatsApp: +974 3133 3973.

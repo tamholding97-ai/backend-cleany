@@ -317,7 +317,7 @@ the company pages.
    notes, CSV, the campaign each came from; email alerts; the profile PDFs; the office's connections); Website ->
    Visitors (page views counted without cookies: by day, pages, sources, campaigns, devices, languages); a cookie
    banner, and the TikTok Pixel only after Accept (events: a booking sent, a partner application, a message, a
-   profile download). Left: the Privacy policy text (Legal pages) should mention the pixel and the visit counting.
+   profile download). The Terms of use and the Privacy policy (covering the pixel and the visit counting) and Help & Support's contact and FAQs: published 15 November (migration 027, docs/legal).
 10. **Reports:** bookings, revenue, payments, order fees, payouts, companies.
     Done (14 November): Reports in the dashboard (reports.view) and each company's own Reports: a period (this
     month, last month, 30 or 90 days, this year, chosen dates) against the one before; bookings, completion, revenue
