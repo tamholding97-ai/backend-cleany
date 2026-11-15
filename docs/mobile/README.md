@@ -222,8 +222,8 @@ Every answer is kept on the booking (`booking.answers`) and shown to the company
 
 `POST /bookings/{id}/files`, `multipart/form-data`, field **`files`** (one or more), right after `POST /bookings`:
 
-- up to **6** files per booking; a photo up to **10 MB** (JPG, PNG or WebP; kept as WebP, resized), a video up to
-  **40 MB** (MP4, MOV, M4V, WebM), **100 MB** in all. The type is read from the file's content.
+- **photos only** (since 15 November; a video answers `MEDIA_NOT_ALLOWED`): up to **6** per booking, each up to
+  **10 MB** (JPG, PNG or WebP; kept as WebP, resized), **60 MB** in all. The type is read from the file's content.
 - **iPhone photos:** send them as JPEG (ask the picker for the compatible / JPEG version). HEIC photos coded in
   HEVC, the iPhone's default, can't be read by the server and answer `MEDIA_NOT_ALLOWED`.
 - until the work starts (`FILES_CLOSED` after); `TOO_MANY_FILES`, `FILE_TOO_LARGE` (a photo), `VIDEO_TOO_LARGE`,
@@ -873,6 +873,20 @@ customer's day first, in their time of day, from the day after the site visit (P
 or tomorrow, whatever the time of day (`window` null, P37); an employee's new password: 8–200 characters with a letter
 and a number (`WEAK_PASSWORD`, P24); the bell leaves out the wallet's notices (P27); `GET /me` has one language,
 `user.lang` (P35).
+
+### The list of 15 November, delivery 3: the customer app's fields (15 November)
+
+`GET /booking/form`: `workers` before the schedule (C124); no map link in the location (C112); attachments are
+"Photos" (C125); `limits.fields` (each question's characters or numbers, as `POST /bookings` checks them),
+`limits.saved_address`, `limits.cancel_note`, `limits.review_comment` (C113); `options.access_suggestions` and
+`options.request_suggestions` (C111); `text.confirm_note` and `est_note` with `{company}` (C130).
+`POST /bookings`: `problemLocation` one or more places (a list, C103); `address.notes` with `addressId`, for this visit
+(C104). `POST /bookings/{id}/files`: photos only (C125). `GET /bookings/{id}`: `answers`, `money` and `lines` typed in
+Swagger (C105); `cancellation.companyNote` (C107); `lines[].skipReason` is the team member's own words (C114). Reviews:
+`tags` are the keys of `values.reviewTags` (C121). `GET /shop/delivery`: `cutoffMinutes` and each window's `closesAt`
+(C122); the orders list's rows have `delivery.window` like the order (C102). `GET /catalog`: `booking.vatRate` is a
+percent, `leadMinutes` and `daysAhead` always there (C100, C101). `GET /app/config`: `texts` (Home's `brandLine`, the
+welcome screen's `welcomeTitle` and `welcomeText`), set in the dashboard: Customer app → Home & pop-up (C123).
 
 ## 9. What comes next
 

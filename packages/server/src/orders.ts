@@ -24,7 +24,7 @@ import {
   type StaffNoticeKind,
 } from "@cleany/rules/orders";
 import { readBooking, type WindowKey } from "@cleany/rules/settings";
-import { DECLINE_REASONS } from "@cleany/rules/values";
+import { DECLINE_REASONS, REVIEW_TAGS } from "@cleany/rules/values";
 import type { BookingStatus } from "@cleany/rules/statuses";
 import { addDays, availableMembers, dayKey, dayWindows, openHours, qatarDay, qatarTime } from "@cleany/rules/team";
 import type { Queryable } from "./db";
@@ -1226,6 +1226,8 @@ export async function customerBooking(q: Queryable, bookingId: string, who: { me
           status: d.cancellation.status,
           createdAt: d.cancellation.createdAt,
           decidedAt: d.cancellation.decidedAt,
+          /** The company's words with its decision (why it declined), or null */
+          companyNote: d.cancellation.decisionNote,
         }
       : null,
     /** The photos and videos sent with the request (`url` added by the API) */
@@ -1257,7 +1259,8 @@ export const REVIEW_DAYS = 30;
 
 export const reviewBody = z.object({
   rating: z.number().int().min(1).max(5),
-  tags: z.array(z.string().trim().min(1).max(30)).max(6).default([]),
+  /** Keys from GET /app/config › values.reviewTags (punctual · thorough · …) */
+  tags: z.array(z.enum(REVIEW_TAGS)).max(6).default([]),
   comment: z.string().trim().max(1000).optional(),
 });
 

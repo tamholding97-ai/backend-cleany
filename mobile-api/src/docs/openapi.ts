@@ -40,6 +40,108 @@ function errors(status: 400 | 401, list: [string, string][]) {
   };
 }
 
+/** GET /catalog: its booking rules typed (the rest: the example) */
+const CATALOG_SCHEMA = {
+  type: "object",
+  required: ["categories", "families", "featured", "booking", "discounts"],
+  properties: {
+    booking: {
+      type: "object",
+      required: ["hours", "windows", "leadMinutes", "daysAhead", "closedDays", "maxTypes", "maxTypeHours", "maxVisitHours", "vatRate", "estimate", "policy"],
+      properties: {
+        leadMinutes: { type: "integer", description: "A visit can be booked from this many minutes ahead" },
+        daysAhead: { type: "integer", description: "…and up to this many days ahead" },
+        maxTypes: { type: "integer" },
+        maxTypeHours: { type: "number" },
+        maxVisitHours: { type: "number" },
+        vatRate: { type: "number", description: "A **percent** (5 = 5 %), not a fraction; 0 today" },
+      },
+    },
+  },
+};
+
+/** GET /bookings/{id}: the booking's answers and money, the lines and the cancellation typed (the rest: the example) */
+const num = (description?: string) => ({ type: "number", nullable: true, ...(description ? { description } : {}) });
+const str = (description?: string) => ({ type: "string", nullable: true, ...(description ? { description } : {}) });
+const BOOKING_DETAIL_SCHEMA = {
+  type: "object",
+  properties: {
+    booking: {
+      type: "object",
+      properties: {
+        answers: {
+          type: "object",
+          description: "The booking form's answers as sent: only those the category's family asks",
+          properties: {
+            rooms: { type: "integer" },
+            bathrooms: { type: "integer" },
+            size: { type: "number", description: "m²" },
+            workers: { description: '"auto" or 1–5', oneOf: [{ type: "string", enum: ["auto"] }, { type: "integer", minimum: 1, maximum: 5 }] },
+            hours: { type: "object", additionalProperties: { type: "number" }, description: "The hours the customer chose, by service type" },
+            materials: { type: "string", enum: ["company", "customer"] },
+            wantsQuote: { type: "boolean" },
+            propertyType: { type: "string", enum: ["apartment", "villa", "office", "commercial", "other"] },
+            frequency: { type: "string", description: "once · daily · weekly · monthly" },
+            equipment: { type: "string", enum: ["cleany", "customer"] },
+            description: { type: "string" },
+            started: { type: "string", description: "today · days · weeks · unsure" },
+            urgency: { type: "string", description: "urgent · soon · flexible" },
+            problemLocation: { type: "array", items: { type: "string" }, description: "Where (repairs): a list; bookings before 15 November: one key as a string" },
+            requiredServices: { type: "array", items: { type: "string" } },
+            contract: { type: "string", description: "one_time · monthly · yearly" },
+            facilityType: { type: "string" },
+            totalArea: { type: "number", description: "m²" },
+            floors: { type: "integer" },
+            facilityUnits: { type: "integer" },
+            units: { type: "integer", description: "AC units, rooms or points" },
+          },
+        },
+        money: {
+          type: "object",
+          required: ["subtotal", "discountKind", "discount", "vat", "total", "paymentMethod", "paymentStatus", "collected", "balance"],
+          properties: {
+            subtotal: num("Before the discount; null until priced (a quotation)"),
+            discountKind: { type: "string", nullable: true, enum: ["first", "morning", "company"] },
+            discount: { type: "number" },
+            vat: { type: "number" },
+            total: num("null until priced"),
+            paymentMethod: { type: "string", description: "cash · card_on_site · pay_link · online" },
+            paymentStatus: { type: "string", description: "due · outstanding · collected · paid · refunded · void" },
+            collected: { type: "number", description: "Taken by the team so far" },
+            balance: num("total − collected: still owed (above 0); null without a total"),
+          },
+        },
+      },
+    },
+    lines: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["id", "typeKey", "nameEn", "nameAr", "hours", "rate", "amount", "done", "state", "skipReason"],
+        properties: {
+          id: { type: "string", format: "uuid" },
+          typeKey: { type: "string" },
+          nameEn: { type: "string" },
+          nameAr: { type: "string" },
+          hours: num(),
+          rate: num("Per hour and worker; null: a fixed price or a quotation"),
+          amount: num(),
+          done: { type: "boolean" },
+          state: { type: "string", enum: ["done", "skipped", "todo"] },
+          skipReason: str("Skipped: the team member's own words (free text, up to 200 characters), else null"),
+        },
+      },
+    },
+    cancellation: {
+      type: "object",
+      nullable: true,
+      properties: {
+        companyNote: str("The company's words with its decision (why it declined), or null"),
+      },
+    },
+  },
+};
+
 const ok = (description: string, schema: object, example?: object) => ({
   description,
   content: {
@@ -1742,7 +1844,7 @@ export const openApiSpec = {
         ],
         security: [{}, { bearerAuth: [] }],
         responses: {
-          200: ok("The catalog", { type: "object" }, {
+          200: ok("The catalog", CATALOG_SCHEMA, {
             areas: [{ key: "al_sadd", name: "Al Sadd" }, { key: "lusail", name: "Lusail" }],
             categories: [
               {
@@ -1960,7 +2062,12 @@ export const openApiSpec = {
           "`{ key, required, when }`; a `when` is asked (and required) only when that condition holds (`conditions`: scheduled, " +
           "business, home, size: which answer turns it on). `common`: the customer, location and review steps every booking has. " +
           "`fields`: each question's `name`, `placeholder`, `hint`, `unit`. `options`: every list (`{ key, name, subtitle? }`). " +
-          "`limits`: files, sizes in MB, characters. `text`: the estimate's and the confirmation's sentences ({h}, {n}, {rate} filled in " +
+          "`limits`: the photos (`files`, `image_mb`, `total_mb`, `image_types`: photos only since 15 November, no videos), `fields` " +
+          "(each question's `max` characters, or `min` / `max` for numbers, as POST /bookings checks them), `saved_address` (POST " +
+          "/addresses' own), `cancel_note`, `review_comment`. `options` also has `access_suggestions` and `request_suggestions`: " +
+          "lines to tap under the access and special instructions (the text then goes in as typed). `workers` is asked before the " +
+          "schedule (the team the customer picks decides the free times); the location has no map link (the address's pin). `text`: " +
+          "the estimate's and the confirmation's sentences ({h}, {n}, {rate}, {company}: the company's name, filled in " +
           "by the app). A category asks its family's questions, so a new category needs no app update. The categories and their " +
           "services: GET /catalog.",
         responses: {
@@ -2039,15 +2146,16 @@ export const openApiSpec = {
         security: [{}, { bearerAuth: [] }],
         description:
           "Signed in or not (the website). The estimate's fields, plus `schedule` (immediate, or a date, a time of day and an optional alternative day), " +
-          "`contact`, `address` (an area Cleany and the company serve; signed in, `addressId` instead: a saved address), `instructions` and `payment` (cash or card to the team; online comes with the card " +
+          "`contact`, `address` (an area Cleany and the company serve; signed in, `addressId` instead: a saved address, with `address.notes` for this " +
+          "visit only, e.g. a gate code or parking, added to the saved address's notes), `instructions` and `payment` (cash only for now; cards come with the card " +
           "gateway). Priced here like POST /estimate, and checked against the free times of day (Immediate takes the earliest free today or tomorrow). " +
           "The company accepts it at an exact arrival time in its company dashboard. A partner's order fee is taken from the category's wallet now. " +
           "Without an account the answer has `trackingToken` (the website's private link). The same `idempotencyKey` from a signed-in customer makes one booking. " +
           "**The form's other answers** go at the top level, as the booking kit's form asks them per family (each checked when sent, kept on " +
           "the booking's `answers` and shown to the company): `propertyType`, `frequency` (kept: repeat visits aren't created yet), `equipment`, " +
-          "`description`, `started`, `urgency`, `problemLocation`, `requiredServices`, `contract`, `facilityType`, `totalArea`, `floors`, " +
+          "`description`, `started`, `urgency`, `problemLocation` (one or more places: a key or a list, kept as a list), `requiredServices`, `contract`, `facilityType`, `totalArea`, `floors`, " +
           "`facilityUnits`, `units`; plus `taxNumber` (a business's) and `termsVersion` (the Terms accepted on the last step). The address keeps " +
-          "the map pin (`lat`/`lng`), `buildingName`, `floor` and `propertyType` (a saved address's too). Photos and videos: POST /bookings/{id}/files right after.",
+          "the map pin (`lat`/`lng`), `buildingName`, `floor` and `propertyType` (a saved address's too). Photos: POST /bookings/{id}/files right after.",
         requestBody: jsonBody(fromZod(bookingBody), {
           companyId: "5a1d0000-0000-4000-8000-000000000001",
           category: "deep_cleaning",
@@ -2160,7 +2268,7 @@ export const openApiSpec = {
           { name: "X-Booking-Token", in: "header", required: false, schema: { type: "string" }, description: "Without an account: the token POST /bookings answered" },
         ],
         responses: {
-          200: ok("The booking", { type: "object" }, {
+          200: ok("The booking", BOOKING_DETAIL_SCHEMA, {
             booking: { id: "…", ref: "CLN-40004", status: "quote_sent", pricing: "quote" },
             quotes: { initial: null, final: { amount: 290, subtotal: 290, vat: 0, vatRate: 0, total: 290, issue: "Blocked drain line", work: ["Clear the drain line"], materials: [{ name: "Drain tray", nameAr: "صينية التصريف", qty: 1, price: 85, amount: 85 }], labour: 180, duration: { value: 3, unit: "hours" }, validUntil: "…", expired: false, status: "sent", sentAt: "…", declineReason: null, declineReasonKey: null, basis: "site_visit" } },
             siteVisit: { start: "…", end: "…", status: "done", technician: "Rahul Nair", issue: "Blocked drain line", findings: "The drain tray is cracked.", photos: [{ id: "…", kind: "image", name: "tray.webp", mimeType: "image/webp", sizeBytes: 120400, width: 1600, height: 1200, createdAt: "…", url: "/api/v1/bookings/…/files/…" }] },
@@ -2184,14 +2292,14 @@ export const openApiSpec = {
     "/api/v1/bookings/{id}/files": {
       post: {
         tags: ["Bookings"],
-        summary: "Add the request's photos and videos (step 5 of the booking form), right after POST /bookings",
+        summary: "Add the request's photos (step 5 of the booking form), right after POST /bookings",
         description:
-          "multipart/form-data, field `files` (one or more). Up to **6** per booking in all; a photo up to **10 MB** (JPG, PNG or WebP: kept as " +
-          "WebP; send iPhone HEIC photos as JPEG), a video up to **40 MB** (MP4, MOV, WebM), **100 MB** in all. The type is read from the file itself, not its name. Until the work " +
+          "multipart/form-data, field `files` (one or more). **Photos only** (since 15 November: a video answers `MEDIA_NOT_ALLOWED`). Up to **6** per booking in all; a photo up to **10 MB** (JPG, PNG or WebP: kept as " +
+          "WebP; send iPhone HEIC photos as JPEG), **60 MB** in all. The type is read from the file itself, not its name. Until the work " +
           "starts. The company, its team member and Cleany's team see them with the order. Same owner rules as GET /bookings/{id}.",
         requestBody: { required: true, content: { "multipart/form-data": { schema: { type: "object", required: ["files"], properties: { files: { type: "array", items: { type: "string", format: "binary" } } } } } } },
         responses: {
-          201: ok("The booking's files now", { type: "object" }, { files: [{ id: "…", kind: "video", name: "leak.mp4", mimeType: "video/mp4", sizeBytes: 8240000, width: null, height: null, createdAt: "…", url: "/api/v1/bookings/…/files/…" }] }),
+          201: ok("The booking's files now", { type: "object" }, { files: [{ id: "…", kind: "image", name: "leak.webp", mimeType: "image/webp", sizeBytes: 184220, width: 1600, height: 1200, createdAt: "…", url: "/api/v1/bookings/…/files/…" }] }),
           400: errors(400, [
             ["BOOKING_NOT_FOUND", "Not yours, or no such booking"],
             ["FILES_CLOSED", "The work has started (or the booking is closed)"],
@@ -2450,8 +2558,9 @@ export const openApiSpec = {
         summary: "Delivery times: today and the next 6 days (10 AM–2 PM · 2–6 PM · 6–9 PM; Fridays from 2 PM; each closes 2 hours before), the free in 2-3 days window, and (signed in) the next visit by Cleany's team that can bring it",
         description:
           "`why` when a slot is shut: friday (Fridays open from 2 PM) · closed (the shop's day off or the window is switched off) · past (over, or less than 2 hours away) · full (no place left). " +
+          "Each slot's `closesAt`: when it stops taking orders (`cutoffMinutes`, 120, before it starts). " +
           "`visit` (signed in): Cleany's own next visit that can bring it: `bookingId`, `ref`, `startAt`, `endAt` and its `address`.",
-        responses: { 200: ok("The times", { type: "object" }, { days: [{ day: "2026-11-13", slots: [{ id: "w10", from: "10:00", to: "14:00", open: false, why: "friday" }, { id: "w14", from: "14:00", to: "18:00", open: true, why: null }] }], standard: { day: "2026-11-14", slot: "w10", from: "10:00", to: "14:00" }, visit: { bookingId: "…", ref: "CLN-40012", startAt: "…" } }) },
+        responses: { 200: ok("The times", { type: "object" }, { cutoffMinutes: 120, days: [{ day: "2026-11-13", slots: [{ id: "w10", from: "10:00", to: "14:00", open: false, why: "friday", closesAt: "2026-11-13T05:00:00.000Z" }, { id: "w14", from: "14:00", to: "18:00", open: true, why: null, closesAt: "2026-11-13T09:00:00.000Z" }] }], standard: { day: "2026-11-14", slot: "w10", from: "10:00", to: "14:00" }, visit: { bookingId: "…", ref: "CLN-40012", startAt: "…" } }) },
       },
     },
     "/api/v1/shop/quote": {
@@ -2608,8 +2717,8 @@ export const openApiSpec = {
         tags: ["Bookings"],
         summary: "Rate a completed visit (1–5, tags, a comment): once, within 30 days",
         description:
-          "Signed in, or the private link's `X-Booking-Token`. `tags`: the tags' keys (punctual, thorough, friendly, respectful, value, " +
-          "missed, late: GET /app/config → values.reviewTags), up to 6; `comment` up to 1000 characters. A comment with a link waits " +
+          "Signed in, or the private link's `X-Booking-Token`. `tags`: **the tags' keys** (punctual, thorough, friendly, respectful, value, " +
+          "missed, late: GET /app/config → values.reviewTags; anything else answers VALIDATION_ERROR), up to 6; `comment` up to 1000 characters. A comment with a link waits " +
           "for Cleany's moderation; the others are published at once. The booking answers with `review { id, rating, tags, comment, " +
           "status (published · pending_moderation · hidden), reply, createdAt }`; `can.review` and `reviewUntil` (30 days after the " +
           "visit) say when rating is open.",
@@ -2762,7 +2871,7 @@ export const openApiSpec = {
         tags: ["App"],
         summary: "What the app reads at start: the Home's categories in order (visible or not), the next free times pop-up's rules, the Shop switches, a new visitor's defaults and every list of values with its names",
         description:
-          "No sign-in. `nextAvailable.when`: open (when the app opens) · browse (back on Home after looking at a service); `who`: all · no_upcoming; at most once every `everyDays`; free times looked for `aheadDays` ahead (GET /api/v1/availability); `max`: how many times to show. " +
+          "No sign-in. `texts`: Home's `brandLine` and the welcome screen's `welcomeTitle` and `welcomeText`, in the request's language (set in the dashboard: Customer app → Home & pop-up). `nextAvailable.when`: open (when the app opens) · browse (back on Home after looking at a service); `who`: all · no_upcoming; at most once every `everyDays`; free times looked for `aheadDays` ahead (GET /api/v1/availability); `max`: how many times to show. " +
           "`options`: the allowed values of those settings. `defaults`: a new visitor's category (the first shown on Home) and its first service type. `values`: every list the app shows, each item `{ key, name }` in the request's language (`Accept-Language`) with its extras: " +
           "`families` (+ `pricing`: estimate · quote), `windows` (the times of day, + `from`, `to` as set in the dashboard), `propertyTypes`, `customerTypes`, `frequencies`, `addressKinds`, `paymentMethods` (+ `available`: only cash for now, card payments wait for the card gateway), " +
           "`cancelReasons` (a cancellation request's `reason`), `declineReasons` (a quotation decline's `reasonKey`), `reviewTags` (+ `positive`; a review's `tags` are these keys).",

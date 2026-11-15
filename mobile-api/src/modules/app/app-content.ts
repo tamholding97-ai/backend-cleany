@@ -33,6 +33,8 @@ export const configRoute = publicRoute(async ({ locale }) => {
   const windows = readBooking(booking?.value ?? null).windows;
   return ok({
     ...home,
+    /** Home's brand line and the welcome screen's title and text, in the request's language (set in the dashboard) */
+    texts: Object.fromEntries(Object.entries(home.texts).map(([k, t]) => [k, pick(t.en, t.ar, locale)])),
     defaults: { category: first, type: types.find((t) => t.category_key === first)?.key ?? null },
     options: { when: POPUP_WHEN, who: POPUP_WHO, everyDays: POPUP_EVERY, aheadDays: POPUP_AHEAD, max: POPUP_MAX },
     values: {

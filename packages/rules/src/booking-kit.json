@@ -548,7 +548,8 @@
         "size": "size",
         "rooms": "home",
         "bathrooms": "home",
-        "frequency": 1
+        "frequency": 1,
+        "workers": 0
       },
       "schedule": {
         "booking_type": 1,
@@ -560,7 +561,6 @@
         "instructions": 0,
         "equipment": 1,
         "materials": 1,
-        "workers": 0,
         "attachments": 0
       }
     },
@@ -575,7 +575,8 @@
       "property": {
         "property_type": 1,
         "size": 0,
-        "units": 0
+        "units": 0,
+        "workers": 0
       },
       "schedule": {
         "booking_type": 1,
@@ -586,7 +587,6 @@
       "extras": {
         "instructions": 0,
         "equipment": 1,
-        "workers": 0,
         "attachments": 0
       }
     },
@@ -600,7 +600,8 @@
       },
       "property": {
         "property_type": 1,
-        "size": 0
+        "size": 0,
+        "workers": 0
       },
       "schedule": {
         "booking_type": 1,
@@ -611,7 +612,6 @@
       "extras": {
         "instructions": 0,
         "equipment": 1,
-        "workers": 0,
         "attachments": 0
       }
     },
@@ -627,7 +627,8 @@
         "facility_type": 1,
         "total_area": 1,
         "floors": 0,
-        "facility_units": 0
+        "facility_units": 0,
+        "workers": 0
       },
       "schedule": {
         "date": 1,
@@ -636,7 +637,6 @@
       },
       "extras": {
         "instructions": 0,
-        "workers": 0,
         "attachments": 0
       }
     },
@@ -647,7 +647,8 @@
         "description": 1
       },
       "property": {
-        "property_type": 1
+        "property_type": 1,
+        "workers": 0
       },
       "schedule": {
         "booking_type": 1,
@@ -658,7 +659,6 @@
       "extras": {
         "instructions": 0,
         "equipment": 0,
-        "workers": 0,
         "attachments": 0
       }
     }
@@ -678,7 +678,6 @@
       "building_name": 0,
       "building_number": 0,
       "unit": 0,
-      "map": 0,
       "access": 0
     },
     "review": {
@@ -861,16 +860,6 @@
       "ph_en": "e.g. Floor 15, Unit 1504",
       "ph_ar": "مثال: الطابق 15، الوحدة 1504"
     },
-    "map": {
-      "en": "Google Maps location",
-      "ar": "الموقع على خرائط Google",
-      "ph_en": "Paste a Google Maps link",
-      "ph_ar": "الصق رابط الموقع من خرائط Google",
-      "hint_en": "Paste a link from Google Maps, or share where you are now",
-      "hint_ar": "الصق رابطًا من خرائط Google أو شارك موقعك الحالي",
-      "btn_en": "Use my current location",
-      "btn_ar": "استخدم موقعي الحالي"
-    },
     "access": {
       "en": "Access instructions",
       "ar": "تعليمات الوصول",
@@ -932,8 +921,8 @@
       "hint_ar": "إن كنت تعرف العدد المطلوب"
     },
     "attachments": {
-      "en": "Photos or videos",
-      "ar": "صور أو مقاطع فيديو",
+      "en": "Photos",
+      "ar": "الصور",
       "hint_en": "Photos of the area or the problem help us send the right team",
       "hint_ar": "تساعدنا صور المكان أو المشكلة على إرسال الفريق المناسب"
     },
@@ -1445,6 +1434,65 @@
         "en": "Al Khor",
         "ar": "الخور"
       }
+    ],
+    "access_suggestions": [
+      {
+        "k": "call_on_arrival",
+        "en": "Call me on arrival",
+        "ar": "اتصل بي عند الوصول"
+      },
+      {
+        "k": "concierge_key",
+        "en": "The key is with the concierge",
+        "ar": "المفتاح لدى الاستقبال"
+      },
+      {
+        "k": "security_gate",
+        "en": "Show the booking at the security gate",
+        "ar": "أظهر الحجز عند بوابة الأمن"
+      },
+      {
+        "k": "visitor_parking",
+        "en": "Park in the visitors' parking",
+        "ar": "استخدم مواقف الزوار"
+      },
+      {
+        "k": "ring_bell",
+        "en": "Ring the bell, someone is home",
+        "ar": "اضغط الجرس، يوجد أحد في المنزل"
+      }
+    ],
+    "request_suggestions": [
+      {
+        "k": "eco_products",
+        "en": "Please use eco-friendly products",
+        "ar": "يرجى استخدام منتجات صديقة للبيئة"
+      },
+      {
+        "k": "pets_home",
+        "en": "There are pets at home",
+        "ar": "توجد حيوانات أليفة في المنزل"
+      },
+      {
+        "k": "inside_fridge",
+        "en": "Clean inside the fridge",
+        "ar": "نظّف داخل الثلاجة"
+      },
+      {
+        "k": "inside_oven",
+        "en": "Clean inside the oven",
+        "ar": "نظّف داخل الفرن"
+      },
+      {
+        "k": "balcony",
+        "en": "Include the balcony",
+        "ar": "يشمل الشرفة"
+      },
+      {
+        "k": "ironing",
+        "en": "Ironing if there is time",
+        "ar": "الكي إن توفر الوقت"
+      }
     ]
   },
   "estimate": {
@@ -1515,8 +1563,7 @@
   "limits": {
     "files": 6,
     "image_mb": 10,
-    "video_mb": 40,
-    "total_mb": 100,
+    "total_mb": 60,
     "description": 2000,
     "instructions": 1000,
     "image_types": [
@@ -1526,12 +1573,121 @@
       "webp",
       "heic"
     ],
-    "video_types": [
-      "mp4",
-      "mov",
-      "webm",
-      "m4v"
-    ]
+    "fields": {
+      "name": {
+        "max": 100
+      },
+      "mobile": {
+        "max": 30
+      },
+      "email": {
+        "max": 200
+      },
+      "company": {
+        "max": 160
+      },
+      "tax_number": {
+        "max": 40
+      },
+      "description": {
+        "max": 2000
+      },
+      "instructions": {
+        "max": 1000
+      },
+      "size": {
+        "min": 0,
+        "max": 100000
+      },
+      "rooms": {
+        "min": 0,
+        "max": 50
+      },
+      "bathrooms": {
+        "min": 0,
+        "max": 50
+      },
+      "units": {
+        "min": 0,
+        "max": 1000
+      },
+      "total_area": {
+        "min": 0,
+        "max": 10000000
+      },
+      "floors": {
+        "min": 0,
+        "max": 300
+      },
+      "facility_units": {
+        "min": 0,
+        "max": 100000
+      },
+      "workers": {
+        "min": 1,
+        "max": 5
+      },
+      "hours": {
+        "min": 1,
+        "max": 8
+      },
+      "area": {
+        "max": 60
+      },
+      "zone": {
+        "max": 20
+      },
+      "street": {
+        "max": 120
+      },
+      "building_number": {
+        "max": 60
+      },
+      "building_name": {
+        "max": 100
+      },
+      "unit": {
+        "max": 60
+      },
+      "floor": {
+        "max": 10
+      },
+      "access": {
+        "max": 500
+      }
+    },
+    "saved_address": {
+      "label": {
+        "max": 40
+      },
+      "zone": {
+        "max": 10
+      },
+      "street": {
+        "max": 60
+      },
+      "building_number": {
+        "max": 20
+      },
+      "building_name": {
+        "max": 100
+      },
+      "unit": {
+        "max": 40
+      },
+      "floor": {
+        "max": 10
+      },
+      "access": {
+        "max": 500
+      }
+    },
+    "cancel_note": {
+      "max": 500
+    },
+    "review_comment": {
+      "max": 1000
+    }
   },
   "statuses": {
     "received": {
@@ -1812,8 +1968,8 @@
       "ar": "نحو {h} ساعات بعامل واحد"
     },
     "est_note": {
-      "en": "Cleany confirms the arrival time before the visit. The price only changes if the job turns out different from the details you give.",
-      "ar": "تؤكد كليني موعد الوصول قبل الزيارة، ولا يتغير السعر إلا إذا اختلف العمل عن التفاصيل التي قدمتها."
+      "en": "{company} confirms the arrival time before the visit. The price only changes if the job turns out different from the details you give.",
+      "ar": "تؤكد {company} موعد الوصول قبل الزيارة، ولا يتغير السعر إلا إذا اختلف العمل عن التفاصيل التي قدمتها."
     },
     "quote_only": {
       "en": "This service is priced after a free inspection or a review of your details. We will send you a quotation to accept.",
@@ -1828,8 +1984,8 @@
       "ar": "جزء من هذا الطلب يُسعَّر بعرض سعر، لذلك سنرسل لك عرض سعر واحدًا لكل الطلب."
     },
     "confirm_note": {
-      "en": "Cleany confirms the exact arrival time within your preferred time of day.",
-      "ar": "تؤكد كليني موعد الوصول بالضبط ضمن الفترة التي اخترتها."
+      "en": "{company} confirms the exact arrival time within your preferred time of day.",
+      "ar": "تؤكد {company} موعد الوصول بالضبط ضمن الفترة التي اخترتها."
     },
     "immediate_note": {
       "en": "We will call you to confirm the earliest time a team can come.",

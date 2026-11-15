@@ -575,10 +575,7 @@ export function BookingForm() {
               name="pay"
               value={payment}
               onChange={setPayment}
-              options={[
-                ["cash", t("payCash")],
-                ["card_on_site", t("payCard")],
-              ]}
+              options={[["cash", t("payCash")]]}
             />
             <p className="note" style={{ marginTop: 8 }}>
               {t("onlineSoon")}

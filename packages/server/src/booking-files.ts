@@ -14,8 +14,9 @@ import { datedKey } from "./storage";
 // delivery photos are kept the same way (owner_type 'shop_order', purpose 'delivery_photo').
 
 const MB = 1024 * 1024;
-const L = BOOKING_KIT.limits as unknown as { files: number; image_mb: number; video_mb: number; total_mb: number };
-export const BOOKING_FILE_LIMITS = { files: L.files, imageBytes: L.image_mb * MB, videoBytes: L.video_mb * MB, totalBytes: L.total_mb * MB };
+const L = BOOKING_KIT.limits as unknown as { files: number; image_mb: number; total_mb: number };
+/** Photos only (decided 15 November: customers no longer send videos; the earlier ones still open) */
+export const BOOKING_FILE_LIMITS = { files: L.files, imageBytes: L.image_mb * MB, totalBytes: L.total_mb * MB };
 
 /** Until the work starts: after that, a photo of the problem helps nobody */
 const OPEN = ["received", "reviewing", "visit_approval", "visit_approved", "visit_scheduled", "inspected", "quote_sent", "quote_accepted", "confirmed", "assigned"];
@@ -96,8 +97,8 @@ export function fileResponse(file: { mime_type: string; original_name: string },
 }
 
 /**
- * Adds files to a booking: each checked (a picture or a video, by its content), within the limits counting the ones
- * already there. TOO_MANY_FILES · FILE_TOO_LARGE (a photo) · VIDEO_TOO_LARGE · FILES_TOO_LARGE (the total) · MEDIA_NOT_ALLOWED.
+ * Adds photos to a booking: each checked by its content, within the limits counting the ones already there.
+ * TOO_MANY_FILES · FILE_TOO_LARGE (a photo) · FILES_TOO_LARGE (the total) · MEDIA_NOT_ALLOWED (not a photo: a video too).
  */
 export async function addBookingFiles(
   q: Queryable,
@@ -112,29 +113,24 @@ export async function addBookingFiles(
     )
   ).rows[0];
   if (!files.length) throw new AppError("VALIDATION_ERROR", "files: send at least one file");
-  if (have.n + files.length > BOOKING_FILE_LIMITS.files) throw new AppError("TOO_MANY_FILES", `Up to ${BOOKING_FILE_LIMITS.files} photos or videos for a booking`);
+  if (have.n + files.length > BOOKING_FILE_LIMITS.files) throw new AppError("TOO_MANY_FILES", `Up to ${BOOKING_FILE_LIMITS.files} photos for a booking`);
   let total = Number(have.bytes ?? 0);
   // Check them all first, so a bad one saves none
   const ready: { mime: string; name: string; body: Buffer; width: number | null; height: number | null }[] = [];
   for (const f of files) {
-    const video = videoType(f.body);
-    if (video) {
-      if (f.body.length > BOOKING_FILE_LIMITS.videoBytes) throw new AppError("VIDEO_TOO_LARGE", `A video can be up to ${L.video_mb} MB`);
-      ready.push({ mime: video, name: f.name, body: f.body, width: null, height: null });
-    } else {
-      if (f.body.length > BOOKING_FILE_LIMITS.imageBytes) throw new AppError("FILE_TOO_LARGE", `A photo can be up to ${L.image_mb} MB`);
-      let image;
-      try {
-        image = await processImage(f.body);
-      } catch {
-        // iPhone HEIC photos (HEVC) can't be decoded here: the apps send them as JPEG
-        throw new AppError("MEDIA_NOT_ALLOWED", "Send photos (JPG, PNG or WebP) or videos (MP4, MOV or WebM)");
-      }
-      const best = image.variants.find((v) => v.name === "large") ?? image.variants[image.variants.length - 1];
-      ready.push({ mime: "image/webp", name: f.name.replace(/\.[^.]+$/, "") + ".webp", body: best.body, width: best.width, height: best.height });
+    if (videoType(f.body)) throw new AppError("MEDIA_NOT_ALLOWED", "Send photos (JPG, PNG or WebP): videos aren't taken any more");
+    if (f.body.length > BOOKING_FILE_LIMITS.imageBytes) throw new AppError("FILE_TOO_LARGE", `A photo can be up to ${L.image_mb} MB`);
+    let image;
+    try {
+      image = await processImage(f.body);
+    } catch {
+      // iPhone HEIC photos (HEVC) can't be decoded here: the apps send them as JPEG
+      throw new AppError("MEDIA_NOT_ALLOWED", "Send photos (JPG, PNG or WebP)");
     }
+    const best = image.variants.find((v) => v.name === "large") ?? image.variants[image.variants.length - 1];
+    ready.push({ mime: "image/webp", name: f.name.replace(/\.[^.]+$/, "") + ".webp", body: best.body, width: best.width, height: best.height });
     total += ready[ready.length - 1].body.length;
-    if (total > BOOKING_FILE_LIMITS.totalBytes) throw new AppError("FILES_TOO_LARGE", `Up to ${L.total_mb} MB of photos and videos for a booking`);
+    if (total > BOOKING_FILE_LIMITS.totalBytes) throw new AppError("FILES_TOO_LARGE", `Up to ${L.total_mb} MB of photos for a booking`);
   }
   for (const [i, f] of ready.entries()) {
     const id = randomUUID();

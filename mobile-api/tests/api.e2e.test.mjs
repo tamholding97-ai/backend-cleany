@@ -704,7 +704,8 @@ describe("a customer's addresses, rating a visit, the receipt and payments", () 
     assert.match(page.headers.get("content-type"), /text\/html/);
     assert.match(await page.text(), new RegExp(b.ref));
 
-    const rated = data(await call("POST", `${C}/review`, { token, body: { rating: 5, tags: ["On time"], comment: "Very careful team" } }));
+    expectError(await call("POST", `${C}/review`, { token, body: { rating: 5, tags: ["On time"] } }), 400, "VALIDATION_ERROR");
+    const rated = data(await call("POST", `${C}/review`, { token, body: { rating: 5, tags: ["punctual"], comment: "Very careful team" } }));
     assert.deepEqual([rated.review.rating, rated.review.status, rated.can.review], [5, "published", false]);
     expectError(await call("POST", `${C}/review`, { token, body: { rating: 4 } }), 400, "ALREADY_REVIEWED");
     const reviews = data(await call("GET", "/api/v1/companies/5a1d0000-0000-4000-8000-000000000001/reviews"));
@@ -1206,19 +1207,18 @@ describe("[step1] the booking's answers, address details, photos and videos, and
     assert.equal(v.booking.money.fee, undefined, "no order fee for the customer");
   });
 
-  test("[step1] photos and videos: checked by their content, within the limits, private", async () => {
+  test("[step1] photos (no videos since 15 November): checked by their content, within the limits, private", async () => {
     const P = `/api/v1/bookings/${id}/files`;
     expectError(await upload(P, token, [{ name: "notes.txt", type: "text/plain", body: Buffer.from("not a photo") }]), 400, "MEDIA_NOT_ALLOWED");
-    expectError(await upload(P, token, [{ name: "huge.mp4", type: "video/mp4", body: mp4(41 * 1024 * 1024) }]), 400, "VIDEO_TOO_LARGE");
+    expectError(await upload(P, token, [{ name: "leak.mp4", type: "video/mp4", body: mp4(1024 * 1024) }]), 400, "MEDIA_NOT_ALLOWED");
+    expectError(await upload(P, token, [{ name: "clip.bin", type: "application/octet-stream", body: mp4(1024 * 1024) }]), 400, "MEDIA_NOT_ALLOWED");
     expectError(await upload(P, other, [{ name: "a.png", type: "image/png", body: png(40, 30) }]), 400, "BOOKING_NOT_FOUND");
-    const sent = data(await upload(P, token, [{ name: "kitchen.png", type: "image/png", body: png(1200, 900) }, { name: "leak.mp4", type: "video/mp4", body: mp4(30 * 1024 * 1024) }]), 201);
-    assert.deepEqual(sent.files.map((f) => [f.kind, f.mimeType]), [["image", "image/webp"], ["video", "video/mp4"]]);
+    const sent = data(await upload(P, token, [{ name: "kitchen.png", type: "image/png", body: png(1200, 900) }, { name: "sink.png", type: "image/png", body: png(800, 600) }]), 201);
+    assert.deepEqual(sent.files.map((f) => [f.kind, f.mimeType]), [["image", "image/webp"], ["image", "image/webp"]]);
     assert.ok(sent.files[0].width > 0 && sent.files[0].name === "kitchen.webp");
     assert.ok(sent.files.every((f) => f.url === `/api/v1/bookings/${id}/files/${f.id}`));
     const photo = await fileAt(API_URL, sent.files[0].url, token);
     assert.deepEqual([photo.status, photo.type], [200, "image/webp"]);
-    const video = await fileAt(API_URL, sent.files[1].url, token);
-    assert.deepEqual([video.status, video.type, video.size], [200, "video/mp4", 30 * 1024 * 1024]);
     const theirs = await fileAt(API_URL, sent.files[0].url, other);
     assert.equal(theirs.json?.code, "BOOKING_NOT_FOUND", "another customer can't open it");
     expectError(await upload(P, token, Array.from({ length: 5 }, (_, i) => ({ name: `p${i}.png`, type: "image/png", body: png(20, 20) }))), 400, "TOO_MANY_FILES");
@@ -1259,7 +1259,7 @@ describe("[step1] the booking's answers, address details, photos and videos, and
     assert.equal(job.files.length, 2);
     assert.ok(job.files.every((f) => f.url === `${J}/files/${f.id}`));
     const theirs = await fileAt(PARTNER_API_URL, job.files[1].url, staff);
-    assert.deepEqual([theirs.status, theirs.type], [200, "video/mp4"]);
+    assert.deepEqual([theirs.status, theirs.type], [200, "image/webp"]);
     assert.equal(data(await company("POST", `${J}/start`, { token: staff })).order.status, "in_progress");
     expectError(await upload(`/api/v1/bookings/${id}/files`, token, [{ name: "late.png", type: "image/png", body: png(20, 20) }]), 400, "FILES_CLOSED");
     const active = data(await call("GET", "/api/v1/bookings?tab=active", { token }));
@@ -2305,5 +2305,51 @@ describe("[d2] the list of 15 November, delivery 2: sign-up numbers, cash only, 
     assert.deepEqual(config.values.paymentMethods.filter((m) => m.available).map((m) => m.key), ["cash"]);
     const est = data(await call("POST", "/api/v1/estimate", { body: { category: "residential_cleaning", types: ["res_regular", "res_move"], rooms: 8, bathrooms: 5 } }));
     assert.ok(est.maxWorkers >= 1 && est.maxWorkers <= 5 && est.workers <= est.maxWorkers, `${est.workers} of ${est.maxWorkers}`);
+  });
+});
+
+describe("[d3] the list of 15 November, delivery 3: the booking form, a repair's places, this visit's notes, the shop's cut-off, Home's texts", () => {
+  test("[d3] the booking form, the shop's cut-off and Home's texts", async () => {
+    const form = data(await call("GET", "/api/v1/booking/form"));
+    assert.ok(form.form.cleaning.property.some((q) => q.key === "workers") && !form.form.cleaning.extras.some((q) => q.key === "workers"), "workers before the schedule");
+    assert.ok(!form.common.location.some((q) => q.key === "map"), "no map link");
+    assert.equal(form.fields.attachments.name, "Photos");
+    assert.ok(!("video_mb" in form.limits) && form.limits.fields.size.max === 100000 && form.limits.saved_address.zone.max === 10 && form.limits.cancel_note.max === 500);
+    assert.ok(form.options.access_suggestions.length > 0 && form.options.request_suggestions.every((o) => o.key && o.name));
+    assert.match(JSON.stringify(form.text.confirm_note), /\{company\}/);
+    const config = data(await call("GET", "/api/v1/app/config", { lang: "ar" }));
+    assert.ok(["brandLine", "welcomeTitle", "welcomeText"].every((k) => typeof config.texts[k] === "string" && config.texts[k].length > 0));
+    const times = data(await call("GET", "/api/v1/shop/delivery"));
+    assert.equal(times.cutoffMinutes, 120);
+    const d = times.days[1];
+    assert.equal(Date.parse(d.slots[0].closesAt), Date.parse(`${d.day}T${d.slots[0].from}:00+03:00`) - 2 * 3600_000);
+  });
+
+  test("[d3] a repair's places as a list, and this visit's notes with a saved address", async () => {
+    const phone = uniquePhone();
+    const acceptedLegal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Delivery Three", phone, password: PASSWORD, acceptedLegal } }));
+    const token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    const home = data(await call("POST", "/api/v1/addresses", { token, body: { label: "Home", area: "al_sadd", zone: "38", street: "Al Sadd St", building: "12", accessNotes: "Ask the concierge" } }), 201);
+    const b = data(
+      await call("POST", "/api/v1/bookings", {
+        token,
+        body: {
+          category: "residential_cleaning",
+          types: ["res_regular"],
+          rooms: 1,
+          bathrooms: 1,
+          schedule: { type: "scheduled", date: nextDay(6, 16), window: "morning" },
+          contact: { name: "Delivery Three", phone },
+          addressId: home.id,
+          address: { notes: "Gate code 4512" },
+          problemLocation: ["kitchen", "bathroom"],
+        },
+      }),
+      201,
+    );
+    const seen = data(await call("GET", `/api/v1/bookings/${b.id}`, { token }));
+    assert.deepEqual(seen.booking.answers.problemLocation, ["kitchen", "bathroom"]);
+    assert.equal(seen.booking.address.notes, "Ask the concierge · Gate code 4512");
   });
 });

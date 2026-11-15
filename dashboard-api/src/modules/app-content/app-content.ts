@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { appHomeProblem, POPUP_AHEAD, POPUP_EVERY, POPUP_MAX, POPUP_WHEN, POPUP_WHO, readAppHome } from "@cleany/rules/app-home";
+import { APP_TEXT_MAX, appHomeProblem, POPUP_AHEAD, POPUP_EVERY, POPUP_MAX, POPUP_WHEN, POPUP_WHO, readAppHome } from "@cleany/rules/app-home";
 import { audit } from "@/lib/audit";
 import { queryOne, queryRows } from "@/lib/db";
 import { AppError } from "@/lib/errors";
@@ -42,14 +42,23 @@ const homeBody = z.object({
     max: z.coerce.number().refine((n) => (POPUP_MAX as readonly number[]).includes(n), "2, 3, 4 or 6").optional(),
   }),
   shop: z.object({ enabled: z.boolean(), homeBanner: z.boolean() }),
+  /** Home's brand line and the welcome texts (left out: kept as they are; empty: the default) */
+  texts: z
+    .object(
+      Object.fromEntries(
+        Object.entries(APP_TEXT_MAX).map(([k, max]) => [k, z.object({ en: z.string().trim().max(max), ar: z.string().trim().max(max) })]),
+      ) as Record<keyof typeof APP_TEXT_MAX, z.ZodObject<{ en: z.ZodString; ar: z.ZodString }>>,
+    )
+    .optional(),
 });
 
-// PUT /api/v1/app-home { categories: [{ key, visible }] in their order, nextAvailable, shop } -> the settings (NO_CATEGORY: none visible)
+// PUT /api/v1/app-home { categories: [{ key, visible }] in their order, nextAvailable, shop, texts? } -> the settings (NO_CATEGORY: none visible)
 export const saveHomeRoute = route(
   async ({ req, user }) => {
     const body = await parseBody(req, homeBody);
     const cats = await categories();
-    const home = readAppHome(body, cats.map((c) => c.key));
+    const before = await queryOne<{ value: Record<string, unknown> | null }>(`SELECT value FROM platform_settings WHERE key = 'app_home'`);
+    const home = readAppHome({ ...body, texts: body.texts ?? before?.value?.texts }, cats.map((c) => c.key));
     if (appHomeProblem(home)) throw new AppError("NO_CATEGORY", "Show at least one category on Home");
     await queryOne(
       `INSERT INTO platform_settings (key, value, updated_by) VALUES ('app_home', $1, $2)

@@ -70,8 +70,11 @@ const answerFields = {
   started: kitOption("started").optional(),
   /** Maintenance, repair: urgent · soon · flexible */
   urgency: kitOption("urgency").optional(),
-  /** Repair: kitchen · bathroom · living · bedroom · outdoor · whole · other */
-  problemLocation: kitOption("problem_location").optional(),
+  /** Repair: where (one or more of kitchen · bathroom · living · bedroom · outdoor · whole · other); kept as a list */
+  problemLocation: z
+    .union([kitOption("problem_location"), z.array(kitOption("problem_location")).min(1).max(7)])
+    .transform((v) => [...new Set(Array.isArray(v) ? v : [v])])
+    .optional(),
   /** Facility management: the services needed */
   requiredServices: z.array(kitOption("required_services")).max(11).optional(),
   /** Facility management: one_time · monthly · yearly */
@@ -107,8 +110,9 @@ export const bookingBody = estimateInput.omit({ date: true, window: true, area: 
     business: text(160).default(""),
     vat: text(40).default(""),
   }),
-  /** The address, or (signed in) `addressId`: one of the customer's saved addresses */
-  address: addressBody.optional(),
+  /** The address, or (signed in) `addressId`: one of the customer's saved addresses, with `address.notes` for this
+   *  visit only (a gate code, parking), added to the saved address's notes */
+  address: addressBody.partial().optional(),
   addressId: z.string().uuid().optional(),
   instructions: text(1000).default(""),
   ...answerFields,
@@ -140,12 +144,18 @@ export const createRoute = publicRoute(async ({ req, ip, locale }) => {
   }
 
   // A saved address (signed in), or the one typed in
+  let address: z.infer<typeof addressBody>;
   if (input.addressId) {
     if (!member) throw Errors.authRequired();
-    input.address = addressBody.parse(await savedAddress(member.id, input.addressId));
+    const saved = addressBody.parse(await savedAddress(member.id, input.addressId));
+    const visit = input.address?.notes?.trim();
+    address = visit ? { ...saved, notes: [saved.notes, visit].filter(Boolean).join(" · ").slice(0, 1000) } : saved;
+  } else {
+    if (!input.address) throw new AppError("ADDRESS_REQUIRED", "Choose a saved address or enter one");
+    const typed = addressBody.safeParse(input.address);
+    if (!typed.success) throw new AppError("VALIDATION_ERROR", `address.${typed.error.issues[0].path.join(".")}: ${typed.error.issues[0].message}`);
+    address = typed.data;
   }
-  if (!input.address) throw new AppError("ADDRESS_REQUIRED", "Choose a saved address or enter one");
-  const address = input.address;
   const area = await queryOne<{ key: string }>(`SELECT key FROM service_areas WHERE key = $1 AND is_active`, [address.area]);
   if (!area) throw new AppError("AREA_NOT_FOUND", "Choose one of the areas Cleany serves");
   const scheduled = input.schedule.type === "scheduled" ? input.schedule : null;
@@ -449,7 +459,7 @@ export const uploadFilesRoute = publicRoute<{ id: string }>(async ({ req, params
   if (hitRateLimit(`booking-files:${ip}`, 30, 60 * 60_000)) throw Errors.tooManyAttempts();
   const who = await bookingOwner(req);
   const booking = await ownBooking(params.id, who);
-  if (!canAddBookingFiles(booking.status)) throw new AppError("FILES_CLOSED", "Photos and videos can be added until the work starts");
+  if (!canAddBookingFiles(booking.status)) throw new AppError("FILES_CLOSED", "Photos can be added until the work starts");
   let form: FormData;
   try {
     form = await req.formData();
@@ -457,10 +467,10 @@ export const uploadFilesRoute = publicRoute<{ id: string }>(async ({ req, params
     throw new AppError("VALIDATION_ERROR", "Send the files as multipart/form-data (files)");
   }
   const files = form.getAll("files").filter((f): f is File => typeof f !== "string" && f.size > 0);
-  if (files.length > BOOKING_FILE_LIMITS.files) throw new AppError("TOO_MANY_FILES", `Up to ${BOOKING_FILE_LIMITS.files} photos or videos for a booking`);
-  // Larger than any file can be: refused before reading it (the exact checks, by content, follow)
-  const huge = files.find((f) => f.size > BOOKING_FILE_LIMITS.videoBytes);
-  if (huge) throw huge.type.startsWith("video/") ? new AppError("VIDEO_TOO_LARGE", "A video can be up to 40 MB") : new AppError("FILE_TOO_LARGE", "A photo can be up to 10 MB");
+  if (files.length > BOOKING_FILE_LIMITS.files) throw new AppError("TOO_MANY_FILES", `Up to ${BOOKING_FILE_LIMITS.files} photos for a booking`);
+  // Photos only (a video answers MEDIA_NOT_ALLOWED); larger than a photo can be: refused before reading it
+  if (files.some((f) => f.type.startsWith("video/"))) throw new AppError("MEDIA_NOT_ALLOWED", "Send photos (JPG, PNG or WebP): videos aren't taken any more");
+  if (files.some((f) => f.size > BOOKING_FILE_LIMITS.imageBytes)) throw new AppError("FILE_TOO_LARGE", "A photo can be up to 10 MB");
   const bodies = await Promise.all(files.map(async (f) => ({ name: f.name, body: Buffer.from(await f.arrayBuffer()) })));
   const saved = await withTransaction(async (tx) => {
     await ownBooking(params.id, who, true);

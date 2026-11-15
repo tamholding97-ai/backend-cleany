@@ -109,6 +109,8 @@ export interface DeliverySlot {
   open: boolean;
   /** Why it's shut: friday (mornings) · closed (no delivery that day) · past (closed 2 hours before) · full */
   why: "friday" | "closed" | "past" | "full" | null;
+  /** When it stops taking orders (2 hours before it starts) */
+  closesAt: string;
 }
 
 /**
@@ -131,7 +133,7 @@ export function deliveryDays(v: { now: Date; settings: ShopSettings; taken?: Map
             : v.settings.capacity > 0 && (v.taken?.get(`${day}|${s.id}`) ?? 0) >= v.settings.capacity
               ? "full"
               : null;
-      return { id: s.id, from: s.from, to: s.to, open: why === null, why };
+      return { id: s.id, from: s.from, to: s.to, open: why === null, why, closesAt: new Date(qatarTime(day, s.from).getTime() - CLOSES_BEFORE_MS).toISOString() };
     });
     return { day, slots };
   });

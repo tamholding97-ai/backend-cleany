@@ -1,6 +1,6 @@
 // The customer app's Home, set in the dashboard (Customer app -> Home & pop-up) and read by the app as its config
 // (the app spec v1.8, "App config and the Home pop-up"): which categories show and in what order, when the next free
-// times pop-up opens and for whom, and the Shop switches.
+// times pop-up opens and for whom, the Shop switches, and Home's brand line and welcome texts (decided 15 November).
 
 export const POPUP_WHEN = ["open", "browse"] as const;
 export const POPUP_WHO = ["all", "no_upcoming"] as const;
@@ -20,11 +20,23 @@ export interface AppHome {
     max: (typeof POPUP_MAX)[number];
   };
   shop: { enabled: boolean; homeBanner: boolean };
+  /** Home's brand line (under the logo) and the welcome screen's title and text, in English and Arabic */
+  texts: Record<AppText, { en: string; ar: string }>;
 }
+
+export const APP_TEXTS = ["brandLine", "welcomeTitle", "welcomeText"] as const;
+export type AppText = (typeof APP_TEXTS)[number];
+/** Each text's most characters */
+export const APP_TEXT_MAX: Record<AppText, number> = { brandLine: 80, welcomeTitle: 60, welcomeText: 200 };
 
 export const APP_HOME_DEFAULTS: Omit<AppHome, "categories"> = {
   nextAvailable: { enabled: true, when: "open", who: "no_upcoming", everyDays: 1, aheadDays: 3, max: 4 },
   shop: { enabled: true, homeBanner: true },
+  texts: {
+    brandLine: { en: "Cleaning and home services in Qatar", ar: "خدمات التنظيف والمنزل في قطر" },
+    welcomeTitle: { en: "Welcome to Cleany", ar: "مرحبًا بك في كليني" },
+    welcomeText: { en: "Book trusted teams for your home or business, at a time that suits you.", ar: "احجز فرقًا موثوقة لمنزلك أو عملك، في الوقت الذي يناسبك." },
+  },
 };
 
 const oneOf = <T>(list: readonly T[], v: unknown, fallback: T): T => (list.includes(v as T) ? (v as T) : fallback);
@@ -54,6 +66,14 @@ export function readAppHome(saved: unknown, categoryKeys: string[]): AppHome {
       max: oneOf(POPUP_MAX, n.max, d.max),
     },
     shop: { enabled: v.shop?.enabled !== false, homeBanner: v.shop?.homeBanner !== false },
+    texts: Object.fromEntries(
+      APP_TEXTS.map((k) => {
+        const d = APP_HOME_DEFAULTS.texts[k];
+        const saved = v.texts?.[k] ?? {};
+        const text = (s: unknown, fallback: string) => (typeof s === "string" && s.trim() ? s.trim().slice(0, APP_TEXT_MAX[k]) : fallback);
+        return [k, { en: text(saved.en, d.en), ar: text(saved.ar, d.ar) }];
+      }),
+    ) as AppHome["texts"],
   };
 }
 

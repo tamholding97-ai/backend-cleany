@@ -4248,7 +4248,7 @@
   },
   "appHome": {
     "title": "Home & pop-up",
-    "description": "What the customer app's Home shows: the categories and their order, the next free times pop-up, and the Shop.",
+    "description": "What the customer app's Home shows: the categories and their order, the next free times pop-up, the Shop, and Home's texts.",
     "loadFailed": "The settings couldn't be loaded",
     "categories": "Home categories",
     "categoriesText": "Drag to reorder (or use the arrows). Hidden ones don't show on Home or in Search's categories.",
@@ -4279,7 +4279,14 @@
     "shopBanner": "Show the Shop banner on Home",
     "shopText": "The Shop itself comes with the Cleany Shop section.",
     "noCategory": "Show at least one category.",
-    "saved": "Saved: the app shows it at its next start"
+    "saved": "Saved: the app shows it at its next start",
+    "texts": "Home's texts",
+    "textsText": "The brand line under the logo on Home, and the welcome screen's title and text. Left empty: Cleany's default.",
+    "textNames": {
+      "brandLine": "Brand line",
+      "welcomeTitle": "Welcome title",
+      "welcomeText": "Welcome text"
+    }
   },
   "appNews": {
     "title": "Offers & news",

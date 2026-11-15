@@ -23,14 +23,29 @@ and welcome texts come from the dashboard (C123).
 | P29 | `can.scheduleVisit` | **Done (delivery 2):** false once the visit is booked (`visit_scheduled`); `can.moveVisit` is true then (moving it: `POST /site-visit` again). `/orders` rows have `visitAt` (the site visit's time, booked or done). |
 | P27 | Wallet notices | **Done (delivery 2):** the wallet's notices (transfers, funds, adjustments, low balance, order fees) aren't in `GET /notices` or its `unread` (nor `unreadNotices` on `GET /me`); they stay in the dashboard. |
 | P35 | One language | **Done (delivery 2):** `GET /me` has `user.lang` only (`company.lang` is gone). |
-| C120 | Cash only | **Done (delivery 2):** only `cash` is `available` in `values.paymentMethods`. |
+| C120 | Cash only | **Done (delivery 2):** only `cash` is `available` in `values.paymentMethods`; the website's booking form offers cash only too (delivery 3). |
 | P31 | The quotation's most | **Done (delivery 2):** up to QAR 1,000,000 in all (`QUOTE_TOO_HIGH`). |
 | P36 | Slots for quoted work | **Done (delivery 2):** the customer's day and alternative day first, then the next 14 days, from the day after the site visit (the work never on the visit's day), in the customer's time of day (`window`). |
 | P37 | Slots for Immediate | **Answer (delivery 2, documented):** Immediate takes any free time today, or tomorrow, whatever the time of day (`window` null); its `timeWindow` is only the earliest free time of day when it was booked. |
-| C130, C103, C104, C105, C113, C124, C111, C125, C112, C107, C114, C121, C122, C100, C101, C102 | Customer API fields | Delivery 3 |
+| C130 | `{company}` in the confirmation | **Done (delivery 3):** `text.confirm_note` and `text.est_note` say `{company}`: fill in the company's name. |
+| C103 | Several problem places | **Done (delivery 3):** `problemLocation` takes a key or a list (1–7), kept as a list (`answers.problemLocation`); bookings before 15 November may have one key as a string. |
+| C104 | This visit's address notes | **Done (delivery 3):** with `addressId`, send `address: { notes }` (up to 500): added to the saved address's notes for this visit only. |
+| C105 | Typed answers, money, lines | **Done (delivery 3):** Swagger types `booking.answers`, `booking.money`, `lines[]` (and `cancellation.companyNote`) on `GET /bookings/{id}`. |
+| C113 | The form's limits | **Done (delivery 3):** `limits.fields` (each question's `max` characters, or `min` / `max` for numbers, as `POST /bookings` checks them), `limits.saved_address` (`POST /addresses`' own: zone 10, street 60, building 20…), `limits.cancel_note` (500), `limits.review_comment` (1000). |
+| C124 | `workers` before the schedule | **Done (delivery 3):** `workers` is asked on the property step, before the schedule, so the customer's team size decides the free times. |
+| C111 | Suggestions | **Done (delivery 3):** `options.access_suggestions` and `options.request_suggestions` (`{ key, name }`): tap to add the line to the text. |
+| C125 | Photos only | **Done (delivery 3):** the field is "Photos" (EN/AR); `limits` has no video sizes or types any more (6 photos, 10 MB each, 60 MB in all); `POST /bookings/{id}/files` answers `MEDIA_NOT_ALLOWED` for a video. The website's form was already photos-free. |
+| C112 | No map link | **Done (delivery 3):** `common.location` has no `map` any more (the address's pin). |
+| C107 | The company's note | **Done (delivery 3):** `cancellation.companyNote` (the company's words with its decision, e.g. why it declined), or null. |
+| C114 | `skipReason` | **Answer:** free text: the team member's own words (up to 200 characters), not a key. |
+| C121 | Review tags | **Done (delivery 3):** the keys of `values.reviewTags`; anything else answers `VALIDATION_ERROR`. Swagger's example fixed. |
+| C122 | Shop cut-off | **Done (delivery 3):** `GET /shop/delivery` has `cutoffMinutes` (120) and each window's `closesAt`. |
+| C100 | `vatRate`'s unit | **Done (delivery 3, documented):** a percent (5 = 5 %); 0 today. |
+| C101 | Always there | **Done (delivery 3):** `booking.leadMinutes` and `booking.daysAhead` are required in Swagger (always sent). |
+| C102 | The delivery's hours | **Done (delivery 3):** `delivery.window { from, to }` was on the order already; now on the orders list's rows too (null with a visit). |
 | P19, P23, P30, P25, P26, P20, P21, P22, P28 | Partner API fields | Delivery 4 |
 | C27, C131, B1, C117, C109, C37, C108, C110, C116, C118, C119, C18, C53 | Cleany's team (content, no code) | Content. C131: Cleany's team either trains a team member for Taps/sinks, Water heater and Water pump (Team → skills) or switches those services off. |
-| C123 | Home's brand line and welcome texts | Delivery 3 (set in the dashboard, served by `/app/config`) |
+| C123 | Home's brand line and welcome texts | **Done (delivery 3):** `GET /app/config` › `texts { brandLine, welcomeTitle, welcomeText }` in the request's language, set in the dashboard (Customer app → Home & pop-up → Home's texts); Cleany's defaults until the team changes them. |
 
 ## The list of 14 November
 

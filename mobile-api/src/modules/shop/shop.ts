@@ -5,6 +5,7 @@ import {
   cartTotals,
   customerCanCancel,
   deliveryDays,
+  CLOSES_BEFORE_MS,
   PAY_METHODS,
   paymentOnPlace,
   shopReceiptReady,
@@ -347,6 +348,8 @@ export const deliveryRoute = publicRoute(
     const member = await memberIfSignedIn(req);
     const [w, visit] = await Promise.all([windows(), member ? nextVisit(member.id) : null]);
     return ok({
+      /** Each window's `closesAt`: orders for it close 2 hours before it starts */
+      cutoffMinutes: CLOSES_BEFORE_MS / 60_000,
       days: w.days,
       standard: w.standard,
       /** "With my next visit": Cleany's own visit in the next days, where it's delivered */
@@ -621,7 +624,7 @@ export async function shopReceipt(id: string, memberId: string) {
     seller: { nameEn: seller?.name_en ?? "Cleany", nameAr: seller?.name_ar || "كليني", crNumber: seller?.cr_number ?? null },
     customer: { name: o.customer.name, phone: o.contactPhone || o.customer.phone },
     address: o.address,
-    delivery: { type: o.delivery.type, day: o.delivery.day, label: o.delivery.label, deliveredAt: o.times.delivered },
+    delivery: { type: o.delivery.type, day: o.delivery.day, label: o.delivery.label, window: o.delivery.window, deliveredAt: o.times.delivered },
     items: (items.get(r.id) ?? []).map((i) => ({ nameEn: i.nameEn, nameAr: i.nameAr, sizeEn: i.sizeEn, sizeAr: i.sizeAr, price: i.price, qty: i.qty, total: i.total })),
     money: { subtotal: o.subtotal, fee: o.fee, total: o.total, currency: "QAR" },
     payment: o.payment,
