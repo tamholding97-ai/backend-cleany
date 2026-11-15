@@ -1,0 +1,59 @@
+This Privacy policy explains what personal data [CLEANY'S LEGAL NAME] ("Cleany", "we", "us") collects through the Cleany app, the Team app and the website cleany.qa, why, who sees it, how long we keep it and the choices you have. We handle personal data in line with the laws of the State of Qatar, including Law No. 13 of 2016 on the Protection of Personal Data Privacy.
+
+1. What we collect
+
+Your account: your name, Qatar mobile number, email address (if you add one), password (stored only in a scrambled form we can't read), language, profile photo (if you add one) and the versions of these Terms and this policy you accepted.
+
+Your bookings and orders: the services you choose and your answers about them (such as rooms, hours, materials, the property type and floor), the address and its map pin, the day and time, notes for the team, the photos you add, the quotations, the visit's progress, payments and receipts, cancellations and their reasons, your ratings and reviews, and Cleany Shop orders and their delivery.
+
+Help & Support: your requests, messages and photos, and your feedback.
+
+Your devices: the device's platform and model, an app-generated device ID, the app version and the device name you see under signed-in devices, the sign-in times, and a push notification token if you allow notifications. Our servers also record technical logs (such as the IP address and the time of a request) to keep the service secure and working.
+
+On the website: what you send in the booking form, the contact form or to download the company profile (your name, email or mobile, company and message), the page you sent it from, and the campaign that brought you if the link had one (for example utm_source).
+
+Visits to the website are counted without cookies: for each page view we keep the page, the language, the type of device (phone, tablet or computer), the site you came from and the campaign. To count unique visitors we keep a code made from that day, your connection and your browser, which changes every day and can't be turned back into your IP address. We don't count search engine robots. These records are deleted after about 13 months.
+
+2. Cookies and the TikTok Pixel
+
+The website uses only what it needs to work (for example remembering your language and your cookie choice in your browser). With your permission, it also loads the TikTok Pixel, which tells TikTok when someone who came from a TikTok advert sends a booking, a partner application, a message or downloads the company profile, so we can measure our adverts. It loads only after you choose Accept in the cookie banner, and you can change your choice at any time with Cookie settings at the bottom of every page. TikTok handles that data under its own privacy policy.
+
+3. Why we use it
+
+To create and secure your account and confirm your number and email; to price, book, carry out, and follow your bookings and orders; to take payments and issue receipts; to send you the notices about your bookings and account (by notification, SMS or email) and, if you agree, offers and news; to answer your requests and complaints; to publish reviews; to prevent fraud and misuse; to improve the service through statistics; and to keep the records the law requires.
+
+We send offers only if you allow them in the app's notification settings; you can turn them off there at any time. Messages about your bookings and your account's security are always sent.
+
+4. Who sees it
+
+The company that carries out your booking (Cleany's own team or a partner company) sees what it needs to do the job: your name, mobile number, the address and pin, your answers, notes and photos, and the payment due. The team members assigned to your visit see the same. Partner companies must use it only for your booking.
+
+You see the name and job title of the team members coming to you; we don't give out their personal numbers.
+
+Our service providers process data for us under contract: hosting and email (Hostinger), push notifications (Google Firebase), SMS delivery ([SMS PROVIDER]), card payments ([PAYMENT PROVIDER]), maps ([MAPS PROVIDER]) and, with your permission, TikTok for advert measurement. Some of them may process data outside Qatar, with the safeguards the law requires.
+
+We may also share data when the law requires it, to protect people's safety, or if Cleany's business is transferred, in which case this policy continues to apply. We don't sell personal data.
+
+5. How long we keep it
+
+Your account data for as long as you have the account. When you delete your account we remove or anonymise your profile, addresses, photos and devices, and keep the bookings, payments and receipts for as long as the law requires for accounting and tax records ([NUMBER] years). Website messages and leads are kept for [24 months] after they are closed; visit counts for about 13 months; server logs for [90 days].
+
+6. Your choices and rights
+
+In the app you can see and change your profile, addresses and notification settings, see your signed-in devices and sign them out, and delete your account. You can also ask us for a copy of your personal data, to correct it, to delete it, or to object to its use, by writing to [EMAIL] or through Help & Support. We will answer within [30] days. If you are not satisfied with our answer you may complain to the competent authority in Qatar.
+
+7. Security
+
+Data is sent over encrypted connections, passwords are stored scrambled, photos and documents are private to the people who need them, and access by our team is limited by role and recorded. No system is entirely safe, so please keep your password and codes to yourself and tell us at once if you think your account was used by someone else.
+
+8. Children
+
+Cleany is not meant for anyone under 18, and we don't knowingly collect their data.
+
+9. Changes
+
+When we change this policy we publish the new version with a short note of what changed; the app asks you to accept an important change before you continue.
+
+10. Contact
+
+[CLEANY'S LEGAL NAME], [ADDRESS], Doha, Qatar. Email: [EMAIL]. Phone: [PHONE].
