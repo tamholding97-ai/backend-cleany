@@ -220,6 +220,16 @@ export function findBroadcast(id: string) {
  * pending 10 minutes on: the server restarted while sending), created in the last 6 hours, fewer than
  * 3 attempts so far.
  */
+/** The customer notices written by the other APIs (bookings, the Shop…), not pushed yet: sent within a minute */
+export async function findNewPushes() {
+  const rows = await queryRows<{ id: string }>(
+    `SELECT id FROM notifications
+     WHERE push_status = 'pending' AND push_attempts = 0 AND created_at > now() - interval '6 hours' AND created_at < now() - interval '20 seconds'
+     ORDER BY created_at LIMIT 500`,
+  );
+  return rows.map((r) => r.id);
+}
+
 export async function findPushRetries() {
   const rows = await queryRows<{ id: string }>(
     `SELECT id FROM notifications

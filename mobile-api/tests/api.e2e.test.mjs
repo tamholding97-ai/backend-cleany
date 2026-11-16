@@ -866,6 +866,7 @@ describe("Cleany Shop: the catalogue, a guest's cart joining the customer's, che
   test("cancelled until packed (the stock back), then bought again", async () => {
     const cancelled = data(await shop("POST", `/orders/${order.id}/cancel`, { token, body: { reason: "Changed my mind" } }));
     assert.deepEqual([cancelled.status, cancelled.payment.status, cancelled.can.buyAgain], ["cancelled", "void", true]);
+    assert.deepEqual([cancelled.cancel.by, cancelled.cancel.reason, Boolean(cancelled.cancel.at)], ["you", "Changed my mind", true], "C144");
     expectError(await shop("POST", `/orders/${order.id}/cancel`, { token, body: {} }), 400, "ALREADY_CANCELLED");
     const again = data(await shop("POST", `/orders/${order.id}/buy-again`, { token }));
     assert.deepEqual([again.added, again.cart.count], [[degreaser.id], 2]);
@@ -1567,12 +1568,12 @@ describe("[step3a] Cleany Shop in the Team app: Cleany's company accepts or reje
 
   test("[step3a] the order's details; accepted (the customer told); then given to Ana, then to Rahul", async () => {
     const one = data(await company("GET", S(), { token: cleany }));
-    assert.deepEqual(one.can, { accept: true, reject: true, assign: false });
+    assert.deepEqual(one.can, { accept: true, reject: true, assign: false, collect: false });
     assert.deepEqual([one.items.length, one.items[0].qty, "photo" in one.items[0], one.address.street, one.customer.email, one.events[0].status], [1, 2, true, "Team App St", null, "placed"]);
     expectError(await company("POST", S("/assign"), { token: cleany, body: { staffId: ANA } }), 400, "WRONG_STEP");
 
     const accepted = data(await company("POST", S("/accept"), { token: cleany }));
-    assert.deepEqual([accepted.status, accepted.tab, accepted.can], ["confirmed", "current", { accept: false, reject: true, assign: true }]);
+    assert.deepEqual([accepted.status, accepted.tab, accepted.can], ["confirmed", "current", { accept: false, reject: true, assign: true, collect: false }]);
     assert.ok(accepted.times.accepted);
     assert.deepEqual(accepted.events.at(-1).by, { type: "company_user", name: accepted.events.at(-1).by.name });
     // Sent again (a retry): the order as it is, nothing done twice
@@ -1608,7 +1609,7 @@ describe("[step3a] Cleany Shop in the Team app: Cleany's company accepts or reje
     expectError(await company("POST", S("/reject"), { token: cleany, body: { reason: " " } }), 400, "VALIDATION_ERROR");
     const reason = "Sorry, this product just ran out of stock.";
     const rejected = data(await company("POST", S("/reject"), { token: cleany, body: { reason } }));
-    assert.deepEqual([rejected.status, rejected.tab, rejected.cancel.by, rejected.cancel.reason, rejected.payment.status, rejected.can], ["cancelled", "past", "company", reason, "void", { accept: false, reject: false, assign: false }]);
+    assert.deepEqual([rejected.status, rejected.tab, rejected.cancel.by, rejected.cancel.reason, rejected.payment.status, rejected.can], ["cancelled", "past", "company", reason, "void", { accept: false, reject: false, assign: false, collect: false }]);
     expectError(await company("POST", S("/reject"), { token: cleany, body: { reason } }), 400, "ALREADY_CANCELLED");
     expectError(await company("POST", S("/assign"), { token: cleany, body: { staffId: ANA } }), 400, "WRONG_STEP");
     const told = data(await call("GET", "/api/v1/notifications", { token })).items.find((n) => n.kind === "shop_cancelled");
@@ -1689,7 +1690,7 @@ describe("[step3b] Cleany Shop's deliveries: the driver's steps, the visit's tea
     assert.ok(row.start && row.end && new Date(row.end) > new Date(row.start));
 
     let d = data(await company("GET", D(order.id), { token: ana }));
-    assert.deepEqual([d.role, d.status, d.customer.name, d.can], ["driver", "confirmed", "Shop Deliveries", { pickUp: true, onTheWay: true, deliver: true }]);
+    assert.deepEqual([d.role, d.status, d.customer.name, d.can], ["driver", "confirmed", "Shop Deliveries", { pickUp: true, onTheWay: true, deliver: true, collect: false }]);
     assert.equal(d.address.street, "Driver Lane");
     expectError(await company("GET", D(order.id), { token: rahul }), 200, "SHOP_ORDER_NOT_FOUND");
     expectError(await company("POST", D(order.id, "/picked-up"), { token: rahul }), 400, "SHOP_ORDER_NOT_FOUND");
@@ -1700,7 +1701,7 @@ describe("[step3b] Cleany Shop's deliveries: the driver's steps, the visit's tea
     assert.ok((await kinds()).includes("shop_packed"));
 
     d = data(await company("POST", D(order.id, "/on-the-way"), { token: ana }));
-    assert.deepEqual([d.status, d.can], ["out_for_delivery", { pickUp: false, onTheWay: false, deliver: true }]);
+    assert.deepEqual([d.status, d.can], ["out_for_delivery", { pickUp: false, onTheWay: false, deliver: true, collect: false }]);
     const track = data(await call("GET", `/api/v1/shop/orders/${order.id}/track`, { token }));
     assert.deepEqual([track.tracking.phase, track.driver], ["driving", { name: "Ana Reyes", phone: null, plate: null }]);
     assert.equal(track.steps.find((x) => x.current).key, "out_for_delivery");
@@ -1724,7 +1725,8 @@ describe("[step3b] Cleany Shop's deliveries: the driver's steps, the visit's tea
 
   test("[step3b] the customer: the photos, the timeline, the receipt (and its printable page) and the order history", async () => {
     const mine = data(await call("GET", `/api/v1/shop/orders/${order.id}`, { token }));
-    assert.deepEqual([mine.status, mine.can.receipt, mine.deliveryPhotos.length, mine.driver], ["delivered", true, 2, null]);
+    assert.deepEqual([mine.status, mine.can.receipt, mine.deliveryPhotos.length, mine.driver.phone], ["delivered", true, 2, null]);
+    assert.ok(mine.driver.name, "C145: delivered by its team member, by name");
     assert.equal((await fileAt(API_URL, mine.deliveryPhotos[0].url, token)).status, 200);
     assert.deepEqual(mine.steps.map((x) => [x.key, x.done]), [["placed", true], ["confirmed", true], ["packed", true], ["out_for_delivery", true], ["delivered", true]]);
     assert.ok(mine.delivery.window.from && mine.delivery.window.to);
@@ -1749,6 +1751,17 @@ describe("[step3b] Cleany Shop's deliveries: the driver's steps, the visit's tea
     assert.ok(bell.some((n) => n.kind === "shop_unpaid" && n.data.shopOrderId === o.id));
     assert.equal(data(await call("GET", `/api/v1/shop/orders/${o.id}`, { token })).can.receipt, true);
     assert.equal(data(await call("GET", `/api/v1/shop/orders/${o.id}/receipt`, { token })).due, o.total);
+    // P54: the cash recorded later, by its driver (once: nothing is owed after)
+    assert.equal(d.can.collect, true);
+    const paid = data(await company("POST", D(o.id, "/payment"), { token: rahul, body: { method: "cash" } }));
+    assert.deepEqual([paid.payment.status, paid.can.collect], ["collected", false]);
+    expectError(await company("POST", `/api/v1/shop/orders/${o.id}/payment`, { token: cleany, body: {} }), 400, "NOT_DUE");
+    // P55: one notice read, by its id (the push's noticeId)
+    const unpaid = bell.find((n) => n.kind === "shop_unpaid" && n.data.shopOrderId === o.id);
+    const read = data(await company("POST", `/api/v1/notices/${unpaid.id}/read`, { token: cleany }));
+    assert.equal(read.id, unpaid.id);
+    assert.equal(data(await company("GET", "/api/v1/notices", { token: cleany })).notices.find((n) => n.id === unpaid.id).read, true);
+    expectError(await company("POST", "/api/v1/notices/00000000-0000-4000-8000-000000000000/read", { token: cleany }), 400, "NOTICE_NOT_FOUND");
   });
 
   test("[step3b] with my next visit: on the visit's job, handed over by its team (no driver, no on the way)", async () => {
@@ -2320,6 +2333,9 @@ describe("[d2] the list of 15 November, delivery 2: sign-up numbers, cash only, 
     assert.deepEqual(config.values.paymentMethods.filter((m) => m.available).map((m) => m.key), ["cash"]);
     const est = data(await call("POST", "/api/v1/estimate", { body: { category: "residential_cleaning", types: ["res_regular", "res_move"], rooms: 8, bathrooms: 5 } }));
     assert.ok(est.maxWorkers >= 1 && est.maxWorkers <= 5 && est.workers <= est.maxWorkers, `${est.workers} of ${est.maxWorkers}`);
+    // C127: an Immediate booking is never offered the morning discount
+    const now = data(await call("GET", "/api/v1/availability?types=res_regular&rooms=1&bathrooms=1&days=7&bookingType=immediate"));
+    assert.ok(now.days.every((d) => d.windows.every((w) => w.promo === null)));
   });
 });
 

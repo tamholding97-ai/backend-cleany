@@ -3,6 +3,35 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## The list of 16 November
+
+Only what's new or still open. The rest of that list was answered below (15 November) and is live.
+
+| # | What | Status |
+| --- | --- | --- |
+| B1 | Push | **Server, done:** the server's Firebase key is for `cleany-ea0f7`, but Firebase refused every push to the customer's phones with **`SENDER_ID_MISMATCH`** (15 November, server log): the tokens the app sent were made by another Firebase sender. **Apps:** check that `google-services.json` / `GoogleService-Info.plist` are the ones from project `cleany-ea0f7` (project number and app ids `com.sayndtech.cleany`, `com.sayndtech.cleanypartner`), rebuild, and register the new token. **New on the server:** customer notices go out within a minute (job `push-new`); the Team app's notices are pushed too (job `partner-push`): a company's notices to every active login's installs (not the wallet's), an employee's to theirs, with `noticeId`, `kind` and the notice's `data`. iOS: the APNs key (.p8) is uploaded in Firebase → Cloud Messaging by Cleany's team. |
+| C126 | Cleany's team of 2 | **Checked live (16 November):** Cleany with several short services: `POST /estimate` answers `workers: 1`, `maxWorkers: 1`; `/availability` `need.teamSize: 1` with free mornings. A "No team" comes from a team of 2 the app sends or works out from the table: use `need.teamSize` / `workers` / `maxWorkers` from the server. |
+| C131, C137 | Plumbing | Content (Cleany's team, or the test data again: Rahul is trained for all five). |
+| C147 | "How do I pay?" | **Done:** cash only (EN/AR), unless Cleany's team had already changed that answer. |
+| C133, P50 | 12-hour times | **Done since 15 November, 14:48:** CLN-40033's notice (14:41) was written just before. The test data's own notices ("15/11 15:45") are 12-hour now too, once the test data is run again: "Mon 16 Nov, 10:55 AM" / "الاثنين، 16 نوفمبر، 10:55 ص". |
+| C127 | The morning offer | **Checked live:** an Immediate `POST /estimate` (no `date` / `window`) is 125, no discount, as `POST /bookings` saves it. The 115 is `/availability`'s `promo` used for an Immediate booking: send `bookingType=immediate` and no `promo` comes. |
+| C149 | Rescheduling an assigned booking | **Answer: intended,** now in the spec: back to `received`, no team (the team is told, `job_moved`); the company accepts and assigns again; the customer is told. |
+| C143 | Clean-up | Cleany's team in the dashboard (see 15 November). |
+| P54 | Cash later | **Done:** `can.collect` (delivered, `payment.status: due`); `POST /staff/deliveries/{id}/payment { method? }` (the driver) and `POST /shop/orders/{id}/payment` (the office) → collected; `NOT_DUE` otherwise. |
+| P55 | One notice read | **Done:** `POST /notices/{id}/read` and `POST /staff/notices/{id}/read` → `{ id, unread }`; the push `data` has `noticeId`. |
+| P56 | The cancellation's reason | **Done:** `cancellation.reasonName { en, ar }` on `GET /orders/{id}`. |
+| P53, P40 | `employeeId` on candidates | **Live since 15 November** on all three candidate lists: the `/team` join can go. |
+| C141 | The cart | Live since 15 November (see below). |
+| C135 | CLN-40011 | See 15 November: typed during testing. |
+| C144 | Why a Shop order was cancelled | **Done:** `cancel { by: you · cleany, reason, at }` on the customer's order. |
+| C145 | Who brings it | **Done:** `driver` as soon as Cleany chose them (accepted or packed), by name; `phone` stays null (team members' own numbers aren't shared: Help & Support). |
+| C146 | Late | **Done:** `tracking.late` once the delivery time has ended; on its way past its time, a new `eta` / `etaMin` 15 minutes ahead. |
+| C148 | `{company}` in options | **Done:** pricing's first `subtitle`, provider and materials `cleany`, workers `auto`: fill in `{company}`. |
+| C150 | `cancelReason` | **Done:** keeps the customer's reason (`plans`…); the company's words are `cancellation.companyNote`. |
+| C151 | The receipt's address | **Done:** the company's address names its city once. |
+| P43 | Item photos | Already sent (`photo { small, medium, large }`, public URLs) when the product has one: none uploaded yet (C37). |
+| B6 | Arabic job titles | **Test data:** every sample employee has `jobTitleAr` (Grace too) once it's run again; Cleany's real team: the dashboard. |
+
 ## The second list of 15 November ("what's still needed from the backend")
 
 Only the new numbers are here. The others in that list (C126–C128, P24, P27, P29, P31–P37, C100–C125, P19–P30) were

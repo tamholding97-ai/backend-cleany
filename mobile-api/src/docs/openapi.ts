@@ -2071,7 +2071,7 @@ export const openApiSpec = {
           "schedule (the team the customer picks decides the free times); the location has no map link (the address's pin). `text`: " +
           "the estimate's and the confirmation's sentences, with placeholders the app fills in: `{h}` the hours (est_line, est_line_1, est_team, " +
           "est_team_1), `{n}` the workers (est_line, est_team), `{rate}` the hourly rate in QAR (est_line, est_line_1) or the VAT percent " +
-          "(est_vat), `{company}` the company's name (est_note, confirm_note). Replace each one wherever it appears; the other sentences " +
+          "(est_vat), `{company}` the company's name (est_note, confirm_note, and in `options`: provider and materials `cleany`, workers `auto`, pricing's first `subtitle`). Replace each one wherever it appears, texts and options alike; the other sentences " +
           "have none. A category asks its family's questions, so a new category needs no app update. The categories and their " +
           "services: GET /catalog.",
         responses: {
@@ -2106,7 +2106,7 @@ export const openApiSpec = {
           "hours and team as POST /estimate does (`need` says what it used); or `hours` and `teamSize` (`workers` is the same as " +
           "teamSize). Without them: 2 hours, 1 person. Without `types`: any member counts (no skill check). **The area:** `area` or " +
           "`addressId` (signed in) answers AREA_NOT_SERVED at once for a company that doesn't work there. A time of day with the " +
-          "quiet-morning discount has `promo { kind: \"morning\", pct }`.",
+          "quiet-morning discount has `promo { kind: \"morning\", pct }`: for a **Scheduled** visit only (POST /bookings applies it then). An Immediate booking never gets it: send `bookingType=immediate` and no `promo` comes; its price is POST /estimate without `date` and `window`. **The team:** use `need.teamSize` (and POST /estimate's `workers` / `maxWorkers`), never a size worked out in the app: the server never picks more than the company's trained members (Cleany: 1 for several cleaning services today).",
         parameters: [
           { name: "company", in: "query", schema: { type: "string", format: "uuid" }, description: "The company (Cleany when left out)" },
           { name: "types", in: "query", schema: { type: "string" }, example: "res_regular,deep_home", description: "service_types keys, comma-separated" },
@@ -2114,6 +2114,7 @@ export const openApiSpec = {
           { name: "bathrooms", in: "query", schema: { type: "integer" } },
           { name: "size", in: "query", schema: { type: "number" }, description: "m²" },
           { name: "workers", in: "query", schema: { type: "string" }, example: "auto", description: "\"auto\" or 1–5" },
+          { name: "bookingType", in: "query", schema: { type: "string", enum: ["scheduled", "immediate"] }, description: "immediate: no `promo` (the morning offer is for Scheduled visits)" },
           { name: "typeHours", in: "query", schema: { type: "string" }, example: "res_regular:3,deep_home:2", description: "The hours the customer chose per service (1–8)" },
           { name: "hours", in: "query", schema: { type: "number", default: 2 }, description: "Without the form's answers" },
           { name: "teamSize", in: "query", schema: { type: "integer", default: 1 }, description: "Without the form's answers" },
@@ -2391,6 +2392,11 @@ export const openApiSpec = {
       post: {
         tags: ["Bookings"],
         summary: "Move the visit to another free day and time of day: the price stays, the company accepts it again (→ received)",
+        description:
+          "Intended (C149): a moved visit is a new time for the company to confirm, whatever its status was (confirmed or assigned). It goes back to `received` " +
+          "with no arrival time (`start` null) and **no team**: the team members it had are told it moved (their `job_moved` notice) and it leaves their list; the " +
+          "company is told to accept it again at an arrival time and to choose the team for the new day. The customer gets `booking_rescheduled` (the company " +
+          "confirms the new arrival time), then `booking_confirmed` and `team_assigned` as for a new booking. Free days and times: GET /availability.",
         requestBody: jsonBody({ type: "object", required: ["date", "window"] }, { date: "2026-11-18", window: "afternoon" }),
         responses: {
           200: ok("The booking", { type: "object" }, { booking: { status: "received", preferredDate: "2026-11-18", timeWindow: "afternoon" } }),
@@ -2584,8 +2590,8 @@ export const openApiSpec = {
           "`status`: `placed` (waiting for Cleany to accept it) → `confirmed` (accepted: being prepared) → `packed` → `out_for_delivery` → `delivered`, or `cancelled` (by the customer until it's packed, " +
           "or by Cleany: the reason is in the notification): the full list, the first status included. `statusLabel`: the status in words in the request's language (With your team for an order coming with a visit); show it for any status the app doesn't know. `can.cancel` while it's placed or confirmed; `can.receipt` once it's delivered or paid online. `counts { active, past }` for the tabs' badges " +
           "(`active=true` still works: the same as `tab=active`). `steps`: the timeline (placed → accepted → packed → on the way, \"With your team\" for an order coming with a visit → delivered; " +
-          "a cancelled order ends with `cancelled`), each with its time, `done` and the `current` one. `delivery.window`: the delivery time's hours. `driver` while it's on its way: a Cleany team " +
-          "member by name only (`phone` and `plate` null). `times.pickedUp`: when the driver picked it up. `summary { items: [{ productId, name, qty }] (the first three), more }`: " +
+          "a cancelled order ends with `cancelled`), each with its time, `done` and the `current` one. `delivery.window`: the delivery time's hours. `driver` once Cleany has chosen who brings it (accepted or packed, on its way, delivered): a Cleany team " +
+          "member by name only (`phone` and `plate` null: call Cleany). `cancel { by: you · cleany, reason, at }` on a cancelled order (Cleany's reason is written for the customer). `tracking.late`: the delivery time has ended and it isn't delivered (on its way: a new `eta` / `etaMin`, 15 minutes ahead, each time it's read). `times.pickedUp`: when the driver picked it up. `summary { items: [{ productId, name, qty }] (the first three), more }`: " +
           "what's in it, for the row. `payment { method, status, amount, paidAt, refundedAt, cardBrand, cardLast4, txn, receiptNo }`: method cash · card_on_delivery · online; " +
           "status due · collected (paid on delivery) · paid (online) · refunded · void (cancelled before paying); the card and transaction come with the card gateway. `mapUrl`: the " +
           "delivery address on a map (null without a pin).",

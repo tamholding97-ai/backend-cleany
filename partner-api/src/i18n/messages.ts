@@ -64,6 +64,8 @@ const ERRORS: Record<string, Text> = {
   SHOP_ORDER_NOT_FOUND: { en: "This order doesn't exist.", ar: "هذا الطلب غير موجود." },
   AMOUNT_TOO_HIGH: { en: "That's more than the customer still owes.", ar: "هذا أكثر مما يدين به العميل." },
   ALREADY_CANCELLED: { en: "This order is already cancelled.", ar: "هذا الطلب ملغى بالفعل." },
+  NOTICE_NOT_FOUND: { en: "This notice doesn't exist.", ar: "هذا الإشعار غير موجود." },
+  NOT_DUE: { en: "Nothing is owed on this order now.", ar: "لا يوجد مبلغ مستحق على هذا الطلب الآن." },
   TOO_LATE: { en: "It's too late: this order is already picked up, delivered or cancelled.", ar: "فات الأوان: هذا الطلب استُلم أو سُلِّم أو أُلغي بالفعل." },
   VISIT_DELIVERY: { en: "This order comes with the customer's visit: the visit's team brings it.", ar: "يصل هذا الطلب مع زيارة العميل: يحضره فريق الزيارة." },
   WRONG_EMPLOYEE_LOGIN: { en: "Wrong employee ID or password.", ar: "رقم الموظف أو كلمة المرور غير صحيحة." },

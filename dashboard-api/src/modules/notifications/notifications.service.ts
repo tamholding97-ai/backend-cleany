@@ -10,6 +10,7 @@ import {
   findEmailTarget,
   findMemberPushDevices,
   findPushRetries,
+  findNewPushes,
   findType,
   listTypes,
   memberWants,
@@ -282,6 +283,14 @@ export async function editNotificationType(key: string, changes: UpdateTypeBody,
 }
 
 // ---------------------------------------------------------------- retries and the test push
+
+/** Every minute: the customer notices the other APIs wrote (bookings, the Shop, support) go to the member's phones */
+export async function pushNewNotices() {
+  if (!isPushConfigured()) return { new: 0, pushed: 0 };
+  const ids = await findNewPushes();
+  const summary = await deliver(ids);
+  return { new: ids.length, pushed: summary.pushed };
+}
 
 /** Hourly: pushes that failed or got stuck are tried again (see findPushRetries). */
 export async function retryFailedPushes() {

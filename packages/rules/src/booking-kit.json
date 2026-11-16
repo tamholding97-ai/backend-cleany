@@ -1279,8 +1279,8 @@
     "provider": [
       {
         "k": "cleany",
-        "en": "Cleany brings it",
-        "ar": "تحضرها كليني"
+        "en": "{company} brings it",
+        "ar": "تحضرها {company}"
       },
       {
         "k": "customer",
@@ -1291,8 +1291,8 @@
     "materials": [
       {
         "k": "cleany",
-        "en": "Cleany brings them",
-        "ar": "تحضرها كليني",
+        "en": "{company} brings them",
+        "ar": "تحضرها {company}",
         "sub_en": "+ QAR {rate} per worker-hour",
         "sub_ar": "+ {rate} ر.ق لكل ساعة عمل"
       },
@@ -1305,8 +1305,8 @@
     "workers": [
       {
         "k": "auto",
-        "en": "Let Cleany decide",
-        "ar": "تحددها كليني"
+        "en": "Let {company} decide",
+        "ar": "تحددها {company}"
       },
       {
         "k": "1",
@@ -1339,8 +1339,8 @@
         "k": "estimate",
         "en": "Accept the estimated price",
         "ar": "أوافق على السعر التقديري",
-        "sub_en": "Cleany confirms the arrival time; the price stays as estimated unless the job turns out different",
-        "sub_ar": "تؤكد كليني موعد الوصول، ويبقى السعر كما قُدّر ما لم يختلف العمل عن الوصف"
+        "sub_en": "{company} confirms the arrival time; the price stays as estimated unless the job turns out different",
+        "sub_ar": "تؤكد {company} موعد الوصول، ويبقى السعر كما قُدّر ما لم يختلف العمل عن الوصف"
       },
       {
         "k": "quote",

@@ -407,8 +407,9 @@ async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = 
   const who = (type: string) => (type === "customer" ? "you" : type === "staff" ? "driver" : type === "system" ? "system" : "cleany");
   return rows.map((r) => {
     const o = presentShopOrder(r);
+    // Who brings it, once Cleany has chosen them (C145): by name only (a team member's own number isn't shared)
     const driver =
-      o.status !== "out_for_delivery"
+      !["confirmed", "packed", "out_for_delivery", "delivered"].includes(o.status)
         ? null
         : o.driver
           ? { name: o.driver.name, phone: o.driver.phone, plate: o.driver.plate }
@@ -451,6 +452,8 @@ async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = 
       },
       driver,
       tracking: o.tracking,
+      /** A cancelled order: who cancelled it (you · cleany), why (Cleany's reason is written for the customer; yours as you gave it) and when */
+      cancel: o.cancel ? { by: o.cancel.by === "customer" ? "you" : "cleany", reason: o.cancel.reason || null, at: o.cancel.at } : null,
       times: o.times,
       /** The timeline: placed → accepted → packed → on the way (with a visit: with your team) → delivered, or cancelled */
       steps: shopSteps({ status: o.status, deliveryType: o.delivery.type, times: o.times }).map((x) => ({ ...x, label: x.label[locale] })),

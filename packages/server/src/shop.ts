@@ -12,6 +12,7 @@ import {
   teamCanCancel,
   trackOrder,
   windowLabel,
+  canCollectLater,
   type ShopSettings,
 } from "@cleany/rules/shop";
 import { addDays, qatarDay } from "@cleany/rules/team";
@@ -382,6 +383,24 @@ export async function cancelShopOrder(tx: Queryable, id: string, by: ShopActor &
   if (o.staff_id && !(by.type === "staff" && by.id === o.staff_id)) await noticeShopStaff(tx, o.staff_id, "delivery_cancelled", { id: o.id, ref: o.ref, day: o.delivery_day, slot: o.delivery_slot });
   if (by.type !== "company") await noticeShopCompany(tx, "shop_cancelled", o);
   return { id: o.id, ref: o.ref, memberId: o.member_id, refund: payment === "refunded" };
+}
+
+/**
+ * The money of an order delivered without it (P54): recorded later in a transaction, by its team member in the Team app
+ * or by Cleany's company. `method`: how the customer paid (cash for now). NOT_DUE when nothing is owed (paid, or not
+ * delivered yet: the delivered step takes it then).
+ */
+export async function collectShopPayment(tx: Queryable, id: string, by: ShopActor, method: "cash" | "card_on_delivery" = "cash") {
+  const { rows } = await tx.query<{ id: string; ref: string; status: string; payment_status: string; pay_method: string }>(
+    `SELECT id, ref, status, payment_status, pay_method FROM shop_orders WHERE id = $1 FOR UPDATE`,
+    [id],
+  );
+  const o = rows[0];
+  if (!o) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
+  if (!canCollectLater({ status: o.status, payment: { method: o.pay_method, status: o.payment_status } })) throw new AppError("NOT_DUE", "Nothing is owed on this order now");
+  await tx.query(`UPDATE shop_orders SET payment_status = 'collected', pay_method = $2 WHERE id = $1`, [o.id, method]);
+  await tx.query(`INSERT INTO shop_order_events (order_id, kind, status, actor_type, actor_id) VALUES ($1, 'payment', 'collected', $2, $3)`, [o.id, actorType(by), by.id]);
+  return { id: o.id, ref: o.ref };
 }
 
 /**

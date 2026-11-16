@@ -38,6 +38,16 @@ export const listRoute = staffRoute(
   { empty: { notices: [], unread: 0, more: false } },
 );
 
+// POST /api/v1/staff/notices/:id/read -> { id, unread } (one notice, e.g. the push the member tapped) · NOTICE_NOT_FOUND
+export const readOneRoute = staffRoute<{ id: string }>(async ({ params, staff }) => {
+  const r = /^[0-9a-f-]{36}$/i.test(params.id)
+    ? await db.query(`UPDATE staff_notices SET read_at = COALESCE(read_at, now()) WHERE id = $1 AND staff_id = $2`, [params.id, staff.id])
+    : null;
+  if (!r?.rowCount) throw new AppError("NOTICE_NOT_FOUND", "This notice doesn't exist");
+  const unread = await queryOne<{ n: string }>(`SELECT count(*) AS n FROM staff_notices WHERE staff_id = $1 AND read_at IS NULL`, [staff.id]);
+  return ok({ id: params.id, unread: Number(unread?.n ?? 0) });
+});
+
 // POST /api/v1/staff/notices/read-all -> { unread: 0 }
 export const readAllRoute = staffRoute(async ({ staff }) => {
   await db.query(`UPDATE staff_notices SET read_at = now() WHERE staff_id = $1 AND read_at IS NULL`, [staff.id]);

@@ -68,9 +68,9 @@ UPDATE company_staff SET login_enabled = true, password_hash = '$2b$12$yxld5D.8k
 UPDATE members SET password_hash = '$2b$12$yxld5D.8kzYEUy9XvfG94eQ8jEhuaixNhBJTQ7tIzsJnvot20QBby', status = 'active'
  WHERE id = '5a1d0000-0000-4000-8201-000000000001' AND email = 'demo@cleany.qa';
 -- The Team app in Arabic: the test employees' job titles and the company logins' names
-UPDATE company_staff SET job_title_ar = CASE job_title WHEN 'Team leader' THEN 'قائدة الفريق' WHEN 'Cleaner' THEN 'عاملة نظافة' WHEN 'Technician' THEN 'فني' ELSE job_title_ar END
- WHERE id IN ('5a1d0000-0000-4000-8002-000000000001', '5a1d0000-0000-4000-8002-000000000002', '5a1d0000-0000-4000-8102-000000000001', '5a1d0000-0000-4000-8102-000000000002')
-   AND job_title_ar = '';
+-- (every sample employee: B6, Grace too)
+UPDATE company_staff SET job_title_ar = CASE job_title WHEN 'Team leader' THEN 'قائدة الفريق' WHEN 'Cleaner' THEN 'عاملة نظافة' WHEN 'Technician' THEN 'فني' WHEN 'Driver' THEN 'سائق' ELSE job_title_ar END
+ WHERE id::text LIKE '5a1d0000-%' AND job_title_ar = '';
 UPDATE company_users u SET name_ar = v.name_ar
   FROM (VALUES ('ops@sidra.qa', 'Hamad Al Kuwari', 'حمد الكواري'), ('desk@sidra.qa', 'Reem Haddad', 'ريم حداد'), ('ops@cleany.qa', 'Noura Al Sulaiti', 'نورة السليطي')) AS v(email, name, name_ar)
  WHERE u.email = v.email AND u.name = v.name AND u.name_ar = '';
@@ -293,8 +293,13 @@ SELECT n.id::uuid, b.company_id, n.kind, n.title_en, n.title_ar, b.ref || ': ' |
 -- The employees' bell: their jobs and site visits
 INSERT INTO staff_notices (id, staff_id, company_id, kind, title_en, title_ar, body_en, body_ar, data, created_at)
 SELECT n.id::uuid, s.id, s.company_id, n.kind, n.title_en, n.title_ar,
-       b.ref || ', ' || to_char(w.at AT TIME ZONE 'Asia/Qatar', 'Dy FMDD Mon, HH24:MI') || ': ' || n.body_en,
-       b.ref || '، ' || to_char(w.at AT TIME ZONE 'Asia/Qatar', 'FMDD/FMMM HH24:MI') || ': ' || n.body_ar,
+       -- The time as the server writes it (12-hour): "Sun 15 Nov, 3:45 PM" / "الأحد، 15 نوفمبر، 3:45 م"
+       b.ref || ', ' || to_char(w.at AT TIME ZONE 'Asia/Qatar', 'Dy FMDD Mon, FMHH12:MI AM') || ': ' || n.body_en,
+       b.ref || '، ' || (ARRAY['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'])[extract(dow FROM w.at AT TIME ZONE 'Asia/Qatar')::int + 1]
+         || '، ' || to_char(w.at AT TIME ZONE 'Asia/Qatar', 'FMDD') || ' '
+         || (ARRAY['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'])[extract(month FROM w.at AT TIME ZONE 'Asia/Qatar')::int]
+         || '، ' || to_char(w.at AT TIME ZONE 'Asia/Qatar', 'FMHH12:MI') || CASE WHEN extract(hour FROM w.at AT TIME ZONE 'Asia/Qatar') < 12 THEN ' ص' ELSE ' م' END
+         || ': ' || n.body_ar,
        jsonb_build_object('bookingId', b.id, 'ref', b.ref, 'start', w.at), now() - n.ago::interval
   FROM (VALUES
     ('5a1d0000-0000-4000-8205-000000000001', '5a1d0000-0000-4000-8002-000000000001', '5a1d0000-0000-4000-8203-000000000003', 'job_assigned', 'New job', 'مهمة جديدة', 'you''re on the team.', 'أنت ضمن الفريق.', '1 hour'),

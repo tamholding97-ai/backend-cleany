@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { deliverySteps } from "@cleany/rules/shop";
+import { canCollectLater, deliverySteps } from "@cleany/rules/shop";
 import { bookingFileFor, fileResponse, readStepForm, type BookingFile } from "@cleany/server/booking-files";
-import { presentShopOrder, SHOP_ORDER_SELECT, shopDeliveryPhotos, shopDeliveryStep, shopOrderItems, type DeliveryStep, type ShopOrderRow } from "@cleany/server/shop";
+import { collectShopPayment, presentShopOrder, SHOP_ORDER_SELECT, shopDeliveryPhotos, shopDeliveryStep, shopOrderItems, type DeliveryStep, type ShopOrderRow } from "@cleany/server/shop";
 import { db, queryOne, withTransaction, type Queryable } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { getPrivate, putPrivate } from "@/lib/storage";
@@ -64,7 +64,11 @@ async function delivery(staff: StaffUser, id: string) {
     times: o.times,
     /** The photos taken when it was delivered */
     deliveryPhotos: photos.map(url),
-    can: o.status === "cancelled" ? { pickUp: false, onTheWay: false, deliver: false } : deliverySteps({ status: o.status, deliveryType: o.delivery.type, pickedUp: Boolean(o.times.pickedUp) }),
+    can: {
+      ...(o.status === "cancelled" ? { pickUp: false, onTheWay: false, deliver: false } : deliverySteps({ status: o.status, deliveryType: o.delivery.type, pickedUp: Boolean(o.times.pickedUp) })),
+      /** Delivered without the money: record it now (POST /staff/deliveries/{id}/payment) */
+      collect: canCollectLater(o),
+    },
   };
 }
 
@@ -121,6 +125,25 @@ export const deliveredRoute = staffRoute<{ id: string }>(async ({ req, params, s
   await withTransaction(async (q) => {
     if (!(await myRole(q, staff, params.id))) throw notMine();
     await shopDeliveryStep(q, params.id, actorOf(staff), "deliver", { ...body, photos: photos.length ? { files: photos, putPrivate } : null });
+  });
+  return ok(await delivery(staff, params.id));
+});
+
+export const paymentBody = z.object({ method: z.preprocess(blank, z.enum(["cash", "card_on_delivery"]).default("cash")) });
+
+// POST /api/v1/staff/deliveries/:id/payment { method? } -> the delivery (the money of an order delivered without it, P54) · NOT_DUE
+export const paymentRoute = staffRoute<{ id: string }>(async ({ req, params, staff }) => {
+  const text = await req.text();
+  let raw: unknown = {};
+  try {
+    raw = text.trim() ? JSON.parse(text) : {};
+  } catch {
+    throw new AppError("INVALID_REQUEST", "Send JSON, or no body");
+  }
+  const body = paymentBody.parse(raw ?? {});
+  await withTransaction(async (q) => {
+    if (!(await myRole(q, staff, params.id))) throw notMine();
+    await collectShopPayment(q, params.id, actorOf(staff), body.method);
   });
   return ok(await delivery(staff, params.id));
 });

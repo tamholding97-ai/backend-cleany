@@ -24,7 +24,7 @@ import {
   type StaffNoticeKind,
 } from "@cleany/rules/orders";
 import { readBooking, type WindowKey } from "@cleany/rules/settings";
-import { DECLINE_REASONS, REVIEW_TAGS } from "@cleany/rules/values";
+import { CANCEL_REASON_NAMES, DECLINE_REASONS, REVIEW_TAGS } from "@cleany/rules/values";
 import type { BookingStatus } from "@cleany/rules/statuses";
 import { addDays, availableMembers, dayKey, dayWindows, openHours, qatarDay, qatarTime } from "@cleany/rules/team";
 import type { Queryable } from "./db";
@@ -487,7 +487,12 @@ export async function loadOrder(q: Queryable, companyId: string, id: string) {
     },
     /** The customer's cancellation request: the one waiting for the company's decision, or the last one decided */
     cancellation: cancel
-      ? { id: cancel.id, reason: cancel.reason, note: cancel.note, feePct: Number(cancel.fee_pct), fee: Number(cancel.fee_amount), status: cancel.status, decidedAt: iso(cancel.decided_at), decisionNote: cancel.decision_note, createdAt: iso(cancel.created_at) }
+      ? {
+          id: cancel.id,
+          reason: cancel.reason,
+          /** The reason in words, both languages (a new reason shows without an app update) */
+          reasonName: (({ en, ar }) => ({ en, ar }))(CANCEL_REASON_NAMES.find((x) => x.key === cancel.reason) ?? { en: cancel.reason, ar: cancel.reason }),
+          note: cancel.note, feePct: Number(cancel.fee_pct), fee: Number(cancel.fee_amount), status: cancel.status, decidedAt: iso(cancel.decided_at), decisionNote: cancel.decision_note, createdAt: iso(cancel.created_at) }
       : null,
     siteVisit: visit
       ? {
@@ -1373,7 +1378,11 @@ export async function customerReceipt(q: Queryable, bookingId: string, who: { me
       nameEn: extra.name_en,
       nameAr: extra.name_ar || extra.name_en,
       crNumber: extra.cr_number,
-      address: [extra.company_address, extra.company_city].filter(Boolean).join(", ") || null,
+      // The city only when the address doesn't name it already (C151: not "Lusail, Qatar, Lusail")
+      address:
+        [extra.company_address, extra.company_city && !(extra.company_address ?? "").toLowerCase().includes(extra.company_city.toLowerCase()) ? extra.company_city : null]
+          .filter(Boolean)
+          .join(", ") || null,
       phone: extra.company_phone || null,
       /** Qatar has no VAT today (vatRate 0): no VAT number yet */
       vatNumber: null,
@@ -1507,7 +1516,7 @@ export const cancelDecisionBody = z.object({ decision: z.enum(["accept", "declin
 /** The company accepts (cancelled; the order fee back; a late request's fee due) or declines a cancellation request */
 export async function decideCancellation(q: Queryable, companyId: string, id: string, actor: OrderActor, body: z.infer<typeof cancelDecisionBody>) {
   const o = await lockOrder(q, companyId, id);
-  const r = (await q.query<{ id: string; fee_amount: string; fee_pct: string }>(`SELECT id, fee_amount, fee_pct FROM cancellation_requests WHERE booking_id = $1 AND status = 'pending' FOR UPDATE`, [o.id])).rows[0];
+  const r = (await q.query<{ id: string; fee_amount: string; fee_pct: string; reason: string | null }>(`SELECT id, fee_amount, fee_pct, reason FROM cancellation_requests WHERE booking_id = $1 AND status = 'pending' FOR UPDATE`, [o.id])).rows[0];
   if (!r) throw new AppError("NO_CANCEL_REQUEST", "There's no cancellation request waiting");
   const accept = body.decision === "accept";
   await q.query(`UPDATE cancellation_requests SET status = $2, decided_at = now(), decided_by_type = $3, decided_by = $4, decision_note = $5 WHERE id = $1`, [r.id, accept ? "accepted" : "declined", actor.type, actor.id, body.note || null]);
@@ -1515,9 +1524,10 @@ export async function decideCancellation(q: Queryable, companyId: string, id: st
     const fee = Number(r.fee_amount);
     await noticeStaff(q, o, await teamIdsOf(q, o.id), "job_cancelled");
     await q.query(`UPDATE booking_assignments SET removed_at = now() WHERE booking_id = $1 AND removed_at IS NULL`, [o.id]);
-    await setStatus(q, o.id, "cancelled", "cancelled_at = now(), cancel_reason = $3, payment_status = CASE WHEN $4::numeric > 0 THEN 'due' ELSE 'void' END", [body.note || "Cancelled at the customer's request", fee]);
+    await setStatus(q, o.id, "cancelled", "cancelled_at = now(), cancel_reason = $3, payment_status = CASE WHEN $4::numeric > 0 THEN 'due' ELSE 'void' END", [r.reason || "other", fee]);
     await refundOrderFee(q, o.id);
   }
+  // The booking keeps the customer's reason (C150); the company's note is the request's `decision_note` (cancellation.companyNote)
   await addEvent(q, o.id, actor, accept ? "cancel.accepted" : "cancel.declined", { status: accept ? "cancelled" : null, note: body.note || null, data: { fee: Number(r.fee_amount) } });
   await notifyCustomer(q, o, accept ? "cancel_accepted" : "cancel_declined");
 }

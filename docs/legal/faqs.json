@@ -51,8 +51,8 @@
     "category": "payments",
     "q": ["How do I pay?", "كيف أدفع؟"],
     "a": [
-      "Today you pay the team at the visit, in cash or by card. Online payment will be added soon. Each payment has a receipt in the app.",
-      "تدفع حاليًا للفريق عند الزيارة نقدًا أو بالبطاقة، وسيُضاف الدفع الإلكتروني قريبًا. ولكل دفعة إيصال في التطبيق."
+      "For now you pay in cash: to the team at the visit, and to the driver for a Cleany Shop order. Card and online payment will be added soon. Each payment has a receipt in the app.",
+      "تدفع حاليًا نقدًا: للفريق عند الزيارة، وللسائق عند استلام طلب متجر كليني. وسيُضاف الدفع بالبطاقة والدفع الإلكتروني قريبًا. ولكل دفعة إيصال في التطبيق."
     ]
   },
   {

@@ -250,6 +250,8 @@ export function shopSteps(o: {
 /** The payment's status when the order is placed, delivered or cancelled */
 export const paymentOnPlace = (method: string) => (method === "online" ? "paid" : "due");
 export const paymentOnDeliver = (current: string) => (current === "due" ? "collected" : current);
+/** Delivered without the money (P54): the cash can be recorded later, by its driver or Cleany's company */
+export const canCollectLater = (o: { status: string; payment: { method: string; status: string } }) => o.status === "delivered" && o.payment.status === "due" && o.payment.method !== "online";
 export const paymentOnCancel = (current: string) => (current === "paid" ? "refunded" : current === "due" ? "void" : current);
 
 /**
@@ -258,17 +260,21 @@ export const paymentOnCancel = (current: string) => (current === "paid" ? "refun
  * window's end).
  */
 export function trackOrder(o: { status: string; deliveryType: string; day: string; slot: string | null; outAt: Date | null; deliveredAt: Date | null; visitStart?: Date | null }, now: Date) {
-  if (o.status === "cancelled") return { phase: "cancelled" as const, progress: 0, eta: null, etaMin: null, leaves: null, at: null };
-  if (o.status === "delivered") return { phase: "delivered" as const, progress: 1, eta: null, etaMin: null, leaves: null, at: o.deliveredAt?.toISOString() ?? null };
-  if (o.deliveryType === "visit") return { phase: "visit" as const, progress: 0, eta: o.visitStart?.toISOString() ?? null, etaMin: null, leaves: null, at: null };
+  if (o.status === "cancelled") return { phase: "cancelled" as const, progress: 0, eta: null, etaMin: null, leaves: null, at: null, late: false };
+  if (o.status === "delivered") return { phase: "delivered" as const, progress: 1, eta: null, etaMin: null, leaves: null, at: o.deliveredAt?.toISOString() ?? null, late: false };
+  if (o.deliveryType === "visit") return { phase: "visit" as const, progress: 0, eta: o.visitStart?.toISOString() ?? null, etaMin: null, leaves: null, at: null, late: false };
   const slot = SHOP_SLOTS.find((s) => s.id === o.slot) ?? SHOP_SLOTS[0];
   const start = qatarTime(o.day, slot.from);
   const end = qatarTime(o.day, slot.to);
-  if (o.status !== "out_for_delivery" || !o.outAt) return { phase: "waiting" as const, progress: 0, eta: null, etaMin: null, leaves: start.toISOString(), at: null };
-  const eta = new Date(Math.min(o.outAt.getTime() + 60 * 60_000, Math.max(end.getTime(), o.outAt.getTime() + 15 * 60_000)));
+  // Late (C146): the delivery time has ended and it isn't delivered
+  const late = now.getTime() > end.getTime();
+  if (o.status !== "out_for_delivery" || !o.outAt) return { phase: "waiting" as const, progress: 0, eta: null, etaMin: null, leaves: start.toISOString(), at: null, late };
+  let eta = new Date(Math.min(o.outAt.getTime() + 60 * 60_000, Math.max(end.getTime(), o.outAt.getTime() + 15 * 60_000)));
+  // Past its expected time: a new one, 15 minutes from now
+  if (eta.getTime() < now.getTime()) eta = new Date(now.getTime() + 15 * 60_000);
   const left = Math.max(0, eta.getTime() - now.getTime());
   const progress = Math.min(0.95, Math.max(0.05, 1 - left / Math.max(1, eta.getTime() - o.outAt.getTime())));
-  return { phase: "driving" as const, progress: round2(progress), eta: eta.toISOString(), etaMin: Math.max(5, Math.round(left / 60_000)), leaves: null, at: null };
+  return { phase: "driving" as const, progress: round2(progress), eta: eta.toISOString(), etaMin: Math.max(5, Math.round(left / 60_000)), leaves: null, at: null, late };
 }
 
 // ---------------------------------------------------------------- what the customer is told

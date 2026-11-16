@@ -12,7 +12,8 @@ import { ok } from "@/lib/response";
 import { route } from "@/middleware/route";
 import { trimOldActivity } from "@/modules/members/activity-retention";
 import { remindUnfinishedApplications } from "@/modules/partners/reminders";
-import { retryFailedPushes } from "@/modules/notifications/notifications.service";
+import { pushNewNotices, retryFailedPushes } from "@/modules/notifications/notifications.service";
+import { pushTeamAppNotices } from "@/modules/notifications/partner-push";
 
 // Background jobs, run inside the Dashboard API (JOBS=on). Each job runs every `everyMinutes`, at most
 // once per interval across all instances: a database lock picks who runs it, and the last run in
@@ -72,6 +73,18 @@ export const JOBS: Job[] = [
     run: () => withTransaction((tx) => expireQuotes(tx)),
   },
   {
+    name: "push-new",
+    description: "Sends the customers' new notices (bookings, the Shop, support) to their phones within a minute",
+    everyMinutes: 1,
+    run: pushNewNotices,
+  },
+  {
+    name: "partner-push",
+    description: "Sends the Team app's new notices to the company's logins and to each employee's phones (not the wallet's); a failed one is tried again",
+    everyMinutes: 1,
+    run: pushTeamAppNotices,
+  },
+  {
     name: "push-retry",
     description: "Sends again the push notifications that failed or got stuck in the last 6 hours",
     everyMinutes: 10,
@@ -88,6 +101,15 @@ export const JOBS: Job[] = [
     description: "Deletes app activity older than ACTIVITY_RETENTION_DAYS (off when 0)",
     everyMinutes: 60,
     run: trimOldActivity,
+  },
+  {
+    name: "job-runs-cleanup",
+    description: "Deletes this page's job runs older than 30 days (the push jobs run every minute)",
+    everyMinutes: 24 * 60,
+    run: async () => {
+      const r = await db.query(`DELETE FROM job_runs WHERE started_at < now() - interval '30 days'`);
+      return { deleted: r.rowCount ?? 0 };
+    },
   },
   {
     name: "error-log-cleanup",

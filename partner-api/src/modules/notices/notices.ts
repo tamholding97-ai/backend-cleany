@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { db, queryOne, queryRows } from "@/lib/db";
+import { AppError } from "@/lib/errors";
 import { ok } from "@/lib/response";
 import { parseQuery, route } from "@/middleware/route";
 import { hiddenNoticeKinds } from "@/modules/account/account.service";
@@ -42,6 +43,16 @@ export const listNoticesRoute = route(
   },
   { empty: { notices: [], unread: 0, more: false } },
 );
+
+// POST /api/v1/notices/:id/read -> { id, unread } (one notice, e.g. the push the login tapped) · NOTICE_NOT_FOUND
+export const readNoticeRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const r = /^[0-9a-f-]{36}$/i.test(params.id)
+    ? await db.query(`UPDATE company_notices SET read_at = COALESCE(read_at, now()) WHERE id = $1 AND company_id = $2`, [params.id, user.companyId])
+    : null;
+  if (!r?.rowCount) throw new AppError("NOTICE_NOT_FOUND", "This notice doesn't exist");
+  const unread = await queryOne<{ n: string }>(`SELECT count(*) AS n FROM company_notices WHERE company_id = $1 AND read_at IS NULL AND kind <> ALL($2::text[])`, [user.companyId, hiddenNoticeKinds(req)]);
+  return ok({ id: params.id, unread: Number(unread?.n ?? 0) });
+});
 
 // POST /api/v1/notices/read-all -> { unread: 0 }
 export const readAllNoticesRoute = route(async ({ user }) => {

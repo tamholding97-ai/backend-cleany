@@ -1,9 +1,10 @@
 import { z } from "zod";
-import { companyCanReject, SHOP_ORDER_TABS, SHOP_SLOTS, shopOrderTab, windowLabel, type ShopOrderTab } from "@cleany/rules/shop";
+import { canCollectLater, companyCanReject, SHOP_ORDER_TABS, SHOP_SLOTS, shopOrderTab, windowLabel, type ShopOrderTab } from "@cleany/rules/shop";
 import { hoursOn, qatarTime } from "@cleany/rules/team";
 import { bookingFileFor, fileResponse, type BookingFile } from "@cleany/server/booking-files";
 import {
   acceptShopOrder,
+  collectShopPayment,
   cancelShopOrder,
   noticeShopCustomer,
   noticeShopStaff,
@@ -138,7 +139,7 @@ async function detail(id: string) {
     /** The photos the driver (or the visit's team) took when it was delivered */
     deliveryPhotos: delivered.map((f: BookingFile) => ({ ...f, url: `/api/v1/shop/orders/${r.id}/files/${f.id}` })),
     events,
-    can: { accept: o.status === "placed", reject: companyCanReject(o.status), assign: canAssign(o) },
+    can: { accept: o.status === "placed", reject: companyCanReject(o.status), assign: canAssign(o), collect: canCollectLater(o) },
   };
 }
 
@@ -256,6 +257,16 @@ export const assignRoute = route<{ id: string }>(async ({ req, params, user }) =
     await noticeShopStaff(tx, s.id, "delivery_assigned", o);
     if (o.staff_id) await noticeShopStaff(tx, o.staff_id, "delivery_removed", o);
   });
+  return ok(await detail(params.id));
+}, cleanyOnly);
+
+export const paymentBody = z.object({ method: z.enum(["cash", "card_on_delivery"]).default("cash") });
+
+// POST /api/v1/shop/orders/:id/payment { method? } -> the order (the money of an order delivered without it, P54) · NOT_DUE
+export const paymentRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const b = await parseBody(req, paymentBody);
+  if (!UUID.test(params.id)) throw notFound();
+  await withTransaction((tx) => collectShopPayment(tx, params.id, { type: "company", id: user.id }, b.method));
   return ok(await detail(params.id));
 }, cleanyOnly);
 

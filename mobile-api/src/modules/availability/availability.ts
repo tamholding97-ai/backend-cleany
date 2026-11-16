@@ -31,6 +31,8 @@ const availabilityQuery = z.object({
   /** The visit's hours and team, when the form's answers aren't sent (2 hours, 1 person by default) */
   hours: z.coerce.number().min(0.5).max(12).optional(),
   teamSize: z.coerce.number().int().min(1).max(10).optional(),
+  /** immediate: no `promo` (the morning offer is for Scheduled visits only, as POST /bookings prices them) */
+  bookingType: z.preprocess(blank, z.enum(["scheduled", "immediate"]).optional()),
   /** The same as POST /estimate's: "auto" or 1–5 (teamSize is its older name) */
   workers: z.preprocess(blank, z.union([z.literal("auto"), z.coerce.number().int().min(1).max(5)]).optional()),
   rooms: z.preprocess(blank, z.coerce.number().int().min(0).max(50).optional()),
@@ -117,7 +119,7 @@ export const availabilityRoute = publicRoute(async ({ req, ip }) => {
   const discounts = readDiscounts(settings.find((r) => r.key === "discounts")?.value ?? null);
   const morning = discounts.morning;
   /** The quiet-morning discount on that day's time of day, or null */
-  const promo = (day: string, k: string) => (morning.enabled && morning.window === k && morning.days.includes(dayKey(day)) ? { kind: "morning", pct: morning.pct } : null);
+  const promo = (day: string, k: string) => (q.bookingType !== "immediate" && morning.enabled && morning.window === k && morning.days.includes(dayKey(day)) ? { kind: "morning", pct: morning.pct } : null);
 
   const now = new Date();
   const today = qatarDay(now);
