@@ -84,6 +84,29 @@ UPDATE company_staff SET skills = array_append(skills, 'deep_upholstery')
 UPDATE company_staff SET skills = ARRAY(SELECT DISTINCT unnest(skills || ARRAY['pl_leak', 'pl_block', 'pl_heater', 'pl_fixtures', 'pl_pump']))
  WHERE id = '5a1d0000-0000-4000-8102-000000000002' AND NOT (skills @> ARRAY['pl_leak', 'pl_block', 'pl_heater', 'pl_fixtures', 'pl_pump']);
 
+-- Cleany's sample team for every other service it lists (C152, 16 November): with only Ana and Rahul, 37 services had
+-- nobody trained and couldn't be booked. Test data, removed at go-live with the rest; Cleany's real staff go in the
+-- company dashboard (Team) before launch. One of them cleans homes until 8 PM, for Cleany's evenings.
+INSERT INTO company_staff (id, company_id, name, name_ar, phone, job_title, job_title_ar, skills, shift)
+SELECT v.id::uuid, c.id, v.name, v.name_ar, v.phone, v.title, v.title_ar, v.skills, v.shift::jsonb
+  FROM companies c,
+       (VALUES
+         ('5a1d0000-0000-4000-8102-000000000003', 'Sample: Maribel Santos', 'عينة: ماريبل سانتوس', '+974 5500 0203', 'Cleaner', 'عاملة نظافة',
+          ARRAY['res_regular', 'res_move', 'res_postfinish', 'deep_home', 'deep_kitchen', 'deep_bath', 'com_shop', 'com_restaurant', 'com_building', 'com_facade', 'com_hospital', 'off_regular', 'off_deep'],
+          '{"days": ["sat", "sun", "mon", "tue", "wed", "thu", "fri"], "from": "12:00", "to": "20:00"}'),
+         ('5a1d0000-0000-4000-8102-000000000004', 'Sample: Omar Haddad', 'عينة: عمر حداد', '+974 5500 0204', 'Technician', 'فني',
+          ARRAY['el_power', 'el_lights', 'el_sockets', 'el_wiring', 'ac_gas', 'ac_install', 'ac_duct', 'fm_integrated', 'fm_hard', 'fm_soft', 'fm_pools'],
+          '{"days": ["sat", "sun", "mon", "tue", "wed", "thu"], "from": "08:00", "to": "18:00"}'),
+         ('5a1d0000-0000-4000-8102-000000000005', 'Sample: Bilal Khan', 'عينة: بلال خان', '+974 5500 0205', 'Technician', 'فني',
+          ARRAY['gr_carpentry', 'gr_painting', 'gr_aluminium', 'gr_floors', 'gr_ceilings', 'gr_civil', 'gr_appliance', 'gr_other', 'pc_general', 'pc_bedbugs', 'pc_rodents', 'pc_termites', 'pc_flying'],
+          '{"days": ["sat", "sun", "mon", "tue", "wed", "thu"], "from": "08:00", "to": "18:00"}'),
+         ('5a1d0000-0000-4000-8102-000000000006', 'Sample: Joseph Mensah', 'عينة: جوزيف منساه', '+974 5500 0206', 'Team member', 'عضو الفريق',
+          ARRAY['ot_hospitality', 'ot_carwash', 'ot_babysitting', 'ot_parking', 'ot_other'],
+          '{"days": ["sat", "sun", "mon", "tue", "wed", "thu", "fri"], "from": "10:00", "to": "20:00"}')
+       ) AS v(id, name, name_ar, phone, title, title_ar, skills, shift)
+ WHERE c.kind = 'cleany' AND c.deleted_at IS NULL
+ON CONFLICT (id) DO NOTHING;
+
 -- Najma's team
 INSERT INTO company_staff (id, company_id, name, name_ar, phone, job_title, skills, shift) VALUES
   ('5a1d0000-0000-4000-8202-000000000001', '5a1d0000-0000-4000-8000-000000000003', 'Lina Haddad', 'لينا حداد', '+974 5512 2001', 'Team leader',
