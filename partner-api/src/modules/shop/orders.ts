@@ -193,8 +193,8 @@ export const candidatesRoute = route<{ id: string }>(
     const end = qatarTime(o.day, o.window.to);
     const [inputs, staff, deliveries] = await Promise.all([
       availabilityInputs(db, user.companyId, start, end),
-      queryRows<{ id: string; name: string; name_ar: string; job_title: string; phone: string | null; app: boolean; login_id: string | null }>(
-        `SELECT id, name, name_ar, job_title, phone, login_id, (login_enabled AND login_id IS NOT NULL) AS app FROM company_staff WHERE company_id = $1 AND status = 'active' ORDER BY name`,
+      queryRows<{ id: string; name: string; name_ar: string; job_title: string; job_title_ar: string; phone: string | null; app: boolean; login_id: string | null }>(
+        `SELECT id, name, name_ar, job_title, job_title_ar, phone, login_id, (login_enabled AND login_id IS NOT NULL) AS app FROM company_staff WHERE company_id = $1 AND status = 'active' ORDER BY name`,
         [user.companyId],
       ),
       queryRows<{ staff_id: string; n: number }>(
@@ -216,6 +216,7 @@ export const candidatesRoute = route<{ id: string }>(
         name: s.name,
         nameAr: s.name_ar || null,
         jobTitle: s.job_title || null,
+        jobTitleAr: s.job_title_ar || null,
         phone: s.phone,
         // Works that day at some time of the window
         onShift: Boolean(hours && hours.from < o.window.to && hours.to > o.window.from),

@@ -56,6 +56,9 @@ export function classifyError(error: unknown): ErrorInfo {
     if (code === "TOO_MANY_ATTEMPTS") return { ...base, category: "rate_limit", severity: "warning" };
     if (code === "APP_UPDATE_REQUIRED") return { ...base, category: "outdated_app", severity: "info" };
     if (code.endsWith("NOT_FOUND")) return { ...base, category: "not_found", severity: "info" };
+    // A field the code refused itself ("start: a time"): named in `field` too (P58)
+    const named = code === "VALIDATION_ERROR" ? /^([A-Za-z][\w.[\]]*):\s*(.+)$/.exec(error.message) : null;
+    if (named) return { ...base, category: "validation", severity: "info", validation: { field: named[1].split(/[.[]/)[0], path: named[1] } };
     if (VALIDATION_CODES.has(code)) return { ...base, category: "validation", severity: "info" };
     return { ...base, category: "business", severity: "info" };
   }

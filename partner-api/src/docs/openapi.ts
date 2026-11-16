@@ -1095,7 +1095,7 @@ const ROUTES: RouteDoc[] = [
     access: "signedIn",
     summary: "The company's orders in a tab, a page at a time (`tab`: new · upcoming · active · past), and each tab's count",
     description:
-      "Each row's `visitAt`: a quoted request's site visit time (booked or done), else null. New: to accept (and cancellation requests). Upcoming: accepted, still to come. Active: assigned today, or in progress. Past: done, cancelled or unable (all of them). `counts` also has Home's totals: `total` (every order), `completed` and `waiting` (waiting for the company: the New tab and the accepted ones still without a team). Each row's `window`: the customer's time of day with its hours. Query: `q` (reference, name or phone), `category`, `from` and `to` (the visit's day), `sort`: visit (soonest first; Past latest first; the default) · newest · oldest · total, `page`, `pageSize` (50, up to 100).",
+      "Each row: `cancelPending` (a cancellation request waits for you), `area`, `immediate`, `startAt` / `endAt` (once accepted), `hours` and `total` (numbers, may have decimals), `paymentStatus`, `team` (names), `rescheduled` (how many times the customer moved it) and `movedFrom { date, window, start }` (where it was before the last move; null if never moved). `visitAt`: a quoted request's site visit time (booked or done), else null. New: to accept (and cancellation requests). Upcoming: accepted, still to come. Active: assigned today, or in progress. Past: done, cancelled or unable (all of them). `counts` also has Home's totals: `total` (every order), `completed` and `waiting` (waiting for the company: the New tab and the accepted ones still without a team). Each row's `window`: the customer's time of day with its hours. Query: `q` (reference, name or phone), `category`, `from` and `to` (the visit's day), `sort`: visit (soonest first; Past latest first; the default) · newest · oldest · total, `page`, `pageSize` (50, up to 100).",
     query: ["tab", "q", "category", "from", "to", "sort", "page", "pageSize"],
     example: {
       counts: { new: 1, upcoming: 0, active: 0, past: 1, total: 2, completed: 1, waiting: 1 },
@@ -1103,7 +1103,32 @@ const ROUTES: RouteDoc[] = [
       page: 1,
       pageSize: 50,
       pages: 1,
-      orders: [{ id: "…", ref: "CLN-40002", status: "received", category: { key: "deep_cleaning", nameEn: "Deep Cleaning" }, customer: "Fatima Al-Kaabi", preferredDate: "2026-11-16", timeWindow: "afternoon", window: { key: "afternoon", from: "12:00", to: "16:00" }, startAt: null, visitAt: null, workers: 2, hours: 4, total: 504, team: [] }],
+      orders: [
+        {
+          id: "…",
+          ref: "CLN-40002",
+          status: "received",
+          cancelPending: false,
+          category: { key: "deep_cleaning", nameEn: "Deep Cleaning", nameAr: "التنظيف العميق" },
+          customer: "Fatima Al-Kaabi",
+          area: { nameEn: "The Pearl", nameAr: "اللؤلؤة" },
+          preferredDate: "2026-11-16",
+          timeWindow: "afternoon",
+          window: { key: "afternoon", from: "12:00", to: "16:00" },
+          immediate: false,
+          startAt: null,
+          endAt: null,
+          visitAt: null,
+          workers: 2,
+          hours: 2.5,
+          total: 122.5,
+          paymentStatus: "due",
+          team: [],
+          rescheduled: 1,
+          movedFrom: { date: "2026-11-15", window: "morning", start: "2026-11-15T06:00:00.000Z" },
+          createdAt: "…",
+        },
+      ],
     },
   },
   {
@@ -1116,6 +1141,8 @@ const ROUTES: RouteDoc[] = [
       "`order.answers`: every answer of the booking form (property type, equipment, frequency, the problem's description…, as the customer gave them); " +
       "`order.address`: the map pin (`lat`/`lng`), building name, floor; `files`: the customer's photos and videos (GET each `url` with the same token); " +
       "a quoted request's `siteVisit` (with the inspection's `photos`), `quotes` and `quoteRules` (`vatRate` in percent, `validDays`, `visitMinutes`); " +
+      "a declined quotation: `quotes.final.declineReasonKey` (price · time · other_co · not_needed · other), `declineReasonName { en, ar }` (its words: show them) " +
+      "and `declineReason` (the customer's own words, or null); `cancellation.reasonName { en, ar }` likewise; " +
       "`can`: the steps open now (each a POST below). Every step answers the order as it is after it.",
     example: ORDER_EXAMPLE,
     errors: [["ORDER_NOT_FOUND", "Not this company's"]],

@@ -23,8 +23,9 @@ import {
   type OrderTab,
   type StaffNoticeKind,
 } from "@cleany/rules/orders";
+import { PARTNER_KIT } from "@cleany/rules/kits";
 import { readBooking, type WindowKey } from "@cleany/rules/settings";
-import { CANCEL_REASON_NAMES, DECLINE_REASONS, REVIEW_TAGS } from "@cleany/rules/values";
+import { CANCEL_REASON_NAMES, DECLINE_REASON_NAMES, DECLINE_REASONS, REVIEW_TAGS } from "@cleany/rules/values";
 import type { BookingStatus } from "@cleany/rules/statuses";
 import { addDays, availableMembers, dayKey, dayWindows, openHours, qatarDay, qatarTime } from "@cleany/rules/team";
 import type { Queryable } from "./db";
@@ -276,13 +277,14 @@ export async function listOrders(q: Queryable, companyId: string, query: z.infer
          FROM bookings b WHERE ${where} GROUP BY 1`,
       values,
     ),
-    q.query<OrderRow & { team: string[]; visit_at: Date | null; cancel_pending: boolean }>(
+    q.query<OrderRow & { team: string[]; visit_at: Date | null; cancel_pending: boolean; moved_from: { date: string | null; window: string | null; start: string | null } | null }>(
       `${ORDER_SELECT.replace(
         "b.payment_method, b.payment_status",
         `b.payment_method, b.payment_status,
          ARRAY(SELECT s.name FROM booking_assignments a JOIN company_staff s ON s.id = a.staff_id WHERE a.booking_id = b.id AND a.removed_at IS NULL ORDER BY s.name) AS team,
          (SELECT v.start_at FROM booking_site_visits v WHERE v.booking_id = b.id AND v.status IN ('scheduled', 'done') ORDER BY v.start_at DESC LIMIT 1) AS visit_at,
-         ${CANCEL_PENDING} AS cancel_pending`,
+         ${CANCEL_PENDING} AS cancel_pending,
+         (SELECT e.data->'from' FROM booking_events e WHERE e.booking_id = b.id AND e.kind = 'booking.rescheduled' ORDER BY e.created_at DESC LIMIT 1) AS moved_from`,
       )}
         WHERE ${where} AND (${ORDER_TAB_SQL}) = $6
         ORDER BY ${order}, b.created_at DESC LIMIT $7 OFFSET $8`,
@@ -328,6 +330,9 @@ export async function listOrders(q: Queryable, companyId: string, query: z.infer
       total: num(r.total),
       paymentStatus: r.payment_status,
       team: r.team,
+      /** How many times the customer moved it, and where it was before the last move (its day, time of day and arrival time if it had one) */
+      rescheduled: r.rescheduled_count,
+      movedFrom: r.moved_from ? { date: r.moved_from.date ?? null, window: r.moved_from.window ?? null, start: r.moved_from.start ?? null } : null,
       createdAt: iso(r.created_at),
     })),
   };
@@ -975,6 +980,8 @@ function presentQuote(r: QuoteRow | null) {
     /** Declined: the customer's words, and which of the reasons (price · time · other_co · not_needed · other) */
     declineReason: r.decline_reason,
     declineReasonKey: r.decline_reason_key,
+    /** The reason in words, both languages (a new reason shows without an app update) */
+    declineReasonName: r.decline_reason_key ? (({ en, ar }) => ({ en, ar }))(DECLINE_REASON_NAMES.find((x) => x.key === r.decline_reason_key) ?? { en: r.decline_reason_key, ar: r.decline_reason_key }) : null,
   };
 }
 
@@ -1379,10 +1386,11 @@ export async function customerReceipt(q: Queryable, bookingId: string, who: { me
       nameAr: extra.name_ar || extra.name_en,
       crNumber: extra.cr_number,
       // The city only when the address doesn't name it already (C151: not "Lusail, Qatar, Lusail")
-      address:
-        [extra.company_address, extra.company_city && !(extra.company_address ?? "").toLowerCase().includes(extra.company_city.toLowerCase()) ? extra.company_city : null]
-          .filter(Boolean)
-          .join(", ") || null,
+      // The city by its name, not its key ("Doha", not "doha")
+      address: (() => {
+        const city = extra.company_city ? (PARTNER_KIT.cities.find((c) => c.k === extra.company_city)?.en ?? extra.company_city) : null;
+        return [extra.company_address, city && !(extra.company_address ?? "").toLowerCase().includes(city.toLowerCase()) ? city : null].filter(Boolean).join(", ") || null;
+      })(),
       phone: extra.company_phone || null,
       /** Qatar has no VAT today (vatRate 0): no VAT number yet */
       vatNumber: null,

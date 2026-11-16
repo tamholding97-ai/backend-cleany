@@ -211,18 +211,32 @@ function arabicReason(i: { code: string; type?: string; minimum?: number; maximu
   return "قيمة غير صالحة";
 }
 
-export function errorMessage(
-  code: string,
-  locale: Locale,
-  fallback: string,
-  validation?: { field?: string; missing?: boolean; path?: string; issue?: { code: string; type?: string; minimum?: number; maximum?: number } },
-) {
+/** Why a field was refused, in plain English (P58: not zod's own words) */
+function englishReason(i: { code: string; type?: string; minimum?: number; maximum?: number } | undefined, missing: boolean | undefined, fallback: string) {
+  if (missing) return "Required.";
+  if (!i) return fallback ? `${fallback.charAt(0).toUpperCase()}${fallback.slice(1)}${/[.!?]$/.test(fallback) ? "" : "."}` : "Not valid.";
+  const n = (v?: number) => (v === undefined ? "" : String(v));
+  if (i.code === "too_small") return i.type === "string" ? `At least ${n(i.minimum)} characters.` : `At least ${n(i.minimum)}.`;
+  if (i.code === "too_big") return i.type === "string" ? `Up to ${n(i.maximum)} characters.` : `Up to ${n(i.maximum)}.`;
+  if (i.code === "invalid_type") return "Not the right kind of value.";
+  if (i.code === "invalid_enum_value" || i.code === "invalid_literal") return "Choose one from the list.";
+  if (i.code === "invalid_string" || i.code === "invalid_date") return "Not in the right format.";
+  return "Not valid.";
+}
+
+type Validation = { field?: string; missing?: boolean; path?: string; issue?: { code: string; type?: string; minimum?: number; maximum?: number } };
+
+/** A refused field's reason alone, without its name (the app shows it under the field named by `field`) */
+export function validationReason(locale: Locale, fallback: string, validation: Validation) {
+  return locale === "ar" ? arabicReason(validation.issue, validation.missing) : englishReason(validation.issue, validation.missing, fallback.replace(/^[^:]+:\s*/, ""));
+}
+
+export function errorMessage(code: string, locale: Locale, fallback: string, validation?: Validation) {
   if (code === "VALIDATION_ERROR" && validation?.field) {
     // A field inside a list or object is named by its path (materials[1].price); a top-level one by its name
     const nested = validation.path && validation.path !== validation.field;
     const field = nested ? validation.path : (FIELDS[validation.field]?.[locale] ?? validation.field);
-    if (locale === "ar") return `${field}: ${arabicReason(validation.issue, validation.missing)}`;
-    return `${field}: ${validation.missing ? "Required" : fallback.replace(/^[^:]+:\s*/, "")}`;
+    return `${field}: ${validationReason(locale, fallback, validation)}`;
   }
   return ERRORS[code]?.[locale] ?? fallback;
 }

@@ -3,6 +3,32 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## The second list of 16 November ("still not fixed, checked live")
+
+| # | What | Status |
+| --- | --- | --- |
+| B1 | Push | **Live since 16 November (77dc772):** every notice is pushed within about a minute (customers, company logins, employees), with `noticeId`. Firebase refused the pushes to your phones with `SENDER_ID_MISMATCH`: rebuild with `cleany-ea0f7`'s `google-services.json` / `GoogleService-Info.plist`, register the new token, then test. The iOS APNs key is uploaded. |
+| C152 | Services nobody can take | **Content (Cleany's team):** each needs a company with active staff trained for it (Team → skills) and on shift; or switch it off. Cleany's evening (4–8 PM): no trained cleaner works until 8 PM (Ana 8 AM–5 PM), so it's `no_team` by design until someone does. |
+| C153 | A big home | **Already right:** that visit (res_regular + res_move, 4 rooms / 3 baths, 15 h × 1) answers `pricing: "quote"`, `quote: "big"`, total 0 on `POST /estimate`: longer than `maxVisitHours`, so it's a quotation request. Send it as one (its site visit's times: `/availability` without `hours`), not as a 15-hour visit. |
+| C150 | Older cancellations | **Done (migration 030):** every booking cancelled on the customer's request has the customer's reason in `cancelReason`. Bookings a company cancelled itself (unable, or Cleany's team: e.g. "QA concurrency test") keep the company's reason: that's who cancelled them. |
+| C143 | SR-1002, CLN-40039 | Cleany's team in the dashboard (Support → close SR-1002; Operations → Cancellations → accept CLN-40039). |
+| C156 | CLN-40058 | **Test data:** the sample AC repair waiting on its quotation now has its work day two working days ahead (run the test data again). |
+| C159 | Timelines | **Test data:** the sample bookings' steps now take the booking's own times (confirmed, started, completed, cancelled). |
+| C135 | CLN-40011 | **Not test data** (no seed file has that text): a booking made during testing, with the instructions typed then. Cancel it in the dashboard if it's in the way. |
+| C151 | "doha" | **Done:** the receipt writes the city's name ("Doha"), not its key. |
+| C154 | No estimate for three types | **Intended:** com_facade, com_hospital and deep_upholstery have no time model, so they're priced by quotation (each job differs too much to estimate). |
+| C145, C146 | Driver, late | Live; `tracking.late` is in the examples and the description now. |
+| C128 | CLN-40010 | The sample bookings get new references each time the test data runs (CLN-40010 was an earlier run's); the quotation timeline was fixed on 15 November (delivery 1), and C159 now does the same for the other samples. |
+| P57 | Notices opening the wrong order | **Test data:** running it deletes every notice about the sample bookings first (the bookings come back with the same ids and new references), and the order notices written before 16 November (P50's 24-hour ones). Run it again. |
+| P60 | Driver picker in Arabic | **Done:** `jobTitleAr` on `/shop/orders/{id}/candidates`. |
+| P58 | English messages | **Done:** plain English ("Up to 100.", "At least 3 characters.", "Required.") and a new `reason`: the words without the field's name, to show under the field named by `field` (`message` keeps the name, for the dashboard). `field` is sent on a GET too, and when the code checks a field itself (`visit-candidates` without `start` → `field: "start"`). |
+| P59 | `/orders` rows in the spec | **Done:** `cancelPending`, `area`, `immediate`, `endAt`, `paymentStatus`, `rescheduled`, `movedFrom`; `hours` and `total` numbers. |
+| P62 | Moved by the customer | **Done:** each row has `rescheduled` (a count) and `movedFrom { date, window, start }` (before the last move; null if never moved). |
+| P61 | Decline reasons | **Done:** `quotes.final.declineReasonName { en, ar }` with `declineReasonKey`, documented (both APIs). |
+| P50 | Older notices | See P57: removed when the test data runs again. |
+| P51, P52, P49, P30, P36 | — | Live as documented; for your next test round. |
+| P43 | Item photos | Content (C37): no product has a photo yet. |
+
 ## The list of 16 November
 
 Only what's new or still open. The rest of that list was answered below (15 November) and is live.

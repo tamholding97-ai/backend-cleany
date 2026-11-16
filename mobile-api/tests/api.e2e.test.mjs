@@ -2395,6 +2395,11 @@ describe("[d4] the list of 15 November, delivery 4: the Companies API's fields",
     assert.ok(res.body.message.startsWith("materials[1].price: ") && /[\u0600-\u06FF]/.test(res.body.message), res.body.message);
     res = await company("POST", O, { token: cleany, body: { ...quote, materials: [quote.materials[0]], duration: { value: 1.5, unit: "hours" } } });
     assert.deepEqual([res.body.code, res.body.field], ["VALIDATION_ERROR", "duration.value"], "whole hours or days");
+    // P58: plain English, `reason` without the field's name, `field` on a GET and on a field the code checks itself
+    const big = await company("GET", "/api/v1/orders?pageSize=500", { token: cleany });
+    assert.deepEqual([big.body.code, big.body.field, big.body.reason], ["VALIDATION_ERROR", "pageSize", "Up to 100."]);
+    const noStart = await company("GET", `/api/v1/orders/${randomUUID()}/visit-candidates`, { token: cleany });
+    assert.ok(noStart.body.code !== "VALIDATION_ERROR" || noStart.body.field === "start", JSON.stringify(noStart.body));
     const me = data(await company("PATCH", "/api/v1/me", { token: cleany, body: { nameAr: "نورة" } }));
     assert.equal(me.user.nameAr, "نورة");
     const team = data(await company("GET", "/api/v1/team", { token: cleany }));

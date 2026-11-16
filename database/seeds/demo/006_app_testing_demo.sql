@@ -93,6 +93,15 @@ INSERT INTO company_staff (id, company_id, name, name_ar, phone, job_title, skil
 ON CONFLICT (id) DO NOTHING;
 
 -- ---------------------------------------------------------------- the sample bookings, made again with fresh dates
+-- The notices about the sample bookings go too (P57): the bookings come back with the same ids and new references, so
+-- an older notice would name one order and open another
+DELETE FROM company_notices WHERE data->>'bookingId' LIKE '5a1d0000-0000-4000-8203-%';
+DELETE FROM staff_notices WHERE data->>'bookingId' LIKE '5a1d0000-0000-4000-8203-%';
+DELETE FROM notifications WHERE data->>'bookingId' LIKE '5a1d0000-0000-4000-8203-%';
+-- And the order notices written before 12-hour times (P50, 16 November): test data only, this file never runs on a
+-- server with real customers
+DELETE FROM company_notices WHERE data ? 'bookingId' AND created_at < '2026-11-16T00:00:00+03:00';
+DELETE FROM staff_notices WHERE data ? 'bookingId' AND created_at < '2026-11-16T00:00:00+03:00';
 DELETE FROM booking_payments WHERE booking_id::text LIKE '5a1d0000-0000-4000-8203-%';
 DELETE FROM reviews WHERE booking_id::text LIKE '5a1d0000-0000-4000-8203-%';
 DELETE FROM attachments WHERE owner_type = 'booking' AND owner_id::text LIKE '5a1d0000-0000-4000-8203-%';
@@ -135,7 +144,7 @@ SELECT v.id::uuid, COALESCE(v.company_id, (SELECT id FROM companies WHERE kind =
      NULL, pg_temp.qa(pg_temp.workday(3), '16:00'), 'evening', 3.0, 1, true, 'cancelled', NULL, NULL, NULL, NULL, now() - interval '3 hours', 'Cancelled at the customer''s request', 141.0, 'void', now() - interval '2 days'),
     -- 8. AC repair (Cleany): Rahul inspected it yesterday, the final quotation waits for the customer (valid 3 days)
     ('5a1d0000-0000-4000-8203-000000000008', NULL::uuid, 'ac_maintenance', 'quote', '{"workers": "auto", "hours": {}, "materials": "company", "wantsQuote": true, "propertyType": "apartment", "description": "The bedroom AC blows warm air and drips water.", "started": "days", "urgency": "soon", "units": 1}',
-     NULL, pg_temp.qa(-1, '14:00'), 'afternoon', 2.0, 1, false, 'quote_sent', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'due', now() - interval '3 days'),
+     NULL, pg_temp.qa(pg_temp.workday(2), '14:00'), 'afternoon', 2.0, 1, false, 'quote_sent', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'due', now() - interval '3 days'),
     -- 9. AC service (Cleany): the site visit booked with Rahul (E1004), who records the inspection
     ('5a1d0000-0000-4000-8203-000000000009', NULL::uuid, 'ac_maintenance', 'quote', '{"workers": "auto", "hours": {}, "materials": "company", "wantsQuote": true, "propertyType": "apartment", "description": "Yearly service for 3 split units.", "started": "unsure", "urgency": "flexible", "units": 3}',
      NULL, pg_temp.qa(pg_temp.workday(1), '14:00'), 'afternoon', 2.0, 1, false, 'visit_scheduled', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'due', now() - interval '1 day'),
@@ -273,6 +282,14 @@ UPDATE booking_events e
   JOIN booking_site_visits v ON v.booking_id = b.id AND v.status = 'done'
   JOIN booking_quotes q ON q.booking_id = b.id AND q.kind = 'final'
  WHERE e.booking_id = b.id AND b.id::text LIKE '5a1d0000-0000-4000-8203-%' AND b.pricing = 'quote';
+
+-- The other steps at the booking's own times (C159: the timeline agrees with confirmed, started, completed, cancelled)
+UPDATE booking_events e
+   SET created_at = COALESCE(CASE e.status WHEN 'confirmed' THEN b.time_confirmed_at WHEN 'assigned' THEN b.time_confirmed_at + interval '40 minutes'
+                                           WHEN 'in_progress' THEN b.started_at WHEN 'completed' THEN b.completed_at WHEN 'cancelled' THEN b.cancelled_at END,
+                             e.created_at)
+  FROM bookings b
+ WHERE e.booking_id = b.id AND b.id::text LIKE '5a1d0000-0000-4000-8203-%' AND b.pricing = 'estimate';
 
 -- ---------------------------------------------------------------- unread notices (made again every time)
 DELETE FROM company_notices WHERE id::text LIKE '5a1d0000-0000-4000-8204-%';

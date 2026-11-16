@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { type ZodType, type ZodTypeDef } from "zod";
 import type { Locale } from "@/config/constants";
-import { errorMessage } from "@/i18n/messages";
+import { errorMessage, validationReason } from "@/i18n/messages";
 import { readClientInfo, type ClientInfo } from "@/lib/client-info";
 import { db } from "@/lib/db";
 import { classifyError, logError } from "@/lib/error-log";
@@ -73,9 +73,11 @@ async function toErrorResponse(error: unknown, req: NextRequest, ctx: PublicCont
     context: info.validation?.field ? { field: info.validation.field } : undefined,
   });
 
-  if (status === 200) return NextResponse.json({ success: false, data: options.empty ?? null, message, code: info.code }, { status: 200 });
+  const refused = info.code === "VALIDATION_ERROR" && info.validation?.path ? { field: info.validation.path, reason: validationReason(locale, info.fallbackMessage, info.validation) } : {};
+  if (status === 200) return NextResponse.json({ success: false, data: options.empty ?? null, message, code: info.code, ...refused }, { status: 200 });
   // A refused field: also its path (materials[1].price), for the app to point at it
-  if (info.code === "VALIDATION_ERROR" && info.validation?.path) return NextResponse.json({ success: false, code: info.code, message, field: info.validation.path }, { status });
+  // `reason`: the same words without the field's name, to show under the field
+  if ("field" in refused) return NextResponse.json({ success: false, code: info.code, message, ...refused }, { status });
   return fail(info.code, message, status);
 }
 
