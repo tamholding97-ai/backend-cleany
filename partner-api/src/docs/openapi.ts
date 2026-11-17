@@ -1498,7 +1498,7 @@ const ACCESS_TEXT: Record<Access, string> = {
 
 function operation(r: RouteDoc) {
   const usual: [string, string][] = [
-    ["VALIDATION_ERROR", "A field is missing or invalid; `message` names it"],
+    ["VALIDATION_ERROR", "A field is missing or invalid; `field` names it, `message` says why"],
     ...(r.access === "owner" ? ([["OWNER_ONLY", "Not the owner"]] as [string, string][]) : []),
     ...(r.access === "cleany" ? ([["CLEANY_ONLY", "A partner's login: only Cleany's own company runs the shop's orders"]] as [string, string][]) : []),
     ...(r.errors ?? []),
@@ -1592,7 +1592,7 @@ export const openApiSpec = {
       '- Success: `{ "success": true, "data": … }` (HTTP 200, or 201 when something is made).',
       '- Error: `{ "success": false, "message": "…", "code": "ERROR_CODE" }`: HTTP 400 (GET: 200 with empty `data`), or',
       "  401 for sign-in problems. Branch on `code`; `message` is ready to show, in the `Accept-Language` language (en, ar).",
-      "  A refused field (`VALIDATION_ERROR`) also has `field`: its path, e.g. `materials[1].price`, named in `message` too.",
+      "  A refused field (`VALIDATION_ERROR`) also has `field`: its path, e.g. `materials[1].price`; `message` is the reason alone (Up to 100.).",
       "- Money is always QAR (numbers with up to 2 decimals). Times are ISO 8601 in UTC: show them in Qatar time (UTC+3);",
       "  days (`YYYY-MM-DD`) are Qatar days. Each request body's limits (lengths, numbers, patterns) are in its schema.",
       "- **Steps sent twice** (a retry, a second tap): accept, on the way, arrived, start and finish (an order), accept (a Shop",

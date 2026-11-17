@@ -131,71 +131,6 @@ const ERRORS: Record<string, Text> = {
   QUOTE_TOO_HIGH: { en: "A quotation can be up to QAR 1,000,000.", ar: "لا يمكن أن يتجاوز عرض السعر 1,000,000 ر.ق." },
 };
 
-/** Field names, for "Field: Required" */
-const FIELDS: Record<string, Text> = {
-  email: { en: "Email", ar: "البريد الإلكتروني" },
-  password: { en: "Password", ar: "كلمة المرور" },
-  code: { en: "Code", ar: "الرمز" },
-  signup: { en: "Sign-up", ar: "التسجيل" },
-  lang: { en: "Language", ar: "اللغة" },
-  name: { en: "Name", ar: "الاسم" },
-  phone: { en: "Mobile number", ar: "رقم الجوال" },
-  token: { en: "Link", ar: "الرابط" },
-  refreshToken: { en: "Session", ar: "الجلسة" },
-  currentPassword: { en: "Current password", ar: "كلمة المرور الحالية" },
-  newPassword: { en: "New password", ar: "كلمة المرور الجديدة" },
-  typeKey: { en: "Service", ar: "الخدمة" },
-  nameEn: { en: "Name (English)", ar: "الاسم (بالإنجليزية)" },
-  nameAr: { en: "Name (Arabic)", ar: "الاسم (بالعربية)" },
-  descriptionEn: { en: "Description (English)", ar: "الوصف (بالإنجليزية)" },
-  descriptionAr: { en: "Description (Arabic)", ar: "الوصف (بالعربية)" },
-  priceType: { en: "Price type", ar: "نوع السعر" },
-  price: { en: "Price", ar: "السعر" },
-  minHours: { en: "Minimum hours", ar: "الحد الأدنى للساعات" },
-  isActive: { en: "On / off", ar: "تشغيل / إيقاف" },
-  materialsPerHour: { en: "Materials per hour", ar: "المواد لكل ساعة" },
-  from: { en: "From", ar: "من" },
-  to: { en: "To", ar: "إلى" },
-  amount: { en: "Amount", ar: "المبلغ" },
-  note: { en: "Note", ar: "ملاحظة" },
-  legalName: { en: "Legal name", ar: "الاسم القانوني" },
-  crNumber: { en: "CR number", ar: "رقم السجل التجاري" },
-  companyType: { en: "Company type", ar: "نوع الشركة" },
-  address: { en: "Address", ar: "العنوان" },
-  city: { en: "City", ar: "المدينة" },
-  website: { en: "Website", ar: "الموقع الإلكتروني" },
-  contactName: { en: "Contact person", ar: "الشخص المسؤول" },
-  contactTitle: { en: "Position", ar: "المنصب" },
-  contactPhone: { en: "Mobile number", ar: "رقم الجوال" },
-  contactEmail: { en: "Email", ar: "البريد الإلكتروني" },
-  categories: { en: "Categories", ar: "الفئات" },
-  servicesOther: { en: "Other services", ar: "خدمات أخرى" },
-  areas: { en: "Areas", ar: "المناطق" },
-  employees: { en: "Team size", ar: "حجم الفريق" },
-  hours: { en: "Working hours", ar: "ساعات العمل" },
-  emergency: { en: "Emergency call-outs", ar: "الطوارئ" },
-  taglineEn: { en: "Tagline (English)", ar: "الشعار النصي (بالإنجليزية)" },
-  taglineAr: { en: "Tagline (Arabic)", ar: "الشعار النصي (بالعربية)" },
-  aboutEn: { en: "About (English)", ar: "نبذة (بالإنجليزية)" },
-  aboutAr: { en: "About (Arabic)", ar: "نبذة (بالعربية)" },
-  color: { en: "Colour", ar: "اللون" },
-  signatoryName: { en: "Signatory", ar: "اسم المفوّض بالتوقيع" },
-  signatoryTitle: { en: "Signatory's position", ar: "منصب المفوّض بالتوقيع" },
-  bankName: { en: "Bank", ar: "البنك" },
-  accountName: { en: "Account name", ar: "اسم الحساب" },
-  iban: { en: "IBAN", ar: "الآيبان" },
-  swift: { en: "SWIFT code", ar: "رمز السويفت" },
-  signature: { en: "Signature", ar: "التوقيع" },
-  accept: { en: "Agreement", ar: "الموافقة" },
-  consent: { en: "Consent", ar: "الموافقة" },
-  message: { en: "Message", ar: "الرسالة" },
-  documentIds: { en: "Documents", ar: "المستندات" },
-  role: { en: "Role", ar: "الدور" },
-  status: { en: "Status", ar: "الحالة" },
-  reference: { en: "Bank reference", ar: "مرجع التحويل" },
-  kind: { en: "Document type", ar: "نوع المستند" },
-};
-
 /** Why a field was refused, in Arabic (English: zod's own words) */
 function arabicReason(i: { code: string; type?: string; minimum?: number; maximum?: number } | undefined, missing?: boolean) {
   if (missing) return "مطلوب";
@@ -232,11 +167,7 @@ export function validationReason(locale: Locale, fallback: string, validation: V
 }
 
 export function errorMessage(code: string, locale: Locale, fallback: string, validation?: Validation) {
-  if (code === "VALIDATION_ERROR" && validation?.field) {
-    // A field inside a list or object is named by its path (materials[1].price); a top-level one by its name
-    const nested = validation.path && validation.path !== validation.field;
-    const field = nested ? validation.path : (FIELDS[validation.field]?.[locale] ?? validation.field);
-    return `${field}: ${validationReason(locale, fallback, validation)}`;
-  }
+  // P58: the reason alone ("Up to 100."), no field name; the answer's `field` says which field it is
+  if (code === "VALIDATION_ERROR" && validation?.field) return validationReason(locale, fallback, validation);
   return ERRORS[code]?.[locale] ?? fallback;
 }

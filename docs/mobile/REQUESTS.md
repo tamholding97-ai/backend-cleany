@@ -3,6 +3,15 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## The list of 17 November (backend: 4 small items)
+
+| # | What | Status |
+| --- | --- | --- |
+| C150 | CLN-40080 | **Done (migration 031):** cancelled before 16 November without an accepted request, so 030 missed it. Every cancelled booking still holding the old words now has its request's reason, or `other` when it had none. |
+| C135 | CLN-40011's typo | **Done (migration 031):** "Ask tQA test booking" reads "QA test booking". |
+| C154 | Glass facade, hospital / clinic, sofas & carpets | **Intended:** these three are set to quotation-only in the catalogue (the work depends on the site), whatever their category's default. "Price by quotation" is right. |
+| P58 | Field names in errors | **Done:** a refused field's `message` is the reason alone ("Up to 100."); `field` still names it. |
+
 ## The second list of 16 November ("still not fixed, checked live")
 
 | # | What | Status |
