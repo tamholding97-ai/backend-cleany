@@ -2392,7 +2392,8 @@ describe("[d4] the list of 15 November, delivery 4: the Companies API's fields",
     const quote = { issue: "A leak", work: ["Fix it"], materials: [{ name: "Pipe", qty: 2.5, price: 10 }, { name: "Tape", qty: 1, price: -5 }], labour: 100, duration: { value: 2, unit: "hours" } };
     let res = await company("POST", O, { token: cleany, body: quote, lang: "ar" });
     assert.deepEqual([res.status, res.body.code, res.body.field], [400, "VALIDATION_ERROR", "materials[1].price"]);
-    assert.ok(res.body.message.startsWith("materials[1].price: ") && /[\u0600-\u06FF]/.test(res.body.message), res.body.message);
+    // P58 (17 November): the message is the reason alone, in the app's language; `field` names it
+    assert.ok(!res.body.message.includes("materials") && /[\u0600-\u06FF]/.test(res.body.message) && res.body.message === res.body.reason, res.body.message);
     res = await company("POST", O, { token: cleany, body: { ...quote, materials: [quote.materials[0]], duration: { value: 1.5, unit: "hours" } } });
     assert.deepEqual([res.body.code, res.body.field], ["VALIDATION_ERROR", "duration.value"], "whole hours or days");
     // P58: plain English, `reason` without the field's name, `field` on a GET and on a field the code checks itself
