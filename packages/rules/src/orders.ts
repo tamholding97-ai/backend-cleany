@@ -216,6 +216,8 @@ export function formatArrival(at: Date, lang: Lang) {
 
 /** How long the free site visit takes, and how long a final quotation can be accepted */
 export const SITE_VISIT_MINUTES = 45;
+/** What the site visit (the inspection before a quotation) costs the customer, QAR: 0 = free (C160) */
+export const SITE_VISIT_FEE = 0;
 export const FINAL_QUOTE_DAYS = 3;
 /** A final quotation's highest total (QAR, VAT included): more answers QUOTE_TOO_HIGH */
 export const FINAL_QUOTE_MAX = 1_000_000;

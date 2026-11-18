@@ -14,6 +14,7 @@ import {
   ORDER_MOVES,
   ORDER_TABS,
   RESCHEDULE_HOURS,
+  SITE_VISIT_FEE,
   SITE_VISIT_MINUTES,
   START_OPENS_MINUTES,
   staffNotice,
@@ -1251,6 +1252,8 @@ export async function customerBooking(q: Queryable, bookingId: string, who: { me
     lines: d.lines,
     payments: d.payments,
     team: d.team.map((m) => ({ id: m.id, name: m.name, nameAr: m.nameAr, jobTitle: m.jobTitle })),
+    /** A quotation booking's site visit fee, QAR (0 = free: "Free inspection"); null on a priced booking (C160) */
+    policy: { siteVisitFee: d.order.pricing === "quote" ? SITE_VISIT_FEE : null },
     /** final.basis: site_visit (priced after the site visit) · review (priced from the request) */
     quotes: { ...d.quotes, final: d.quotes.final ? { ...d.quotes.final, basis: d.siteVisit?.status === "done" ? "site_visit" : "review" } : null },
     siteVisit: d.siteVisit

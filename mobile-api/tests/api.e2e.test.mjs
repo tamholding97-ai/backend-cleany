@@ -2105,8 +2105,8 @@ describe("[g4] Home, the catalogue, companies and search", { skip: !DASHBOARD_AP
     assert.ok(c.featured.find((f) => f.type === "res_regular" && f.category === "residential_cleaning" && f.photo));
     assert.ok(c.booking.windows.every((w) => w.name && w.k));
     assert.deepEqual(
-      [c.booking.policy.rescheduleMinHours, c.booking.policy.freeCancelHours, c.booking.policy.lateCancelFeePct, c.booking.policy.siteVisitMinutes, c.booking.estimate.maxWorkers],
-      [24, 24, 50, 45, 5],
+      [c.booking.policy.rescheduleMinHours, c.booking.policy.freeCancelHours, c.booking.policy.lateCancelFeePct, c.booking.policy.siteVisitMinutes, c.booking.policy.siteVisitFee, c.booking.estimate.maxWorkers],
+      [24, 24, 50, 45, 0, 5],
     );
     assert.ok(c.booking.estimate.autoWorkers.length && c.booking.estimate.roundTo);
     assert.ok(c.discounts.firstBooking.categories.includes("residential_cleaning") && !c.discounts.firstBooking.categories.includes("plumbing"));
@@ -2271,8 +2271,8 @@ describe("[g5] booking: the form, availability by the form's answers and area, t
     expectError(await guest("POST", `${C}/quote/decline`, b.trackingToken, { reasonKey: "too_much" }), 400, "VALIDATION_ERROR");
     const seen = data(await guest("POST", `${C}/quote/decline`, b.trackingToken, { reason: "Another company was cheaper.", reasonKey: "other_co" }));
     assert.deepEqual(
-      [seen.booking.status, seen.quotes.final.status, seen.quotes.final.declineReasonKey, seen.quotes.final.declineReason, seen.quotes.final.basis, seen.quotes.final.materials[0].nameAr],
-      ["quote_declined", "declined", "other_co", "Another company was cheaper.", "site_visit", "Fan clip"],
+      [seen.booking.status, seen.quotes.final.status, seen.quotes.final.declineReasonKey, seen.quotes.final.declineReason, seen.quotes.final.basis, seen.quotes.final.materials[0].nameAr, seen.policy.siteVisitFee],
+      ["quote_declined", "declined", "other_co", "Another company was cheaper.", "site_visit", "Fan clip", 0],
     );
   });
 });

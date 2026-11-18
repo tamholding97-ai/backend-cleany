@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { SERVICE_JOINS, SERVICE_SHOWS } from "@cleany/rules/catalog";
 import { AUDIENCE_NAMES } from "@cleany/rules/listing";
-import { CANCEL_FEE_PCT, CANCEL_FREE_HOURS, FINAL_QUOTE_DAYS, RESCHEDULE_HOURS, SITE_VISIT_MINUTES } from "@cleany/rules/orders";
+import { CANCEL_FEE_PCT, CANCEL_FREE_HOURS, FINAL_QUOTE_DAYS, RESCHEDULE_HOURS, SITE_VISIT_FEE, SITE_VISIT_MINUTES } from "@cleany/rules/orders";
 import { appValues } from "@cleany/rules/values";
 import { priceVisit, type CompanyPrice, type PriceType, type TimeModel } from "@cleany/rules/pricing";
 import { WINDOW_KEYS, estimateRules, readBooking, readDiscounts } from "@cleany/rules/settings";
@@ -163,6 +163,8 @@ async function loadCatalog(locale: Locale) {
         freeCancelHours: CANCEL_FREE_HOURS,
         lateCancelFeePct: CANCEL_FEE_PCT,
         siteVisitMinutes: SITE_VISIT_MINUTES,
+        /** The inspection before a quotation, QAR: 0 = free ("Free inspection") */
+        siteVisitFee: SITE_VISIT_FEE,
         quoteValidDays: FINAL_QUOTE_DAYS,
         /** Shown after booking (null: none) */
         confirmationNote: pick(String(booking.other.confirmation_note_en ?? ""), String(booking.other.confirmation_note_ar ?? ""), locale) || null,

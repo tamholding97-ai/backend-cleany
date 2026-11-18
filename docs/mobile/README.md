@@ -363,7 +363,7 @@ the whole address. `isDefault: true` makes it the default (the earlier one stops
   materialsPerHour }`; each type's `estimate { minHours, base, room, bath, sqm }` (null: quoted): worker-hours = base +
   rooms × room + bathrooms × bath (or size ÷ sqm), at least minHours, rounded up to `roundTo`; the Auto team from
   `autoWorkers` ([up to worker-hours, team]). The price is still `POST /estimate`'s.
-- **The rules:** `booking.policy { rescheduleMinHours, freeCancelHours, lateCancelFeePct, siteVisitMinutes (45),
+- **The rules:** `booking.policy { rescheduleMinHours, freeCancelHours, lateCancelFeePct, siteVisitMinutes (45), siteVisitFee (0 = a free inspection),
   quoteValidDays, confirmationNote }`. `discounts.firstBooking { pct, categories, eligible }` (`eligible` when signed in).
 - **A service (type):** `summary`, `photo`, `included[]`, `excluded[]`, `teamSize`, `audience { key, name }`,
   `defaultHours`, `featured`.

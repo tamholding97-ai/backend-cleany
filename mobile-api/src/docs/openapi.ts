@@ -66,6 +66,12 @@ const str = (description?: string) => ({ type: "string", nullable: true, ...(des
 const BOOKING_DETAIL_SCHEMA = {
   type: "object",
   properties: {
+    policy: {
+      type: "object",
+      properties: {
+        siteVisitFee: { type: ["number", "null"], description: 'A quotation booking\'s site visit (the inspection), QAR: 0 = free ("Free inspection"). null on a priced booking (C160)' },
+      },
+    },
     booking: {
       type: "object",
       properties: {
@@ -1880,7 +1886,7 @@ export const openApiSpec = {
               maxVisitHours: 10,
               vatRate: 0,
               estimate: { roundTo: 0.5, autoWorkers: [[4, 1], [10, 2], [18, 3], [28, 4], [9999, 5]], maxWorkers: 5, materialsPerHour: 10 },
-              policy: { rescheduleMinHours: 24, freeCancelHours: 24, lateCancelFeePct: 50, siteVisitMinutes: 45, quoteValidDays: 3, confirmationNote: "The company confirms within 2 hours." },
+              policy: { rescheduleMinHours: 24, freeCancelHours: 24, lateCancelFeePct: 50, siteVisitMinutes: 45, siteVisitFee: 0, quoteValidDays: 3, confirmationNote: "The company confirms within 2 hours." },
             },
             discounts: { firstBooking: { pct: 15, categories: ["residential_cleaning", "deep_cleaning"], eligible: true }, morning: { pct: 10, days: ["sun", "mon", "tue", "wed"], window: "morning" } },
           }),
@@ -2267,7 +2273,7 @@ export const openApiSpec = {
           "videos sent with it; `finishPhotos` the team's photos of the finished work; `due` what's still owed (`outstanding` after the visit, " +
           "also when the team collected less than the total, or a late cancellation's `late_fee`), else null; `booking.cancelReason`: the " +
           "company's reason when it couldn't do it (`unable`), when it gave one; " +
-          "`reviewUntil` until when it can be rated.",
+          "`reviewUntil` until when it can be rated; `policy.siteVisitFee` a quotation booking's inspection fee (0 = free, null on a priced booking).",
         parameters: [
           { name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } },
           { name: "X-Booking-Token", in: "header", required: false, schema: { type: "string" }, description: "Without an account: the token POST /bookings answered" },
@@ -2276,6 +2282,7 @@ export const openApiSpec = {
           200: ok("The booking", BOOKING_DETAIL_SCHEMA, {
             booking: { id: "…", ref: "CLN-40004", status: "quote_sent", pricing: "quote" },
             quotes: { initial: null, final: { amount: 290, subtotal: 290, vat: 0, vatRate: 0, total: 290, issue: "Blocked drain line", work: ["Clear the drain line"], materials: [{ name: "Drain tray", nameAr: "صينية التصريف", qty: 1, price: 85, amount: 85 }], labour: 180, duration: { value: 3, unit: "hours" }, validUntil: "…", expired: false, status: "sent", sentAt: "…", declineReason: null, declineReasonKey: null, basis: "site_visit" } },
+            policy: { siteVisitFee: 0 },
             siteVisit: { start: "…", end: "…", status: "done", technician: "Rahul Nair", issue: "Blocked drain line", findings: "The drain tray is cracked.", photos: [{ id: "…", kind: "image", name: "tray.webp", mimeType: "image/webp", sizeBytes: 120400, width: 1600, height: 1200, createdAt: "…", url: "/api/v1/bookings/…/files/…" }] },
             company: { id: "…", kind: "cleany", nameEn: "Cleany", nameAr: "كليني" },
             team: [{ id: "…", name: "Rahul Nair", nameAr: "راهول ناير", jobTitle: "Technician" }],

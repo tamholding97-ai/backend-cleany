@@ -3,6 +3,12 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## C160 (18 November)
+
+| # | What | Status |
+| --- | --- | --- |
+| C160 | "Free inspection" | **Done:** `booking.policy.siteVisitFee` on `GET /catalog` (0 = free), and `policy.siteVisitFee` on `GET /bookings/{id}`: 0 on a quotation booking, null on a priced one. A number if a fee ever applies. |
+
 ## The list of 17 November (backend: 4 small items)
 
 | # | What | Status |
