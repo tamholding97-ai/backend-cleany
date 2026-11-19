@@ -292,8 +292,9 @@ describe("a member, from sign-up to deleting the account", () => {
 describe("free times of day (Team & schedule)", () => {
   // Sidra's demo team: Maria and Joy Sat–Thu 08:00–17:00, Grace Sun–Thu 12:00–20:00; only Joy does bathrooms
   const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
+  // A week ahead: clear of the test data's visits (they're within the next few days)
   const next = (weekday) => {
-    const d = new Date(Date.now() + 2 * 86400_000);
+    const d = new Date(Date.now() + 8 * 86400_000);
     while (d.getUTCDay() !== weekday) d.setUTCDate(d.getUTCDate() + 1);
     return d.toISOString().slice(0, 10);
   };
@@ -1765,19 +1766,20 @@ describe("[step3b] Cleany Shop's deliveries: the driver's steps, the visit's tea
   });
 
   test("[step3b] with my next visit: on the visit's job, handed over by its team (no driver, no on the way)", async () => {
-    // A Cleany visit within the week (Ana cleans Saturday to Thursday)
+    // A Cleany visit within the week (Ana cleans Saturday to Thursday): the first morning still free
     let day = null;
+    let res = null;
     for (let i = 2; i <= 6 && !day; i++) {
       const dt = new Date(Date.now() + i * 86400_000);
-      if (dt.getUTCDay() !== 5) day = dt.toISOString().slice(0, 10);
-    }
-    const b = data(
-      await call("POST", "/api/v1/bookings", {
+      if (dt.getUTCDay() === 5) continue;
+      const date = dt.toISOString().slice(0, 10);
+      res = await call("POST", "/api/v1/bookings", {
         token,
-        body: { category: "residential_cleaning", types: ["res_regular"], rooms: 1, bathrooms: 1, workers: 1, schedule: { type: "scheduled", date: day, window: "morning" }, contact: { name: "Shop Visit", phone: "+974 5555 0160" }, addressId: address.id, payment: "cash" },
-      }),
-      201,
-    );
+        body: { category: "residential_cleaning", types: ["res_regular"], rooms: 1, bathrooms: 1, workers: 1, schedule: { type: "scheduled", date, window: "morning" }, contact: { name: "Shop Visit", phone: "+974 5555 0160" }, addressId: address.id, payment: "cash" },
+      });
+      if (res.body.code !== "SLOT_TAKEN") day = date;
+    }
+    const b = data(res, 201);
     const O = `/api/v1/orders/${b.id}`;
     const slots = data(await company("GET", `${O}/slots?day=${day}`, { token: cleany }));
     const free = slots.slots.find((s) => s.free);
