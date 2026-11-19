@@ -1482,6 +1482,29 @@ const ROUTES: RouteDoc[] = [
   },
   { method: "get", path: "/api/v1/staff/deliveries/{id}/files/{fileId}", tag: "Team app: employees", access: "staff", summary: "A photo taken when it was delivered (image/webp, with the member's token)", file: true, errors: [["SHOP_ORDER_NOT_FOUND", "Not the member's delivery"], ["FILE_NOT_FOUND", "Not this delivery's"]] },
   // ---------------------------------------------------------------- health
+  {
+    method: "get",
+    path: "/api/v1/app/version",
+    tag: "App",
+    access: "public",
+    summary: "The Team app's version check (call at start)",
+    description:
+      "Uses `X-Platform` and `X-App-Version`. `updateRequired` (older than `minVersion`): a sheet that can't be closed; Update opens `storeUrl`. " +
+      "`updateAvailable` (older than `latestVersion`): an optional sheet. `message`: the super admin's note in the app's language, or null. " +
+      "Set in the dashboard (Super Admin → App versions → Team app); a change reaches the apps within 30 seconds. `maintenance.on` is always false: " +
+      "companies keep working during the customer app's maintenance.",
+    example: {
+      platform: "android",
+      version: "1.0.1",
+      minVersion: "1.0.0",
+      latestVersion: "1.0.1",
+      updateRequired: false,
+      updateAvailable: false,
+      storeUrl: "https://play.google.com/store/apps/details?id=com.sayndtech.cleanypartner",
+      message: null,
+      maintenance: { on: false, message: null, until: null },
+    },
+  },
   { method: "get", path: "/api/v1/health", tag: "Health", access: "public", summary: "Uptime check", example: { status: "ok", database: "ok", databaseMs: 2 } },
 ];
 
@@ -1591,7 +1614,7 @@ export const openApiSpec = {
       "",
       '- Success: `{ "success": true, "data": … }` (HTTP 200, or 201 when something is made).',
       '- Error: `{ "success": false, "message": "…", "code": "ERROR_CODE" }`: HTTP 400 (GET: 200 with empty `data`), or',
-      "  401 for sign-in problems. Branch on `code`; `message` is ready to show, in the `Accept-Language` language (en, ar).",
+      "  401 for sign-in problems, 404 for an unknown address (`ROUTE_NOT_FOUND`). Branch on `code`; `message` is ready to show, in the `Accept-Language` language (en, ar).",
       "  A refused field (`VALIDATION_ERROR`) also has `field`: its path, e.g. `materials[1].price`; `message` is the reason alone (Up to 100.).",
       "- Money is always QAR (numbers with up to 2 decimals). Times are ISO 8601 in UTC: show them in Qatar time (UTC+3);",
       "  days (`YYYY-MM-DD`) are Qatar days. Each request body's limits (lengths, numbers, patterns) are in its schema.",
@@ -1610,6 +1633,10 @@ export const openApiSpec = {
       "(30 days from the last use; `POST /auth/refresh` replaces it). A company only ever reaches its own data.",
       "",
       "**The Team app** sends `X-Platform` (android / ios), `X-Device-Id` and `X-App-Version` with every request.",
+      "**App versions:** call `GET /api/v1/app/version` at start. When the app is older than the minimum version for its platform,",
+      "**every** endpoint answers `APP_UPDATE_REQUIRED` with `details: { storeUrl, minVersion, latestVersion }`: show the update sheet.",
+      "",
+      "**Unknown addresses** answer HTTP 404 with `ROUTE_NOT_FOUND` (any method).",
     ].join("\n"),
   },
   servers: [{ url: "/", description: "This server" }],

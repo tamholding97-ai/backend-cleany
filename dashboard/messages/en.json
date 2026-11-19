@@ -1206,7 +1206,7 @@
   },
   "appVersions": {
     "title": "App versions",
-    "description": "When a new version of the app is out in the App Store or Play Store, set it here. The app checks this when it opens: older than the minimum must update, older than the latest sees “Update available”. It reaches the apps within half a minute.",
+    "description": "When a new version of an app is out in the App Store or Play Store, set it here: the customer app and the partner companies’ Team app each have their own. The app checks this when it opens: older than the minimum must update, older than the latest sees “Update available”. Raise the minimum only once that version is live in both stores. It reaches the apps within half a minute.",
     "loadFailed": "Couldn't load the app versions",
     "savedBy": "Set by {name} · {when}",
     "notSaved": "Not set here yet",
@@ -1232,7 +1232,8 @@
     "impact": {
       "mustUpdate": "Older than {version}: {devices, plural, one {# phone} other {# phones}} ({members, plural, one {# member} other {# members}}). They'll have to update before using the app.",
       "noneOlder": "No phone runs a version older than {version}.",
-      "canUpdate": "{devices, plural, one {# phone} other {# phones}} will see “Update available” ({version})."
+      "canUpdate": "{devices, plural, one {# phone} other {# phones}} will see “Update available” ({version}).",
+      "mustUpdateTeam": "Older than {version}: {devices, plural, one {# phone} other {# phones}} ({members, plural, one {# login} other {# logins}}). They’ll have to update before using the Team app."
     },
     "errors": {
       "version": "Use numbers and dots, like 2.4.1",
@@ -1244,7 +1245,8 @@
       "title": "Save the {platform} versions?",
       "blocks": "Older than {version}: {devices, plural, one {# phone} other {# phones}} ({members, plural, one {# member} other {# members}}). They won't be able to use the app until they update. This reaches the apps within half a minute.",
       "blocksNone": "Apps older than {version} will have to update. No phone runs one right now.",
-      "plain": "The app gets the new versions within half a minute."
+      "plain": "The app gets the new versions within half a minute.",
+      "blocksTeam": "Older than {version}: {devices, plural, one {# phone} other {# phones}} ({members, plural, one {# login} other {# logins}}). They won’t be able to use the Team app until they update. This reaches the apps within half a minute."
     },
     "usage": {
       "title": "Phones by app version (last 90 days)",
@@ -1254,7 +1256,8 @@
       "members": "Members",
       "lastSeen": "Last used",
       "state": "Status",
-      "unknown": "Not reported"
+      "unknown": "Not reported",
+      "logins": "Logins"
     },
     "states": {
       "mustUpdate": "Must update",
@@ -1267,7 +1270,13 @@
       "when": "When",
       "platform": "Platform",
       "by": "By"
-    }
+    },
+    "apps": {
+      "label": "App",
+      "customer": "Customer app",
+      "partner": "Team app (partner companies)"
+    },
+    "notSavedHintTeam": "Until this is saved once, every version of the Team app is let in."
   },
   "theme": {
     "label": "Theme: {theme}",

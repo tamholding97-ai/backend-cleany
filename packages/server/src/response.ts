@@ -15,6 +15,6 @@ export function created<T>(data: T) {
   return ok(data, 201);
 }
 
-export function fail(code: string, message: string, status: 400 | 401 | 500 = 400) {
+export function fail(code: string, message: string, status: 400 | 401 | 404 | 500 = 400) {
   return NextResponse.json({ success: false, message, code }, { status });
 }

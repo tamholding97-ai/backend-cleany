@@ -10,6 +10,10 @@ const ERRORS: Record<string, Text> = {
   PERIOD_TOO_LONG: { en: "Choose 400 days or fewer", ar: "اختر 400 يوم أو أقل" },
   VALIDATION_ERROR: { en: "Some information is missing or invalid.", ar: "بعض المعلومات ناقصة أو غير صالحة." },
   INVALID_REQUEST: { en: "The request couldn't be read.", ar: "تعذّرت قراءة الطلب." },
+  APP_UPDATE_REQUIRED: {
+    en: "A new version of the app is required. Please update to continue.",
+    ar: "يلزم إصدار جديد من التطبيق. يرجى التحديث للمتابعة.",
+  },
   ROUTE_NOT_FOUND: { en: "This address doesn't exist.", ar: "هذا العنوان غير موجود." },
   INTERNAL_SERVER_ERROR: { en: "Something went wrong on our side. Please try again.", ar: "حدث خطأ لدينا. يرجى المحاولة مرة أخرى." },
   TOO_MANY_ATTEMPTS: { en: "Too many attempts. Please wait a few minutes and try again.", ar: "محاولات كثيرة. يرجى الانتظار بضع دقائق ثم المحاولة مجددًا." },

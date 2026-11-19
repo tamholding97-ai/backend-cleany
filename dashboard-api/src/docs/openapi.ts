@@ -1140,14 +1140,16 @@ const ROUTES: RouteDoc[] = [
     path: "/api/v1/app-versions",
     tag: "Super admin",
     access: "superAdmin",
-    summary: "The app's latest and minimum versions per platform",
+    summary: "An app's latest and minimum versions per platform (?app=customer, the default, or partner: the Team app)",
+    query: ["app"],
   },
   {
     method: "put",
     path: "/api/v1/app-versions/{platform}",
     tag: "Super admin",
     access: "superAdmin",
-    summary: "Set a platform's versions (android | ios)",
+    summary: "Set a platform's versions (android | ios) for ?app=customer (default) or partner",
+    query: ["app"],
     body: {
       minVersion: "1.0.0",
       latestVersion: "1.2.0",

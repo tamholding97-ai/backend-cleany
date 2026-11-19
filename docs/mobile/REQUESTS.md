@@ -3,6 +3,15 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## The list of 19 November (app versions)
+
+- **0. Forced update:** the customer app's saved minimum of 1.0.6 is back to 1.0.4 (latest stays 1.0.6), by migration 032. Raise it in Super Admin → App versions once 1.0.6 is live in both stores.
+- **1a.** The customer app's store links are set (Android `com.sayndtech.cleany`, iOS `id6825769650`).
+- **1b.** Companies API: `GET /api/v1/app/version`, the same shape as the App API's (`maintenance.on` is always false). Team app: minimum 1.0.0, latest 1.0.1, its store links. Below the minimum, every endpoint answers `APP_UPDATE_REQUIRED`. The dashboard's App versions page has a Customer app / Team app switch.
+- `APP_UPDATE_REQUIRED` in both APIs has `details: { storeUrl, minVersion, latestVersion }`.
+- Companies API: an unknown address answers HTTP 404 (`ROUTE_NOT_FOUND`).
+- 2 (content) and 3 (go-live, CLN-40095): Cleany's team, in the dashboard.
+
 ## C160 (18 November)
 
 | # | What | Status |

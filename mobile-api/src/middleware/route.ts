@@ -71,7 +71,10 @@ async function toErrorResponse(error: unknown, req: NextRequest, ctx: PublicCont
     context: info.validation?.field ? { field: info.validation.field } : undefined,
   });
 
-  if (status === 200) return NextResponse.json({ success: false, data: options.empty ?? null, message, code: info.code }, { status: 200 });
+  // APP_UPDATE_REQUIRED: `details` has the store link and the versions
+  const details = error instanceof AppError && error.details ? { details: error.details } : {};
+  if (status === 200) return NextResponse.json({ success: false, data: options.empty ?? null, message, code: info.code, ...details }, { status: 200 });
+  if ("details" in details) return NextResponse.json({ success: false, message, code: info.code, ...details }, { status });
   return fail(info.code, message, status);
 }
 

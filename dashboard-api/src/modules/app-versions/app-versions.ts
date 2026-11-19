@@ -7,15 +7,25 @@ import { ok } from "@/lib/response";
 import { parseBody, route } from "@/middleware/route";
 import type { AuthUser } from "@/modules/auth/auth.types";
 
-// App versions (dashboard, Super Admin -> App versions): per platform, the minimum version (older apps
+// App versions (dashboard, Super Admin -> App versions): per app (the customer app, the Team app for partner
+// companies) and platform, the minimum version (older apps
 // must update), the latest version (older apps may update), the store link and an optional note. Set
-// when a new version is out in the App Store / Play Store; the app reads them from the Mobile API's
-// GET /app/version (within 30 seconds). Super admin only: a wrong minimum locks everyone out. Each save
+// when a new version is out in the App Store / Play Store; the customer app reads them from the App API's
+// GET /app/version, the Team app from the Companies API's (within 30 seconds). Super admin only: a wrong minimum locks everyone out. Each save
 // is kept (app_version_changes). With it, which app versions members' phones run, so the super admin
-// sees who a new minimum would stop.
+// sees who a new minimum would stop (members' phones; for the Team app, the companies' logins).
 
 const PLATFORMS = ["android", "ios"] as const;
 type Platform = (typeof PLATFORMS)[number];
+const APPS = ["customer", "partner"] as const;
+type App = (typeof APPS)[number];
+
+/** ?app=customer (default) | partner */
+function appOf(req: Request): App {
+  const app = new URL(req.url).searchParams.get("app") ?? "customer";
+  if (!APPS.includes(app as App)) throw new AppError("VALIDATION_ERROR", "app: customer or partner");
+  return app as App;
+}
 
 const superAdminOnly = (user: AuthUser) => {
   if (user.role_key !== SUPER_ADMIN_ROLE) throw Errors.permissionDenied();
@@ -72,31 +82,38 @@ interface SettingRow {
   updated_by_name: string | null;
 }
 
-async function overview() {
+async function overview(app: App) {
   const [settings, usage, history] = await Promise.all([
     queryRows<SettingRow>(
       `SELECT v.platform, v.min_version, v.latest_version, v.store_url, v.message_en, v.message_ar, v.updated_at, u.name AS updated_by_name
-       FROM app_versions v LEFT JOIN users u ON u.id = v.updated_by ORDER BY v.platform`,
+       FROM app_versions v LEFT JOIN users u ON u.id = v.updated_by WHERE v.app = $1 ORDER BY v.platform`,
+      [app],
     ),
-    // Phones that used the app in the last 90 days, by app version
+    // Phones that used the app in the last 90 days, by app version (the Team app: `members` are logins)
     queryRows<{ platform: Platform; version: string | null; devices: number; members: number; last_seen: Date }>(
-      `SELECT platform, app_version AS version, count(*)::int AS devices, count(DISTINCT member_id)::int AS members, max(last_seen_at) AS last_seen
-       FROM member_devices WHERE last_seen_at > now() - interval '90 days'
-       GROUP BY platform, app_version`,
+      app === "customer"
+        ? `SELECT platform, app_version AS version, count(*)::int AS devices, count(DISTINCT member_id)::int AS members, max(last_seen_at) AS last_seen
+           FROM member_devices WHERE last_seen_at > now() - interval '90 days'
+           GROUP BY platform, app_version`
+        : `SELECT platform, app_version AS version, count(*)::int AS devices, count(DISTINCT company_user_id)::int AS members, max(last_seen_at) AS last_seen
+           FROM company_user_devices WHERE last_seen_at > now() - interval '90 days'
+           GROUP BY platform, app_version`,
     ),
     queryRows<{ id: string; platform: Platform; min_version: string | null; latest_version: string | null; store_url: string | null; changed_at: Date; changed_by_name: string | null }>(
       `SELECT c.id, c.platform, c.min_version, c.latest_version, c.store_url, c.changed_at, u.name AS changed_by_name
-       FROM app_version_changes c LEFT JOIN users u ON u.id = c.changed_by ORDER BY c.changed_at DESC LIMIT 30`,
+       FROM app_version_changes c LEFT JOIN users u ON u.id = c.changed_by WHERE c.app = $1 ORDER BY c.changed_at DESC LIMIT 30`,
+      [app],
     ),
   ]);
   const byVersion = (a: { version: string | null }, b: { version: string | null }) =>
     a.version && b.version ? compareVersions(b.version, a.version) : a.version ? -1 : b.version ? 1 : 0;
   return {
+    app,
     platforms: PLATFORMS.map((platform) => {
       const s = settings.find((r) => r.platform === platform);
       return {
         platform,
-        /** false: never saved here, so the Mobile API's server settings apply */
+        /** false: never saved here, so the App API's server settings apply (the Team app: no check) */
         saved: Boolean(s?.updated_at),
         minVersion: s?.min_version ?? null,
         latestVersion: s?.latest_version ?? null,
@@ -124,30 +141,31 @@ async function overview() {
   };
 }
 
-// GET /api/v1/app-versions -> { platforms: [{ platform, saved, minVersion, latestVersion, storeUrl, messageEn, messageAr, updatedAt, updatedBy, usage }], history }
-export const overviewRoute = route(async ({ user }) => {
+// GET /api/v1/app-versions?app=customer|partner -> { app, platforms: [{ platform, saved, minVersion, latestVersion, storeUrl, messageEn, messageAr, updatedAt, updatedBy, usage }], history }
+export const overviewRoute = route(async ({ req, user }) => {
   superAdminOnly(user);
-  return ok(await overview());
+  return ok(await overview(appOf(req)));
 });
 
-// PUT /api/v1/app-versions/:platform { minVersion, latestVersion, storeUrl, messageEn, messageAr } -> the overview
+// PUT /api/v1/app-versions/:platform?app=customer|partner { minVersion, latestVersion, storeUrl, messageEn, messageAr } -> the overview
 export const saveRoute = route<{ platform: string }>(async ({ req, params, user }) => {
   superAdminOnly(user);
   if (!PLATFORMS.includes(params.platform as Platform)) throw new AppError("VALIDATION_ERROR", "Platform is android or ios");
+  const app = appOf(req);
   const b = await parseBody(req, saveBody);
   if (b.minVersion && b.latestVersion && compareVersions(b.minVersion, b.latestVersion) > 0) {
     throw new AppError("VALIDATION_ERROR", "The minimum version can't be newer than the latest version");
   }
   await withTransaction(async (tx) => {
-    const values = [params.platform, b.minVersion, b.latestVersion, b.storeUrl, b.messageEn, b.messageAr, user.id];
+    const values = [params.platform, b.minVersion, b.latestVersion, b.storeUrl, b.messageEn, b.messageAr, user.id, app];
     await queryOne(
       `UPDATE app_versions SET min_version = $2, latest_version = $3, store_url = $4, message_en = $5, message_ar = $6, updated_by = $7, updated_at = now()
-       WHERE platform = $1`,
+       WHERE platform = $1 AND app = $8`,
       values,
       tx,
     );
     await queryOne(
-      `INSERT INTO app_version_changes (platform, min_version, latest_version, store_url, message_en, message_ar, changed_by) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      `INSERT INTO app_version_changes (platform, min_version, latest_version, store_url, message_en, message_ar, changed_by, app) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
       values,
       tx,
     );
@@ -155,8 +173,8 @@ export const saveRoute = route<{ platform: string }>(async ({ req, params, user 
   await audit(req, user.id, {
     action: "appVersions.update",
     entityType: "app_versions",
-    entityId: params.platform,
-    summary: `${params.platform}: latest ${b.latestVersion ?? "—"}, minimum ${b.minVersion ?? "—"}`,
+    entityId: `${app}:${params.platform}`,
+    summary: `${app === "partner" ? "Team app" : "Customer app"} ${params.platform}: latest ${b.latestVersion ?? "—"}, minimum ${b.minVersion ?? "—"}`,
   });
-  return ok(await overview());
+  return ok(await overview(app));
 });

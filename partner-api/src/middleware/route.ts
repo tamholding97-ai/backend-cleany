@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { type ZodType, type ZodTypeDef } from "zod";
 import type { Locale } from "@/config/constants";
 import { errorMessage, validationReason } from "@/i18n/messages";
+import { assertSupportedApp } from "@/lib/app-version";
 import { readClientInfo, type ClientInfo } from "@/lib/client-info";
 import { db } from "@/lib/db";
 import { classifyError, logError } from "@/lib/error-log";
@@ -43,6 +44,8 @@ export interface RouteOptions {
   ownerOnly?: boolean;
   /** Only Cleany's own company (CLEANY_ONLY for a partner's login): Cleany Shop's orders */
   cleanyOnly?: boolean;
+  /** The version check itself (GET /app/version) */
+  skipVersionCheck?: boolean;
 }
 
 /**
@@ -54,7 +57,8 @@ async function toErrorResponse(error: unknown, req: NextRequest, ctx: PublicCont
   const locale = ctx?.locale ?? getLocale(req);
   const info = classifyError(error);
   const message = errorMessage(info.code, locale, info.fallbackMessage, info.validation);
-  const status = info.status === 401 ? 401 : req.method === "GET" ? 200 : 400;
+  // An unknown address: 404 (any method)
+  const status = info.status === 401 ? 401 : info.code === "ROUTE_NOT_FOUND" ? 404 : req.method === "GET" ? 200 : 400;
   if (info.category === "code_bug" || info.category === "database") console.error(`[partner-api] ${req.method} ${req.nextUrl.pathname}`, error);
 
   await logError({
@@ -74,7 +78,10 @@ async function toErrorResponse(error: unknown, req: NextRequest, ctx: PublicCont
   });
 
   const refused = info.code === "VALIDATION_ERROR" && info.validation?.path ? { field: info.validation.path, reason: validationReason(locale, info.fallbackMessage, info.validation) } : {};
-  if (status === 200) return NextResponse.json({ success: false, data: options.empty ?? null, message, code: info.code, ...refused }, { status: 200 });
+  // APP_UPDATE_REQUIRED: `details` has the store link and the versions
+  const details = error instanceof AppError && error.details ? { details: error.details } : {};
+  if (status === 200) return NextResponse.json({ success: false, data: options.empty ?? null, message, code: info.code, ...refused, ...details }, { status: 200 });
+  if ("details" in details) return NextResponse.json({ success: false, code: info.code, message, ...details }, { status });
   // A refused field: also its path (materials[1].price), for the app to point at it
   // `reason`: the same words without the field's name, to show under the field
   if ("field" in refused) return NextResponse.json({ success: false, code: info.code, message, ...refused }, { status });
@@ -98,6 +105,7 @@ export function publicRoute<P extends Params = Params>(fn: (ctx: PublicContext<P
     let res: Response;
     try {
       ctx = await baseContext(req, context);
+      if (!options.skipVersionCheck) await assertSupportedApp(ctx.client);
       res = await fn(ctx);
     } catch (error) {
       res = await toErrorResponse(error, req, ctx, null, options);
@@ -116,6 +124,7 @@ export function route<P extends Params = Params>(fn: (ctx: Context<P>) => Promis
     let res: Response;
     try {
       ctx = await baseContext(req, context);
+      if (!options.skipVersionCheck) await assertSupportedApp(ctx.client);
       const user = await authenticate(req);
       companyUserId = user.id;
       // A runaway loop or a stolen token can't hammer the API: 300 requests a minute per login
@@ -146,6 +155,7 @@ export function applicantRoute<P extends Params = Params>(fn: (ctx: ApplicantCon
     let res: Response;
     try {
       ctx = await baseContext(req, context);
+      if (!options.skipVersionCheck) await assertSupportedApp(ctx.client);
       const applicant = await authenticateApplicant(req);
       if (hitRateLimit(`applicant:${applicant.companyId}`, 300, 60_000)) throw Errors.tooManyAttempts();
       res = await fn({ ...ctx, applicant });
@@ -171,6 +181,7 @@ export function staffRoute<P extends Params = Params>(fn: (ctx: StaffContext<P>)
     let res: Response;
     try {
       ctx = await baseContext(req, context);
+      if (!options.skipVersionCheck) await assertSupportedApp(ctx.client);
       const staff = await authenticateStaff(req);
       if (hitRateLimit(`staff:${staff.id}`, 300, 60_000)) throw Errors.tooManyAttempts();
       void db

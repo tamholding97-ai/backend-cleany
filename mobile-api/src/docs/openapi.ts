@@ -490,6 +490,7 @@ export const openApiSpec = {
       "",
       "**App versions:** call `GET /api/v1/app/version` at start. If the app is older than the minimum version for its",
       'platform, **every** endpoint answers `APP_UPDATE_REQUIRED`: show a "please update" screen with `storeUrl`.',
+      "The error also has `details: { storeUrl, minVersion, latestVersion }`, so the Update button works from any screen.",
       "The path version (`/api/v1`) is the API contract: v1 never changes in a breaking way; a breaking change ships as",
       "`/api/v2` while v1 keeps serving older apps until they're below the minimum version.",
       "",

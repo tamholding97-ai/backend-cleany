@@ -7,12 +7,15 @@
 export class AppError extends Error {
   readonly code: string;
   readonly status: 400 | 401;
+  /** Extra facts for the client, sent as `details` (APP_UPDATE_REQUIRED: the store link and versions) */
+  readonly details?: Record<string, unknown>;
 
-  constructor(code: string, message: string, status: 400 | 401 = 400) {
+  constructor(code: string, message: string, status: 400 | 401 = 400, details?: Record<string, unknown>) {
     super(message);
     this.name = "AppError";
     this.code = code;
     this.status = status;
+    if (details) this.details = details;
   }
 }
 

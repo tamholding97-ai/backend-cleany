@@ -6,7 +6,7 @@ import { AppError } from "./errors";
 
 // App versions: X-App-Version from the app, compared with the minimum and latest per platform.
 // Below the minimum, the API answers APP_UPDATE_REQUIRED so an old app shows "please update"
-// instead of breaking on a changed API. The super admin sets them in the dashboard (app_versions);
+// instead of breaking on a changed API. The super admin sets them in the dashboard (app_versions, app 'customer');
 // a platform never saved there uses the server settings (MIN_APP_VERSION_*, LATEST_APP_VERSION_*,
 // STORE_URL_*). Read once every 30 seconds (every request checks the version), so a change in the
 // dashboard reaches the apps within half a minute.
@@ -43,7 +43,7 @@ async function policies(): Promise<Record<Platform, Policy>> {
   if (cache && Date.now() - cache.at < CACHE_MS) return cache.policies;
   const result = { android: fromSettings("android"), ios: fromSettings("ios") };
   try {
-    const rows = await queryRows<Row>(`SELECT platform, min_version, latest_version, store_url, message_en, message_ar, updated_at FROM app_versions`);
+    const rows = await queryRows<Row>(`SELECT platform, min_version, latest_version, store_url, message_en, message_ar, updated_at FROM app_versions WHERE app = 'customer'`);
     for (const r of rows) {
       if (!r.updated_at) continue;
       result[r.platform] = { min: r.min_version, latest: r.latest_version, storeUrl: r.store_url, message: { en: r.message_en, ar: r.message_ar } };
@@ -97,7 +97,12 @@ export async function versionStatus(platform: Platform, version: string | null, 
 /** Throws APP_UPDATE_REQUIRED when the app (X-App-Version + X-Platform) is older than the minimum. */
 export async function assertSupportedApp(client: ClientInfo) {
   if (!client.appVersion || !client.platform) return;
-  if ((await versionStatus(client.platform, client.appVersion)).updateRequired) {
-    throw new AppError("APP_UPDATE_REQUIRED", "A new version of the app is required. Please update to continue.");
+  const status = await versionStatus(client.platform, client.appVersion);
+  if (status.updateRequired) {
+    throw new AppError("APP_UPDATE_REQUIRED", "A new version of the app is required. Please update to continue.", 400, {
+      storeUrl: status.storeUrl,
+      minVersion: status.minVersion,
+      latestVersion: status.latestVersion,
+    });
   }
 }

@@ -12,6 +12,7 @@ import { Field } from "@/components/ui/field";
 import { controlClass, Input } from "@/components/ui/input";
 import { Panel } from "@/components/ui/panel";
 import { Spinner } from "@/components/ui/spinner";
+import { StatusTabs } from "@/components/ui/status-tabs";
 import { StateMessage } from "@/components/ui/state-message";
 import { Table, Td, Th } from "@/components/ui/table";
 import { useErrorMessage } from "@/hooks/use-error-message";
@@ -51,16 +52,29 @@ const olderThan = (usage, version) =>
  * the minimum version (older apps must update before they can be used), the store link and a note. The
  * app reads them from GET /app/version within half a minute. Beside each, which versions members'
  * phones run, so a new minimum's effect is clear before saving. Every save is kept below.
+ * Two apps: the customer app and the Team app for partner companies, each with its own versions.
  */
 export function AppVersionsView() {
   const t = useTranslations("appVersions");
   const tc = useTranslations("common");
   const errorMessage = useErrorMessage();
-  const { data, isPending, isError, error, refetch } = useAppVersions();
+  const [app, setApp] = useState("customer");
+  const { data, isPending, isError, error, refetch } = useAppVersions(app);
 
   return (
     <>
       <PageHeader title={t("title")} description={t("description")} />
+      <div className="mb-5">
+        <StatusTabs
+          label={t("apps.label")}
+          value={app}
+          onChange={setApp}
+          options={[
+            { value: "customer", label: t("apps.customer") },
+            { value: "partner", label: t("apps.partner") },
+          ]}
+        />
+      </div>
       {isPending ? (
         <div className="grid h-48 place-items-center">
           <Spinner label={tc("loading")} />
@@ -83,17 +97,17 @@ export function AppVersionsView() {
           <div className="grid gap-5 xl:grid-cols-2">
             {data.platforms.map((p) => (
               // A new key after each save starts the form from what was saved
-              <PlatformPanel key={`${p.platform}-${p.updatedAt}`} settings={p} />
+              <PlatformPanel key={`${app}-${p.platform}-${p.updatedAt}`} app={app} settings={p} />
             ))}
           </div>
-          <History items={data.history} />
+          <History items={data.history} app={app} />
         </div>
       )}
     </>
   );
 }
 
-function PlatformPanel({ settings }) {
+function PlatformPanel({ app, settings }) {
   const t = useTranslations("appVersions");
   const format = useFormatter();
   const errorMessage = useErrorMessage();
@@ -149,10 +163,10 @@ function PlatformPanel({ settings }) {
     // A new or higher minimum stops older apps: say how many before saving
     const raisingMin = min && min !== (s.minVersion ?? "");
     const ok = await confirm({
-      title: t("confirm.title", { platform: NAMES[s.platform] }),
+      title: t("confirm.title", { platform: `${t(`apps.${app}`)} · ${NAMES[s.platform]}` }),
       description: raisingMin
         ? mustUpdate?.devices
-          ? t("confirm.blocks", {
+          ? t(app === "partner" ? "confirm.blocksTeam" : "confirm.blocks", {
               version: min,
               devices: mustUpdate.devices,
               members: mustUpdate.members,
@@ -164,6 +178,7 @@ function PlatformPanel({ settings }) {
     if (!ok) return;
     save.mutate(
       {
+        app,
         platform: s.platform,
         latestVersion: latest || null,
         minVersion: min || null,
@@ -172,7 +187,8 @@ function PlatformPanel({ settings }) {
         messageAr: v.messageAr.trim() || null,
       },
       {
-        onSuccess: () => toast.success(t("saved", { platform: NAMES[s.platform] })),
+        onSuccess: () =>
+          toast.success(t("saved", { platform: `${t(`apps.${app}`)} · ${NAMES[s.platform]}` })),
         onError: (err) => toast.error(errorMessage(err)),
       },
     );
@@ -202,7 +218,11 @@ function PlatformPanel({ settings }) {
       </div>
 
       <form onSubmit={onSave} noValidate className="flex flex-1 flex-col gap-4 p-5">
-        {!s.saved && <p className="text-muted text-[13px]">{t("notSavedHint")}</p>}
+        {!s.saved && (
+          <p className="text-muted text-[13px]">
+            {t(app === "partner" ? "notSavedHintTeam" : "notSavedHint")}
+          </p>
+        )}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field
             label={t("fields.latest")}
@@ -254,7 +274,7 @@ function PlatformPanel({ settings }) {
                   <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden />
                 )}
                 {mustUpdate.devices
-                  ? t("impact.mustUpdate", {
+                  ? t(app === "partner" ? "impact.mustUpdateTeam" : "impact.mustUpdate", {
                       version: min,
                       devices: mustUpdate.devices,
                       members: mustUpdate.members,
@@ -323,7 +343,12 @@ function PlatformPanel({ settings }) {
           </Field>
         </div>
 
-        <Usage usage={s.usage} min={mustUpdate ? min : null} latest={canUpdate ? latest : null} />
+        <Usage
+          app={app}
+          usage={s.usage}
+          min={mustUpdate ? min : null}
+          latest={canUpdate ? latest : null}
+        />
 
         <div className="mt-auto flex justify-end">
           <Button type="submit" disabled={save.isPending || !changed}>
@@ -338,7 +363,7 @@ function PlatformPanel({ settings }) {
 }
 
 /** Which app versions members' phones ran in the last 90 days, newest first, and what each must do. */
-function Usage({ usage, min, latest }) {
+function Usage({ app, usage, min, latest }) {
   const t = useTranslations("appVersions");
   const format = useFormatter();
   const now = useNow({ updateInterval: 60_000 });
@@ -360,7 +385,7 @@ function Usage({ usage, min, latest }) {
               <tr>
                 <Th>{t("usage.version")}</Th>
                 <Th>{t("usage.devices")}</Th>
-                <Th>{t("usage.members")}</Th>
+                <Th>{t(app === "partner" ? "usage.logins" : "usage.members")}</Th>
                 <Th>{t("usage.lastSeen")}</Th>
                 <Th>{t("usage.state")}</Th>
               </tr>
@@ -399,13 +424,15 @@ function Usage({ usage, min, latest }) {
 }
 
 /** Every save, newest first: who set what. */
-function History({ items }) {
+function History({ items, app }) {
   const t = useTranslations("appVersions");
   const format = useFormatter();
   return (
     <Panel>
       <div className="border-line border-b px-5 py-4">
-        <h2 className="text-ink text-[16px] font-semibold">{t("history.title")}</h2>
+        <h2 className="text-ink text-[16px] font-semibold">
+          {t("history.title")} · {t(`apps.${app}`)}
+        </h2>
       </div>
       {items.length === 0 ? (
         <p className="text-muted px-5 py-6 text-[13px]">{t("history.empty")}</p>
