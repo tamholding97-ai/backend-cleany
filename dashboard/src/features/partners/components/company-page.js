@@ -178,7 +178,7 @@ function Loaded({ detail, listHref, listLabel }) {
           <div
             role="tablist"
             aria-label={t("tabs")}
-            className="border-line mb-5 flex gap-1 overflow-x-auto border-b"
+            className="scrollbar-none mb-5 flex gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--color-line)]"
           >
             {TABS.map((k) => (
               <button
@@ -188,7 +188,7 @@ function Loaded({ detail, listHref, listLabel }) {
                 aria-selected={tab === k}
                 onClick={() => setTab(k)}
                 className={cn(
-                  "-mb-px shrink-0 border-b-2 px-3 py-2.5 text-[13.5px] font-semibold whitespace-nowrap transition-colors",
+                  "shrink-0 border-b-2 px-3 py-2.5 text-[13.5px] font-semibold whitespace-nowrap transition-colors",
                   tab === k
                     ? "border-brand text-ink"
                     : "text-muted hover:text-ink border-transparent",
