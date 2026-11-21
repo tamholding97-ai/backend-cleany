@@ -20,7 +20,7 @@ import { useRouter } from "@/i18n/navigation";
 import { formatMoney } from "@/lib/money";
 import { ordersService } from "@/services/orders.service";
 
-// The company's Orders (a partner's, and Cleany's own company's): New (to accept), Upcoming, Active (today's or
+// The company's Bookings (a partner's, and Cleany's own company's): New (to accept), Upcoming, Active (today's or
 // under way) and Past. An order opens on its own page with the next step.
 
 export const ORDER_TABS = ["new", "upcoming", "active", "past"];

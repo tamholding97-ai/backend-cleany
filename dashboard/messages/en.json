@@ -188,7 +188,7 @@
       "label": "Sign in as",
       "company": "Company",
       "team": "Cleany team",
-      "companyHint": "For partner companies: your orders, team, services and wallet.",
+      "companyHint": "For partner companies: your bookings, team, services and wallet.",
       "teamHint": "For Cleany's team: sign in with your Cleany email."
     }
   },
@@ -1508,7 +1508,7 @@
         "gettingStarted": "Getting started",
         "overview": "Overview",
         "security": "Password & sign-in",
-        "orders": "Orders",
+        "orders": "Bookings",
         "schedule": "Schedule",
         "team": "Team",
         "services": "Services & prices",
@@ -1684,7 +1684,7 @@
       "SHIFT_INVALID": "Choose the shift's days, and a start before its end.",
       "STAFF_NOT_FOUND": "This team member doesn't exist.",
       "HOURS_INVALID": "Check the hours: each start before its end, and open on at least one day.",
-      "ORDER_NOT_FOUND": "This order doesn't exist.",
+      "ORDER_NOT_FOUND": "This booking doesn't exist.",
       "TIME_PAST": "That time has passed: choose a later one.",
       "TIME_CLOSED": "The visit must fit inside your working hours that day.",
       "TIME_OUTSIDE_WINDOW": "Choose a time inside the customer's time of day, on their day or their alternative day.",
@@ -1733,11 +1733,11 @@
       "balanceSub": "Your balance with Cleany",
       "pendingDeposits": "{count, plural, one {# transfer} other {# transfers}} waiting for Cleany to check",
       "fee": "Order fee",
-      "feeSub": "Of each order's value, from your wallet",
+      "feeSub": "Of each booking's value, from your wallet",
       "notices": "Notices",
       "noticesSub": "Unread, in the bell",
       "nextTitle": "Coming next",
-      "next": "Orders, your team, your services and the wallet's history arrive here section by section."
+      "next": "Bookings, your team, your services and the wallet's history arrive here section by section."
     },
     "gettingStarted": {
       "title": "Getting started",
@@ -1865,7 +1865,7 @@
       "schedule": "Your jobs and site visits by day and by team member.",
       "team": "Your cleaners and technicians: the services they're trained for, their shifts and days off, so the right people are assigned.",
       "reviews": "What customers say about your visits: ratings and comments.",
-      "reports": "Your orders, revenue and order fees by month."
+      "reports": "Your bookings, revenue and order fees by month."
     },
     "services": {
       "title": "Services & prices",
@@ -1908,7 +1908,7 @@
       "offer": "Offer",
       "remove": "Remove",
       "removeTitle": "Stop offering {name}?",
-      "removeText": "It no longer shows in the app. Past orders keep it.",
+      "removeText": "It no longer shows in the app. Past bookings keep it.",
       "removed": "Service removed.",
       "status": {
         "live": "Live",
@@ -3739,9 +3739,9 @@
     }
   },
   "orders": {
-    "title": "Orders",
+    "title": "Bookings",
     "description": "Your customers' bookings: accept each at an exact arrival time, give it a trained team, and run the visit step by step.",
-    "tabs": "Orders",
+    "tabs": "Bookings",
     "tab": {
       "new": "New ({count})",
       "upcoming": "Upcoming ({count})",
@@ -3755,16 +3755,16 @@
       "past": "Done, cancelled or not possible (60 days)"
     },
     "search": "Search by reference, name or phone",
-    "loadFailed": "The orders didn't load",
-    "notFound": "This order doesn't exist",
-    "noMatch": "No order matches",
+    "loadFailed": "The bookings didn't load",
+    "notFound": "This booking doesn't exist",
+    "noMatch": "No booking matches",
     "empty": {
-      "new": "No new orders",
+      "new": "No new bookings",
       "upcoming": "Nothing coming up",
       "active": "Nothing today",
-      "past": "No past orders yet"
+      "past": "No past bookings yet"
     },
-    "order": "Order",
+    "order": "Booking",
     "when": "When",
     "customer": "Customer",
     "team": "Team",
@@ -3838,7 +3838,7 @@
       "completedOwed": "Done. {amount} is still to collect: record it when the team takes it."
     },
     "step": {
-      "accept": "Accept the order",
+      "accept": "Accept the booking",
       "assign": "Assign the team",
       "changeTeam": "Change the team",
       "onTheWay": "Team on the way",
@@ -3886,7 +3886,7 @@
     "chosen": "{n} of {of} chosen",
     "collectTitle": "Payment collected by the team",
     "amount": "Amount (QAR)",
-    "unableTitle": "Unable to do this order?",
+    "unableTitle": "Unable to do this booking?",
     "unableText": "The customer is told and anything they paid is refunded; the order fee goes back to your wallet.",
     "reason": "Why (the customer reads it)",
     "statuses": {
@@ -3995,7 +3995,7 @@
       "accept": "Accept",
       "decline": "Decline",
       "acceptTitle": "Accept the cancellation?",
-      "acceptText": "The order is cancelled, the team freed and your order fee returned to your wallet.",
+      "acceptText": "The booking is cancelled, the team freed and your order fee returned to your wallet.",
       "declineTitle": "Decline the cancellation?",
       "declineText": "The visit goes ahead as booked. The customer is told.",
       "was": {
