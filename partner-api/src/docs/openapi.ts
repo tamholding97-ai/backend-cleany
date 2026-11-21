@@ -1615,7 +1615,7 @@ export const openApiSpec = {
       '- Success: `{ "success": true, "data": … }` (HTTP 200, or 201 when something is made).',
       '- Error: `{ "success": false, "message": "…", "code": "ERROR_CODE" }`: HTTP 400 (GET: 200 with empty `data`), or',
       "  401 for sign-in problems, 404 for an unknown address (`ROUTE_NOT_FOUND`). Branch on `code`; `message` is ready to show, in the `Accept-Language` language (en, ar).",
-      "  A refused field (`VALIDATION_ERROR`) also has `field`: its path, e.g. `materials[1].price`; `message` is the reason alone (Up to 100.).",
+      "  A refused field (`VALIDATION_ERROR`) also has `field`: its path, e.g. `materials[1].price`; `message` is the reason alone, with its limit (Up to 100. / At least 0. / More than 0.).",
       "- Money is always QAR (numbers with up to 2 decimals). Times are ISO 8601 in UTC: show them in Qatar time (UTC+3);",
       "  days (`YYYY-MM-DD`) are Qatar days. Each request body's limits (lengths, numbers, patterns) are in its schema.",
       "- **Steps sent twice** (a retry, a second tap): accept, on the way, arrived, start and finish (an order), accept (a Shop",

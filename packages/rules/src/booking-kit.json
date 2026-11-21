@@ -625,7 +625,7 @@
       },
       "property": {
         "facility_type": 1,
-        "total_area": 1,
+        "total_area": 0,
         "floors": 0,
         "facility_units": 0,
         "workers": 0

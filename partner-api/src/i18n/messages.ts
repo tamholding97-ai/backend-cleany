@@ -136,14 +136,14 @@ const ERRORS: Record<string, Text> = {
 };
 
 /** Why a field was refused, in Arabic (English: zod's own words) */
-function arabicReason(i: { code: string; type?: string; minimum?: number; maximum?: number } | undefined, missing?: boolean) {
+function arabicReason(i: { code: string; type?: string; minimum?: number; maximum?: number; inclusive?: boolean } | undefined, missing?: boolean) {
   if (missing) return "مطلوب";
   if (!i) return "قيمة غير صالحة";
   const n = (v?: number) => (v === undefined ? "" : String(v));
   if (i.code === "too_small")
-    return i.type === "string" ? `${n(i.minimum)} أحرف على الأقل` : i.type === "array" ? `${n(i.minimum)} على الأقل` : `يجب ألا يقل عن ${n(i.minimum)}`;
+    return i.type === "string" ? `${n(i.minimum)} أحرف على الأقل` : i.type === "array" ? `${n(i.minimum)} على الأقل` : i.inclusive === false ? `يجب أن يكون أكبر من ${n(i.minimum)}` : `يجب ألا يقل عن ${n(i.minimum)}`;
   if (i.code === "too_big")
-    return i.type === "string" ? `${n(i.maximum)} حرفًا على الأكثر` : i.type === "array" ? `${n(i.maximum)} على الأكثر` : `يجب ألا يزيد على ${n(i.maximum)}`;
+    return i.type === "string" ? `${n(i.maximum)} حرفًا على الأكثر` : i.type === "array" ? `${n(i.maximum)} على الأكثر` : i.inclusive === false ? `يجب أن يكون أقل من ${n(i.maximum)}` : `يجب ألا يزيد على ${n(i.maximum)}`;
   if (i.code === "invalid_type") return "نوع القيمة غير صحيح";
   if (i.code === "invalid_enum_value" || i.code === "invalid_literal") return "اختر قيمة من القائمة";
   if (i.code === "invalid_string") return "الصيغة غير صحيحة";
@@ -151,19 +151,19 @@ function arabicReason(i: { code: string; type?: string; minimum?: number; maximu
 }
 
 /** Why a field was refused, in plain English (P58: not zod's own words) */
-function englishReason(i: { code: string; type?: string; minimum?: number; maximum?: number } | undefined, missing: boolean | undefined, fallback: string) {
+function englishReason(i: { code: string; type?: string; minimum?: number; maximum?: number; inclusive?: boolean } | undefined, missing: boolean | undefined, fallback: string) {
   if (missing) return "Required.";
   if (!i) return fallback ? `${fallback.charAt(0).toUpperCase()}${fallback.slice(1)}${/[.!?]$/.test(fallback) ? "" : "."}` : "Not valid.";
   const n = (v?: number) => (v === undefined ? "" : String(v));
-  if (i.code === "too_small") return i.type === "string" ? `At least ${n(i.minimum)} characters.` : `At least ${n(i.minimum)}.`;
-  if (i.code === "too_big") return i.type === "string" ? `Up to ${n(i.maximum)} characters.` : `Up to ${n(i.maximum)}.`;
+  if (i.code === "too_small") return i.type === "string" ? `At least ${n(i.minimum)} characters.` : i.inclusive === false ? `More than ${n(i.minimum)}.` : `At least ${n(i.minimum)}.`;
+  if (i.code === "too_big") return i.type === "string" ? `Up to ${n(i.maximum)} characters.` : i.inclusive === false ? `Less than ${n(i.maximum)}.` : `Up to ${n(i.maximum)}.`;
   if (i.code === "invalid_type") return "Not the right kind of value.";
   if (i.code === "invalid_enum_value" || i.code === "invalid_literal") return "Choose one from the list.";
   if (i.code === "invalid_string" || i.code === "invalid_date") return "Not in the right format.";
   return "Not valid.";
 }
 
-type Validation = { field?: string; missing?: boolean; path?: string; issue?: { code: string; type?: string; minimum?: number; maximum?: number } };
+type Validation = { field?: string; missing?: boolean; path?: string; issue?: { code: string; type?: string; minimum?: number; maximum?: number; inclusive?: boolean } };
 
 /** A refused field's reason alone, without its name (the app shows it under the field named by `field`) */
 export function validationReason(locale: Locale, fallback: string, validation: Validation) {

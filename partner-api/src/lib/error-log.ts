@@ -32,7 +32,7 @@ export interface ErrorInfo {
   detail?: string;
   stack?: string;
   /** For validation errors: the field, whether it was missing, its full path (materials[1].price) and the issue */
-  validation?: { field?: string; missing?: boolean; path?: string; issue?: { code: string; type?: string; minimum?: number; maximum?: number } };
+  validation?: { field?: string; missing?: boolean; path?: string; issue?: { code: string; type?: string; minimum?: number; maximum?: number; inclusive?: boolean } };
 }
 
 const VALIDATION_CODES = new Set(["VALIDATION_ERROR", "INVALID_REQUEST", "INVALID_EMAIL", "WEAK_PASSWORD", "INVALID_DEVICE_HEADERS"]);
@@ -48,6 +48,12 @@ function isConnectionError(error: unknown) {
 }
 
 /** Sorts an error into a code, HTTP status, category and severity. */
+/** A zod limit as a number (0 included), or undefined */
+function limit(v: unknown) {
+  const n = typeof v === "bigint" ? Number(v) : typeof v === "number" ? v : NaN;
+  return Number.isFinite(n) ? n : undefined;
+}
+
 export function classifyError(error: unknown): ErrorInfo {
   if (error instanceof AppError) {
     const code = error.code;
@@ -78,8 +84,11 @@ export function classifyError(error: unknown): ErrorInfo {
           ? {
               code: issue.code,
               type: (issue as { type?: string }).type,
-              minimum: Number((issue as { minimum?: unknown }).minimum ?? NaN) || undefined,
-              maximum: Number((issue as { maximum?: unknown }).maximum ?? NaN) || undefined,
+              // A limit of 0 is kept (P30: "At least 0.", not "At least .")
+              minimum: limit((issue as { minimum?: unknown }).minimum),
+              maximum: limit((issue as { maximum?: unknown }).maximum),
+              /** false: the limit itself isn't allowed (positive(): more than 0) */
+              inclusive: (issue as { inclusive?: boolean }).inclusive,
             }
           : undefined,
       },

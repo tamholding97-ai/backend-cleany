@@ -2396,6 +2396,11 @@ describe("[d4] the list of 15 November, delivery 4: the Companies API's fields",
     assert.deepEqual([res.status, res.body.code, res.body.field], [400, "VALIDATION_ERROR", "materials[1].price"]);
     // P58 (17 November): the message is the reason alone, in the app's language; `field` names it
     assert.ok(!res.body.message.includes("materials") && /[\u0600-\u06FF]/.test(res.body.message) && res.body.message === res.body.reason, res.body.message);
+    // P30 (21 November): the limit is in the message, a limit of 0 too
+    assert.equal(res.body.message, "\u064A\u062C\u0628 \u0623\u0644\u0627 \u064A\u0642\u0644 \u0639\u0646 0");
+    assert.equal((await company("POST", O, { token: cleany, body: quote })).body.message, "At least 0.");
+    res = await company("POST", O, { token: cleany, body: { ...quote, materials: [{ ...quote.materials[0], qty: 0 }] } });
+    assert.deepEqual([res.body.field, res.body.message], ["materials[0].qty", "More than 0."]);
     res = await company("POST", O, { token: cleany, body: { ...quote, materials: [quote.materials[0]], duration: { value: 1.5, unit: "hours" } } });
     assert.deepEqual([res.body.code, res.body.field], ["VALIDATION_ERROR", "duration.value"], "whole hours or days");
     // P58: plain English, `reason` without the field's name, `field` on a GET and on a field the code checks itself

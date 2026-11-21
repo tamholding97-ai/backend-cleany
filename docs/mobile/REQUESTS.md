@@ -3,6 +3,13 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## The list of 21 November
+
+- **C169:** the facility management form's `total_area` is optional (`required: false` on GET /booking/form, also on the website). POST /bookings and /estimate already took it as optional.
+- **P30:** a refused number's limit is in the message again, a limit of 0 too: "At least 0." / "يجب ألا يقل عن 0". A limit that isn't allowed itself (a quantity): "More than 0." / "يجب أن يكون أكبر من 0". Prices may be 0, so a negative price says "At least 0.", not 0.01.
+- **P53** (the "Sample:" staff): waiting for Cleany's decision; they keep most services bookable until the real team is entered.
+- C161, C37, C109/C157, C163, C162, C108, C110, C116, C118, C18: content, Cleany's team in the dashboard.
+
 ## The list of 19 November (app versions)
 
 - **0. Forced update:** the customer app's saved minimum of 1.0.6 is back to 1.0.4 (latest stays 1.0.6), by migration 032. Raise it in Super Admin → App versions once 1.0.6 is live in both stores.
