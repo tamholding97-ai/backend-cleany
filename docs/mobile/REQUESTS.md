@@ -253,7 +253,7 @@ and welcome texts come from the dashboard (C123).
 
 | # | Status | Answer |
 | --- | --- | --- |
-| C49 | Answer | Every code is valid **1 minute**. Forgot password: after the code is checked, the new password can be set for 10 minutes (that's the "10 minutes"). The sign-up email's confirmation: 24 hours. |
+| C49 | Answer | Every code is valid **3 minutes** (was 1 minute until 22 November). Forgot password: after the code is checked, the new password can be set for 10 minutes (that's the "10 minutes"). The sign-up email's confirmation: 24 hours. |
 | C51 | Done | The sign-in's `deviceName` shows in `GET /sessions` (README §4.7). |
 
 ### 2.2 App start

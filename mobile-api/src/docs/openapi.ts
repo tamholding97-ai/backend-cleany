@@ -288,8 +288,8 @@ const CODE_SENT = {
     },
     expiresInSeconds: {
       type: "integer",
-      example: 60,
-      description: "Every code is valid for 1 minute",
+      example: 180,
+      description: "Every code is valid for 3 minutes",
     },
     resendAfterSeconds: {
       type: "integer",
@@ -302,7 +302,7 @@ const codeSentExample = {
   otpSent: true,
   channel: "sms",
   destination: "+1*******567",
-  expiresInSeconds: 60,
+  expiresInSeconds: 180,
   resendAfterSeconds: 60,
 };
 const OTP_CODE = {
@@ -475,7 +475,7 @@ export const openApiSpec = {
       "- **Sign in with a code:** `POST /auth/otp/send` → `POST /auth/otp/verify`.",
       "- **Forgot password:** `POST /auth/forgot-password` → `POST /auth/reset-password`.",
       "",
-      "Codes are valid **1 minute** (after a forgot-password code is checked, the new password can be set for 10 minutes;",
+      "Codes are valid **3 minutes** (after a forgot-password code is checked, the new password can be set for 10 minutes;",
       "the email confirmation's code: 24 hours), allow 5 wrong tries (the 5th erases the code), work once, and can be re-sent after",
       "`resendAfterSeconds` (60) by calling the",
       "same send endpoint again (the new code replaces the old one); at most 5 per hour. Calling again sooner (a double",
@@ -885,7 +885,7 @@ export const openApiSpec = {
           "Sends a 6-digit code to the mobile number (to the email when there's no number); **no account exists yet**. Next: `/auth/register/verify`. " +
           "**With both** (the app's sign-up): the code goes by SMS; the email is kept and confirmed afterwards (see `/auth/register/verify`). " +
           "To resend, call this again after `resendAfterSeconds`. Neither the email nor the number may belong to another member. " +
-          "Codes last 1 minute (`expiresInSeconds`); the email confirmation's code and button last 24 hours.",
+          "Codes last 3 minutes (`expiresInSeconds`); the email confirmation's code and button last 24 hours.",
         requestBody: jsonBody(
           {
             type: "object",
@@ -3545,7 +3545,7 @@ export const openApiSpec = {
         tags: ["Profile"],
         summary: "Add or change my mobile number: send a code",
         description:
-          "Sends a 6-digit code (valid 1 minute) to the NEW number by SMS. Nothing changes until it's confirmed " +
+          "Sends a 6-digit code (valid 3 minutes) to the NEW number by SMS. Nothing changes until it's confirmed " +
           "with `POST /profile/phone/verify`. A Qatar mobile (+974 and 8 digits starting with 3, 5, 6 or 7: `NOT_QATAR_MOBILE`); " +
           "it must not belong to another member, nor be the current one (`CONTACT_UNCHANGED`).",
         security: [{ bearerAuth: [] }],
@@ -3611,7 +3611,7 @@ export const openApiSpec = {
         tags: ["Profile"],
         summary: "Add or change my email: send a code",
         description:
-          "Sends a 6-digit code (valid 1 minute) to the NEW email. Nothing changes until it's confirmed " +
+          "Sends a 6-digit code (valid 3 minutes) to the NEW email. Nothing changes until it's confirmed " +
           "with `POST /profile/email/verify`. It must not belong to another member, nor be the current one (`CONTACT_UNCHANGED`).",
         security: [{ bearerAuth: [] }],
         requestBody: jsonBody(
@@ -3642,7 +3642,7 @@ export const openApiSpec = {
         tags: ["Profile"],
         summary: "Confirm an email with its code: a new one (email + code), or the one given at sign-up (the code only)",
         description:
-          "`{ email, code }`: the code sent to a NEW email (POST /profile/email, valid 1 minute); when right, it's saved on the account (verified). " +
+          "`{ email, code }`: the code sent to a NEW email (POST /profile/email, valid 3 minutes); when right, it's saved on the account (verified). " +
           "`{ code }`: the code in the confirmation email sent after signing up with a mobile number and an email (valid 24 hours; the email's " +
           "button does the same). Answers the profile (`emailVerified: true`).",
         security: [{ bearerAuth: [] }],

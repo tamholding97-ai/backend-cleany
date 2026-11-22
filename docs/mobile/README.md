@@ -113,7 +113,7 @@ their examples.
 **Sign-up with the mobile number and the email** (the app's flow):
 
 1. `POST /auth/register { name, phone, email, password, acceptedLegal }` → a 6-digit code **by SMS** to the mobile
-   number (valid 1 minute; `resendAfterSeconds` 60; call again to resend). Neither the number nor the email may belong
+   number (valid 3 minutes; `resendAfterSeconds` 60; call again to resend). Neither the number nor the email may belong
    to another account (`PHONE_ALREADY_EXISTS`, `EMAIL_ALREADY_EXISTS`). `acceptedLegal: { terms, privacy }`: the
    `version` of each text shown (`GET /legal/terms`, `GET /legal/privacy`).
 2. `POST /auth/register/verify { phone, code, deviceName? }` → the account is created and signed in (tokens and
@@ -133,7 +133,7 @@ be another number; it is the number the team calls.)
 `POST /auth/otp/verify`), or Google / Apple (`POST /auth/google`, `/auth/apple`). Two-step verification, when the
 member turned it on, answers a challenge for `POST /auth/2fa/verify`.
 
-**Forgot password:** `POST /auth/forgot-password { phone | email }` (a code, 1 minute) →
+**Forgot password:** `POST /auth/forgot-password { phone | email }` (a code, 3 minutes) →
 `POST /auth/forgot-password/verify` (then the new password can be set within 10 minutes) →
 `POST /auth/reset-password`.
 

@@ -62,8 +62,8 @@ import type {
   ContactChangeVerifyBody,
 } from "./auth.validation";
 
-// Every one-time code is valid for 1 minute; "resend" is possible after the same minute
-const OTP_MINUTES = 1;
+// Every one-time code is valid for 3 minutes; "resend" is possible after a minute
+const OTP_MINUTES = 3;
 const OTP_MAX_TRIES = 5;
 /** After forgot password step 2, the new password may be set for 10 minutes */
 const RESET_WINDOW_SECONDS = 10 * 60;
@@ -841,7 +841,7 @@ export async function changePassword(auth: AuthMember, input: ChangePasswordBody
 
 /**
  * Profile: the member adds or changes their mobile number (or email). A code is sent to the NEW
- * number / email (1 minute); nothing changes until it's confirmed with confirmContactChange.
+ * number / email (3 minutes); nothing changes until it's confirmed with confirmContactChange.
  */
 export async function sendContactChangeCode(member: AuthMember, input: ContactInput, ip: string, locale: Locale) {
   limit(`contact-change:${member.id}`, 10, 15);
