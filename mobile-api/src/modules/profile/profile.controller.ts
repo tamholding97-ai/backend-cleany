@@ -20,7 +20,7 @@ export const remove = route(async ({ req, member }) =>
 );
 
 // POST /api/v1/profile/phone  (signed in)  { phone, appSignature? }  -> { otpSent, channel, destination, expiresInSeconds, resendAfterSeconds }
-// Add or change the mobile number: a code is sent to the NEW number (valid 1 minute). Nothing changes yet.
+// Add or change the mobile number: a code is sent to the NEW number (valid 3 minutes). Nothing changes yet.
 export const phoneCode = route(async ({ req, member, locale, ip }) => {
   const body = await parseBody(req, contactChangeBody, { phone: "NOT_QATAR_MOBILE" });
   if (!body.phone || body.email) throw new AppError("VALIDATION_ERROR", "Send the new phone");
@@ -36,7 +36,7 @@ export const phoneVerify = route(async ({ req, member, locale }) => {
 });
 
 // POST /api/v1/profile/email  (signed in)  { email }  -> { otpSent, ... }
-// Change the email (also the sign-in): a code is sent to the NEW email (valid 1 minute). Nothing changes yet.
+// Change the email (also the sign-in): a code is sent to the NEW email (valid 3 minutes). Nothing changes yet.
 export const emailCode = route(async ({ req, member, locale, ip }) => {
   const body = await parseBody(req, contactChangeBody);
   if (!body.email || body.phone) throw new AppError("VALIDATION_ERROR", "Send the new email");
