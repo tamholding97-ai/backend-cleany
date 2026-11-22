@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { CLEANY_STORE, stockState, STOCK_REASONS } from "@cleany/rules/shop";
-import { checkProductSubcategory, ensureStoreCategory } from "@cleany/server/mart";
+import { checkCategory, checkProductSubcategory } from "@cleany/server/mart";
 import {
   checkSku,
   importProducts,
@@ -33,144 +33,6 @@ import { picturesFor } from "@/modules/attachments/attachments.service";
 
 const blank = (v: unknown) => (v === "" || v === null ? undefined : v);
 const UUID = /^[0-9a-f-]{36}$/i;
-
-// ---------------------------------------------------------------- categories
-
-interface CategoryRow {
-  id: string;
-  key: string;
-  icon: string;
-  tint: string;
-  name_en: string;
-  name_ar: string;
-  desc_en: string;
-  desc_ar: string;
-  sort_order: number;
-  is_active: boolean;
-  products: number;
-}
-const presentCategory = (c: CategoryRow, photo: unknown = null) => ({
-  id: c.id,
-  key: c.key,
-  nameEn: c.name_en,
-  nameAr: c.name_ar,
-  descEn: c.desc_en,
-  descAr: c.desc_ar,
-  /** The app's tile: its icon, colour and photo (POST /api/v1/attachments, ownerType shop_category, the category's id) */
-  icon: c.icon,
-  tint: c.tint,
-  photo,
-  sortOrder: c.sort_order,
-  active: c.is_active,
-  products: c.products,
-});
-const categories = () =>
-  queryRows<CategoryRow>(
-    `SELECT c.id, c.key, c.icon, c.tint, c.name_en, c.name_ar, c.desc_en, c.desc_ar, c.sort_order, c.is_active,
-            (SELECT count(*)::int FROM shop_products p WHERE p.category_key = c.key AND p.deleted_at IS NULL) AS products
-       FROM shop_categories c ORDER BY c.sort_order, c.name_en`,
-  );
-
-/** The categories with their photos */
-async function presentCategories(rows: CategoryRow[]) {
-  const pics = await picturesFor("shop_category", rows.map((c) => c.id));
-  return rows.map((c) => presentCategory(c, pics.get(c.id)?.photo ?? null));
-}
-
-// GET /api/v1/shop/categories -> [{ id, key, nameEn, nameAr, descEn, descAr, icon, tint, photo, sortOrder, active, products }]
-export const categoriesRoute = route(async () => ok(await presentCategories(await categories())), { permission: "shop.view" });
-
-const categoryBody = z
-  .object({
-    nameEn: z.string().trim().min(1).max(60),
-    nameAr: z.string().trim().max(60),
-    descEn: z.string().trim().max(300),
-    descAr: z.string().trim().max(300),
-    sortOrder: z.number().int().min(0).max(1000),
-    active: z.boolean(),
-    icon: z.string().trim().regex(/^[a-z][a-z0-9-]{0,39}$/, "An icon name (letters and dashes)"),
-    tint: z.string().trim().toLowerCase().regex(/^#[0-9a-f]{6}$/, "A colour like #80612f"),
-  })
-  .partial();
-
-const newCategoryBody = z.object({
-  /** Its id (lower-case letters, digits and _; none: made from the English name) */
-  key: z.string().trim().toLowerCase().regex(/^[a-z][a-z0-9_]{1,59}$/, "Lower-case letters, digits and _, starting with a letter").optional(),
-  nameEn: z.string().trim().min(1).max(60),
-  nameAr: z.string().trim().max(60).default(""),
-  descEn: z.string().trim().max(300).default(""),
-  descAr: z.string().trim().max(300).default(""),
-  sortOrder: z.number().int().min(0).max(1000).optional(),
-  active: z.boolean().default(true),
-  icon: z.string().trim().regex(/^[a-z][a-z0-9-]{0,39}$/, "An icon name (letters and dashes)").default("bag"),
-  tint: z.string().trim().toLowerCase().regex(/^#[0-9a-f]{6}$/, "A colour like #80612f").default("#80612f"),
-});
-
-// POST /api/v1/shop/categories { key?, nameEn, nameAr?, descEn?, descAr?, sortOrder? (the last by default), active?, icon?, tint? } -> 201 the category
-//   (Cleany Mart: Cleany's list is what every shop chooses its categories from: cleaning products, tools and equipment only) · CATEGORY_KEY_TAKEN
-export const createCategoryRoute = route(
-  async ({ req, user }) => {
-    const b = await parseBody(req, newCategoryBody);
-    const key =
-      b.key ??
-      (b.nameEn
-        .toLowerCase()
-        .normalize("NFKD")
-        .replace(/[^a-z0-9]+/g, "_")
-        .replace(/^_+|_+$/g, "")
-        .replace(/^(?![a-z])/, "c_")
-        .slice(0, 60)
-        .padEnd(2, "_"));
-    if (await queryOne(`SELECT 1 FROM shop_categories WHERE key = $1`, [key])) throw new AppError("CATEGORY_KEY_TAKEN", "Another category has this id");
-    await queryOne(
-      `INSERT INTO shop_categories (key, name_en, name_ar, desc_en, desc_ar, sort_order, is_active, icon, tint)
-       VALUES ($1, $2, $3, $4, $5, COALESCE($6, (SELECT COALESCE(max(sort_order), 0) + 1 FROM shop_categories)), $7, $8, $9)`,
-      [key, b.nameEn, b.nameAr, b.descEn, b.descAr, b.sortOrder ?? null, b.active, b.icon, b.tint],
-    );
-    await audit(req, user.id, { action: "shop_category.create", entityType: "shop_category", entityId: null, summary: `${key} · ${b.nameEn}` });
-    return created((await presentCategories((await categories()).filter((c) => c.key === key)))[0]);
-  },
-  { permission: "shop.manage" },
-);
-
-// DELETE /api/v1/shop/categories/:key -> { ok } · CATEGORY_IN_USE (a product was ever in it: switch it off instead)
-export const removeCategoryRoute = route<{ key: string }>(
-  async ({ req, params, user }) => {
-    const c = await queryOne<{ key: string; name_en: string }>(`SELECT key, name_en FROM shop_categories WHERE key = $1`, [params.key]);
-    if (!c) throw new AppError("SHOP_CATEGORY_NOT_FOUND", "This category doesn't exist");
-    if (await queryOne(`SELECT 1 FROM shop_products WHERE category_key = $1 LIMIT 1`, [c.key])) throw new AppError("CATEGORY_IN_USE", "Products are in this category: switch it off instead");
-    await queryOne(`DELETE FROM shop_categories WHERE key = $1`, [c.key]);
-    await audit(req, user.id, { action: "shop_category.delete", entityType: "shop_category", entityId: null, summary: `${c.key} · ${c.name_en}` });
-    return ok({ ok: true });
-  },
-  { permission: "shop.manage" },
-);
-
-// PATCH /api/v1/shop/categories/:key { nameEn?, nameAr?, descEn?, descAr?, sortOrder?, active?, icon?, tint? } -> the category
-export const updateCategoryRoute = route<{ key: string }>(
-  async ({ req, params, user }) => {
-    const b = await parseBody(req, categoryBody);
-    const cols: Array<[string, unknown]> = [
-      ["name_en", b.nameEn],
-      ["name_ar", b.nameAr],
-      ["desc_en", b.descEn],
-      ["desc_ar", b.descAr],
-      ["sort_order", b.sortOrder],
-      ["is_active", b.active],
-      ["icon", b.icon],
-      ["tint", b.tint],
-    ];
-    const set = cols.filter(([, v]) => v !== undefined);
-    const r = await queryOne<{ key: string }>(
-      set.length ? `UPDATE shop_categories SET ${set.map(([c], i) => `${c} = $${i + 2}`).join(", ")} WHERE key = $1 RETURNING key` : `SELECT key FROM shop_categories WHERE key = $1`,
-      [params.key, ...set.map(([, v]) => v)],
-    );
-    if (!r) throw new AppError("SHOP_CATEGORY_NOT_FOUND", "This category doesn't exist");
-    await audit(req, user.id, { action: "shop_category.update", entityType: "shop_category", entityId: null, summary: `${r.key}${b.active === undefined ? "" : b.active ? " on" : " off"}` });
-    return ok((await presentCategories((await categories()).filter((c) => c.key === r.key)))[0]);
-  },
-  { permission: "shop.manage" },
-);
 
 // ---------------------------------------------------------------- products
 
@@ -211,7 +73,7 @@ const SELECT = `SELECT p.subcategory_id, sub.name_en AS sub_en, sub.name_ar AS s
                        p.low_stock, p.desc_en, p.desc_ar, p.how_en, p.how_ar, p.search_words, p.best_seller, p.used_by_team, p.sort_order, p.is_active,
                        (SELECT COALESCE(sum(i.qty), 0)::int FROM shop_order_items i JOIN shop_orders o ON o.id = i.order_id WHERE i.product_id = p.id AND o.status <> 'cancelled') AS sold,
                        p.created_at, p.updated_at, ${MART_PRODUCT_COLUMNS}
-                  FROM shop_products p JOIN shop_categories c ON c.key = p.category_key JOIN shop_stores st ON st.key = p.store_key
+                  FROM shop_products p JOIN shop_categories c ON c.store_key = p.store_key AND c.key = p.category_key JOIN shop_stores st ON st.key = p.store_key
                   LEFT JOIN shop_subcategories sub ON sub.id = p.subcategory_id AND sub.deleted_at IS NULL`;
 
 async function present(rows: ProductRow[]) {
@@ -270,13 +132,13 @@ const listQuery = z.object({
   stock: z.preprocess(blank, z.enum(["all", "low", "out", "inactive", "review", "hidden"]).default("all")),
   category: z.preprocess(blank, z.string().trim().max(60).optional()),
   q: z.preprocess(blank, z.string().trim().max(100).optional()),
-  /** shelf (category, then the app's order; the default) · name · price · price_desc · stock (lowest first) · sold (most first) · newest */
+  /** shelf (the shop, its category, then the app's order; the default) · name · price · price_desc · stock (lowest first) · sold (most first) · newest */
   sort: z.preprocess(blank, z.enum(["shelf", "name", "price", "price_desc", "stock", "sold", "newest"]).default("shelf")),
   page: z.preprocess(blank, z.coerce.number().int().min(1).default(1)),
   pageSize: z.preprocess(blank, z.coerce.number().int().min(1).max(100).default(50)),
 });
 const PRODUCT_SORT = {
-  shelf: "c.sort_order, p.sort_order, p.name_en",
+  shelf: "st.sort_order, st.name_en, c.sort_order, p.sort_order, p.name_en",
   name: "p.name_en",
   price: "p.price, p.name_en",
   price_desc: "p.price DESC, p.name_en",
@@ -385,16 +247,12 @@ function checkWasPrice(price: number, was: number | null | undefined) {
   if (was !== null && was !== undefined && was <= price) throw new AppError("VALIDATION_ERROR", "wasPrice: Higher than the price");
 }
 
-async function checkCategory(key: string | undefined) {
-  if (key !== undefined && !(await queryOne(`SELECT 1 FROM shop_categories WHERE key = $1`, [key]))) throw new AppError("SHOP_CATEGORY_NOT_FOUND", "This category doesn't exist");
-}
-
-// POST /api/v1/shop/products { category, nameEn, nameAr?, sizeEn?, sizeAr?, price, stock?, lowStock?, descEn?, descAr?, howEn?, howAr?, searchWords?, bestSeller?, sortOrder?, active? } -> 201 the product
+// POST /api/v1/shop/products { store?, category (one of the shop's, its key), nameEn, nameAr?, sizeEn?, sizeAr?, price, stock?, lowStock?, descEn?, descAr?, howEn?, howAr?, searchWords?, bestSeller?, sortOrder?, active? } -> 201 the product
 export const createRoute = route(
   async ({ req, user }) => {
     const b = await parseBody(req, createBody);
-    await checkCategory(b.category);
     await checkStore(b.store);
+    await checkCategory(db, b.store, b.category);
     await checkProductSubcategory(db, b.store, b.category, b.subcategory);
     await checkSku(db, b.store, b.sku);
     checkWasPrice(b.price, b.wasPrice);
@@ -408,8 +266,6 @@ export const createRoute = route(
         [b.category, b.nameEn, b.nameAr, b.sizeEn, b.sizeAr, b.price, b.lowStock, b.descEn, b.descAr, b.howEn, b.howAr, b.searchWords, b.bestSeller, b.sortOrder, b.active, user.id, b.usedByTeam, b.store, b.wasPrice, b.subcategory, group, ...extra.map(([, v]) => v)],
         tx,
       );
-      // The category becomes one of the shop's own (at the end) if it wasn't
-      await ensureStoreCategory(tx, b.store, b.category);
       if (b.stock > 0) await adjustStock(tx, row!.id, "received", b.stock, { note: "Opening stock", userId: user.id, branchId: b.branch ?? null });
       return row!.id;
     });
@@ -425,13 +281,12 @@ export const updateRoute = route<{ id: string }>(
     const b = await parseBody(req, patchBody);
     const cur = await one(params.id);
     await checkSku(db, cur.store.key, b.sku, cur.id);
-    await checkCategory(b.category);
+    if (b.category !== undefined) await checkCategory(db, cur.store.key, b.category);
     const category = b.category ?? cur.category.key;
     // Another category: its subcategory goes unless a new one comes with it
     const subcategory = b.subcategory !== undefined ? b.subcategory : category !== cur.category.key ? null : undefined;
     await checkProductSubcategory(db, cur.store.key, category, subcategory);
     checkWasPrice(b.price ?? cur.price, b.wasPrice === undefined ? (b.price === undefined ? undefined : cur.wasPrice) : b.wasPrice);
-    if (b.category) await ensureStoreCategory(db, cur.store.key, b.category);
     const cols: Array<[string, unknown]> = [
       ["was_price", b.wasPrice],
       ["category_key", b.category],

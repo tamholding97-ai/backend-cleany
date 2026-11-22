@@ -24,13 +24,15 @@ import { Link } from "@/i18n/navigation";
 import { cn } from "@/lib/cn";
 import { savePicture } from "@/services/attachments.service";
 import { shopService } from "@/services/shop.service";
-import { BranchesDialog, STATUS_TONE, StoreCategoriesDialog, StoreStatusDialog } from "./mart-dialogs";
+import { CategoriesDialog } from "./mart-categories";
+import { BranchesDialog, STATUS_TONE, StoreStatusDialog } from "./mart-dialogs";
 
 // Cleany Shop -> Shops (C170): the shops in the app's Shop tab, in the order shown. Cleany's own shop and partner
 // shops such as Lulu, each run by one partner company: it accepts the shop's orders and delivers them with its own
 // team in the Team app, and Cleany's fee (a share of the products) comes from its wallet when it accepts one.
 // Cleany Mart (step 1): each shop's status is Cleany's to set (setup -> active once it's ready -> suspended or closed,
-// with a reason its company sees), and its branches and own categories are kept here too (mart-dialogs.js).
+// with a reason its company sees), and its branches (mart-dialogs.js) and own categories (mart-categories.js: step 3,
+// each shop's own; Cleany's team can hide a partner shop's category from the app) are kept here too.
 
 /** The Dashboard API's Mart calls, for the shared dialogs */
 const martApi = { key: "shop", ...shopService };
@@ -159,7 +161,7 @@ export function StoresView() {
       {editing && <StoreDialog item={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
       {statusFor && <StoreStatusDialog store={statusFor} save={shopService.setStoreStatus} onClose={() => setStatusFor(null)} />}
       {branchesFor && <BranchesDialog api={martApi} initialStore={branchesFor.key} manage={manage} onClose={() => setBranchesFor(null)} />}
-      {categoriesFor && <StoreCategoriesDialog api={martApi} initialStore={categoriesFor.key} manage={manage} onClose={() => setCategoriesFor(null)} />}
+      {categoriesFor && <CategoriesDialog api={martApi} initialStore={categoriesFor.key} manage={manage} admin onClose={() => setCategoriesFor(null)} />}
     </>
   );
 }
@@ -194,6 +196,7 @@ function StoreDialog({ item, onClose }) {
     closesAt: item?.closesAt ?? "22:00",
     sortOrder: String(item?.sortOrder ?? 10),
     reviewProducts: item?.reviewProducts ?? false,
+    bigBrand: item?.bigBrand ?? false,
   }));
   const [logo, setLogo] = useState({});
   const [cover, setCover] = useState({});
@@ -222,6 +225,7 @@ function StoreDialog({ item, onClose }) {
         closesAt: v.allDay ? null : v.closesAt,
         sortOrder: Number(v.sortOrder) || 0,
         reviewProducts: v.reviewProducts,
+        bigBrand: v.bigBrand,
         ...(cleany ? {} : { companyId: v.companyId, ...(v.commissionPct.trim() === "" ? {} : { commissionPct: Number(v.commissionPct) }) }),
       };
       const saved = item ? await shopService.saveStore({ key: item.key, ...body }) : await shopService.createStore({ key: v.key.trim().toLowerCase(), ...body });
@@ -327,6 +331,15 @@ function StoreDialog({ item, onClose }) {
             <span>
               {tm("reviewProducts")}
               <span className="text-muted block text-[12px]">{tm("reviewProductsHint")}</span>
+            </span>
+          </div>
+        )}
+        {!cleany && (
+          <div className="text-ink flex items-start gap-2 text-[13px]">
+            <Switch checked={v.bigBrand} onChange={(on) => setV((x) => ({ ...x, bigBrand: on }))} label={tm("bigBrand")} />
+            <span>
+              {tm("bigBrand")}
+              <span className="text-muted block text-[12px]">{tm("bigBrandHint")}</span>
             </span>
           </div>
         )}

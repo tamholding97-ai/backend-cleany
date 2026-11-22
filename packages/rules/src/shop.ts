@@ -8,8 +8,14 @@ import { addDays, dayKey, qatarDay, qatarTime } from "./team";
 // ---------------------------------------------------------------- settings
 
 export interface ShopSettings {
-  /** The delivery fee for a chosen day and time (QAR) */
+  /** The delivery fee for a chosen day and time (QAR); by distance (Mart): up to `feeBaseKm` */
   fee: number;
+  /** Mart step 3: the fee covers this many km from the branch… */
+  feeBaseKm: number;
+  /** …and each km more (or part of one) adds this much (QAR; 0: the same fee at any distance) */
+  feePerKm: number;
+  /** Mart step 3: it delivers now too ("arriving in 20–40 min", from the branch that's open and nearest) */
+  deliverNow: boolean;
   /** Free delivery from this much of products (QAR) */
   freeOver: number;
   /** Every delivery free (the dashboard's switch) */
@@ -24,7 +30,7 @@ export interface ShopSettings {
   closedDays: string[];
 }
 
-export const SHOP_DEFAULTS: ShopSettings = { fee: 10, freeOver: 150, freeAll: false, standardDays: 2, maxPerProduct: 10, capacity: 0, closedDays: [] };
+export const SHOP_DEFAULTS: ShopSettings = { fee: 10, feeBaseKm: 3, feePerKm: 0, deliverNow: false, freeOver: 150, freeAll: false, standardDays: 2, maxPerProduct: 10, capacity: 0, closedDays: [] };
 
 const num = (v: unknown, fallback: number, min: number, max: number) => (typeof v === "number" && Number.isFinite(v) && v >= min && v <= max ? v : fallback);
 
@@ -35,6 +41,9 @@ export function readShopSettings(saved: unknown): ShopSettings {
   const days = Array.isArray(v.closed_days) ? v.closed_days.filter((x): x is string => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x)) : [];
   return {
     fee: num(v.fee, d.fee, 0, 1000),
+    feeBaseKm: num(v.fee_base_km, d.feeBaseKm, 0, 100),
+    feePerKm: num(v.fee_per_km, d.feePerKm, 0, 100),
+    deliverNow: typeof v.deliver_now === "boolean" ? v.deliver_now : d.deliverNow,
     freeOver: num(v.free_over, d.freeOver, 0, 100_000),
     freeAll: typeof v.free_all === "boolean" ? v.free_all : d.freeAll,
     standardDays: Math.round(num(v.standard_days, d.standardDays, 1, 7)),
@@ -47,6 +56,9 @@ export function readShopSettings(saved: unknown): ShopSettings {
 /** The settings as they are saved */
 export const shopSettingsRow = (s: ShopSettings) => ({
   fee: s.fee,
+  fee_base_km: s.feeBaseKm,
+  fee_per_km: s.feePerKm,
+  deliver_now: s.deliverNow,
   free_over: s.freeOver,
   free_all: s.freeAll,
   standard_days: s.standardDays,
@@ -65,23 +77,43 @@ export const STOCK_REASONS = ["count", "received", "damaged"] as const;
 
 // ---------------------------------------------------------------- the cart and the fee
 
-export const DELIVERY_TYPES = ["window", "standard", "visit"] as const;
+/** now (Mart step 3: as soon as possible, from the nearest open branch) · window (a chosen day and time) · standard (free, in 2-3 days) · visit */
+export const DELIVERY_TYPES = ["now", "window", "standard", "visit"] as const;
 export type DeliveryType = (typeof DELIVERY_TYPES)[number];
 
-/** The delivery fee: free with a visit or in 2-3 days, with the free-for-all switch, or from `freeOver` of products */
-export function deliveryFee(subtotal: number, type: DeliveryType | null, s: ShopSettings) {
-  if (type === "visit" || type === "standard" || s.freeAll || subtotal <= 0) return 0;
-  return subtotal >= s.freeOver ? 0 : s.fee;
+/**
+ * A delivery's price by distance (Mart step 3): `fee` up to `feeBaseKm` from the branch, then `feePerKm` for each km
+ * more or part of one. No distance known (no map pin), or no price per km: `fee`.
+ */
+export function distanceFee(s: ShopSettings, km: number | null = null) {
+  if (km === null || !(s.feePerKm > 0)) return s.fee;
+  return round2(s.fee + Math.ceil(Math.max(0, km - s.feeBaseKm) - 1e-9) * s.feePerKm);
 }
 
-/** The cart's totals with a delivery (or, before one is chosen, a chosen day and time's) */
-export function cartTotals(lines: Array<{ price: number; qty: number }>, type: DeliveryType | null, s: ShopSettings) {
+/** The delivery fee: free with a visit or in 2-3 days, with the free-for-all switch, or from `freeOver` of products */
+export function deliveryFee(subtotal: number, type: DeliveryType | null, s: ShopSettings, km: number | null = null) {
+  if (type === "visit" || type === "standard" || s.freeAll || subtotal <= 0) return 0;
+  return subtotal >= s.freeOver ? 0 : distanceFee(s, km);
+}
+
+/**
+ * The cart's totals with a delivery (or, before one is chosen, a chosen day and time's): `km` from the branch it goes
+ * out from (the fee by distance). A line's `wasPrice` (before an offer) makes the discount.
+ */
+export function cartTotals(lines: Array<{ price: number; qty: number; wasPrice?: number | null }>, type: DeliveryType | null, s: ShopSettings, km: number | null = null) {
   const subtotal = round2(lines.reduce((sum, l) => sum + l.price * l.qty, 0));
-  const fee = deliveryFee(subtotal, type ?? "window", s);
+  const before = round2(lines.reduce((sum, l) => sum + (l.wasPrice && l.wasPrice > l.price ? l.wasPrice : l.price) * l.qty, 0));
+  const fee = deliveryFee(subtotal, type ?? "window", s, km);
+  const t = type ?? "window";
   return {
     count: lines.reduce((n, l) => n + l.qty, 0),
     subtotal,
+    /** The products at their prices before offers, and what the offers take off (0: none on offer) */
+    subtotalBefore: before,
+    discount: round2(before - subtotal),
     fee,
+    /** The delivery's own price, before free delivery takes it off (0 with a visit or in 2-3 days): strike it through when `fee` is 0 */
+    feeBefore: t === "visit" || t === "standard" || subtotal <= 0 ? 0 : distanceFee(s, km),
     total: round2(subtotal + fee),
     freeOver: s.freeOver,
     freeAll: s.freeAll,
@@ -259,10 +291,25 @@ export const paymentOnCancel = (current: string) => (current === "paid" ? "refun
  * drivers' phones are connected: on its way, the arrival is estimated (an hour after it left, at the latest the
  * window's end).
  */
-export function trackOrder(o: { status: string; deliveryType: string; day: string; slot: string | null; outAt: Date | null; deliveredAt: Date | null; visitStart?: Date | null }, now: Date) {
+export function trackOrder(
+  o: { status: string; deliveryType: string; day: string; slot: string | null; outAt: Date | null; deliveredAt: Date | null; visitStart?: Date | null; placedAt?: Date; etaMax?: number | null },
+  now: Date,
+) {
   if (o.status === "cancelled") return { phase: "cancelled" as const, progress: 0, eta: null, etaMin: null, leaves: null, at: null, late: false };
   if (o.status === "delivered") return { phase: "delivered" as const, progress: 1, eta: null, etaMin: null, leaves: null, at: o.deliveredAt?.toISOString() ?? null, late: false };
   if (o.deliveryType === "visit") return { phase: "visit" as const, progress: 0, eta: o.visitStart?.toISOString() ?? null, etaMin: null, leaves: null, at: null, late: false };
+  if (o.deliveryType === "now" && o.placedAt) {
+    // Delivered now (Mart step 3): due by the end of the arrival time it was given; late after it
+    const due = new Date(o.placedAt.getTime() + (o.etaMax ?? 60) * 60_000);
+    const late = now.getTime() > due.getTime();
+    const minutes = (t: Date) => Math.max(5, Math.round((t.getTime() - now.getTime()) / 60_000));
+    if (o.status !== "out_for_delivery" || !o.outAt) return { phase: "waiting" as const, progress: 0, eta: (late ? new Date(now.getTime() + 15 * 60_000) : due).toISOString(), etaMin: late ? 15 : minutes(due), leaves: null, at: null, late };
+    let eta = new Date(Math.max(due.getTime(), o.outAt.getTime() + 10 * 60_000));
+    if (eta.getTime() < now.getTime()) eta = new Date(now.getTime() + 10 * 60_000);
+    const left = Math.max(0, eta.getTime() - now.getTime());
+    const progress = Math.min(0.95, Math.max(0.05, 1 - left / Math.max(1, eta.getTime() - o.outAt.getTime())));
+    return { phase: "driving" as const, progress: round2(progress), eta: eta.toISOString(), etaMin: minutes(eta), leaves: null, at: null, late };
+  }
   const slot = SHOP_SLOTS.find((s) => s.id === o.slot) ?? SHOP_SLOTS[0];
   const start = qatarTime(o.day, slot.from);
   const end = qatarTime(o.day, slot.to);
@@ -281,6 +328,16 @@ export function trackOrder(o: { status: string; deliveryType: string; day: strin
 
 const DAY_FMT = { en: new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }), ar: new Intl.DateTimeFormat("ar", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC", numberingSystem: "latn" }) };
 const HOUR = { en: (t: string) => { const h = Number(t.slice(0, 2)); return `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`; }, ar: (t: string) => { const h = Number(t.slice(0, 2)); return `${h % 12 || 12} ${h < 12 ? "ص" : "م"}`; } };
+
+/** A delivery now: "As soon as possible (20–40 min)" / its Arabic */
+export function nowLabel(etaMin: number | null, etaMax: number | null) {
+  const range = etaMin !== null && etaMax !== null ? `${etaMin}–${etaMax}` : null;
+  return { en: `As soon as possible${range ? ` (${range} min)` : ""}`, ar: `في أقرب وقت${range ? ` (${range} دقيقة)` : ""}` };
+}
+
+/** The delivery in words: now (with its arrival time), or a day and window */
+export const deliveryLabel = (type: string, day: string, slot: string | null, eta: { min: number | null; max: number | null } = { min: null, max: null }) =>
+  type === "now" ? nowLabel(eta.min, eta.max) : windowLabel(day, slot);
 
 /** "Sat 14 Nov, 2 PM–6 PM" / its Arabic, for a day and window */
 export function windowLabel(day: string, slot: string | null) {
@@ -327,6 +384,25 @@ export function shopNotice(kind: (typeof SHOP_NOTICE_KINDS)[number], v: { ref: s
 
 /** Cleany's own shop: the one the App API means when no `store` is sent */
 export const CLEANY_STORE = "cleany";
+
+// ---------------------------------------------------------------- distance and the arrival time (Mart step 3)
+
+/** The distance between two map pins, in km (as the crow flies, Haversine), to 2 decimals */
+export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+  return Math.round(2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h))) * 100) / 100;
+}
+
+/** Driving in town for an arrival time: km per hour, and minutes at the door (parking, the building) */
+export const DRIVE_KMH = 30;
+export const DOOR_MINUTES = 10;
+/** The arrival time from a branch, in minutes from now: its preparation, the drive, the door; a 15-minute range, in fives */
+export function arrivalMinutes(prepMinutes: number, km: number) {
+  const min = Math.max(10, Math.ceil((prepMinutes + (km / DRIVE_KMH) * 60 + DOOR_MINUTES) / 5) * 5);
+  return { min, max: min + 15 };
+}
+
 export const STORE_KEY = /^[a-z][a-z0-9-]{1,39}$/;
 
 /**

@@ -38,7 +38,8 @@ async function loadSettings(store: string) {
   };
 }
 
-// GET /api/v1/shop/settings?store -> { store, settings: { fee, freeOver, freeAll, standardDays, maxPerProduct, capacity, closedDays }, slots, days, updatedAt }
+// GET /api/v1/shop/settings?store -> { store, settings: { fee, feeBaseKm, feePerKm, deliverNow, freeOver, freeAll, standardDays, maxPerProduct, capacity,
+//   closedDays }, slots, days, updatedAt }
 export const settingsRoute = route(
   async ({ req }) => {
     const { store } = parseQuery(req, storeQuery);
@@ -50,6 +51,11 @@ export const settingsRoute = route(
 
 const settingsBody = z.object({
   fee: z.number().min(0).max(1000),
+  /** Mart step 3, the fee by distance: `fee` covers `feeBaseKm` from the branch, each km more adds `feePerKm` (0: the same fee at any distance) */
+  feeBaseKm: z.number().min(0).max(100).default(3),
+  feePerKm: z.number().min(0).max(100).default(0),
+  /** It delivers now too ("arriving in 20–40 min", from its branch that's open and nearest) */
+  deliverNow: z.boolean().default(false),
   freeOver: z.number().min(0).max(100_000),
   freeAll: z.boolean(),
   standardDays: z.number().int().min(1).max(7),
@@ -58,7 +64,7 @@ const settingsBody = z.object({
   closedDays: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).max(100),
 });
 
-// PUT /api/v1/shop/settings?store { fee, freeOver, freeAll, standardDays, maxPerProduct, capacity, closedDays } -> as GET
+// PUT /api/v1/shop/settings?store { fee, feeBaseKm?, feePerKm?, deliverNow?, freeOver, freeAll, standardDays, maxPerProduct, capacity, closedDays } -> as GET
 export const saveSettingsRoute = route(
   async ({ req, user }) => {
     const { store } = parseQuery(req, storeQuery);
@@ -77,7 +83,7 @@ export const saveSettingsRoute = route(
       action: "shop_settings.update",
       entityType: store === CLEANY_STORE ? "settings" : "shop_store",
       entityId: store === CLEANY_STORE ? null : store,
-      summary: `${store === CLEANY_STORE ? "" : `${store}: `}Delivery QAR ${s.fee}, free from QAR ${s.freeOver}${s.freeAll ? ", free on every order" : ""}; ${s.capacity || "no"} limit per window; ${s.closedDays.length} closed days`,
+      summary: `${store === CLEANY_STORE ? "" : `${store}: `}Delivery QAR ${s.fee}${s.feePerKm > 0 ? ` up to ${s.feeBaseKm} km, then QAR ${s.feePerKm} a km` : ""}${s.deliverNow ? ", delivers now" : ""}, free from QAR ${s.freeOver}${s.freeAll ? ", free on every order" : ""}; ${s.capacity || "no"} limit per window; ${s.closedDays.length} closed days`,
     });
     return ok(await loadSettings(store));
   },

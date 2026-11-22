@@ -12,6 +12,7 @@ import {
   teamCanCancel,
   trackOrder,
   windowLabel,
+  deliveryLabel,
   canCollectLater,
   CLEANY_STORE,
   storeHours,
@@ -69,6 +70,8 @@ export interface StoreRow {
   status_at: Date | null;
   /** Its new products wait for Cleany's review before they show (Mart step 2) */
   review_products: boolean;
+  /** A big brand: in the Mart page's "Big brands" row (Mart step 3) */
+  big_brand: boolean;
   /** In the app: active, and its company onboarded and active (storeLive) */
   live: boolean;
   created_at: Date;
@@ -87,7 +90,7 @@ export const storeLive = (a: string) =>
 
 export const STORE_SELECT = `SELECT s.id, s.key, s.company_id, COALESCE(s.company_id, ${CLEANY_COMPANY_SQL}) AS run_by, co.name_en AS company_en, co.name_ar AS company_ar,
          s.name_en, s.name_ar, s.tagline_en, s.tagline_ar, s.promo_en, s.promo_ar, s.tags_en, s.tags_ar, s.eta_min, s.eta_max, s.min_order, s.commission_pct,
-         to_char(s.opens_at, 'HH24:MI') AS opens_at, to_char(s.closes_at, 'HH24:MI') AS closes_at, s.settings, s.sort_order, s.status, s.status_reason, s.status_at, s.review_products, ${storeLive("s")} AS live, s.created_at, s.updated_at
+         to_char(s.opens_at, 'HH24:MI') AS opens_at, to_char(s.closes_at, 'HH24:MI') AS closes_at, s.settings, s.sort_order, s.status, s.status_reason, s.status_at, s.review_products, s.big_brand, ${storeLive("s")} AS live, s.created_at, s.updated_at
     FROM shop_stores s LEFT JOIN companies co ON co.id = COALESCE(s.company_id, ${CLEANY_COMPANY_SQL})
    WHERE s.deleted_at IS NULL`;
 
@@ -314,6 +317,10 @@ export interface ShopOrderRow {
   branch_en: string | null;
   branch_ar: string | null;
   branch_phone: string | null;
+  /** Mart step 3: km from its branch, and the arrival time it was given (minutes from when it was placed) */
+  distance_km: string | null;
+  eta_min: number | null;
+  eta_max: number | null;
 }
 
 export const SHOP_ORDER_SELECT = `
@@ -325,7 +332,7 @@ export const SHOP_ORDER_SELECT = `
          o.cancelled_by, o.packed_at, o.out_at, o.delivered_at, o.cancelled_at, o.created_at,
          (SELECT COALESCE(sum(i.qty), 0)::int FROM shop_order_items i WHERE i.order_id = o.id) AS items,
          o.store_key, ss.id AS store_id, ss.name_en AS store_en, ss.name_ar AS store_ar, COALESCE(ss.company_id, ${CLEANY_COMPANY_SQL}) AS company_id, o.fee_amount,
-         o.branch_id, br.name_en AS branch_en, br.name_ar AS branch_ar, br.phone AS branch_phone
+         o.branch_id, br.name_en AS branch_en, br.name_ar AS branch_ar, br.phone AS branch_phone, o.distance_km, o.eta_min, o.eta_max
     FROM shop_orders o
     JOIN shop_stores ss ON ss.key = o.store_key
     JOIN members m ON m.id = o.member_id
@@ -344,10 +351,15 @@ export function presentShopOrder(r: ShopOrderRow, now = new Date()) {
     ref: r.ref,
     status: r.status,
     delivery: {
+      /** now (as soon as possible, Mart) · window · standard · visit */
       type: r.delivery_type,
       day: r.delivery_day,
       slot: r.delivery_slot,
-      label: windowLabel(r.delivery_day, r.delivery_slot),
+      label: deliveryLabel(r.delivery_type, r.delivery_day, r.delivery_slot, { min: r.eta_min, max: r.eta_max }),
+      /** Delivered now: the arrival time it was given, in minutes from when it was placed (null: another delivery) */
+      eta: r.eta_min !== null && r.eta_max !== null ? { min: r.eta_min, max: r.eta_max } : null,
+      /** km from its branch (null: not known) */
+      distanceKm: r.distance_km === null ? null : Number(r.distance_km),
       /** The delivery time's hours ("10:00" to "14:00"); null with a visit */
       window: shopWindow(r.delivery_slot),
       visit: r.booking_id ? { id: r.booking_id, ref: r.booking_ref, status: r.booking_status, startAt: iso(r.visit_start) } : null,
@@ -363,7 +375,10 @@ export function presentShopOrder(r: ShopOrderRow, now = new Date()) {
     driver: r.driver_id ? { id: r.driver_id, name: r.driver_name, phone: r.driver_phone, plate: r.driver_plate } : null,
     /** The delivery's team member (Cleany's company gives it in the Team app) */
     staff: r.staff_id ? { id: r.staff_id, name: r.staff_name, nameAr: r.staff_name_ar || null, phone: r.staff_phone } : null,
-    tracking: trackOrder({ status: r.status, deliveryType: r.delivery_type, day: r.delivery_day, slot: r.delivery_slot, outAt: r.out_at, deliveredAt: r.delivered_at, visitStart: r.visit_start }, now),
+    tracking: trackOrder(
+      { status: r.status, deliveryType: r.delivery_type, day: r.delivery_day, slot: r.delivery_slot, outAt: r.out_at, deliveredAt: r.delivered_at, visitStart: r.visit_start, placedAt: r.created_at, etaMax: r.eta_max },
+      now,
+    ),
     cancel: r.cancelled_at ? { at: iso(r.cancelled_at), by: r.cancelled_by, reason: r.cancel_reason } : null,
     times: { placed: iso(r.created_at), accepted: iso(r.accepted_at), packed: iso(r.packed_at), pickedUp: iso(r.picked_up_at), out: iso(r.out_at), delivered: iso(r.delivered_at), cancelled: iso(r.cancelled_at) },
     customer: { id: r.member_id, name: r.member_name, phone: r.member_phone, email: r.member_email },
@@ -495,9 +510,9 @@ export async function noticeShopStaff(
   q: Queryable,
   staffId: string,
   kind: Extract<StaffNoticeKind, "delivery_assigned" | "delivery_removed" | "delivery_cancelled">,
-  o: { id: string; ref: string; day: string; slot: string | null },
+  o: { id: string; ref: string; day: string; slot: string | null; type?: string },
 ) {
-  const when = windowLabel(o.day, o.slot);
+  const when = deliveryLabel(o.type ?? "window", o.day, o.slot);
   const n = staffNotice(kind, { ref: o.ref, when: kind === "delivery_assigned" ? when : undefined });
   await q.query(
     `INSERT INTO staff_notices (staff_id, company_id, kind, title_en, title_ar, body_en, body_ar, data)
@@ -630,8 +645,8 @@ export async function shopDeliveryStep(
  * Cleany's team until it's delivered (TOO_LATE). Its team member and Cleany's company are told (not who did it).
  */
 export async function cancelShopOrder(tx: Queryable, id: string, by: ShopActor & { memberId?: string }, reason: string | null) {
-  const { rows } = await tx.query<{ id: string; ref: string; member_id: string; status: string; payment_status: string; pay_method: string; staff_id: string | null; delivery_day: string; delivery_slot: string | null }>(
-    `SELECT id, ref, member_id, status, payment_status, pay_method, staff_id, to_char(delivery_day, 'YYYY-MM-DD') AS delivery_day, delivery_slot
+  const { rows } = await tx.query<{ id: string; ref: string; member_id: string; status: string; payment_status: string; pay_method: string; staff_id: string | null; delivery_day: string; delivery_slot: string | null; delivery_type: string }>(
+    `SELECT id, ref, member_id, status, payment_status, pay_method, staff_id, to_char(delivery_day, 'YYYY-MM-DD') AS delivery_day, delivery_slot, delivery_type
        FROM shop_orders WHERE id = $1 ${by.memberId ? "AND member_id = $2" : ""} FOR UPDATE`,
     by.memberId ? [id, by.memberId] : [id],
   );
@@ -661,7 +676,7 @@ export async function cancelShopOrder(tx: Queryable, id: string, by: ShopActor &
   if (payment !== o.payment_status) await tx.query(`INSERT INTO shop_order_events (order_id, kind, status, actor_type, actor_id) VALUES ($1, 'payment', $2, $3, $4)`, [o.id, payment, actorType(by), by.id]);
   // Its order fee goes back to the shop's wallet
   await refundShopFee(tx, o.id);
-  if (o.staff_id && !(by.type === "staff" && by.id === o.staff_id)) await noticeShopStaff(tx, o.staff_id, "delivery_cancelled", { id: o.id, ref: o.ref, day: o.delivery_day, slot: o.delivery_slot });
+  if (o.staff_id && !(by.type === "staff" && by.id === o.staff_id)) await noticeShopStaff(tx, o.staff_id, "delivery_cancelled", { id: o.id, ref: o.ref, day: o.delivery_day, slot: o.delivery_slot, type: o.delivery_type });
   if (by.type !== "company") await noticeShopCompany(tx, "shop_cancelled", o);
   return { id: o.id, ref: o.ref, memberId: o.member_id, refund: payment === "refunded" };
 }

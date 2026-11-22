@@ -2,11 +2,15 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { addDays, qatarDay } from "@cleany/rules/team";
 import {
+  arrivalMinutes,
   belowMinOrder,
   cartTotals,
   CLEANY_STORE,
   customerCanCancel,
   deliveryDays,
+  deliveryLabel,
+  DELIVERY_TYPES,
+  distanceFee,
   CLOSES_BEFORE_MS,
   maxPerOrder,
   PAY_METHODS,
@@ -19,7 +23,6 @@ import {
   standardWindow,
   stockState,
   visitFits,
-  windowLabel,
   shopStatusLabel,
   type DeliveryType,
   type ProductUnit,
@@ -27,7 +30,7 @@ import {
 } from "@cleany/rules/shop";
 import { readAppHome } from "@cleany/rules/app-home";
 import { bookingFileFor, fileResponse } from "@cleany/server/booking-files";
-import { deliversTo, pickBranch, productShown, storeCategories } from "@cleany/server/mart";
+import { categoryShown, completeSpot, NOWHERE, pickBranch, productShown, servingBranches, storeCategories, type Serving, type Spot } from "@cleany/server/mart";
 import { likePattern, normalizeSearch, normSql } from "@cleany/server/search-text";
 import {
   cancelShopOrder,
@@ -108,7 +111,7 @@ async function assertOpen(q: Queryable = db) {
   if (!(await shopOpen(q))) throw new AppError("SHOP_CLOSED", "Cleany Shop is closed for now");
 }
 
-// ---------------------------------------------------------------- the shops
+// ---------------------------------------------------------------- a shop
 
 const storeField = z.preprocess(blank, z.string().trim().toLowerCase().max(40).optional());
 
@@ -122,85 +125,166 @@ const logoOf = (pics: Awaited<ReturnType<typeof storePictures>>, id: string) => 
 /** A shop, short: on a product, the cart and an order */
 const briefStore = (s: { id: string; key: string; name_en: string; name_ar: string }, locale: Locale, logo: unknown) => ({ id: s.key, name: pick(locale, s.name_en, s.name_ar), logo });
 
-/** The shops as the list shows them (`short`: the search's; `area`: whether each delivers there) */
-async function presentStores(rows: StoreRow[], locale: Locale, short = false, area?: string) {
-  const [pics, on, cleany, delivers] = await Promise.all([storePictures(rows), shopOpen(db), shopSettings(db), area ? deliversTo(db, rows.map((r) => r.key), area) : null]);
+// ---------------------------------------------------------------- where the customer is (Mart step 3)
+
+const spotFields = {
+  /** One of the signed-in customer's saved addresses (its area and map pin) */
+  addressId: z.preprocess(blank, z.string().uuid().optional()),
+  /** The customer's map pin: the phone's location or a pin on the map (its area from the areas' outlines) */
+  lat: z.preprocess(blank, z.coerce.number().min(-90).max(90).optional()),
+  lng: z.preprocess(blank, z.coerce.number().min(-180).max(180).optional()),
+  /** The customer's area (a service area's key) */
+  area: z.preprocess(blank, z.string().trim().max(60).optional()),
+};
+type SpotQuery = { addressId?: string; lat?: number; lng?: number; area?: string };
+
+/** Where the customer is, from a call's query: a saved address (signed in), a map pin and/or an area; null: none given */
+async function spotFrom(req: NextRequest, q: SpotQuery): Promise<Spot | null> {
+  if (q.addressId) {
+    const member = await memberIfSignedIn(req);
+    if (!member) throw new AppError("ADDRESS_NOT_FOUND", "Sign in to use a saved address");
+    const a = await savedAddress(member.id, q.addressId);
+    return completeSpot(db, { area: a.area || null, lat: a.lat ?? null, lng: a.lng ?? null });
+  }
+  if ((q.lat === undefined) !== (q.lng === undefined)) throw new AppError("VALIDATION_ERROR", "lng: Send both lat and lng");
+  if (q.lat === undefined && !q.area) return null;
+  return completeSpot(db, { area: q.area ?? null, lat: q.lat ?? null, lng: q.lng ?? null });
+}
+
+/** A saved address as a place (its pin, or its area's middle) */
+const spotOfAddress = (a: { area?: string; lat?: number; lng?: number }) => completeSpot(db, { area: a.area || null, lat: a.lat ?? null, lng: a.lng ?? null });
+
+// ---------------------------------------------------------------- the shops
+
+/** Each shop's biggest offer: the most % off among its products in the app (null: none on offer) */
+async function storeOffers(keys: string[]) {
+  if (!keys.length) return new Map<string, number>();
+  const rows = await queryRows<{ store_key: string; pct: number }>(
+    `SELECT p.store_key, max(floor((p.was_price - p.price) / p.was_price * 100))::int AS pct
+       FROM shop_products p JOIN shop_categories c ON c.store_key = p.store_key AND c.key = p.category_key
+      WHERE p.store_key = ANY($1::text[]) AND ${productShown("p")} AND ${categoryShown("c")} AND p.was_price > p.price GROUP BY p.store_key`,
+    [keys],
+  );
+  return new Map(rows.filter((r) => r.pct > 0).map((r) => [r.store_key, r.pct]));
+}
+
+/** The branch that serves the customer, as a shop's card shows it */
+const presentBranch = (b: Serving, locale: Locale) => ({ id: b.id, name: pick(locale, b.nameEn, b.nameAr), distanceKm: b.distanceKm, openNow: b.openNow });
+
+/**
+ * The shops as the list shows them. With where the customer is (`spot`): each shop's branch that delivers there
+ * (open, nearest), whether one does, the distance, the arrival time and the fee by distance.
+ */
+async function presentStores(rows: StoreRow[], locale: Locale, spot: Spot | null = null) {
+  const keys = rows.map((r) => r.key);
+  const [pics, on, cleany, serving, offers] = await Promise.all([storePictures(rows), shopOpen(db), shopSettings(db), spot ? servingBranches(db, keys, spot) : null, storeOffers(keys)]);
   const now = new Date();
   return rows.map((r) => {
     const settings = r.key === CLEANY_STORE ? cleany : readShopSettings(r.settings);
     const hours = storeNow(r, on, now);
+    const near = serving?.get(r.key) ?? null;
+    const branch = near?.branch ?? null;
+    const km = branch?.distanceKm ?? null;
     const tags = locale === "ar" && r.tags_ar.length ? r.tags_ar : r.tags_en;
-    const eta = r.eta_min !== null && r.eta_max !== null ? { min: r.eta_min, max: r.eta_max } : null;
-    const base = {
+    // The arrival time: from the branch (its preparation and the drive) when the distance is known; else the shop's own
+    const eta = branch && km !== null ? arrivalMinutes(branch.prepMinutes, km) : r.eta_min !== null && r.eta_max !== null ? { min: r.eta_min, max: r.eta_max } : null;
+    const fee = settings.freeAll ? 0 : distanceFee(settings, km);
+    // Open: the shop (the Shop switch, its status and hours) and the branch that serves the customer
+    const open = hours.open && (branch ? branch.openNow : true);
+    return {
       id: r.key,
       name: pick(locale, r.name_en, r.name_ar),
       logo: pics.get(r.id)?.logo ?? null,
       // No shop ratings yet
       rating: null,
       eta,
-      /** 0: free delivery */
-      deliveryFee: settings.freeAll ? 0 : settings.fee,
-      open: hours.open,
-    };
-    if (short) return base;
-    return {
-      ...base,
+      /** 0: free delivery (by distance with a location: the fee for the branch's distance) */
+      deliveryFee: fee,
+      open,
+      /** km to the branch that delivers to the customer (with a location; null: not known) */
+      distanceKm: km,
       tagline: pick(locale, r.tagline_en, r.tagline_ar) || null,
       cover: pics.get(r.id)?.cover ?? null,
       tags,
       ratingCount: null,
       freeOver: settings.freeAll ? null : settings.freeOver,
       minOrder: Number(r.min_order) > 0 ? Number(r.min_order) : null,
-      opensAt: hours.opensAt,
-      closesAt: hours.closesAt,
+      /** Closed: when it opens next (ISO; "Opens tomorrow at 7:00 AM"); open: when it closes. The branch's hours when it has its own */
+      opensAt: branch?.hasHours && hours.open ? branch.opensAt : hours.opensAt,
+      closesAt: branch?.hasHours && hours.open ? branch.closesAt : hours.closesAt,
       promo: pick(locale, r.promo_en, r.promo_ar) || null,
-      /** With `?area=`: whether it delivers there (its branches' zones); null without one */
-      deliversHere: delivers ? (delivers.get(r.key) ?? true) : null,
+      /** The most % off among its products ("20% OFF"; null: none on offer) */
+      offerPct: offers.get(r.key) ?? null,
+      /** No delivery fee (the filter "Free delivery") */
+      freeDelivery: fee === 0,
+      /** With a location: whether one of its branches delivers there; null without one */
+      deliversHere: near ? near.delivers : null,
+      /** With a location: the branch that delivers there (the app shows its name and distance); null: none, or the shop has no branches */
+      branch: branch ? presentBranch(branch, locale) : null,
+      /** One of the big brands (the Mart page's row) */
+      bigBrand: r.big_brand,
     };
   });
 }
+type ShopCard = Awaited<ReturnType<typeof presentStores>>[number];
+/** A shop in short (the search's) */
+const shortCard = (c: ShopCard) => ({ id: c.id, name: c.name, logo: c.logo, rating: c.rating, eta: c.eta, deliveryFee: c.deliveryFee, open: c.open, distanceKm: c.distanceKm });
 
-const storesQuery = z.object({
-  /** The customer's area (a service area's key, e.g. their address's): each shop says whether it delivers there */
-  area: z.preprocess(blank, z.string().trim().max(60).optional()),
-});
+/**
+ * The list's order: open first, then closed (at the bottom); with a location, the ones that deliver there nearest
+ * first, and the ones that don't at the very end. Otherwise (and between equals) Cleany's order.
+ */
+function listOrder(list: ShopCard[]) {
+  const rank = (s: ShopCard) => (s.deliversHere === false ? 2 : s.open ? 0 : 1);
+  return [...list].sort((a, b) => rank(a) - rank(b) || (rank(a) < 2 ? (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity) || 0 : 0));
+}
 
-// GET /api/v1/shop/stores?area (public) -> [{ id, name, tagline, logo, cover, tags, rating, ratingCount, eta, deliveryFee, freeOver, minOrder, open, opensAt,
-// closesAt, promo, deliversHere }] in the order to show them (the shops in the app; with one, the app keeps the single-shop Shop)
+const storesQuery = z.object(spotFields);
+
+// GET /api/v1/shop/stores?addressId|lat&lng|area (public; addressId: signed in) -> [{ id, name, tagline, logo, cover, tags, rating, ratingCount, eta,
+//   deliveryFee, freeOver, minOrder, open, opensAt, closesAt, promo, offerPct, freeDelivery, deliversHere, distanceKm, branch, bigBrand }] every shop in the app,
+//   in the order to show them (with a location: nearest first; closed ones at the bottom; with one, the app keeps the single-shop Shop)
 export const storesRoute = publicRoute(
   async ({ req, locale }) => {
     const q = parseQuery(req, storesQuery);
+    const spot = await spotFrom(req, q);
     const rows = await queryRows<StoreRow>(`${STORE_SELECT} AND ${storeLive("s")} ORDER BY s.sort_order, s.name_en`);
-    return ok(await presentStores(rows, locale, false, q.area));
+    return ok(listOrder(await presentStores(rows, locale, spot)));
   },
   { empty: [] },
 );
 
-// GET /api/v1/shop/mart?area (public) -> { title, intro, featured, stores, shopOn } Cleany Mart's page: its title and
-// introduction (Customer app -> Home & pop-up -> texts), Cleany's own shop for the banner at the top (its cover, tagline
-// and promo, set in Cleany Shop -> Shops) and the other shops in the app below it ("Companies & stores")
+// GET /api/v1/shop/mart?addressId|lat&lng|area (public) -> { title, intro, featured, brands, stores, openCount, shopOn } Cleany Mart's page: its title
+// and introduction (Customer app -> Home & pop-up -> texts), Cleany's own shop for the banner at the top (its cover, tagline and promo, set in Cleany
+// Shop -> Shops), the big brands near the customer (a row) and every other shop in the app below ("All stores": nearest first with a location)
 export const martRoute = publicRoute(
   async ({ req, locale }) => {
     const q = parseQuery(req, storesQuery);
+    const spot = await spotFrom(req, q);
     const [rows, home, shopOn] = await Promise.all([
       queryRows<StoreRow>(`${STORE_SELECT} AND ${storeLive("s")} ORDER BY s.sort_order, s.name_en`),
       queryOne<{ value: unknown }>(`SELECT value FROM platform_settings WHERE key = 'app_home'`),
       shopOpen(db),
     ]);
     const texts = readAppHome(home?.value ?? null, []).texts;
-    const shown = await presentStores(rows, locale, false, q.area);
+    const shown = listOrder(await presentStores(rows, locale, spot));
+    const stores = shown.filter((x) => x.id !== CLEANY_STORE);
     return ok({
       title: pick(locale, texts.martTitle.en, texts.martTitle.ar),
       intro: pick(locale, texts.martIntro.en, texts.martIntro.ar),
       /** Cleany's own shop, for the banner (null: it isn't in the app) */
       featured: shown.find((x) => x.id === CLEANY_STORE) ?? null,
-      /** The other shops, in order */
-      stores: shown.filter((x) => x.id !== CLEANY_STORE),
+      /** "Big brands near you": the big brands that deliver to the customer (with a location), in the list's order */
+      brands: stores.filter((x) => x.bigBrand && x.deliversHere !== false),
+      /** "All stores": every other shop, in the list's order */
+      stores,
+      /** How many of them are open now (the count above the list) */
+      openCount: stores.filter((x) => x.open && x.deliversHere !== false).length,
       /** The Shop tab's switch (off: the app hides the Shop tab) */
       shopOn,
     });
   },
-  { empty: { title: "Cleany Mart", intro: "", featured: null, stores: [], shopOn: false } },
+  { empty: { title: "Cleany Mart", intro: "", featured: null, brands: [], stores: [], openCount: 0, shopOn: false } },
 );
 
 // ---------------------------------------------------------------- the catalogue
@@ -245,17 +329,54 @@ export interface ProductRow {
   created_at: Date;
 }
 
-const PRODUCT_COLUMNS = `p.id, p.category_key, p.name_en, p.name_ar, p.size_en, p.size_ar, p.price, p.stock, p.low_stock, p.desc_en, p.desc_ar, p.how_en, p.how_ar, p.best_seller, p.used_by_team,
+/**
+ * Each shop's branch that serves the customer (Mart step 3: store key -> branch id): their products' stock is that
+ * branch's. Shops not in it (no location, no branches): the shop's stock.
+ */
+export type BranchOf = Map<string, string>;
+
+/** A product's stock, in SQL over `p`: its branch's for the customer (with `branches`), else the shop's */
+const stockSql = (branches: BranchOf | null) => (branches?.size ? "CASE WHEN sb.branch_id IS NULL THEN p.stock ELSE COALESCE(bs.stock, 0) END" : "p.stock");
+/** The joins for stockSql (the keys and ids are the database's own, checked again here) */
+function branchJoin(branches: BranchOf | null) {
+  const pairs = [...(branches ?? [])].filter(([k, id]) => /^[a-z][a-z0-9-]{1,39}$/.test(k) && UUID.test(id));
+  if (!pairs.length) return "";
+  return `LEFT JOIN (VALUES ${pairs.map(([k, id]) => `('${k}', '${id}'::uuid)`).join(", ")}) AS sb(store_key, branch_id) ON sb.store_key = p.store_key
+          LEFT JOIN shop_branch_stock bs ON bs.product_id = p.id AND bs.branch_id = sb.branch_id`;
+}
+
+const productColumns = (stock: string) => `p.id, p.category_key, p.name_en, p.name_ar, p.size_en, p.size_ar, p.price, ${stock} AS stock, p.low_stock, p.desc_en, p.desc_ar, p.how_en, p.how_ar, p.best_seller, p.used_by_team,
                          p.was_price, p.store_key, st.id AS store_id, st.name_en AS store_en, st.name_ar AS store_ar,
                          sub.id AS subcategory_id, sub.name_en AS sub_en, sub.name_ar AS sub_ar,
                          p.group_id, p.brand_en, p.brand_ar, p.unit, p.warning_en, p.warning_ar, p.sds_url, p.max_per_order,
                          c.sort_order AS cat_order, p.sort_order AS shelf_order, st.sort_order AS store_order, p.created_at`;
-/** The products that can be shown: on (approved, not hidden by Cleany), in a category that's on, of a shop that's on */
-export const PRODUCT_SELECT = `SELECT ${PRODUCT_COLUMNS}
-                          FROM shop_products p JOIN shop_categories c ON c.key = p.category_key
-                          JOIN shop_stores st ON st.key = p.store_key AND ${storeLive("st")}
-                          LEFT JOIN shop_subcategories sub ON sub.id = p.subcategory_id AND sub.deleted_at IS NULL AND sub.is_active
-                         WHERE ${productShown("p")} AND c.is_active`;
+
+/**
+ * The products that can be shown: on (approved, not hidden by Cleany), in a category of its shop's that's on (not
+ * hidden by Cleany), of a shop that's on; with `branches`, the stock of the branch that serves the customer. `stock`:
+ * that stock in SQL, for the conditions.
+ */
+export function productSelect(branches: BranchOf | null = null) {
+  const stock = stockSql(branches);
+  return {
+    sql: `SELECT ${productColumns(stock)}
+            FROM shop_products p JOIN shop_categories c ON c.store_key = p.store_key AND c.key = p.category_key
+            JOIN shop_stores st ON st.key = p.store_key AND ${storeLive("st")}
+            LEFT JOIN shop_subcategories sub ON sub.id = p.subcategory_id AND sub.deleted_at IS NULL AND sub.is_active
+            ${branchJoin(branches)}
+           WHERE ${productShown("p")} AND ${categoryShown("c")}`,
+    stock,
+  };
+}
+export const PRODUCT_SELECT = productSelect().sql;
+
+/** Each shop's branch for the customer, for productSelect (none: no location given) */
+async function branchesFor(storeKeys: string[], spot: Spot | null) {
+  if (!spot) return { serving: null, branches: null as BranchOf | null };
+  const serving = await servingBranches(db, storeKeys, spot);
+  const branches: BranchOf = new Map([...serving].flatMap(([k, v]) => (v.branch ? [[k, v.branch.id] as const] : [])));
+  return { serving, branches };
+}
 
 /**
  * A list's products, one of each product's sizes and packs (Mart step 2): of a group's that match, the one in stock,
@@ -270,8 +391,8 @@ async function groupSizes(groupIds: string[]) {
   const ids = [...new Set(groupIds)];
   if (!ids.length) return new Map<string, { n: number; low: number }>();
   const rows = await queryRows<{ group_id: string; n: number; low: string }>(
-    `SELECT p.group_id, count(*)::int AS n, min(p.price) AS low FROM shop_products p JOIN shop_categories c ON c.key = p.category_key
-      WHERE p.group_id = ANY($1::uuid[]) AND ${productShown("p")} AND c.is_active GROUP BY p.group_id`,
+    `SELECT p.group_id, count(*)::int AS n, min(p.price) AS low FROM shop_products p JOIN shop_categories c ON c.store_key = p.store_key AND c.key = p.category_key
+      WHERE p.group_id = ANY($1::uuid[]) AND ${productShown("p")} AND ${categoryShown("c")} GROUP BY p.group_id`,
     [ids],
   );
   return new Map(rows.map((r) => [r.group_id, { n: r.n, low: Number(r.low) }]));
@@ -367,6 +488,8 @@ const catalogQuery = z.object({
   maxPrice: z.preprocess(blank, z.coerce.number().min(0).optional()),
   page: z.preprocess(blank, z.coerce.number().int().min(1).max(10_000).default(1)),
   pageSize: z.preprocess(blank, z.coerce.number().int().min(1).max(100).default(50)),
+  // Mart step 3: where the customer is (the stock of the branch that serves them, its distance, arrival time and fee)
+  ...spotFields,
 });
 /** Over leadsOnly's `p` */
 const CATALOG_SORT = {
@@ -378,34 +501,38 @@ const CATALOG_SORT = {
   newest: "p.created_at DESC",
 } as const;
 
-// GET /api/v1/shop?category&q&sort=featured|best_sellers|price_asc|price_desc|name|newest&inStock&bestSeller&minPrice&maxPrice&page&pageSize (public)
-//   -> { open, categories: [{ key, name, description, products }], products, total, page, pageSize, pages, settings }
+// GET /api/v1/shop?category&q&sort=featured|best_sellers|price_asc|price_desc|name|newest&inStock&bestSeller&minPrice&maxPrice&page&pageSize
+//   &addressId|lat&lng|area (public) -> { open, store, categories: [{ key, name, description, products }], products, total, page, pageSize, pages, settings }
+//   (with a location: the stock of the branch that delivers there)
 export const catalogRoute = publicRoute(
   async ({ req, locale }) => {
     const q = parseQuery(req, catalogQuery);
     const store = await storeFor(q.store);
+    const spot = await spotFrom(req, q);
+    const { branches } = await branchesFor([store.key], spot);
+    const sel = productSelect(branches);
     const like = q.q ? likePattern(normalizeSearch(q.q)) : null;
-    const where = `${PRODUCT_SELECT} AND p.store_key = $7 AND ($1::text IS NULL OR p.category_key = $1)
+    const where = `${sel.sql} AND p.store_key = $7 AND ($1::text IS NULL OR p.category_key = $1)
            AND ($2::text IS NULL OR ${["p.name_en", "p.name_ar", "p.size_en", "p.size_ar", "p.search_words", "p.desc_en", "p.desc_ar"].map((c) => `${normSql(c)} LIKE $2`).join(" OR ")})
-           AND ($3::boolean IS NULL OR NOT $3 OR p.stock > 0) AND ($4::boolean IS NULL OR NOT $4 OR p.best_seller)
+           AND ($3::boolean IS NULL OR NOT $3 OR ${sel.stock} > 0) AND ($4::boolean IS NULL OR NOT $4 OR p.best_seller)
            AND ($5::numeric IS NULL OR p.price >= $5) AND ($6::numeric IS NULL OR p.price <= $6) AND ($8::uuid IS NULL OR p.subcategory_id = $8)`;
     const values = [q.category ?? null, like, q.inStock ? q.inStock === "true" : null, q.bestSeller ? q.bestSeller === "true" : null, q.minPrice ?? null, q.maxPrice ?? null, store.key, q.subcategory ?? null];
     const [shopOn, settings, cats, rows, count, [shown]] = await Promise.all([
       shopOpen(db),
       shopSettings(db, store.key),
-      // The shop's own categories, in its order (Mart): a partner's shop shows the ones it has products in; Cleany's every one (as before)
+      // The shop's own categories, in its order (Mart): the ones that are on, with products in the app (Cleany's shop: every one that's on, as before)
       storeCategories(db, store.key, true),
       // One of each product's sizes and packs (`sizes`, `priceFrom`)
       queryRows<ProductRow>(`${leadsOnly(where)} ORDER BY ${CATALOG_SORT[q.sort]} LIMIT $9 OFFSET $10`, [...values, q.pageSize, (q.page - 1) * q.pageSize]),
       queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM (${leadsOnly(where)}) x`, values),
-      presentStores([store], locale),
+      presentStores([store], locale, spot),
     ]);
     const total = count?.n ?? 0;
     const catPics = await picturesFor("shop_category", cats.map((c) => c.id));
     return ok({
       /** The shop's switch: off (the Shop switch in Customer app -> Home & pop-up, the shop's own, or outside its hours), it can be browsed but not ordered from */
       open: shown.open,
-      /** The shop (as in GET /shop/stores) */
+      /** The shop (as in GET /shop/stores; with a location: the branch that delivers there, its distance, arrival time and fee) */
       store: shown,
       /** The Shop tab's switch (off: the app hides the Shop tab) */
       shopOn,
@@ -414,7 +541,7 @@ export const catalogRoute = publicRoute(
         key: c.key,
         name: pick(locale, c.nameEn, c.nameAr),
         nameEn: c.nameEn,
-        nameAr: c.nameAr,
+        nameAr: c.nameAr || c.nameEn,
         description: pick(locale, c.descEn, c.descAr),
         icon: c.icon,
         tint: c.tint,
@@ -435,25 +562,30 @@ export const catalogRoute = publicRoute(
   { empty: { open: false, store: null, shopOn: false, categories: [], products: [], total: 0, page: 1, pageSize: 50, pages: 1, settings: null } },
 );
 
-async function productRow(id: string, q: Queryable = db) {
-  const r = UUID.test(id) ? await queryOne<ProductRow>(`${PRODUCT_SELECT} AND p.id = $1`, [id], q) : null;
+async function productRow(id: string, q: Queryable = db, branches: BranchOf | null = null) {
+  const r = UUID.test(id) ? await queryOne<ProductRow>(`${productSelect(branches).sql} AND p.id = $1`, [id], q) : null;
   if (!r) throw new AppError("PRODUCT_NOT_FOUND", "This product isn't available");
   return r;
 }
 
-// GET /api/v1/shop/products/:id (public) -> the product with its description, how to use, warning, safety data sheet,
-//   photos, `variants` (its sizes and packs, this one too) and `related` (You may also like)
+// GET /api/v1/shop/products/:id?addressId|lat&lng|area (public) -> the product with its description, how to use, warning, safety data sheet,
+//   photos, `variants` (its sizes and packs, this one too) and `related` (You may also like); with a location, the stock of the branch that
+//   delivers there
 export const productRoute = publicRoute<{ id: string }>(
   async ({ req, params, locale, client }) => {
-    const r = await productRow(params.id);
+    const spot = await spotFrom(req, parseQuery(req, z.object(spotFields)));
+    const first = await productRow(params.id);
+    const { branches } = await branchesFor([first.store_key], spot);
+    const sel = productSelect(branches);
+    const r = branches?.size ? await productRow(params.id, db, branches) : first;
     await noteViewed(req, client.deviceId, "product", r.id);
     const [related, sizes] = await Promise.all([
       queryRows<ProductRow>(
-        `${leadsOnly(`${PRODUCT_SELECT} AND p.category_key = $1 AND p.id <> $2 AND p.store_key = $3 AND p.stock > 0 AND ($4::uuid IS NULL OR p.group_id IS DISTINCT FROM $4)`)}
+        `${leadsOnly(`${sel.sql} AND p.category_key = $1 AND p.id <> $2 AND p.store_key = $3 AND ${sel.stock} > 0 AND ($4::uuid IS NULL OR p.group_id IS DISTINCT FROM $4)`)}
          ORDER BY p.best_seller DESC, p.shelf_order LIMIT 4`,
         [r.category_key, r.id, r.store_key, r.group_id],
       ),
-      r.group_id ? queryRows<ProductRow>(`${PRODUCT_SELECT} AND p.group_id = $1 ORDER BY p.sort_order, p.price, p.id`, [r.group_id]) : Promise.resolve([] as ProductRow[]),
+      r.group_id ? queryRows<ProductRow>(`${sel.sql} AND p.group_id = $1 ORDER BY p.sort_order, p.price, p.id`, [r.group_id]) : Promise.resolve([] as ProductRow[]),
     ]);
     const [product] = await presentProducts([r], locale, true);
     return ok({
@@ -536,14 +668,16 @@ async function joinGuestCart(memberId: string, deviceId: string) {
 interface LineRow extends ProductRow {
   qty: number;
 }
-async function cartLines(id: string | null, q: Queryable = db, lock = false) {
+/** The basket's lines; with `branches`, each product's stock is that of the branch the order would go out from */
+async function cartLines(id: string | null, q: Queryable = db, lock = false, branches: BranchOf | null = null) {
   if (!id) return [];
   return queryRows<LineRow>(
-    `SELECT l.qty, ${PRODUCT_COLUMNS}
-       FROM shop_cart_lines l JOIN shop_products p ON p.id = l.product_id JOIN shop_categories c ON c.key = p.category_key
+    `SELECT l.qty, ${productColumns(stockSql(branches))}
+       FROM shop_cart_lines l JOIN shop_products p ON p.id = l.product_id JOIN shop_categories c ON c.store_key = p.store_key AND c.key = p.category_key
        JOIN shop_stores st ON st.key = p.store_key AND ${storeLive("st")}
        LEFT JOIN shop_subcategories sub ON sub.id = p.subcategory_id AND sub.deleted_at IS NULL AND sub.is_active
-      WHERE l.cart_id = $1 AND ${productShown("p")} AND c.is_active ORDER BY l.added_at, p.name_en ${lock ? "FOR UPDATE OF p" : ""}`,
+       ${branchJoin(branches)}
+      WHERE l.cart_id = $1 AND ${productShown("p")} AND ${categoryShown("c")} ORDER BY l.added_at, p.name_en ${lock ? "FOR UPDATE OF p" : ""}`,
     [id],
     q,
   );
@@ -555,24 +689,95 @@ async function cartStore(id: string | null, q: Queryable = db) {
   return (await queryOne<{ key: string }>(`SELECT p.store_key AS key FROM shop_cart_lines l JOIN shop_products p ON p.id = l.product_id WHERE l.cart_id = $1 ORDER BY l.added_at LIMIT 1`, [id], q))?.key ?? null;
 }
 
-async function cartView(id: string | null, locale: Locale, type: DeliveryType | null = null) {
-  const lines = await cartLines(id);
-  const store = lines.length ? await storeByKey(db, lines[0].store_key) : null;
+/** The lines as the cart's totals take them (with the price before an offer, for the discount) */
+const totalsLines = (lines: LineRow[]) => lines.map((l) => ({ price: Number(l.price), qty: l.qty, wasPrice: l.was_price === null ? null : Number(l.was_price) }));
+
+/**
+ * Where an order from the basket would go out from (Mart step 3): with a location, the branch that delivers there
+ * (open, nearest, with everything in stock: pickBranch), its distance and the arrival time; `delivers` false when
+ * none of the shop's branches delivers there. Without a location: nothing known (null).
+ */
+async function cartPlace(store: StoreRow | null, lines: LineRow[], spot: Spot | null) {
+  if (!store || !spot || !lines.length) return { delivers: null as boolean | null, branch: null as Serving | null, km: null as number | null };
+  try {
+    const picked = await pickBranch(db, store.key, spot, lines.map((l) => ({ id: l.id, qty: l.qty })));
+    return { delivers: true as boolean | null, branch: picked.branch, km: picked.branch?.distanceKm ?? null };
+  } catch (e) {
+    if (e instanceof AppError && e.code === "NOT_DELIVERED_HERE") return { delivers: false as boolean | null, branch: null as Serving | null, km: null as number | null };
+    throw e;
+  }
+}
+
+/** The arrival time of an order delivered now: from its branch when the distance is known, else the shop's own */
+const etaOf = (store: Pick<StoreRow, "eta_min" | "eta_max">, branch: Serving | null, km: number | null) =>
+  branch && km !== null ? arrivalMinutes(branch.prepMinutes, km) : store.eta_min !== null && store.eta_max !== null ? { min: store.eta_min, max: store.eta_max } : null;
+
+async function cartView(id: string | null, locale: Locale, type: DeliveryType | null = null, spot: Spot | null = null) {
+  const first = await cartLines(id);
+  const store = first.length ? await storeByKey(db, first[0].store_key) : null;
   const settings = await shopSettings(db, store?.key ?? CLEANY_STORE);
+  const place = await cartPlace(store, first, spot);
+  // With a location, each line's stock is the branch's the order would go out from
+  const lines = place.branch && store ? await cartLines(id, db, false, new Map([[store.key, place.branch.id]])) : first;
   const [products, logos] = await Promise.all([presentProducts(lines, locale), store ? storePictures([store]) : null]);
   return {
     lines: lines.map((l, i) => ({ ...products[i], qty: l.qty, total: Math.round(Number(l.price) * l.qty * 100) / 100, short: l.qty > l.stock })),
-    ...cartTotals(lines.map((l) => ({ price: Number(l.price), qty: l.qty })), type, settings),
+    ...cartTotals(totalsLines(lines), type, settings, place.km),
     /** The basket's products must reach this to order (null: no minimum) */
     minOrder: store && Number(store.min_order) > 0 ? Number(store.min_order) : null,
     /** The basket's shop (null: empty) */
     store: store ? briefStore(store, locale, logoOf(logos!, store.id)) : null,
+    /**
+     * With a location (Mart step 3): whether the basket's shop delivers there (false: none of its branches does: the app
+     * asks before emptying the basket); null without one
+     */
+    deliversHere: place.delivers,
+    /** With a location: the branch the order would go out from (its name, distance, open now); null: none, or the shop has no branches */
+    branch: place.branch ? presentBranch(place.branch, locale) : null,
+    /** km from that branch (the fee by distance; null: not known) */
+    distanceKm: place.km,
+    /** Delivered now: the arrival time in minutes ("Arriving in 20–40 mins"; null: not known) */
+    eta: store ? etaOf(store, place.branch, place.km) : null,
   };
 }
 
-// GET /api/v1/shop/cart (signed in, or a guest with X-Device-Id) -> { lines: [{ …product, qty, total, short }], count, subtotal, fee, total, freeOver, freeAll, toFree, minOrder, store }
-export const cartRoute = publicRoute(async (ctx) => ok(await cartView(await findCart(await cartOwner(ctx)), ctx.locale)), {
-  empty: { lines: [], count: 0, subtotal: 0, fee: 0, total: 0, freeOver: 0, freeAll: false, toFree: 0, minOrder: null, store: null },
+const EMPTY_CART = {
+  lines: [],
+  count: 0,
+  subtotal: 0,
+  subtotalBefore: 0,
+  discount: 0,
+  fee: 0,
+  feeBefore: 0,
+  total: 0,
+  freeOver: 0,
+  freeAll: false,
+  toFree: 0,
+  minOrder: null,
+  store: null,
+  deliversHere: null,
+  branch: null,
+  distanceKm: null,
+  eta: null,
+};
+
+// GET /api/v1/shop/cart?addressId|lat&lng|area (signed in, or a guest with X-Device-Id) -> { lines: [{ …product, qty, total, short }], count, subtotal,
+//   subtotalBefore, discount, fee, feeBefore, total, freeOver, freeAll, toFree, minOrder, store, deliversHere, branch, distanceKm, eta }
+//   With a location (the address chosen, or changed: Mart step 3): the branch the order would go out from, its stock (`short` lines), the fee by its
+//   distance and the arrival time; `deliversHere` false when the shop doesn't deliver there (the app asks before emptying the basket)
+export const cartRoute = publicRoute(
+  async (ctx) => {
+    const spot = await spotFrom(ctx.req, parseQuery(ctx.req, z.object(spotFields)));
+    return ok(await cartView(await findCart(await cartOwner(ctx)), ctx.locale, null, spot));
+  },
+  { empty: EMPTY_CART },
+);
+
+// DELETE /api/v1/shop/cart -> the cart, empty (the address changed to one the shop doesn't deliver to, and the customer agreed)
+export const emptyCartRoute = publicRoute(async (ctx) => {
+  const id = await findCart(await cartOwner(ctx));
+  if (id) await db.query(`DELETE FROM shop_cart_lines WHERE cart_id = $1`, [id]);
+  return ok(await cartView(id, ctx.locale));
 });
 
 /** Another shop's product while the basket holds this one's: 409 CART_OTHER_STORE with the basket's shop */
@@ -594,21 +799,31 @@ const setQtyBody = z.object({
   store: z.string().trim().toLowerCase().max(40).optional(),
   /** true: the basket holds another shop's products; empty it first */
   replace: z.boolean().default(false),
+  // Where the customer is (Mart step 3): the stock is that of the branch that delivers there
+  addressId: z.string().uuid().optional(),
+  lat: z.number().min(-90).max(90).optional(),
+  lng: z.number().min(-180).max(180).optional(),
+  area: z.string().trim().max(60).optional(),
 });
 
-// POST /api/v1/shop/cart { productId, qty, store?, replace? } (0 takes it out) -> the cart · OUT_OF_STOCK { left } · MAX_QTY · PRODUCT_NOT_FOUND · SHOP_CLOSED
+// POST /api/v1/shop/cart { productId, qty, store?, replace?, addressId?|lat?&lng?|area? } (0 takes it out) -> the cart (with a location, as GET's)
+//   · OUT_OF_STOCK { left } (with a location: the branch's) · MAX_QTY · PRODUCT_NOT_FOUND · SHOP_CLOSED
 //   · 409 CART_OTHER_STORE { details: { store } } (the basket holds another shop's products: send again with replace: true)
 export const setQtyRoute = publicRoute(async (ctx) =>
   answer(ctx.locale, async () => {
     const b = await parseBody(ctx.req, setQtyBody);
     const owner = await cartOwner(ctx);
+    const spot = await spotFrom(ctx.req, b);
     if (b.qty === 0) {
       const id = await findCart(owner);
       if (id) await db.query(`DELETE FROM shop_cart_lines WHERE cart_id = $1 AND product_id = $2`, [id, b.productId]);
-      return ok(await cartView(id, ctx.locale));
+      return ok(await cartView(id, ctx.locale, null, spot));
     }
     await assertOpen();
-    const p = await productRow(b.productId);
+    const first = await productRow(b.productId);
+    // With a location: the stock of the branch that delivers there
+    const { branches } = await branchesFor([first.store_key], spot);
+    const p = branches?.size ? await productRow(b.productId, db, branches) : first;
     if (b.store && b.store !== p.store_key) throw new AppError("PRODUCT_NOT_FOUND", "This product isn't available");
     const settings = await shopSettings(db, p.store_key);
     // Its own limit (Mart step 2), or the shop's
@@ -623,7 +838,7 @@ export const setQtyRoute = publicRoute(async (ctx) =>
       await db.query(`DELETE FROM shop_cart_lines WHERE cart_id = $1`, [id]);
     }
     await db.query(`INSERT INTO shop_cart_lines (cart_id, product_id, qty) VALUES ($1, $2, $3) ON CONFLICT (cart_id, product_id) DO UPDATE SET qty = EXCLUDED.qty`, [id, p.id, b.qty]);
-    return ok(await cartView(id, ctx.locale));
+    return ok(await cartView(id, ctx.locale, null, spot));
   }),
 );
 
@@ -653,14 +868,36 @@ async function windows(store: string, q: Queryable = db) {
   return { now, settings, taken, days: deliveryDays({ now, settings, taken }), standard: standardWindow({ now, settings, taken }) };
 }
 
-// GET /api/v1/shop/delivery?store (public; signed in: the visit) -> { days: [{ day, slots: [{ id, from, to, open, why }] }], standard: { day, slot, from, to } | null,
-//   visit: { bookingId, ref, startAt, endAt, address } | null }   why (a slot not open): past · friday · closed · full
+/**
+ * Whether the shop can deliver now (Mart step 3), and in how long: its setting, the shop open (the Shop switch, its
+ * status and hours) and, with branches, one that delivers to the customer open now. why: not_offered · closed ·
+ * not_delivered_here.
+ */
+async function nowDelivery(store: StoreRow, settings: ShopSettings, spot: Spot | null) {
+  const serving = (await servingBranches(db, [store.key], spot ?? NOWHERE)).get(store.key)!;
+  const branch = serving.branch;
+  const km = branch?.distanceKm ?? null;
+  const open = storeNow(store, await shopOpen(db)).open && (branch ? branch.openNow : true);
+  const why = !settings.deliverNow ? "not_offered" : !serving.delivers ? "not_delivered_here" : !open ? "closed" : null;
+  return { offered: settings.deliverNow, available: why === null, eta: why === "not_offered" || why === "not_delivered_here" ? null : etaOf(store, branch, km), why };
+}
+
+// GET /api/v1/shop/delivery?store&addressId|lat&lng|area (public; signed in: the visit) -> { now: { offered, available, eta, why }, cutoffMinutes,
+//   days: [{ day, slots: [{ id, from, to, open, why }] }], standard: { day, slot, from, to } | null, visit: { bookingId, ref, startAt, endAt, address } | null }
+//   why (a slot not open): past · friday · closed · full
 export const deliveryRoute = publicRoute(
   async ({ req }) => {
-    const store = await storeFor(parseQuery(req, z.object({ store: storeField })).store);
+    const q = parseQuery(req, z.object({ store: storeField, ...spotFields }));
+    const store = await storeFor(q.store);
+    const spot = await spotFrom(req, q);
     const member = await memberIfSignedIn(req);
     const [w, visit] = await Promise.all([windows(store.key), member ? nextVisit(member.id, store.run_by) : null]);
     return ok({
+      /**
+       * Delivered now (Mart step 3: "Arriving in 20–40 mins", `eta` in minutes): `offered` (the shop's setting), `available`
+       * (open now, and with a location a branch that delivers there is open), why not: not_offered · closed · not_delivered_here
+       */
+      now: await nowDelivery(store, w.settings, spot),
       /** Each window's `closesAt`: orders for it close 2 hours before it starts */
       cutoffMinutes: CLOSES_BEFORE_MS / 60_000,
       days: w.days,
@@ -671,19 +908,34 @@ export const deliveryRoute = publicRoute(
         : null,
     });
   },
-  { empty: { days: [], standard: null, visit: null } },
+  { empty: { now: { offered: false, available: false, eta: null, why: "not_offered" }, days: [], standard: null, visit: null } },
 );
 
-const quoteBody = z.object({ delivery: z.object({ type: z.enum(["window", "standard", "visit"]) }), store: z.string().trim().toLowerCase().max(40).optional() });
+const quoteBody = z.object({
+  delivery: z.object({ type: z.enum(DELIVERY_TYPES) }),
+  store: z.string().trim().toLowerCase().max(40).optional(),
+  // The delivery address (Mart step 3): the branch, its stock, the fee by distance, the arrival time
+  addressId: z.string().uuid().optional(),
+  lat: z.number().min(-90).max(90).optional(),
+  lng: z.number().min(-180).max(180).optional(),
+  area: z.string().trim().max(60).optional(),
+});
 
-// POST /api/v1/shop/quote { delivery: { type }, store? } -> the cart's totals with that delivery's fee (the cart's shop's)
+// POST /api/v1/shop/quote { delivery: { type: now|window|standard|visit }, store?, addressId?|lat?&lng?|area? } -> the cart's totals with that delivery's fee
+//   (the cart's shop's; with the address: as GET /shop/cart's, the fee by distance) · NOT_DELIVERED_HERE (the shop doesn't deliver to the address: the
+//   cart in `data`)
 export const quoteRoute = publicRoute(async (ctx) =>
   answer(ctx.locale, async () => {
     const b = await parseBody(ctx.req, quoteBody);
     const id = await findCart(await cartOwner(ctx));
     const current = await cartStore(id);
     if (b.store && current && b.store !== current) throw await otherStore(current, ctx.locale);
-    return ok(await cartView(id, ctx.locale, b.delivery.type));
+    const view = await cartView(id, ctx.locale, b.delivery.type, await spotFrom(ctx.req, b));
+    if (view.deliversHere === false)
+      throw new ShopError("NOT_DELIVERED_HERE", "This shop doesn't deliver to this address", view, {
+        text: { en: "This shop doesn't deliver to this address.", ar: "لا يوصّل هذا المتجر إلى هذا العنوان." },
+      });
+    return ok(view);
   }),
 );
 
@@ -691,12 +943,14 @@ export const quoteRoute = publicRoute(async (ctx) =>
 
 const placeBody = z.object({
   delivery: z.discriminatedUnion("type", [
+    /** Now (Mart step 3): from the branch that's open and nearest, arriving in the time the quote gave */
+    z.object({ type: z.literal("now") }),
     z.object({ type: z.literal("window"), day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), slot: z.enum(SLOT_IDS) }),
     /** Free delivery in 2-3 days: the server picks the window */
     z.object({ type: z.literal("standard") }),
     z.object({ type: z.literal("visit"), bookingId: z.string().uuid() }),
   ]),
-  /** A saved address (a day and time, or in 2-3 days); with a visit, the visit's address */
+  /** A saved address (now, a day and time, or in 2-3 days); with a visit, the visit's address */
   addressId: z.string().uuid().optional(),
   payMethod: z.enum(PAY_METHODS),
   /** The total the app showed: a different one is PRICE_CHANGED { total } */
@@ -801,6 +1055,7 @@ async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = 
 
 // POST /api/v1/shop/orders (Idempotency-Key header) { delivery, addressId?, payMethod, expectTotal?, contactPhone?, notes? } -> 201 the order
 //   CART_EMPTY · OUT_OF_STOCK { items: [{ id, left }] } · WINDOW_CLOSED · NO_DELIVERY_TIME · VISIT_UNAVAILABLE · ADDRESS_REQUIRED · AREA_NOT_FOUND
+//   · NOW_UNAVAILABLE (delivered now: the shop doesn't, or its branch that delivers there is closed: choose a delivery time)
 //   · PRICE_CHANGED { total } · ONLINE_PAYMENT_OFF · SHOP_CLOSED · STORE_CLOSED { opensAt } · BELOW_MIN_ORDER { minOrder, subtotal } · 409 CART_OTHER_STORE
 //   · NOT_DELIVERED_HERE (none of the shop's branches delivers to the address's area) · STORE_NOT_FOUND (the shop isn't in the app any more)
 export const placeRoute = route(async ({ req, member, locale }) =>
@@ -861,7 +1116,10 @@ export const placeRoute = route(async ({ req, member, locale }) =>
         bookingId = visit.id;
         where = { address: visit.address, area: visit.area_key, phone: visit.contact_phone };
       } else {
-        if (b.delivery.type === "window") {
+        if (b.delivery.type === "now") {
+          if (!w.settings.deliverNow) throw new AppError("NOW_UNAVAILABLE", "This shop doesn't deliver now: choose a delivery time");
+          day = qatarDay(new Date());
+        } else if (b.delivery.type === "window") {
           const d = b.delivery;
           if (!w.days.find((x) => x.day === d.day)?.slots.find((s) => s.id === d.slot)?.open) throw new AppError("WINDOW_CLOSED", "This delivery time isn't available any more");
           day = d.day;
@@ -877,13 +1135,23 @@ export const placeRoute = route(async ({ req, member, locale }) =>
         where = { address: rest, area: area.key, phone: null };
       }
 
-      // The branch it goes out from (Mart): the first whose delivery zones cover the area and has everything in stock; a
-      // shop without branches: none (NOT_DELIVERED_HERE: no branch covers the area; OUT_OF_STOCK: none has it all)
-      const branch = await pickBranch(tx, storeKey, where.area, lines.map((l) => ({ id: l.id, qty: l.qty })));
+      // The branch it goes out from (Mart): of the branches that deliver to the address (its area, and its pin within a
+      // radius), the open and nearest one with everything in stock; a shop without branches: none (NOT_DELIVERED_HERE:
+      // none delivers there; OUT_OF_STOCK: none has it all)
+      const pin = where.address as { lat?: unknown; lng?: unknown };
+      const coord = (v: unknown) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+      const spot = await completeSpot(tx, { area: where.area, lat: coord(pin.lat), lng: coord(pin.lng) });
+      const branch = await pickBranch(tx, storeKey, spot, lines.map((l) => ({ id: l.id, qty: l.qty })));
       if (branch.short.length) throw new ShopError("OUT_OF_STOCK", "Not enough in stock", { items: branch.short });
       const branchId = branch.id;
+      // Delivered now: from a branch that's open (Mart step 3)
+      if (b.delivery.type === "now" && branch.branch && !branch.branch.openNow)
+        throw new AppError("NOW_UNAVAILABLE", "The shop's branch that delivers here is closed now: choose a delivery time");
+      // The fee by the branch's distance; delivered now, the arrival time it's given
+      const km = branch.branch?.distanceKm ?? null;
+      const eta = b.delivery.type === "now" ? etaOf(store, branch.branch, km) : null;
 
-      const totals = cartTotals(lines.map((l) => ({ price: Number(l.price), qty: l.qty })), b.delivery.type, w.settings);
+      const totals = cartTotals(totalsLines(lines), b.delivery.type, w.settings, km);
       const minOrder = Number(store.min_order);
       if (belowMinOrder(totals.subtotal, minOrder))
         throw new ShopError("BELOW_MIN_ORDER", `The minimum order is QAR ${minOrder}`, { minOrder, subtotal: totals.subtotal }, {
@@ -893,9 +1161,31 @@ export const placeRoute = route(async ({ req, member, locale }) =>
       if (b.expectTotal !== undefined && Math.abs(b.expectTotal - totals.total) > 0.005) throw new ShopError("PRICE_CHANGED", "The total has changed", { total: totals.total, subtotal: totals.subtotal, fee: totals.fee });
 
       const row = await queryOne<{ id: string; ref: string }>(
-        `INSERT INTO shop_orders (member_id, delivery_type, delivery_day, delivery_slot, booking_id, address, area_key, contact_phone, notes, subtotal, fee, total, pay_method, payment_status, idempotency_key, store_key, branch_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id, ref`,
-        [member.id, b.delivery.type, day, slot, bookingId, JSON.stringify(where.address), where.area, b.contactPhone || where.phone, b.notes || null, totals.subtotal, totals.fee, totals.total, b.payMethod, paymentOnPlace(b.payMethod), key, storeKey, branchId],
+        `INSERT INTO shop_orders (member_id, delivery_type, delivery_day, delivery_slot, booking_id, address, area_key, contact_phone, notes, subtotal, fee, total, pay_method, payment_status, idempotency_key, store_key, branch_id,
+                                  distance_km, eta_min, eta_max)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) RETURNING id, ref`,
+        [
+          member.id,
+          b.delivery.type,
+          day,
+          slot,
+          bookingId,
+          JSON.stringify(where.address),
+          where.area,
+          b.contactPhone || where.phone,
+          b.notes || null,
+          totals.subtotal,
+          totals.fee,
+          totals.total,
+          b.payMethod,
+          paymentOnPlace(b.payMethod),
+          key,
+          storeKey,
+          branchId,
+          km,
+          eta?.min ?? null,
+          eta?.max ?? null,
+        ],
         tx,
       );
       const id = row!.id;
@@ -919,7 +1209,7 @@ export const placeRoute = route(async ({ req, member, locale }) =>
       const ordered = [cart, lines.map((l) => l.id), lines.map((l) => l.qty)];
       await tx.query(`DELETE FROM shop_cart_lines l USING unnest($2::uuid[], $3::int[]) AS o(product_id, qty) WHERE l.cart_id = $1 AND l.product_id = o.product_id AND l.qty <= o.qty`, ordered);
       await tx.query(`UPDATE shop_cart_lines l SET qty = l.qty - o.qty FROM unnest($2::uuid[], $3::int[]) AS o(product_id, qty) WHERE l.cart_id = $1 AND l.product_id = o.product_id`, ordered);
-      await noticeShopCustomer(tx, member.id, "shop_placed", { ref: row!.ref, when: windowLabel(day, slot), visit: !!bookingId }, id);
+      await noticeShopCustomer(tx, member.id, "shop_placed", { ref: row!.ref, when: deliveryLabel(b.delivery.type, day, slot, { min: eta?.min ?? null, max: eta?.max ?? null }), visit: !!bookingId }, id);
       await noticeShopCompany(tx, "shop_new", { id, ref: row!.ref });
       return id;
     });
@@ -1095,18 +1385,36 @@ const searchQuery = z.object({
   store: storeField,
   page: z.preprocess(blank, z.coerce.number().int().min(1).max(10_000).default(1)),
   pageSize: z.preprocess(blank, z.coerce.number().int().min(1).max(30).default(30)),
+  // Where the customer is (Mart step 3): each shop's branch near them, its stock, distance, arrival time and fee
+  ...spotFields,
 });
 
-// GET /api/v1/shop/search?q&store&page&pageSize (public) -> { shops, products, total, page, pages } (total, page, pages: the products')
+/** A search's products per shop: the first few of each (in stock and best sellers first) and how many match */
+const GROUP_SIZE = 6;
+
+// GET /api/v1/shop/search?q&store&page&pageSize&addressId|lat&lng|area (public) -> { shops, groups, others, products, total, page, pages }
+//   (total, page, pages: the products'). From the Shop page (no `store`), grouped by shop (Mart step 3): a shop whose name was typed first (its
+//   card and its products), then every shop that sells what was typed (its card, its first matching products, how many); `others`: the other
+//   shops near the customer when a shop's name was typed. With a location: each shop's branch near the customer and its stock.
 export const searchRoute = publicRoute(
   async ({ req, locale }) => {
     const q = parseQuery(req, searchQuery);
     const store = q.store ? await storeFor(q.store) : null;
-    if (!(await shopOpen(db))) return ok({ shops: [], products: [], total: 0, page: q.page, pages: 1 });
+    if (!(await shopOpen(db))) return ok({ shops: [], groups: [], others: [], products: [], total: 0, page: q.page, pages: 1 });
+    const spot = await spotFrom(req, q);
+    const live = store ? [store] : await queryRows<StoreRow>(`${STORE_SELECT} AND ${storeLive("s")} ORDER BY s.sort_order, s.name_en`);
+    const { branches } = await branchesFor(live.map((s) => s.key), spot);
+    const sel = productSelect(branches);
     const like = likePattern(normalizeSearch(q.q));
     const match = ["p.name_en", "p.name_ar", "p.search_words", "c.name_en", "c.name_ar"].map((c) => `${normSql(c)} LIKE $1`).join(" OR ");
-    const where = `${PRODUCT_SELECT} AND ($2::text IS NULL OR p.store_key = $2) AND (${match})`;
-    const [rows, count, shops] = await Promise.all([
+    const where = `${sel.sql} AND ($2::text IS NULL OR p.store_key = $2) AND (${match})`;
+    const grouped = (sql: string, values: unknown[]) =>
+      queryRows<ProductRow & { g_total: number }>(
+        `SELECT * FROM (SELECT y.*, row_number() OVER (PARTITION BY y.store_key ORDER BY (y.stock > 0) DESC, y.best_seller DESC, y.shelf_order, y.name_en) AS g_rank,
+                count(*) OVER (PARTITION BY y.store_key)::int AS g_total FROM (${leadsOnly(sql)}) y) z WHERE z.g_rank <= ${GROUP_SIZE}`,
+        values,
+      );
+    const [rows, count, named, matched] = await Promise.all([
       // One of each product's sizes and packs
       queryRows<ProductRow>(`${leadsOnly(where)} ORDER BY (p.stock > 0) DESC, p.best_seller DESC, p.store_order, p.shelf_order, p.name_en LIMIT $3 OFFSET $4`, [
         like,
@@ -1122,9 +1430,40 @@ export const searchRoute = publicRoute(
               ORDER BY s.sort_order, s.name_en LIMIT 10`,
             [like],
           ),
+      store ? Promise.resolve([] as Array<ProductRow & { g_total: number }>) : grouped(where, [like, null]),
     ]);
     const total = count?.n ?? 0;
-    return ok({ shops: await presentStores(shops, locale, true), products: await presentProducts(rows, locale), total, page: q.page, pages: Math.max(1, Math.ceil(total / q.pageSize)) });
+    // A shop whose name was typed and has no product matching: its own first products
+    const namedOnly = named.filter((s) => !matched.some((m) => m.store_key === s.key));
+    const theirs = namedOnly.length ? await grouped(`${sel.sql} AND p.store_key = ANY($1::text[])`, [namedOnly.map((s) => s.key)]) : [];
+    const inGroups = [...named, ...live.filter((s) => !named.some((n) => n.key === s.key) && matched.some((m) => m.store_key === s.key))];
+    const [cards, all, others] = await Promise.all([
+      presentStores(inGroups, locale, spot),
+      presentProducts([...matched, ...theirs], locale),
+      named.length ? presentStores(live.filter((s) => !inGroups.some((g) => g.key === s.key)), locale, spot) : Promise.resolve([] as ShopCard[]),
+    ]);
+    const products = [...matched, ...theirs];
+    const groupOf = (c: ShopCard) => {
+      const mine = products.flatMap((p, i) => (p.store_key === c.id ? [{ p, shown: all[i] }] : []));
+      return { store: c, products: mine.map((x) => x.shown), total: mine[0]?.p.g_total ?? 0, nameMatch: named.some((n) => n.key === c.id) };
+    };
+    const namedCards = cards.filter((c) => named.some((n) => n.key === c.id));
+    const rest = listOrder(cards.filter((c) => !named.some((n) => n.key === c.id)));
+    return ok({
+      shops: namedCards.map(shortCard),
+      /**
+       * By shop (from the Shop page): the shops whose name matched first, then the ones that sell what was typed (with a
+       * location: the ones that deliver to the customer nearest first): { store (as GET /shop/stores), products (the first
+       * 6), total (how many match), nameMatch }
+       */
+      groups: [...namedCards, ...rest].map(groupOf),
+      /** The other shops near the customer, when a shop's name was typed ("other marts near you") */
+      others: listOrder(others),
+      products: await presentProducts(rows, locale),
+      total,
+      page: q.page,
+      pages: Math.max(1, Math.ceil(total / q.pageSize)),
+    });
   },
-  { empty: { shops: [], products: [], total: 0, page: 1, pages: 1 } },
+  { empty: { shops: [], groups: [], others: [], products: [], total: 0, page: 1, pages: 1 } },
 );

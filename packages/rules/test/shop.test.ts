@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  arrivalMinutes,
   cartTotals,
   companyCanReject,
   customerCanCancel,
   deliveryDays,
   deliverySteps,
+  deliveryLabel,
+  distanceFee,
+  distanceKm,
   nextDayWindow,
   paymentOnCancel,
   paymentOnDeliver,
@@ -122,4 +126,50 @@ test("the delivery's steps in the Team app, the customer's timeline and the rece
   assert.equal(cancelled.at(-1)?.current, true);
 
   assert.deepEqual([shopReceiptReady("delivered", "collected"), shopReceiptReady("confirmed", "paid"), shopReceiptReady("confirmed", "due"), shopReceiptReady("cancelled", "paid")], [true, true, false, false]);
+});
+
+// ---------------------------------------------------------------- Cleany Mart, step 3
+
+test("Mart step 3: the distance between two pins, the arrival time from a branch, the fee by distance", () => {
+  // Al Sadd to West Bay: about 5 km as the crow flies
+  const km = distanceKm({ lat: 25.2849, lng: 51.4925 }, { lat: 25.3218, lng: 51.5284 });
+  assert.ok(km > 5 && km < 5.6, String(km));
+  assert.equal(distanceKm({ lat: 25.3, lng: 51.5 }, { lat: 25.3, lng: 51.5 }), 0);
+  // 20 minutes to prepare, 6 km at 30 km/h (12), 10 at the door: 42 -> 45–60
+  assert.deepEqual(arrivalMinutes(20, 6), { min: 45, max: 60 });
+  assert.deepEqual(arrivalMinutes(0, 0), { min: 10, max: 25 });
+  // QAR 12 up to 3 km, QAR 2 for each km more or part of one; no price per km, or no distance: the same fee
+  const s = { ...SHOP_DEFAULTS, fee: 12, feeBaseKm: 3, feePerKm: 2 };
+  assert.deepEqual([distanceFee(s, 2.5), distanceFee(s, 3), distanceFee(s, 3.01), distanceFee(s, 7.4), distanceFee(s, null), distanceFee(SHOP_DEFAULTS, 40)], [12, 12, 14, 22, 12, 10]);
+  const saved = readShopSettings({ fee: 12, fee_base_km: 3, fee_per_km: 2, deliver_now: true });
+  assert.deepEqual([saved.feeBaseKm, saved.feePerKm, saved.deliverNow], [3, 2, true]);
+  assert.deepEqual([SHOP_DEFAULTS.feePerKm, SHOP_DEFAULTS.deliverNow], [0, false], "by default: the same fee anywhere, no delivering now");
+});
+
+test("Mart step 3: the cart's discount (the prices before offers), the fee by distance and struck through when free; delivered now", () => {
+  const s = { ...SHOP_DEFAULTS, fee: 12, feeBaseKm: 3, feePerKm: 2, freeOver: 100 };
+  const lines = [
+    { price: 11, qty: 2 },
+    { price: 16, wasPrice: 20, qty: 2 },
+  ];
+  const near = cartTotals(lines, "now", s, 1.2);
+  assert.deepEqual([near.subtotal, near.subtotalBefore, near.discount, near.fee, near.feeBefore, near.total], [54, 62, 8, 12, 12, 66]);
+  const far = cartTotals(lines, "window", s, 6.5);
+  assert.deepEqual([far.fee, far.feeBefore, far.total], [20, 20, 74]);
+  const free = cartTotals([{ price: 60, qty: 2 }], "now", s, 6.5);
+  assert.deepEqual([free.fee, free.feeBefore, free.discount], [0, 20, 0], "free from QAR 100: the fee struck through");
+  assert.deepEqual([cartTotals(lines, "standard", s, 6.5).feeBefore, cartTotals(lines, "visit", s).feeBefore], [0, 0]);
+});
+
+test("Mart step 3: an order delivered now: its words, and its tracking against the arrival time it was given", () => {
+  assert.deepEqual(deliveryLabel("now", "2026-11-22", null, { min: 35, max: 50 }), { en: "As soon as possible (35–50 min)", ar: "في أقرب وقت (35–50 دقيقة)" });
+  assert.deepEqual(deliveryLabel("window", "2026-11-21", "w14"), windowLabel("2026-11-21", "w14"));
+  const placedAt = at("2026-11-22T10:00:00Z");
+  const base = { deliveryType: "now", day: "2026-11-22", slot: null, deliveredAt: null, placedAt, etaMax: 50 };
+  const waiting = trackOrder({ ...base, status: "confirmed", outAt: null }, at("2026-11-22T10:20:00Z"));
+  assert.deepEqual([waiting.phase, waiting.eta, waiting.etaMin, waiting.late], ["waiting", "2026-11-22T10:50:00.000Z", 30, false]);
+  const driving = trackOrder({ ...base, status: "out_for_delivery", outAt: at("2026-11-22T10:30:00Z") }, at("2026-11-22T10:40:00Z"));
+  assert.deepEqual([driving.phase, driving.eta, driving.etaMin, driving.late], ["driving", "2026-11-22T10:50:00.000Z", 10, false]);
+  const late = trackOrder({ ...base, status: "confirmed", outAt: null }, at("2026-11-22T11:05:00Z"));
+  assert.deepEqual([late.phase, late.late, late.etaMin], ["waiting", true, 15]);
 });

@@ -3,6 +3,28 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## Cleany Mart, delivery 3 (22 November)
+
+From your app flow ("Cleaning Items Shop – App Screens & User Flow") and the decisions of 22 November.
+
+| Item | Done |
+| --- | --- |
+| The delivery address at the top; the list follows it | Every Mart call takes `addressId`, or `lat` & `lng`, or `area`; README §4.13 |
+| Big brands near you | `GET /shop/mart` → `brands` (each shop's `bigBrand`, set by Cleany) |
+| All stores: branch and distance, delivery time and fee, offer badge | Each shop's `branch`, `distanceKm`, `eta`, `deliveryFee`, `offerPct`; filters from `offerPct`/`promo`, `freeDelivery`, `eta` |
+| Closed stores at the bottom, "Opens tomorrow at 7:00 AM", the count of open ones | The lists' order, `opensAt`, the Mart page's `openCount` |
+| All shops, nearest first; without a location, all of Qatar | The lists' order: delivering and open by distance, then closed, then the ones that don't deliver there |
+| A shop's page: the branch, time, fee, minimum; its categories | `GET /shop?store=…` with the location: `store.branch`, `eta`, `deliveryFee`, `minOrder`; each shop's own `categories` |
+| The branch's own stock | The catalogue, the product page, search and the cart, with the location |
+| Search: a shop's name, or a product across shops; inside a shop or category | `GET /shop/search` → `groups`, `others`; `GET /shop?store=…&q=` (and `&category=`) |
+| Cart: old price struck through, Discount, Free delivery struck through | Lines' `wasPrice`; the cart's `subtotalBefore`, `discount`, `feeBefore` |
+| The delivery fee from the distance (the ? sheet) | `deliveryFee` and the cart's `fee` by distance from the branch |
+| Checkout: "Arriving in 20–40 mins" | `GET /shop/delivery` → `now`; `POST /shop/orders { delivery: { type: "now" } }`; the order's `delivery.eta` |
+| The branch picked from the address; asking before clearing the cart | `GET /shop/cart?addressId=…` → `branch`, `deliversHere` (false: ask), `DELETE /shop/cart` |
+| Each company's own categories and subcategories | Companies API `/shop/categories`; the app's `categories` are the shop's |
+
+Next: the order's steps, the delivery photo and the live map with Socket.IO (delivery 4).
+
 ## Cleany Mart, delivery 2 (22 November)
 
 | Item | Done |
@@ -15,8 +37,7 @@ first: it explains the APIs, the flows and what changed.
 | Cleany's review | A product waiting for Cleany's review, or hidden by Cleany, isn't shown (`PRODUCT_NOT_FOUND`) and leaves baskets |
 | Shop owners: details, sizes, photos, branch stock, import | Companies API products' new fields, `variantOf`, `/gallery`, `branch` on stock, `/shop/products/import-template`, `/shop/products/import` |
 
-Next: roles and drivers (3); the order's new steps and the delivery photo (4); the live map and arrival time (5);
-returns and reports (6).
+Next: delivery 3 above.
 
 ## Cleany Mart, delivery 1 (22 November)
 

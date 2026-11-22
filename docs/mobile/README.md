@@ -415,12 +415,38 @@ companies' shops, each with its own categories and products. One shop per basket
 - **Only shops in the app** are listed: active, and their company onboarded and active. A suspended or closed shop
   disappears from the lists, its page answers `STORE_NOT_FOUND`, its products leave baskets' totals; the customer's
   past and open orders from it still show.
-- **Delivery areas:** a shop delivers from its branches; `?area=` (the chosen address's area key) on `/shop/stores`
-  and `/shop/mart` gives each shop `deliversHere` (null without `area`): grey out the ones that don't. Checkout refuses
-  with `NOT_DELIVERED_HERE` when none of its branches covers the address's area; the order shows `branch { name }`.
-- **A shop's page:** `GET /shop?store=…`: `categories` are the shop's own, in its order, each with `subcategories`
-  (`{ id, name, products }`, only the ones with products); `&subcategory=<id>` lists that subcategory's products;
-  each product has `subcategory` (`{ id, name }` or null).
+- **Where the customer is** (delivery 3): send it on every Mart call: `addressId` (a saved address, signed in), or
+  `lat` & `lng` (the phone's location or a pin; its area comes from the areas' outlines), or `area`. A shop delivers
+  from its branches: a branch delivers to its delivery areas and, with a radius, within so many km of its pin; the one
+  that serves the customer is open, then nearest. Without a location everything works as before (no distance; the
+  shop's own arrival time and fee).
+- **The shops near you** (delivery 3): `GET /shop/mart` and `GET /shop/stores` list every shop in the app, open first
+  and closed ones at the bottom (`opensAt`: "Opens tomorrow at 7:00 AM"); with a location, the ones that deliver
+  there nearest first and the others last. Each shop: `branch { id, name, distanceKm, openNow }`, `distanceKm`,
+  `deliversHere` (false: grey it out; null without a location), `eta { min, max }` (from the branch: its preparation,
+  the drive, the door), `deliveryFee` (by distance), `offerPct` ("20% OFF"), `freeDelivery` and `bigBrand`; the
+  filters Offers, Free delivery and Under 30 mins work on these. The Mart page adds `brands` ("Big brands near you")
+  and `openCount` (the count above the list). Checkout refuses with `NOT_DELIVERED_HERE` when none of its branches
+  delivers to the address; the order shows `branch { name }`.
+- **A shop's page:** `GET /shop?store=…`: `categories` are the shop's own (each shop makes its own: delivery 3), in
+  its order, each with `subcategories` (`{ id, name, products }`, only the ones with products); `&subcategory=<id>`
+  lists that subcategory's products; each product has `category` (the shop's key) and `subcategory` (`{ id, name }`
+  or null). With a location, `store` has the branch, distance, arrival time and fee, and each product's `stock` is
+  that branch's (also on `GET /shop/products/{id}`).
+- **Search from the Shop page** (delivery 3): `GET /shop/search?q` → `groups` by shop: a shop whose name was typed
+  first (`nameMatch: true`, with its products), then every shop that sells what was typed, nearest first; each
+  `{ store, products (the first 6), total, nameMatch }`. `others`: the other shops near you when a shop's name was
+  typed. Inside a shop or a category, keep `GET /shop?store=…&q=…` (and `&category=`).
+- **The cart and checkout** (delivery 3): the cart and quote have `subtotalBefore` and `discount` (the Discount line,
+  shown when above 0) and `feeBefore` (the normal fee, struck through when `fee` is 0: "QAR 9.00 Free"). With the
+  address (`GET /shop/cart?addressId=…`, `POST /shop/quote { …, addressId }`): `branch`, `distanceKm`, the fee by
+  distance, `eta` and each line's `short` against the branch's stock. When the customer changes the address, read the
+  cart with the new one: `deliversHere` false means asking before emptying the basket (`DELETE /shop/cart`); the
+  quote refuses it with `NOT_DELIVERED_HERE` (the cart in `data`). Checkout's "Arriving in 20–40 mins":
+  `GET /shop/delivery?store=…&addressId=…` → `now { offered, available, eta, why }` (why not: not_offered · closed ·
+  not_delivered_here), then `POST /shop/orders { delivery: { type: "now" }, addressId, … }` (`NOW_UNAVAILABLE`
+  otherwise). The order keeps `delivery.eta` (minutes from when it was placed), its label is "As soon as possible
+  (35–50 min)" and `tracking` counts down to it. Shops that don't deliver now keep the day-and-time windows.
 - **Sizes and packs** (delivery 2): a product that comes in several sizes (1 L, 5 L…) is listed once in `GET /shop`,
   `GET /shop/search` and the app's search: `sizes` (how many; 1: this one only) and `priceFrom` (the lowest, "from
   QAR 12"; null: one size). The one listed matches the filters (in stock first). On the product page,
@@ -959,6 +985,19 @@ opening stock and stock changes, each branch's stock in `GET /shop/products/{id}
 `moves`; `GET /shop/products/import-template` and `POST /shop/products/import` (an Excel or CSV file, checked then
 applied). The company is told when Cleany approves, turns down or hides one of its products (`shop_product_review`)
 and when a product's stock gets low (`shop_low_stock`).
+
+### Cleany Mart, delivery 3: the shops near you, each shop's categories, delivered now (22 November)
+
+The App API (§4.13): where the customer is (`addressId`, `lat` & `lng`, or `area`) on the Mart's calls; the shops
+nearest first with their branch, distance, arrival time, fee by distance, `offerPct`, `freeDelivery`, `bigBrand`
+(and the Mart page's `brands` and `openCount`); the branch's stock in the catalogue, the product page, search and the
+cart; search grouped by shop (`groups`, `others`); the cart's `subtotalBefore`, `discount`, `feeBefore`, `branch`,
+`distanceKm`, `eta`, `deliversHere`, and `DELETE /shop/cart`; `GET /shop/delivery` → `now`; orders delivered now
+(`delivery.type: "now"`, `delivery.eta`, `NOW_UNAVAILABLE`). Each shop's categories are its own (a category's key is
+the shop's; one switched off, or hidden by Cleany, takes its products out of the app). The Companies API: a shop's own
+categories (`/shop/categories`: add, change, order, photo, remove; `/shop/store-categories` is gone), branches'
+`radiusKm`, orders' `delivery.eta` and `distanceKm`, the new `now` delivery type. The sample shop "Sidra Mart" has its
+own categories, delivers now within 15 km of its Al Sadd branch, and charges QAR 12 up to 3 km, then QAR 2 a km.
 
 ## 9. What comes next
 

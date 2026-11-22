@@ -27,6 +27,8 @@ import { shopService } from "@/services/shop.service";
 // "free in 2-3 days", the most of one product per order, how many orders a delivery window takes and the days without
 // delivery; the next 7 days' windows with their orders; and the drivers with their van and phone. Each shop has its
 // own settings (C170: `?store=lulu`); the drivers are Cleany's shop's (a partner shop delivers with its own team).
+// Cleany Mart (step 3): the fee by distance (the fee covers so many km from the branch, each km more adds so much) and
+// delivering now ("arriving in 20–40 min").
 
 const SLOT_LABEL = { w10: "10–14", w14: "14–18", w18: "18–21" };
 
@@ -62,6 +64,9 @@ export function DeliveryView() {
       shopService.saveSettings({
         store,
         fee: Number(v.fee),
+        feeBaseKm: Number(v.feeBaseKm) || 0,
+        feePerKm: Number(v.feePerKm) || 0,
+        deliverNow: v.deliverNow,
         freeOver: Number(v.freeOver),
         freeAll: v.freeAll,
         standardDays: Number(v.standardDays),
@@ -95,7 +100,7 @@ export function DeliveryView() {
 
   const set = (k) => (e) => setV((x) => ({ ...x, [k]: e.target.value }));
   const changed = JSON.stringify(v) !== JSON.stringify(Object.fromEntries(Object.entries(data.settings).map(([k, x]) => [k, typeof x === "number" ? String(x) : x])));
-  const valid = ["fee", "freeOver", "maxPerProduct"].every((k) => v[k] !== "" && Number(v[k]) >= 0) && Number(v.maxPerProduct) >= 1;
+  const valid = ["fee", "freeOver", "maxPerProduct", "feeBaseKm", "feePerKm"].every((k) => v[k] !== "" && Number(v[k]) >= 0) && Number(v.maxPerProduct) >= 1 && Number(v.feeBaseKm) <= 100 && Number(v.feePerKm) <= 100;
   const dayLabel = (day) => format.dateTime(new Date(`${day}T00:00:00Z`), { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 
   return (
@@ -112,6 +117,19 @@ export function DeliveryView() {
               <Field label={t("freeOver")} htmlFor="sd-free" hint={t("freeOverHint")}>
                 <Input id="sd-free" type="number" min="0" step="1" value={v.freeOver} onChange={set("freeOver")} />
               </Field>
+              <Field label={t("feeBaseKm")} htmlFor="sd-basekm" hint={t("feeBaseKmHint")}>
+                <Input id="sd-basekm" type="number" min="0" max="100" step="0.5" value={v.feeBaseKm} onChange={set("feeBaseKm")} />
+              </Field>
+              <Field label={t("feePerKm")} htmlFor="sd-perkm" hint={t("feePerKmHint")}>
+                <Input id="sd-perkm" type="number" min="0" max="100" step="0.5" value={v.feePerKm} onChange={set("feePerKm")} />
+              </Field>
+              <div className="flex items-center justify-between gap-3 sm:col-span-2">
+                <div>
+                  <p className="text-ink text-[13.5px]">{t("deliverNow")}</p>
+                  <p className="text-muted text-[12px]">{t("deliverNowText")}</p>
+                </div>
+                <Switch checked={v.deliverNow} onChange={(on) => setV((x) => ({ ...x, deliverNow: on }))} label={t("deliverNow")} disabled={!manage} />
+              </div>
               <div className="flex items-center justify-between gap-3 sm:col-span-2">
                 <div>
                   <p className="text-ink text-[13.5px]">{t("freeAll")}</p>

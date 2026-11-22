@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
-import { AlertCircle, ArrowDown, ArrowUp, CheckCircle2, CircleDashed, MapPin, Pencil, Plus, Trash2, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, CircleDashed, MapPin, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,19 +19,17 @@ import { cn } from "@/lib/cn";
 
 // Cleany Mart, step 1 (docs/mart/README.md), shared by the main dashboard (Cleany Shop -> Shops: any shop, through the
 // Dashboard API) and a partner's company dashboard (Shop: its own shops, through the Companies API): a shop's branches
-// (where it delivers from: an order goes to the first branch whose delivery areas cover the address's area), its own
-// categories (chosen from Cleany's list, in its order, some hidden) with its subcategories, and where it stands
-// (setup · active · suspended · closed, and what it still needs before it can be active).
+// (where it delivers from: an order goes to the first branch whose delivery areas cover the address's area) and where
+// it stands (setup · active · suspended · closed, and what it still needs before it can be active). Its own categories
+// and subcategories: mart-categories.js.
 //
-// `api`: { key, areas(), branches(store), createBranch(body), saveBranch({ id, ...body }), removeBranch(id),
-//   storeCategories(store), saveStoreCategories({ store, categories }), createSubcategory(body), saveSubcategory({ id, ...body }),
-//   removeSubcategory(id) }
+// `api`: { key, areas(), branches(store), createBranch(body), saveBranch({ id, ...body }), removeBranch(id) }
 
 const pick = (locale, en, ar) => (locale === "ar" ? ar || en : en);
 export const STATUS_TONE = { setup: "neutral", active: "success", suspended: "warning", closed: "danger" };
 
 /** Which shop a dialog works on, when there are several */
-function StorePicker({ stores, value, onChange }) {
+export function StorePicker({ stores, value, onChange }) {
   const t = useTranslations("shop.mart");
   const locale = useLocale();
   if (!stores || stores.length < 2) return null;
@@ -157,7 +155,7 @@ export function StoreStatusDialog({ store, save, onClose }) {
 
 // ---------------------------------------------------------------- branches
 
-const blankBranch = { nameEn: "", nameAr: "", area: "", address: "", lat: "", lng: "", phone: "", allAreas: true, zones: [], allDay: true, opensAt: "08:00", closesAt: "22:00", prepMinutes: "20", main: false, active: true };
+const blankBranch = { nameEn: "", nameAr: "", area: "", address: "", lat: "", lng: "", radiusKm: "", phone: "", allAreas: true, zones: [], allDay: true, opensAt: "08:00", closesAt: "22:00", prepMinutes: "20", main: false, active: true };
 const fromBranch = (b) => ({
   nameEn: b.nameEn,
   nameAr: b.nameAr ?? "",
@@ -165,6 +163,7 @@ const fromBranch = (b) => ({
   address: b.address ?? "",
   lat: b.location ? String(b.location.lat) : "",
   lng: b.location ? String(b.location.lng) : "",
+  radiusKm: b.radiusKm === null || b.radiusKm === undefined ? "" : String(b.radiusKm),
   phone: b.phone ?? "",
   allAreas: b.zones.length === 0,
   zones: b.zones.map((z) => z.key),
@@ -234,7 +233,8 @@ export function BranchesDialog({ api, stores, initialStore, manage = true, onClo
                       {[b.area ? areaName(b.area) : null, b.address || null, b.phone].filter(Boolean).join(" · ") || "—"}
                     </p>
                     <p className="text-muted text-[13px]">
-                      {t("deliversTo")}: {b.zones.length ? b.zones.map(areaName).join("، ") : t("allAreas")} · {b.opensAt ? `${b.opensAt}–${b.closesAt}` : t("allDay")} ·{" "}
+                      {t("deliversTo")}: {b.zones.length ? b.zones.map(areaName).join("، ") : t("allAreas")}
+                      {b.radiusKm ? ` · ${t("withinKm", { km: b.radiusKm })}` : ""} · {b.opensAt ? `${b.opensAt}–${b.closesAt}` : t("allDay")} ·{" "}
                       {t("prepMinutesShort", { n: b.prepMinutes })}
                       {b.openOrders > 0 && ` · ${t("openOrders", { n: b.openOrders })}`}
                     </p>
@@ -287,6 +287,7 @@ function BranchForm({ api, store, item, areas, onDone }) {
         area: v.area || null,
         address: v.address.trim(),
         location: pin,
+        radiusKm: v.radiusKm.trim() === "" ? null : Number(v.radiusKm),
         phone: v.phone.trim(),
         zones: v.allAreas ? [] : v.zones,
         opensAt: v.allDay ? null : v.opensAt,
@@ -305,7 +306,10 @@ function BranchForm({ api, store, item, areas, onDone }) {
     onError: (err) => toast.error(errorMessage(err)),
   });
   const pinOk = (!v.lat.trim() && !v.lng.trim()) || (Number.isFinite(Number(v.lat)) && Number.isFinite(Number(v.lng)) && v.lat.trim() && v.lng.trim());
-  const ready = v.nameEn.trim() && pinOk && (v.allAreas || v.zones.length > 0);
+  const hasPin = Boolean(v.lat.trim() && v.lng.trim());
+  const radius = v.radiusKm.trim();
+  const radiusOk = radius === "" || (Number(radius) >= 0.5 && Number(radius) <= 100 && hasPin);
+  const ready = v.nameEn.trim() && pinOk && radiusOk && (v.allAreas || v.zones.length > 0);
 
   return (
     <form noValidate className="flex flex-col gap-4" onSubmit={(e) => (e.preventDefault(), ready && save.mutate())}>
@@ -337,6 +341,9 @@ function BranchForm({ api, store, item, areas, onDone }) {
         </Field>
         <Field label={t("lng")} htmlFor="br-lng">
           <Input id="br-lng" inputMode="decimal" value={v.lng} onChange={set("lng")} dir="ltr" placeholder="51.4925" />
+        </Field>
+        <Field label={t("radiusKm")} htmlFor="br-radius" hint={radius && !hasPin ? t("radiusNeedsPin") : t("radiusHint")} className="sm:col-span-2">
+          <Input id="br-radius" type="number" min="0.5" max="100" step="0.5" inputMode="decimal" value={v.radiusKm} onChange={set("radiusKm")} className="w-32" aria-invalid={radius !== "" && !radiusOk} />
         </Field>
       </div>
       <div className="border-line rounded-xl border p-3">
@@ -392,179 +399,4 @@ function BranchForm({ api, store, item, areas, onDone }) {
       </div>
     </form>
   );
-}
-
-// ---------------------------------------------------------------- the shop's categories and subcategories
-
-export function StoreCategoriesDialog({ api, stores, initialStore, manage = true, onClose }) {
-  const t = useTranslations("shop.mart");
-  const tc = useTranslations("common");
-  const [store, setStore] = useState(initialStore ?? stores?.[0]?.key ?? "");
-  const view = useQuery({ queryKey: [api.key, "store-categories", store], queryFn: () => api.storeCategories(store), enabled: Boolean(store) });
-  return (
-    <Dialog open onClose={onClose} title={t("categories")} description={t("categoriesText")} closeLabel={tc("close")} wide>
-      <div className="mb-3">
-        <StorePicker stores={stores} value={store} onChange={setStore} />
-      </div>
-      {view.isPending ? (
-        <div className="grid h-40 place-items-center">
-          <Spinner label={tc("loading")} />
-        </div>
-      ) : view.isError ? (
-        <StateMessage icon={AlertCircle} title={t("loadFailed")} />
-      ) : (
-        <CategoriesEditor key={store + view.dataUpdatedAt} api={api} store={store} view={view.data} manage={manage} onClose={onClose} />
-      )}
-    </Dialog>
-  );
-}
-
-function CategoriesEditor({ api, store, view, manage, onClose }) {
-  const t = useTranslations("shop.mart");
-  const tc = useTranslations("common");
-  const locale = useLocale();
-  const errorMessage = useErrorMessage();
-  const queryClient = useQueryClient();
-  const [rows, setRows] = useState(() => view.categories.map((c) => ({ ...c })));
-  const [adding, setAdding] = useState("");
-  const [subFor, setSubFor] = useState(null);
-  const [sub, setSub] = useState({ nameEn: "", nameAr: "" });
-  const refresh = () => queryClient.invalidateQueries({ queryKey: [api.key] });
-  const save = useMutation({
-    mutationFn: () => api.saveStoreCategories({ store, categories: rows.map((r) => ({ key: r.key, hidden: r.hidden })) }),
-    onSuccess: () => {
-      toast.success(t("categoriesSaved"));
-      refresh();
-      onClose();
-    },
-    onError: (err) => toast.error(errorMessage(err)),
-  });
-  const addSub = useMutation({
-    mutationFn: (category) => api.createSubcategory({ store, category, nameEn: sub.nameEn.trim(), nameAr: sub.nameAr.trim() }),
-    onSuccess: () => {
-      toast.success(t("subAdded"));
-      setSub({ nameEn: "", nameAr: "" });
-      setSubFor(null);
-      refresh();
-    },
-    onError: (err) => toast.error(errorMessage(err)),
-  });
-  const removeSub = useMutation({ mutationFn: (id) => api.removeSubcategory(id), onSuccess: refresh, onError: (err) => toast.error(errorMessage(err)) });
-  const move = (i, d) =>
-    setRows((list) => {
-      const next = [...list];
-      const [r] = next.splice(i, 1);
-      next.splice(i + d, 0, r);
-      return next;
-    });
-  const unchosen = view.cleany.filter((c) => !rows.some((r) => r.key === c.key));
-  const dirty = JSON.stringify(rows.map((r) => [r.key, r.hidden])) !== JSON.stringify(view.categories.map((c) => [c.key, c.hidden]));
-
-  return (
-    <div className="flex flex-col gap-3">
-      {!rows.length && <p className="text-muted text-[13px]">{t("noCategories")}</p>}
-      <ul className="flex flex-col gap-2">
-        {rows.map((r, i) => (
-          <li key={r.key} className={cn("border-line rounded-xl border p-3", r.hidden && "bg-paper/60")}>
-            <div className="flex flex-wrap items-center gap-2">
-              {manage && (
-                <div className="flex flex-col">
-                  <button type="button" className="text-muted hover:text-ink disabled:opacity-30" disabled={i === 0} onClick={() => move(i, -1)} aria-label={t("moveUp")}>
-                    <ArrowUp className="size-4" aria-hidden />
-                  </button>
-                  <button type="button" className="text-muted hover:text-ink disabled:opacity-30" disabled={i === rows.length - 1} onClick={() => move(i, 1)} aria-label={t("moveDown")}>
-                    <ArrowDown className="size-4" aria-hidden />
-                  </button>
-                </div>
-              )}
-              <p className="text-ink font-medium">{pick(locale, r.nameEn, r.nameAr)}</p>
-              <span className="text-muted text-[12px]">{t("productsCount", { count: r.allProducts ?? 0 })}</span>
-              {r.cleanyOff && <Badge tone="warning">{t("cleanyOff")}</Badge>}
-              {manage && (
-                <div className="ms-auto flex items-center gap-3">
-                  <label className="text-muted flex items-center gap-2 text-[13px]">
-                    <Switch checked={!r.hidden} onChange={(on) => setRows((list) => list.map((x) => (x.key === r.key ? { ...x, hidden: !on } : x)))} label={t("shownInApp")} />
-                    {t("shownInApp")}
-                  </label>
-                  {!(r.allProducts > 0) && (
-                    <Button size="sm" variant="ghost" aria-label={t("removeCategory")} onClick={() => setRows((list) => list.filter((x) => x.key !== r.key))}>
-                      <X className="size-4" aria-hidden />
-                    </Button>
-                  )}
-                </div>
-              )}
-            </div>
-            <div className="mt-2 flex flex-wrap items-center gap-1.5 ps-6">
-              {r.subcategories.map((s) => (
-                <span key={s.id} className="bg-paper text-ink inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[12px]">
-                  {pick(locale, s.nameEn, s.nameAr)}
-                  <span className="text-muted">({s.products})</span>
-                  {manage && (
-                    <button type="button" className="text-muted hover:text-danger" aria-label={t("removeSub")} onClick={() => removeSub.mutate(s.id)}>
-                      <X className="size-3.5" aria-hidden />
-                    </button>
-                  )}
-                </span>
-              ))}
-              {manage &&
-                (subFor === r.key ? (
-                  <span className="flex flex-wrap items-center gap-1.5">
-                    <Input aria-label={t("subNameEn")} placeholder={t("subNameEn")} maxLength={60} value={sub.nameEn} onChange={(e) => setSub((x) => ({ ...x, nameEn: e.target.value }))} dir="ltr" className="h-8 w-40" />
-                    <Input aria-label={t("subNameAr")} placeholder={t("subNameAr")} maxLength={60} value={sub.nameAr} onChange={(e) => setSub((x) => ({ ...x, nameAr: e.target.value }))} dir="rtl" className="h-8 w-40" />
-                    <Button size="sm" disabled={!sub.nameEn.trim() || dirty} loading={addSub.isPending} onClick={() => addSub.mutate(r.key)}>
-                      {t("add")}
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => setSubFor(null)}>
-                      {tc("cancel")}
-                    </Button>
-                  </span>
-                ) : (
-                  <button type="button" disabled={dirty} title={dirty ? t("saveFirst") : undefined} className="text-gold hover:text-ink inline-flex items-center gap-1 text-[12px] font-medium disabled:opacity-40" onClick={() => setSubFor(r.key)}>
-                    <Plus className="size-3.5" aria-hidden />
-                    {t("addSub")}
-                  </button>
-                ))}
-            </div>
-          </li>
-        ))}
-      </ul>
-      {manage && (
-        <div className="flex flex-wrap items-center gap-2">
-          <Select aria-label={t("addCategory")} value={adding} onChange={(e) => setAdding(e.target.value)} className="w-64">
-            <option value="">{t("addCategory")}</option>
-            {unchosen.map((c) => (
-              <option key={c.key} value={c.key}>
-                {pick(locale, c.nameEn, c.nameAr)}
-              </option>
-            ))}
-          </Select>
-          <Button
-            variant="secondary"
-            disabled={!adding}
-            onClick={() => {
-              const c = view.cleany.find((x) => x.key === adding);
-              setRows((list) => [...list, { ...c, chosen: true, hidden: false, cleanyOff: false, products: 0, allProducts: 0, subcategories: [] }]);
-              setAdding("");
-            }}
-          >
-            <Plus className="size-4" aria-hidden />
-            {t("add")}
-          </Button>
-          <div className="ms-auto flex gap-2">
-            <Button variant="secondary" onClick={onClose}>
-              {tc("cancel")}
-            </Button>
-            <Button disabled={!dirty} loading={save.isPending} onClick={() => save.mutate()}>
-              {tc("save")}
-            </Button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** The product form's subcategory: the shop's subcategories in the chosen category */
-export function useStoreSubcategories(api, store) {
-  return useQuery({ queryKey: [api.key, "store-categories", store], queryFn: () => api.storeCategories(store), enabled: Boolean(store) });
 }

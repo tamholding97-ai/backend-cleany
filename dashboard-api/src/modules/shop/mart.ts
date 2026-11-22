@@ -4,32 +4,40 @@ import {
   branchById,
   branchCreateBody,
   branchPatchBody,
+  categoryById,
+  categoryCreateBody,
+  categoryOrderBody,
+  categoryPatchBody,
   createBranch,
+  createCategory,
   createSubcategory,
+  orderCategories,
   removeBranch,
+  removeCategory,
   removeSubcategory,
-  saveStoreCategories,
   serviceAreas,
   storeBranches,
   storeCategories,
-  storeCategoriesBody,
   subcategoryById,
   subcategoryCreateBody,
   subcategoryPatchBody,
   updateBranch,
+  updateCategory,
   updateSubcategory,
 } from "@cleany/server/mart";
-import { storeByKey } from "@cleany/server/shop";
+import { CLEANY_COMPANY_SQL, storeByKey } from "@cleany/server/shop";
 import { audit } from "@/lib/audit";
-import { db, queryRows, withTransaction } from "@/lib/db";
+import { db, withTransaction } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { created, ok } from "@/lib/response";
 import { parseBody, parseQuery, route } from "@/middleware/route";
+import { picturesFor } from "@/modules/attachments/attachments.service";
 
 // Cleany Mart, step 1 (docs/mart/README.md), in Cleany Shop -> Shops (shop.view; changes shop.manage): any shop's
 // branches (where it delivers from: an order goes to the first branch whose delivery zones cover the address's area)
-// and its own categories (chosen from Cleany's list, in its order, some hidden) with its subcategories. A partner's
-// company keeps the same in its company dashboard -> Shop; Cleany's team keeps Cleany's own shop's here.
+// and its own categories (Mart step 3: each shop's own, in its order, some switched off; Cleany's team can hide one
+// from the app with a note) with its subcategories. A partner's company keeps the same in its company dashboard ->
+// Shop; Cleany's team keeps Cleany's own shop's here.
 
 const blank = (v: unknown) => (v === "" || v === null ? undefined : v);
 const storeQuery = z.object({ store: z.preprocess(blank, z.string().trim().toLowerCase().max(40).default(CLEANY_STORE)) });
@@ -89,32 +97,105 @@ export const removeBranchRoute = route<{ id: string }>(
 
 // ---------------------------------------------------------------- the shop's categories and subcategories
 
-async function categoriesView(storeKey: string) {
-  const [mine, cleany] = await Promise.all([
-    storeCategories(db, storeKey),
-    queryRows<{ key: string; name_en: string; name_ar: string; icon: string; tint: string }>(`SELECT key, name_en, name_ar, icon, tint FROM shop_categories WHERE is_active ORDER BY sort_order, name_en`),
-  ]);
-  return { store: storeKey, categories: mine, cleany: cleany.map((c) => ({ key: c.key, nameEn: c.name_en, nameAr: c.name_ar || c.name_en, icon: c.icon, tint: c.tint })) };
+/** Categories with their photos (POST /api/v1/attachments, ownerType shop_category, the category's id, purpose photo) */
+async function withPhotos<T extends { id: string }>(cats: T[]) {
+  const pics = await picturesFor("shop_category", cats.map((c) => c.id));
+  return cats.map((c) => ({ ...c, photo: pics.get(c.id)?.photo ?? null }));
 }
+/** A category by its id (or, as before, Cleany's shop's by its key) */
+const theCategory = (ref: string) => categoryById(db, ref, { keyOf: CLEANY_STORE });
+const oneCategory = async (ref: string) => (await withPhotos([await theCategory(ref)]))[0];
 
-// GET /api/v1/shop/store-categories?store (none: Cleany's) -> { store, categories: [{ key, nameEn, nameAr, icon, tint, chosen, hidden, cleanyOff, products,
-//   allProducts, subcategories }], cleany: [{ key, nameEn, nameAr, icon, tint }] } the shop's categories in its order, and Cleany's list to choose from
-export const storeCategoriesRoute = route(async ({ req }) => ok(await categoriesView((await theStore(parseQuery(req, storeQuery).store)).key)), { permission: "shop.view" });
+// GET /api/v1/shop/categories?store (none: Cleany's) -> [{ id, store, key, nameEn, nameAr, descEn, descAr, icon, tint, photo, sortOrder, active,
+//   cleanyHidden, hiddenNote, products, allProducts, subcategories: [{ id, category, nameEn, nameAr, sortOrder, active, products }] }] the shop's own
+//   categories in its order (Mart step 3: each shop's own, made by its company; Cleany's team keeps Cleany's shop's)
+export const categoriesRoute = route(async ({ req }) => ok(await withPhotos(await storeCategories(db, (await theStore(parseQuery(req, storeQuery).store)).key))), { permission: "shop.view" });
 
-// PUT /api/v1/shop/store-categories?store { categories: [{ key, hidden? }] in the shop's order } -> as GET · SHOP_CATEGORY_NOT_FOUND
-//   · CATEGORY_IN_USE { categories } (one its products are in left out)
-export const saveStoreCategoriesRoute = route(
+// POST /api/v1/shop/categories { store? (none: Cleany's), key?, nameEn, nameAr?, descEn?, descAr?, icon?, tint?, active?, sortOrder? } -> 201 the category
+//   (at the end of the shop's order unless `sortOrder`; its key made from the English name unless given) · STORE_NOT_FOUND · CATEGORY_KEY_TAKEN
+export const createCategoryRoute = route(
   async ({ req, user }) => {
-    const store = await theStore(parseQuery(req, storeQuery).store);
-    const b = await parseBody(req, storeCategoriesBody);
-    await withTransaction((tx) => saveStoreCategories(tx, store.key, b));
-    await audit(req, user.id, { action: "shop_store.categories", entityType: "shop_store", entityId: store.key, summary: `${store.name_en} · ${b.categories.map((c) => c.key + (c.hidden ? " (hidden)" : "")).join(", ")}` });
-    return ok(await categoriesView(store.key));
+    const b = await parseBody(req, categoryCreateBody);
+    const store = await theStore(b.store ?? CLEANY_STORE);
+    const id = await withTransaction((tx) => createCategory(tx, store.key, b));
+    const c = await oneCategory(id);
+    await audit(req, user.id, { action: "shop_category.create", entityType: "shop_category", entityId: c.id, summary: `${store.name_en} · ${c.key} · ${c.nameEn}` });
+    return created(c);
   },
   { permission: "shop.manage" },
 );
 
-// POST /api/v1/shop/subcategories { store, category, nameEn, nameAr?, sortOrder?, active? } -> 201 the subcategory · SHOP_CATEGORY_NOT_FOUND
+// PATCH /api/v1/shop/categories/:id (or Cleany's shop's key) { nameEn?, nameAr?, descEn?, descAr?, icon?, tint?, active?, sortOrder? } -> the category
+//   · SHOP_CATEGORY_NOT_FOUND (switched off, it and its products are out of the app)
+export const updateCategoryRoute = route<{ key: string }>(
+  async ({ req, params, user }) => {
+    const b = await parseBody(req, categoryPatchBody);
+    const cur = await theCategory(params.key);
+    await updateCategory(db, cur.id, b);
+    await audit(req, user.id, { action: "shop_category.update", entityType: "shop_category", entityId: cur.id, summary: `${cur.store} · ${cur.key}${b.active === undefined ? "" : b.active ? " on" : " off"}` });
+    return ok(await oneCategory(cur.id));
+  },
+  { permission: "shop.manage" },
+);
+
+// DELETE /api/v1/shop/categories/:id (or Cleany's shop's key) -> { ok } (its subcategories go too) · CATEGORY_IN_USE { products } (move its products
+//   to another category first, or switch it off)
+export const removeCategoryRoute = route<{ key: string }>(
+  async ({ req, params, user }) => {
+    const cur = await theCategory(params.key);
+    await withTransaction((tx) => removeCategory(tx, cur));
+    await audit(req, user.id, { action: "shop_category.delete", entityType: "shop_category", entityId: cur.id, summary: `${cur.store} · ${cur.key} · ${cur.nameEn}` });
+    return ok({ ok: true });
+  },
+  { permission: "shop.manage" },
+);
+
+// PUT /api/v1/shop/categories/order { store? (none: Cleany's), ids: [every one of the shop's categories, in the new order] } -> the shop's categories as GET
+export const orderCategoriesRoute = route(
+  async ({ req, user }) => {
+    const b = await parseBody(req, categoryOrderBody);
+    const store = await theStore(b.store ?? CLEANY_STORE);
+    await withTransaction((tx) => orderCategories(tx, store.key, b.ids));
+    await audit(req, user.id, { action: "shop_category.order", entityType: "shop_store", entityId: store.key, summary: store.name_en });
+    return ok(await withPhotos(await storeCategories(db, store.key)));
+  },
+  { permission: "shop.manage" },
+);
+
+const moderateBody = z.object({
+  /** hide (it and its products out of the app) · show */
+  action: z.enum(["hide", "show"]),
+  /** Why (hide): its company sees it */
+  note: z.string().trim().max(500).default(""),
+});
+
+// POST /api/v1/shop/categories/:id/moderate { action: hide|show, note? } -> the category (Cleany's review: hidden from the app, it and its products;
+//   its company is told)
+export const moderateCategoryRoute = route<{ key: string }>(
+  async ({ req, params, user }) => {
+    const b = await parseBody(req, moderateBody);
+    const cur = await theCategory(params.key);
+    const hide = b.action === "hide";
+    const text = hide
+      ? { en: ["Category hidden by Cleany", `${cur.nameEn} and its products are out of the Cleany app.${b.note ? ` ${b.note}` : ""}`], ar: ["أخفت كليني الفئة", `${cur.nameAr || cur.nameEn} ومنتجاتها خارج تطبيق كليني.${b.note ? ` ${b.note}` : ""}`] }
+      : { en: ["Category back in the app", `${cur.nameEn} is in the Cleany app again.`], ar: ["عادت الفئة إلى التطبيق", `${cur.nameAr || cur.nameEn} متاحة في تطبيق كليني مجددًا.`] };
+    await withTransaction(async (tx) => {
+      await updateCategory(tx, cur.id, { cleanyHidden: hide, hiddenNote: hide ? b.note : "" });
+      // Its shop's company is told (a partner's shop; Cleany's own shop is Cleany's team's)
+      await tx.query(
+        `INSERT INTO company_notices (company_id, kind, title_en, title_ar, body_en, body_ar, data)
+         SELECT s.company_id, 'shop_category_review', $2, $3, $4, $5, $6 FROM shop_stores s WHERE s.key = $1 AND s.company_id IS NOT NULL AND s.company_id <> ${CLEANY_COMPANY_SQL}`,
+        [cur.store, text.en[0], text.ar[0], text.en[1], text.ar[1], JSON.stringify({ categoryId: cur.id, store: cur.store, action: b.action })],
+      );
+    });
+    await audit(req, user.id, { action: `shop_category.${b.action}`, entityType: "shop_category", entityId: cur.id, summary: [`${cur.store} · ${cur.nameEn}`, b.note].filter(Boolean).join(" · ") });
+    return ok(await oneCategory(cur.id));
+  },
+  { permission: "shop.manage" },
+);
+
+// POST /api/v1/shop/subcategories { store, category (one of the shop's categories, its key), nameEn, nameAr?, sortOrder?, active? } -> 201 the
+//   subcategory · SHOP_CATEGORY_NOT_FOUND
 export const createSubcategoryRoute = route(
   async ({ req, user }) => {
     const b = await parseBody(req, subcategoryCreateBody);

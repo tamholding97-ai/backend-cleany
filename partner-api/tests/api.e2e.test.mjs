@@ -1176,20 +1176,37 @@ describe("[m1] Cleany Mart: a new partner shop in setup, its branches and own ca
       expectError(await call("DELETE", `/api/v1/shop/branches/${theirs.id}`, { token: marjan }), 400, "BRANCH_NOT_FOUND");
       expectError(await call("GET", "/api/v1/shop/branches?store=sidra-mart", { token: marjan }), 200, "STORE_NOT_FOUND");
       expectError(await call("PATCH", `/api/v1/shop/branches/${a.id}`, { token: sidra, body: { nameEn: "Mine now" } }), 400, "BRANCH_NOT_FOUND");
-      // Its own categories: a subcategory puts the category in the shop's list; a product in it can't be left out
-      const view = data(await call("GET", `/api/v1/shop/store-categories?store=${key}`, { token: marjan }));
-      assert.deepEqual(view.categories, []);
-      assert.ok(view.cleany.some((c) => c.key === "cleaning_tools"));
-      const sub = data(await call("POST", "/api/v1/shop/subcategories", { token: marjan, body: { store: key, category: "cleaning_tools", nameEn: "Mops", nameAr: "ممسحات" } }), 201);
-      const other = data(await call("POST", "/api/v1/shop/subcategories", { token: marjan, body: { store: key, category: "bathroom_care", nameEn: "Tiles" } }), 201);
-      expectError(await call("POST", "/api/v1/shop/products", { token: marjan, body: { store: key, category: "cleaning_tools", subcategory: other.id, nameEn: "E2E Mop", price: 25 } }), 400, "SUBCATEGORY_NOT_FOUND");
-      const mop = data(await call("POST", "/api/v1/shop/products", { token: marjan, body: { store: key, category: "cleaning_tools", subcategory: sub.id, nameEn: "E2E Mop", price: 25, stock: 4 } }), 201);
-      assert.deepEqual(mop.subcategory, { id: sub.id, nameEn: "Mops", nameAr: "ممسحات" });
-      const now = data(await call("GET", `/api/v1/shop/store-categories?store=${key}`, { token: marjan }));
-      assert.deepEqual(now.categories.map((c) => [c.key, c.chosen, c.subcategories.length]), [["cleaning_tools", true, 1], ["bathroom_care", true, 1]]);
-      expectError(await call("PUT", `/api/v1/shop/store-categories?store=${key}`, { token: marjan, body: { categories: [{ key: "bathroom_care" }] } }), 400, "CATEGORY_IN_USE");
-      const saved = data(await call("PUT", `/api/v1/shop/store-categories?store=${key}`, { token: marjan, body: { categories: [{ key: "cleaning_tools" }] } }));
-      assert.deepEqual(saved.categories.map((c) => c.key), ["cleaning_tools"], "bathroom_care left out, with its subcategory");
+      // Its own categories (Mart step 3): a new shop has none; the company adds them (the key from the name), in its order
+      assert.deepEqual(data(await call("GET", `/api/v1/shop/categories?store=${key}`, { token: marjan })), []);
+      const tools = data(await call("POST", "/api/v1/shop/categories", { token: marjan, body: { store: key, nameEn: "Mops & Brushes", nameAr: "ممسحات وفرش", icon: "brush" } }), 201);
+      const bath = data(await call("POST", "/api/v1/shop/categories", { token: marjan, body: { store: key, key: "bath", nameEn: "Bathroom" } }), 201);
+      assert.deepEqual([tools.key, tools.store, tools.nameAr, tools.sortOrder, bath.key, bath.sortOrder], ["mops_brushes", key, "ممسحات وفرش", 1, "bath", 2]);
+      expectError(await call("POST", "/api/v1/shop/categories", { token: marjan, body: { store: key, key: "bath", nameEn: "Again" } }), 400, "CATEGORY_KEY_TAKEN");
+      expectError(await call("POST", "/api/v1/shop/categories", { token: marjan, body: { store: "sidra-mart", nameEn: "X" } }), 400, "STORE_NOT_FOUND");
+      const [sidraCat] = data(await call("GET", "/api/v1/shop/categories?store=sidra-mart", { token: sidra }));
+      expectError(await call("PATCH", `/api/v1/shop/categories/${sidraCat.id}`, { token: marjan, body: { nameEn: "Mine" } }), 400, "SHOP_CATEGORY_NOT_FOUND");
+      expectError(await call("DELETE", `/api/v1/shop/categories/${sidraCat.id}`, { token: marjan }), 400, "SHOP_CATEGORY_NOT_FOUND");
+      // A photo for the app's tile
+      let tile = data(await upload("POST", `/api/v1/shop/categories/${tools.id}/photo`, { token: marjan, files: { file: { body: png(320, 320), type: "image/png", name: "c.png" } } }));
+      assert.ok(tile.photo?.medium);
+      tile = data(await call("DELETE", `/api/v1/shop/categories/${tools.id}/photo`, { token: marjan }));
+      assert.equal(tile.photo, null);
+      // Subcategories under them; a product's category is one of its shop's, its subcategory one in it
+      const sub = data(await call("POST", "/api/v1/shop/subcategories", { token: marjan, body: { store: key, category: tools.key, nameEn: "Mops", nameAr: "ممسحات" } }), 201);
+      const other = data(await call("POST", "/api/v1/shop/subcategories", { token: marjan, body: { store: key, category: bath.key, nameEn: "Tiles" } }), 201);
+      expectError(await call("POST", "/api/v1/shop/subcategories", { token: marjan, body: { store: key, category: "cleaning_tools", nameEn: "X" } }), 400, "SHOP_CATEGORY_NOT_FOUND");
+      expectError(await call("POST", "/api/v1/shop/products", { token: marjan, body: { store: key, category: "cleaning_tools", nameEn: "E2E Mop", price: 25 } }), 400, "SHOP_CATEGORY_NOT_FOUND");
+      expectError(await call("POST", "/api/v1/shop/products", { token: marjan, body: { store: key, category: tools.key, subcategory: other.id, nameEn: "E2E Mop", price: 25 } }), 400, "SUBCATEGORY_NOT_FOUND");
+      const mop = data(await call("POST", "/api/v1/shop/products", { token: marjan, body: { store: key, category: tools.key, subcategory: sub.id, nameEn: "E2E Mop", price: 25, stock: 4 } }), 201);
+      assert.deepEqual([mop.category.key, mop.category.nameEn, mop.subcategory], [tools.key, "Mops & Brushes", { id: sub.id, nameEn: "Mops", nameAr: "ممسحات" }]);
+      // A new order; one with products in it can't go (switch it off instead); an empty one goes, with its subcategories
+      const ordered = data(await call("PUT", "/api/v1/shop/categories/order", { token: marjan, body: { store: key, ids: [bath.id, tools.id] } }));
+      assert.deepEqual(ordered.map((c) => [c.key, c.sortOrder, c.allProducts, c.subcategories.length]), [["bath", 1, 0, 1], ["mops_brushes", 2, 1, 1]]);
+      expectError(await call("DELETE", `/api/v1/shop/categories/${tools.id}`, { token: marjan }), 400, "CATEGORY_IN_USE");
+      assert.equal(data(await call("PATCH", `/api/v1/shop/categories/${tools.id}`, { token: marjan, body: { active: false } })).active, false);
+      data(await call("PATCH", `/api/v1/shop/categories/${tools.id}`, { token: marjan, body: { active: true } }));
+      data(await call("DELETE", `/api/v1/shop/categories/${bath.id}`, { token: marjan }));
+      assert.deepEqual(data(await call("GET", `/api/v1/shop/categories?store=${key}`, { token: marjan })).map((c) => c.key), ["mops_brushes"]);
       expectError(await call("PATCH", `/api/v1/shop/subcategories/${other.id}`, { token: marjan, body: { nameEn: "Back" } }), 400, "SUBCATEGORY_NOT_FOUND");
       expectError(await call("PATCH", `/api/v1/shop/subcategories/${sub.id}`, { token: sidra, body: { nameEn: "Mine" } }), 400, "SUBCATEGORY_NOT_FOUND");
       // A count from the stock as it is now
@@ -1224,6 +1241,8 @@ describe("[m2] Cleany Mart: sizes and packs, more photos, each branch's stock, a
     const stock = (id, body) => call("POST", `/api/v1/shop/products/${id}/stock`, { token: marjan, body });
     const one = async (id) => data(await call("GET", `/api/v1/shop/products/${id}`, { token: marjan }));
     try {
+      // The shop's own category its products go in (Mart step 3)
+      data(await call("POST", "/api/v1/shop/categories", { token: marjan, body: { store: key, key: "cleaning_solutions", nameEn: "Cleaning Solutions" } }), 201);
       // The details: brand, unit, SKU (one per shop, any case), barcode, warnings, the safety data sheet, a limit per order
       const small = await product({ nameEn: "E2E Floor Cleaner", sizeEn: "1 L", price: 12, stock: 6, sku: `FC1-${stamp}`, barcode: "6281000000017", brandEn: "Sparkle", brandAr: "سباركل", unit: "bottle", warningEn: "Keep away from children.", warningAr: "يحفظ بعيدًا عن الأطفال.", sdsUrl: "https://example.com/fc.pdf", maxPerOrder: 4 });
       assert.deepEqual([small.sku, small.unit, small.brandAr, small.maxPerOrder, small.sdsUrl, small.group, small.review], [`FC1-${stamp}`, "bottle", "سباركل", 4, "https://example.com/fc.pdf", null, { status: "approved", note: null }]);
@@ -1286,7 +1305,7 @@ describe("[m2] Cleany Mart: sizes and packs, more photos, each branch's stock, a
       const preview = data(await upload("POST", `/api/v1/shop/products/import?store=${key}`, { token: marjan, files: file(csv) }));
       assert.deepEqual([preview.applied, preview.summary], [false, { rows: 4, create: 2, update: 1, errors: 1 }]);
       assert.deepEqual(preview.rows.map((r) => [r.line, r.action, r.errors.length > 0]), [[2, "create", false], [3, "create", false], [5, "update", false], [6, "create", true]], "the lines as the file numbers them (an empty one skipped)");
-      assert.ok(preview.rows[3].errors.some((e) => e.startsWith("category")) && preview.rows[3].errors.some((e) => e.startsWith("price")));
+      assert.ok(preview.rows[3].errors.some((e) => e.startsWith("price")) && preview.rows[3].notes.includes('New category "no_such_category"'), "another name: a new category (not made: the row is left out)");
       assert.equal(data(await call("GET", `/api/v1/shop/products?store=${key}&q=Glass`, { token: marjan })).total, 0, "a preview saves nothing");
       const done = data(await upload("POST", `/api/v1/shop/products/import?store=${key}&apply=true`, { token: marjan, files: file(csv) }));
       assert.deepEqual([done.applied, done.summary.create, done.summary.update], [true, 2, 1]);
@@ -1301,12 +1320,13 @@ describe("[m2] Cleany Mart: sizes and packs, more photos, each branch's stock, a
       // The same from an Excel file (shared and inline strings, numbers)
       const book = xlsx([
         ["sku", "name_en", "category", "price", "stock", "active"],
-        [`MOP-${stamp}`, "E2E Excel Mop", "cleaning_tools", 25, 3, "yes"],
+        [`MOP-${stamp}`, "E2E Excel Mop", "Mops & Tools", 25, 3, "yes"],
       ]);
       const fromExcel = data(await upload("POST", `/api/v1/shop/products/import?store=${key}&apply=true`, { token: marjan, files: file(book, "products.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") }));
-      assert.deepEqual([fromExcel.summary, fromExcel.rows[0].line], [{ rows: 1, create: 1, update: 0, errors: 0 }, 2]);
+      assert.deepEqual([fromExcel.summary, fromExcel.rows[0].line, fromExcel.rows[0].notes[0]], [{ rows: 1, create: 1, update: 0, errors: 0 }, 2, 'New category "Mops & Tools"']);
       const mop = data(await call("GET", `/api/v1/shop/products?store=${key}&q=MOP-${stamp}`, { token: marjan })).items;
-      assert.deepEqual(mop.map((m) => [m.nameEn, m.price, m.stock, m.category.key]), [["E2E Excel Mop", 25, 3, "cleaning_tools"]], "found by its SKU");
+      assert.deepEqual(mop.map((m) => [m.nameEn, m.price, m.stock, m.category.key, m.category.nameEn]), [["E2E Excel Mop", 25, 3, "mops_tools", "Mops & Tools"]], "found by its SKU, in the new category");
+      assert.deepEqual(data(await call("GET", `/api/v1/shop/categories?store=${key}`, { token: marjan })).map((c) => c.key), ["cleaning_solutions", "mops_tools"]);
       expectError(await upload("POST", `/api/v1/shop/products/import?store=${key}`, { token: marjan, files: file("colour,weight\r\nred,2") }), 400, "IMPORT_NO_HEADER");
       expectError(await upload("POST", `/api/v1/shop/products/import?store=${key}`, { token: marjan, files: file("sku,name_en,price\r\n") }), 400, "IMPORT_EMPTY");
       expectError(await upload("POST", `/api/v1/shop/products/import?store=sidra-mart`, { token: marjan, files: file(csv) }), 400, "STORE_NOT_FOUND");

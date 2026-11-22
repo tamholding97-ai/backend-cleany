@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { PRODUCT_GALLERY_MAX, stockState, STOCK_REASONS } from "@cleany/rules/shop";
-import { checkProductSubcategory, ensureStoreCategory } from "@cleany/server/mart";
+import { checkCategory, checkProductSubcategory } from "@cleany/server/mart";
 import {
   checkSku,
   IMPORT_MAX_BYTES,
@@ -90,7 +90,7 @@ const SELECT = `SELECT p.id, p.store_key, st.name_en AS store_en, st.name_ar AS 
                        p.name_en, p.name_ar, p.size_en, p.size_ar, p.price, p.was_price, p.stock, p.low_stock, p.desc_en, p.desc_ar, p.how_en, p.how_ar,
                        p.search_words, p.best_seller, p.sort_order, p.is_active, p.created_at, p.updated_at, ${MART_PRODUCT_COLUMNS},
                        (SELECT COALESCE(sum(i.qty), 0)::int FROM shop_order_items i JOIN shop_orders o ON o.id = i.order_id WHERE i.product_id = p.id AND o.status <> 'cancelled') AS sold
-                  FROM shop_products p JOIN shop_categories c ON c.key = p.category_key JOIN shop_stores st ON st.key = p.store_key
+                  FROM shop_products p JOIN shop_categories c ON c.store_key = p.store_key AND c.key = p.category_key JOIN shop_stores st ON st.key = p.store_key
                   LEFT JOIN shop_subcategories sub ON sub.id = p.subcategory_id AND sub.deleted_at IS NULL
                  WHERE p.deleted_at IS NULL AND st.company_id = $1 AND st.deleted_at IS NULL`;
 
@@ -174,19 +174,6 @@ async function moves(id: string) {
     at: m.created_at.toISOString(),
   }));
 }
-
-// GET /api/v1/shop/categories -> [{ key, nameEn, nameAr }] the categories a product can be in (Cleany's list)
-export const categoriesRoute = route(
-  async () =>
-    ok(
-      (await queryRows<{ key: string; name_en: string; name_ar: string }>(`SELECT key, name_en, name_ar FROM shop_categories WHERE is_active ORDER BY sort_order, name_en`)).map((c) => ({
-        key: c.key,
-        nameEn: c.name_en,
-        nameAr: c.name_ar || c.name_en,
-      })),
-    ),
-  { ...shopOnly, empty: [] },
-);
 
 const STOCK_SQL = {
   all: "true",
@@ -285,9 +272,6 @@ export const patchBody = z
     leaveGroup: z.boolean().optional(),
   });
 
-async function checkCategory(key: string | undefined) {
-  if (key !== undefined && !(await queryOne(`SELECT 1 FROM shop_categories WHERE key = $1 AND is_active`, [key]))) throw new AppError("SHOP_CATEGORY_NOT_FOUND", "This category doesn't exist");
-}
 function checkWasPrice(price: number, was: number | null | undefined) {
   if (was !== null && was !== undefined && was <= price) throw new AppError("VALIDATION_ERROR", "wasPrice: Higher than the price");
 }
@@ -295,12 +279,12 @@ function checkWasPrice(price: number, was: number | null | undefined) {
 // POST /api/v1/shop/products { store, category, subcategory?, nameEn, nameAr?, sizeEn?, sizeAr?, price, wasPrice?, stock?, lowStock?, descEn?, descAr?, howEn?,
 //   howAr?, searchWords?, bestSeller?, sortOrder?, active?, sku?, barcode?, brandEn?, brandAr?, unit?, warningEn?, warningAr?, sdsUrl?, maxPerOrder?,
 //   branch?, variantOf? } -> 201 the product · STORE_NOT_FOUND (not the company's shop) · SHOP_CATEGORY_NOT_FOUND · SUBCATEGORY_NOT_FOUND · SKU_TAKEN
-//   · VARIANT_NOT_FOUND · BRANCH_NOT_FOUND (the category becomes one of the shop's own, at the end, if it wasn't; a shop that reviews new products:
-//   it waits for Cleany, `review.status` pending)
+//   · VARIANT_NOT_FOUND · BRANCH_NOT_FOUND (`category`: one of the shop's own, by its key; a shop that reviews new products: it waits for
+//   Cleany, `review.status` pending)
 export const createRoute = route(async ({ req, user }) => {
   const b = await parseBody(req, createBody);
   const store = await myStore(user, b.store);
-  await checkCategory(b.category);
+  await checkCategory(db, b.store, b.category);
   await checkProductSubcategory(db, b.store, b.category, b.subcategory);
   await checkSku(db, b.store, b.sku);
   checkWasPrice(b.price, b.wasPrice);
@@ -336,7 +320,6 @@ export const createRoute = route(async ({ req, user }) => {
       ],
       tx,
     );
-    await ensureStoreCategory(tx, b.store, b.category);
     if (b.stock > 0) await adjustStock(tx, row!.id, "received", b.stock, { note: "Opening stock", companyUserId: user.id, branchId: b.branch ?? null });
     return row!.id;
   });
@@ -349,13 +332,12 @@ export const updateRoute = route<{ id: string }>(async ({ req, params, user }) =
   const b = await parseBody(req, patchBody);
   const cur = await one(user, params.id);
   await checkSku(db, cur.store.key, b.sku, cur.id);
-  await checkCategory(b.category);
+  if (b.category !== undefined) await checkCategory(db, cur.store.key, b.category);
   const category = b.category ?? cur.category.key;
   // Another category: its subcategory goes unless a new one comes with it
   const subcategory = b.subcategory !== undefined ? b.subcategory : category !== cur.category.key ? null : undefined;
   await checkProductSubcategory(db, cur.store.key, category, subcategory);
   checkWasPrice(b.price ?? cur.price, b.wasPrice === undefined ? (b.price === undefined ? undefined : cur.wasPrice) : b.wasPrice);
-  if (b.category) await ensureStoreCategory(db, cur.store.key, b.category);
   const cols: Array<[string, unknown]> = [
     ["category_key", b.category],
     ["subcategory_id", subcategory],

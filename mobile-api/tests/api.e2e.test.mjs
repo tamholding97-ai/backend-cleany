@@ -1012,7 +1012,7 @@ describe("[m1] Cleany Mart: the Mart page, a shop's branches and delivery areas,
     data(await shop("POST", `/orders/${order.id}/cancel`, { token, body: {} }));
   });
 
-  test("[m1c] the shop's own categories: a subcategory filters the catalogue; one its products are in can't be left out, only hidden", async () => {
+  test("[m1c] the shop's own categories: a subcategory filters the catalogue; the shop's order; one switched off leaves the app with its products", async () => {
     const sub = data(await company("POST", "/api/v1/shop/subcategories", { token: sidra, body: { store: "sidra-mart", category: "kitchen_care", nameEn: "Dish care", nameAr: "العناية بالأطباق" } }), 201);
     try {
       const p = data(await company("PATCH", `/api/v1/shop/products/${dish.id}`, { token: sidra, body: { subcategory: sub.id } }));
@@ -1022,17 +1022,24 @@ describe("[m1] Cleany Mart: the Mart page, a shop's branches and delivery areas,
       assert.deepEqual(cat.products.map((x) => x.id), [dish.id]);
       assert.deepEqual(cat.products[0].subcategory, { id: sub.id, name: "العناية بالأطباق" });
       assert.deepEqual(cat.categories.find((c) => c.key === "kitchen_care").subcategories, [{ id: sub.id, name: "العناية بالأطباق", products: 1 }]);
-      const view = data(await company("GET", "/api/v1/shop/store-categories?store=sidra-mart", { token: sidra }));
-      const keys = view.categories.map((c) => c.key);
-      const left = await company("PUT", "/api/v1/shop/store-categories?store=sidra-mart", { token: sidra, body: { categories: keys.filter((k) => k !== "kitchen_care").map((key) => ({ key })) } });
-      expectError(left, 400, "CATEGORY_IN_USE");
-      assert.deepEqual(left.body.details, { categories: ["kitchen_care"] });
-      const hidden = keys.find((k) => k !== "kitchen_care");
-      const saved = data(await company("PUT", "/api/v1/shop/store-categories?store=sidra-mart", { token: sidra, body: { categories: [...keys].reverse().map((key) => ({ key, hidden: key === hidden })) } }));
-      assert.deepEqual(saved.categories.map((c) => c.key), [...keys].reverse());
-      const shown = data(await shop("GET", "?store=sidra-mart")).categories.map((c) => c.key);
-      assert.deepEqual(shown, [...keys].reverse().filter((k) => k !== hidden), "in the shop's order, the hidden one left out");
-      data(await company("PUT", "/api/v1/shop/store-categories?store=sidra-mart", { token: sidra, body: { categories: keys.map((key) => ({ key })) } }));
+      // The shop's own order (Mart step 3), and a category switched off: it and its products leave the app
+      const mine = data(await company("GET", "/api/v1/shop/categories?store=sidra-mart", { token: sidra }));
+      const ids = mine.map((c) => c.id);
+      const inApp = (list) => list.filter((c) => c.active && !c.cleanyHidden && c.products > 0);
+      const off = inApp(mine).find((c) => c.key !== "kitchen_care");
+      const [inIt] = data(await shop("GET", `?store=sidra-mart&category=${off.key}`)).products;
+      data(await company("PUT", "/api/v1/shop/categories/order", { token: sidra, body: { store: "sidra-mart", ids: [...ids].reverse() } }));
+      data(await company("PATCH", `/api/v1/shop/categories/${off.id}`, { token: sidra, body: { active: false } }));
+      try {
+        const shown = data(await shop("GET", "?store=sidra-mart"));
+        assert.deepEqual(shown.categories.map((c) => c.key), inApp([...mine].reverse()).filter((c) => c.id !== off.id).map((c) => c.key), "in the shop's order, the one switched off left out");
+        assert.ok(shown.products.length && !shown.products.some((x) => x.category === off.key), "its products are out of the app too");
+        expectError(await shop("GET", `/products/${inIt.id}`), 200, "PRODUCT_NOT_FOUND");
+        expectError(await company("DELETE", `/api/v1/shop/categories/${off.id}`, { token: sidra }), 400, "CATEGORY_IN_USE");
+      } finally {
+        data(await company("PATCH", `/api/v1/shop/categories/${off.id}`, { token: sidra, body: { active: true } }));
+        data(await company("PUT", "/api/v1/shop/categories/order", { token: sidra, body: { store: "sidra-mart", ids } }));
+      }
     } finally {
       data(await company("DELETE", `/api/v1/shop/subcategories/${sub.id}`, { token: sidra }));
     }
@@ -1155,6 +1162,102 @@ describe("[m2] Cleany Mart: a product's sizes listed once, its page, its own lim
       data(await company("DELETE", `/api/v1/shop/branches/${second.id}`, { token: sidra }));
       for (const id of [big?.id, small?.id]) if (id) data(await company("DELETE", `/api/v1/shop/products/${id}`, { token: sidra }));
     }
+  });
+});
+
+describe("[m3] Cleany Mart: the shops near the customer, a branch's own stock, delivered now with its arrival time, the basket's discount, search by shop", () => {
+  const shop = (method, path, opts) => call(method, `/api/v1/shop${path}`, opts);
+  // Sidra's main branch is in Al Sadd (25.2849, 51.4925), delivering within 15 km; a second one in Al Wakrah, within 5 km
+  const NEAR_SADD = { lat: 25.29, lng: 51.5 };
+  const NEAR_WAKRAH = { lat: 25.17, lng: 51.6 };
+  const FAR = { lat: 25.68, lng: 51.5 };
+  const at = (p) => `lat=${p.lat}&lng=${p.lng}`;
+  let sidra;
+
+  test("[m3a] the shops by location: its branch, distance, arrival time and fee by distance; a big brand; far away, it doesn't deliver (last)", async () => {
+    const plain = data(await shop("GET", "/mart")).stores.find((s) => s.id === "sidra-mart");
+    assert.deepEqual([plain.distanceKm, plain.deliversHere, plain.branch, plain.eta, plain.deliveryFee, plain.bigBrand], [null, null, null, { min: 35, max: 50 }, 12, true]);
+    const mart = data(await shop("GET", `/mart?${at(NEAR_SADD)}`));
+    const near = mart.stores.find((s) => s.id === "sidra-mart");
+    assert.deepEqual([near.branch.name, near.deliversHere, near.deliveryFee, near.eta.max - near.eta.min], ["Al Sadd", true, 12, 15], "within 3 km: the base fee");
+    assert.ok(near.distanceKm > 0 && near.distanceKm < 2 && near.eta.min >= 30);
+    assert.ok(mart.brands.some((b) => b.id === "sidra-mart"), "a big brand near you");
+    // 8 km away: QAR 12 for the first 3 km, QAR 2 for each km more (or part of one)
+    const further = data(await shop("GET", "/stores?lat=25.35&lng=51.53")).find((s) => s.id === "sidra-mart");
+    assert.ok(further.distanceKm > 5);
+    assert.equal(further.deliveryFee, 12 + Math.ceil(further.distanceKm - 3) * 2);
+    const far = data(await shop("GET", `/stores?${at(FAR)}`));
+    assert.deepEqual([far.find((s) => s.id === "sidra-mart").deliversHere, far.at(-1).id], [false, "sidra-mart"]);
+    expectError(await shop("GET", "/stores?lat=25.29"), 200, "VALIDATION_ERROR");
+    assert.deepEqual(data(await shop("GET", "/delivery?store=cleany")).now, { offered: false, available: false, eta: null, why: "not_offered" });
+    assert.equal(data(await shop("GET", `/delivery?store=sidra-mart&${at(FAR)}`)).now.why, "not_delivered_here");
+  });
+
+  test("[m3b] a branch near the customer: its own stock in the catalogue and the basket; the discount; delivered now, the arrival time kept on the order", async (t) => {
+    sidra = await companyLogin("ops@sidra.qa");
+    expectError(await company("POST", "/api/v1/shop/branches", { token: sidra, body: { store: "sidra-mart", nameEn: "X", radiusKm: 5 } }), 400, "VALIDATION_ERROR");
+    const wakrah = data(await company("POST", "/api/v1/shop/branches", { token: sidra, body: { store: "sidra-mart", nameEn: "E2E Al Wakrah", area: "al_wakrah", location: { lat: 25.1715, lng: 51.6034 }, radiusKm: 5 } }), 201);
+    const list = data(await shop("GET", "?store=sidra-mart")).products;
+    const dish = list.find((p) => p.name === "Dishwashing Liquid, Lemon");
+    const floor = list.find((p) => p.name === "Floor Cleaner, Pine");
+    try {
+      assert.equal(wakrah.radiusKm, 5);
+      data(await company("POST", `/api/v1/shop/products/${dish.id}/stock`, { token: sidra, body: { reason: "received", qty: 4, branch: wakrah.id } }));
+      data(await company("POST", `/api/v1/shop/products/${floor.id}/stock`, { token: sidra, body: { reason: "received", qty: 2, branch: wakrah.id } }));
+      const there = data(await shop("GET", `?store=sidra-mart&${at(NEAR_WAKRAH)}`));
+      assert.equal(there.store.branch.name, "E2E Al Wakrah", "Al Sadd's 15 km don't reach it");
+      assert.deepEqual([dish, floor].map((x) => there.products.find((p) => p.id === x.id).stock.count), [4, 2], "the branch's own stock");
+      assert.equal(data(await shop("GET", `/products/${dish.id}?${at(NEAR_WAKRAH)}`)).stock.count, 4);
+      assert.ok(data(await shop("GET", `/products/${dish.id}?${at(NEAR_SADD)}`)).stock.count > 4, "near Al Sadd: Al Sadd's");
+      // A customer near it: the basket with its stock, the offer's discount, the fee by distance
+      const phone = uniquePhone();
+      const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+      data(await call("POST", "/api/v1/auth/register", { body: { name: "Mart Now Customer", phone, password: PASSWORD, acceptedLegal: legal } }));
+      const token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+      const addressId = data(await call("POST", "/api/v1/addresses", { token, body: { label: "Home", area: "al_wakrah", street: "Now St", ...NEAR_WAKRAH } }), 201).id;
+      const over = await shop("POST", "/cart", { token, body: { productId: dish.id, qty: 5, store: "sidra-mart", replace: true, addressId } });
+      expectError(over, 400, "OUT_OF_STOCK");
+      assert.deepEqual(over.body.data, { left: 4 }, "the branch's 4");
+      data(await shop("POST", "/cart", { token, body: { productId: dish.id, qty: 2, store: "sidra-mart", replace: true, addressId } }));
+      const cart = data(await shop("POST", "/cart", { token, body: { productId: floor.id, qty: 2, store: "sidra-mart", addressId } }));
+      assert.deepEqual([cart.subtotal, cart.subtotalBefore, cart.discount, cart.fee, cart.feeBefore, cart.total], [54, 62, 8, 12, 12, 66], "the pine cleaner on offer: QAR 16, was 20");
+      assert.deepEqual([cart.deliversHere, cart.branch.name, cart.lines.map((l) => l.short)], [true, "E2E Al Wakrah", [false, false]]);
+      // The address changed to one the shop doesn't deliver to: the app asks before emptying the basket
+      const moved = data(await shop("GET", `/cart?${at(FAR)}`, { token }));
+      assert.deepEqual([moved.deliversHere, moved.branch, moved.count], [false, null, 4]);
+      const refused = await shop("POST", "/quote", { token, body: { delivery: { type: "now" }, ...FAR } });
+      expectError(refused, 400, "NOT_DELIVERED_HERE");
+      assert.equal(refused.body.data.deliversHere, false);
+      const quote = data(await shop("POST", "/quote", { token, body: { delivery: { type: "now" }, addressId } }));
+      assert.deepEqual([quote.fee, quote.branch.name, quote.eta.max - quote.eta.min], [12, "E2E Al Wakrah", 15]);
+      const open = data(await shop("GET", "/stores")).find((s) => s.id === "sidra-mart").open;
+      if (!open) return t.skip("Sidra's shop is closed now");
+      const now = data(await shop("GET", `/delivery?store=sidra-mart&addressId=${addressId}`, { token })).now;
+      assert.deepEqual([now.offered, now.available, now.eta], [true, true, quote.eta]);
+      const order = data(await shop("POST", "/orders", { token, body: { delivery: { type: "now" }, addressId, payMethod: "cash", store: "sidra-mart", expectTotal: quote.total } }), 201);
+      assert.deepEqual([order.delivery.type, order.delivery.slot, order.delivery.eta, order.branch, order.total, order.tracking.phase], ["now", null, quote.eta, { name: "E2E Al Wakrah" }, 66, "waiting"]);
+      assert.match(order.delivery.label, /^As soon as possible \(\d+–\d+ min\)$/);
+      assert.ok(order.delivery.distanceKm < 1);
+      const theirs = data(await company("GET", `/api/v1/shop/orders/${order.id}`, { token: sidra }));
+      assert.deepEqual([theirs.delivery.type, theirs.delivery.eta, theirs.branch.id], ["now", quote.eta, wakrah.id], "the company sees it, from its branch, with its arrival time");
+      data(await shop("POST", `/orders/${order.id}/cancel`, { token, body: {} }));
+      assert.equal(data(await shop("DELETE", "/cart", { token })).count, 0, "the basket emptied");
+    } finally {
+      // Its stock counted back to none, then the branch removed
+      for (const x of [dish, floor]) await company("POST", `/api/v1/shop/products/${x.id}/stock`, { token: sidra, body: { reason: "count", qty: 0, branch: wakrah.id } });
+      data(await company("DELETE", `/api/v1/shop/branches/${wakrah.id}`, { token: sidra }));
+    }
+  });
+
+  test("[m3c] search from the Shop page, by shop: a shop's name brings its card and products first, the other shops after; a product, every shop that sells it", async () => {
+    const byName = data(await shop("GET", `/search?q=sidra&${at(NEAR_SADD)}`));
+    assert.deepEqual([byName.groups[0].store.id, byName.groups[0].nameMatch, byName.groups[0].store.branch.name], ["sidra-mart", true, "Al Sadd"]);
+    assert.ok(byName.groups[0].products.length > 0 && byName.groups[0].total >= byName.groups[0].products.length);
+    assert.ok(byName.others.some((s) => s.id === "cleany"), "other marts near you");
+    const byProduct = data(await shop("GET", "/search?q=lemon"));
+    const g = byProduct.groups.find((x) => x.store.id === "sidra-mart");
+    assert.ok(g && !g.nameMatch && g.products.some((p) => p.name === "Dishwashing Liquid, Lemon") && g.total >= 1);
+    assert.deepEqual(byProduct.others, []);
   });
 });
 

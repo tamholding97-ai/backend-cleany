@@ -1,5 +1,5 @@
 import { apiBlob, apiDownload, apiFetch } from "@/lib/api-client";
-import { attachmentsService } from "@/services/attachments.service";
+import { attachmentsService, savePicture } from "@/services/attachments.service";
 
 // Cleany Shop (the Dashboard API: dashboard-api/src/modules/shop): products & stock, delivery & drivers, shop orders.
 export const shopService = {
@@ -16,17 +16,18 @@ export const shopService = {
   createBranch: (body) => apiFetch("/api/v1/shop/branches", { method: "POST", body }),
   saveBranch: ({ id, ...body }) => apiFetch(`/api/v1/shop/branches/${id}`, { method: "PATCH", body }),
   removeBranch: (id) => apiFetch(`/api/v1/shop/branches/${id}`, { method: "DELETE" }),
-  storeCategories: (store) => apiFetch("/api/v1/shop/store-categories", { query: { store } }),
-  saveStoreCategories: ({ store, categories }) => apiFetch("/api/v1/shop/store-categories", { method: "PUT", body: { categories }, query: { store } }),
   createSubcategory: (body) => apiFetch("/api/v1/shop/subcategories", { method: "POST", body }),
   saveSubcategory: ({ id, ...body }) => apiFetch(`/api/v1/shop/subcategories/${id}`, { method: "PATCH", body }),
   removeSubcategory: (id) => apiFetch(`/api/v1/shop/subcategories/${id}`, { method: "DELETE" }),
 
-  categories: () => apiFetch("/api/v1/shop/categories"),
-  saveCategory: ({ key, ...body }) => apiFetch(`/api/v1/shop/categories/${key}`, { method: "PATCH", body }),
-  // Cleany's list of categories (Cleany Mart: what every shop chooses from)
+  // Cleany Mart step 3: each shop's own categories (none: Cleany's shop's), with their subcategories; Cleany's review hides one
+  categories: (store) => apiFetch("/api/v1/shop/categories", { query: { store } }),
   createCategory: (body) => apiFetch("/api/v1/shop/categories", { method: "POST", body }),
-  removeCategory: (key) => apiFetch(`/api/v1/shop/categories/${key}`, { method: "DELETE" }),
+  saveCategory: ({ id, ...body }) => apiFetch(`/api/v1/shop/categories/${id}`, { method: "PATCH", body }),
+  removeCategory: (id) => apiFetch(`/api/v1/shop/categories/${id}`, { method: "DELETE" }),
+  orderCategories: ({ store, ids }) => apiFetch("/api/v1/shop/categories/order", { method: "PUT", body: { store, ids } }),
+  moderateCategory: ({ id, action, note }) => apiFetch(`/api/v1/shop/categories/${id}/moderate`, { method: "POST", body: { action, note } }),
+  saveCategoryPhoto: ({ id, current, choice }) => savePicture({ ownerType: "shop_category", ownerId: id, purpose: "photo", current, choice }),
   // { stock: all | low | out | inactive, category, q, page, pageSize } -> { items, total, page, pageSize, counts }
   products: (query) => apiFetch("/api/v1/shop/products", { query }),
   product: (id) => apiFetch(`/api/v1/shop/products/${id}`),

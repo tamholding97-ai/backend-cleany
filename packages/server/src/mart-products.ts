@@ -3,7 +3,7 @@ import { z } from "zod";
 import { PRODUCT_UNIT_NAMES, PRODUCT_UNITS, type ProductUnit } from "@cleany/rules/shop";
 import type { Queryable } from "./db";
 import { AppError } from "./errors";
-import { ensureStoreCategory } from "./mart";
+import { createCategory } from "./mart";
 import { adjustStock, moveStock } from "./shop";
 
 // Cleany Mart, step 2 (docs/mart/README.md): a product's details (brand, unit, SKU, barcode, warnings, its safety data
@@ -291,8 +291,8 @@ type Column = keyof typeof IMPORT_COLUMNS;
 export function importTemplate() {
   const head = Object.keys(IMPORT_COLUMNS);
   const rows = [
-    { sku: "FC-1L", group: "floor-cleaner", name_en: "Floor Cleaner, Pine", name_ar: "منظف الأرضيات، صنوبر", category: "cleaning_solutions", size_en: "1 L", size_ar: "1 لتر", unit: "bottle", brand_en: "Sparkle", price: "12", stock: "40", low_stock: "5", active: "yes" },
-    { sku: "FC-5L", group: "floor-cleaner", name_en: "Floor Cleaner, Pine", name_ar: "منظف الأرضيات، صنوبر", category: "cleaning_solutions", size_en: "5 L", size_ar: "5 لتر", unit: "bottle", brand_en: "Sparkle", price: "45", was_price: "50", stock: "10", low_stock: "2", active: "yes" },
+    { sku: "FC-1L", group: "floor-cleaner", name_en: "Floor Cleaner, Pine", name_ar: "منظف الأرضيات، صنوبر", category: "Floor Care", size_en: "1 L", size_ar: "1 لتر", unit: "bottle", brand_en: "Sparkle", price: "12", stock: "40", low_stock: "5", active: "yes" },
+    { sku: "FC-5L", group: "floor-cleaner", name_en: "Floor Cleaner, Pine", name_ar: "منظف الأرضيات، صنوبر", category: "Floor Care", size_en: "5 L", size_ar: "5 لتر", unit: "bottle", brand_en: "Sparkle", price: "45", was_price: "50", stock: "10", low_stock: "2", active: "yes" },
   ] as Array<Partial<Record<Column, string>>>;
   const cell = (v: string | undefined) => (v && /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : (v ?? ""));
   return `\uFEFF${[head.join(","), ...rows.map((r) => head.map((h) => cell(r[h as Column])).join(","))].join("\r\n")}\r\n`;
@@ -343,7 +343,7 @@ export async function importProducts(tx: Queryable, file: Buffer, ctx: ImportCon
   if (index.name_en < 0 && index.sku < 0) throw new AppError("IMPORT_NO_HEADER", "The first row must name the columns: sku, name_en, category, price… (download the template)");
 
   const [cats, subs, branches, existing] = await Promise.all([
-    tx.query<{ key: string; name_en: string; name_ar: string }>(`SELECT key, name_en, name_ar FROM shop_categories WHERE is_active`),
+    tx.query<{ key: string; name_en: string; name_ar: string }>(`SELECT key, name_en, name_ar FROM shop_categories WHERE store_key = $1 AND deleted_at IS NULL ORDER BY sort_order`, [ctx.storeKey]),
     tx.query<{ id: string; category_key: string; name_en: string; name_ar: string }>(`SELECT id, category_key, name_en, name_ar FROM shop_subcategories WHERE store_key = $1 AND deleted_at IS NULL`, [ctx.storeKey]),
     tx.query<{ id: string; name_en: string; name_ar: string; is_main: boolean }>(`SELECT id, name_en, name_ar, is_main FROM shop_branches WHERE store_key = $1 AND deleted_at IS NULL ORDER BY is_main DESC, sort_order`, [ctx.storeKey]),
     tx.query<{ id: string; sku: string; group_id: string | null; category_key: string }>(`SELECT id, sku, group_id, category_key FROM shop_products WHERE store_key = $1 AND sku <> '' AND deleted_at IS NULL`, [ctx.storeKey]),
@@ -355,7 +355,7 @@ export async function importProducts(tx: Queryable, file: Buffer, ctx: ImportCon
 
   const seen = new Set<string>();
   const report: ImportRow[] = [];
-  const valid: Array<{ row: ImportRow; values: Record<string, unknown>; existingId: string | null; group: string; stock: number | null; branchId: string | null; subName: string; category: string }> = [];
+  const valid: Array<{ row: ImportRow; values: Record<string, unknown>; existingId: string | null; group: string; stock: number | null; branchId: string | null; subName: string; category: string; newCategory: string }> = [];
   for (const { line, cells } of sheet.slice(1)) {
     const get = (k: Column) => (index[k] >= 0 ? (cells[index[k]] ?? "").trim() : "");
     const has = (k: Column) => index[k] >= 0 && get(k) !== "";
@@ -402,11 +402,15 @@ export async function importProducts(tx: Queryable, file: Buffer, ctx: ImportCon
       if (!u) err(`unit: one of ${PRODUCT_UNITS.join(", ")}`);
       else values.unit = u;
     }
+    // The shop's category by its key or name; another name: a new category of the shop's
     let category = current?.category_key ?? "";
+    let newCategory = "";
     if (has("category")) {
-      const c = categoryOf(get("category"));
-      if (!c) err(`category: "${get("category")}" isn't one of Cleany's categories`);
-      else (values.category_key = c.key), (category = c.key);
+      const name = get("category");
+      const c = categoryOf(name);
+      if (c) (values.category_key = c.key), (category = c.key);
+      else if (name.length > 60) err("category: up to 60 characters");
+      else (newCategory = name), row.notes.push(`New category "${name}"`);
     }
     const money = (k: Column, col: string) => {
       if (!has(k)) return undefined;
@@ -452,14 +456,14 @@ export async function importProducts(tx: Queryable, file: Buffer, ctx: ImportCon
     }
     const subName = get("subcategory");
     // Another category without a subcategory: the old one doesn't fit any more
-    if (current && values.category_key && values.category_key !== current.category_key && !subName) values.subcategory_id = null;
-    if (subName && category) {
-      const sub = subs.rows.find((s) => s.category_key === category && (same(s.name_en, subName) || (s.name_ar && same(s.name_ar, subName))));
+    if (current && (newCategory || (values.category_key && values.category_key !== current.category_key)) && !subName) values.subcategory_id = null;
+    if (subName && (category || newCategory)) {
+      const sub = newCategory ? undefined : subs.rows.find((s) => s.category_key === category && (same(s.name_en, subName) || (s.name_ar && same(s.name_ar, subName))));
       if (sub) values.subcategory_id = sub.id;
       else row.notes.push(`New subcategory "${subName}"`);
     }
     if (stock !== null) row.notes.push(row.action === "create" ? `Opening stock ${stock}` : `Stock counted: ${stock}`);
-    if (!row.errors.length) valid.push({ row, values, existingId: current?.id ?? null, group: get("group"), stock, branchId, subName, category });
+    if (!row.errors.length) valid.push({ row, values, existingId: current?.id ?? null, group: get("group"), stock, branchId, subName, category, newCategory });
   }
   // A group named in the file: the rows sharing it become sizes of one product (with the group an existing one already has)
   const groups = new Map<string, string | null>();
@@ -469,6 +473,19 @@ export async function importProducts(tx: Queryable, file: Buffer, ctx: ImportCon
   if (!apply) return { applied: false, summary, rows: report };
 
   for (const v of valid) {
+    if (v.newCategory) {
+      // A new category, once (an earlier row of the file may have added it); an Arabic name is its Arabic name too
+      let made = cats.rows.find((c) => same(c.name_en, v.newCategory) || (c.name_ar && same(c.name_ar, v.newCategory)));
+      if (!made) {
+        const arabic = /[\u0600-\u06FF]/.test(v.newCategory);
+        const id = await createCategory(tx, ctx.storeKey, { nameEn: v.newCategory, nameAr: arabic ? v.newCategory : "", descEn: "", descAr: "", icon: "bag", tint: "#80612f", active: true });
+        const { rows: k } = await tx.query<{ key: string }>(`SELECT key FROM shop_categories WHERE id = $1`, [id]);
+        made = { key: k[0].key, name_en: v.newCategory, name_ar: arabic ? v.newCategory : "" };
+        cats.rows.push(made);
+      }
+      v.values.category_key = made.key;
+      v.category = made.key;
+    }
     if (v.subName && v.category && !v.values.subcategory_id) {
       // A new subcategory, once (an earlier row of the file may have added it)
       const known = subs.rows.find((x) => x.category_key === v.category && (same(x.name_en, v.subName) || (x.name_ar && same(x.name_ar, v.subName))));
@@ -482,7 +499,6 @@ export async function importProducts(tx: Queryable, file: Buffer, ctx: ImportCon
         v.values.subcategory_id = made[0].id;
       }
     }
-    if (v.category) await ensureStoreCategory(tx, ctx.storeKey, v.category);
     let id = v.existingId;
     const cols = Object.entries(v.values);
     if (id) {

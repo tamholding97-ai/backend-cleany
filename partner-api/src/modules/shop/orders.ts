@@ -275,8 +275,8 @@ export const assignRoute = route<{ id: string }>(async ({ req, params, user }) =
   const b = await parseBody(req, assignBody);
   await deliveryOf(params.id, user.companyId);
   await withTransaction(async (tx) => {
-    const { rows } = await tx.query<{ id: string; ref: string; status: string; day: string; slot: string | null; staff_id: string | null }>(
-      `SELECT id, ref, status, to_char(delivery_day, 'YYYY-MM-DD') AS day, delivery_slot AS slot, staff_id FROM shop_orders WHERE id = $1 FOR UPDATE`,
+    const { rows } = await tx.query<{ id: string; ref: string; status: string; day: string; slot: string | null; type: string; staff_id: string | null }>(
+      `SELECT id, ref, status, to_char(delivery_day, 'YYYY-MM-DD') AS day, delivery_slot AS slot, delivery_type AS type, staff_id FROM shop_orders WHERE id = $1 FOR UPDATE`,
       [params.id],
     );
     const o = rows[0];

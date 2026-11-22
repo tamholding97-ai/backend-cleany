@@ -3,20 +3,26 @@ import {
   branchById,
   branchCreateBody,
   branchPatchBody,
+  categoryById,
+  categoryCreateBody,
+  categoryOrderBody,
+  categoryPatchBody,
   createBranch,
+  createCategory,
   createSubcategory,
+  orderCategories,
   removeBranch,
+  removeCategory,
   removeSubcategory,
-  saveStoreCategories,
   serviceAreas,
   storeBranches,
   storeCategories,
-  storeCategoriesBody,
   storeReadiness,
   subcategoryById,
   subcategoryCreateBody,
   subcategoryPatchBody,
   updateBranch,
+  updateCategory,
   updateSubcategory,
 } from "@cleany/server/mart";
 import { storeLive } from "@cleany/server/shop";
@@ -25,12 +31,15 @@ import { AppError } from "@/lib/errors";
 import { created, ok } from "@/lib/response";
 import { parseBody, parseQuery, route } from "@/middleware/route";
 import type { AuthUser } from "@/modules/auth/auth.types";
+import { formFile, readForm, removeCurrent, savePicture } from "@/modules/partner/files";
+import { photosOf } from "./orders";
 import { myStore, myStores } from "./products";
 
 // Cleany Mart, step 1 (docs/mart/README.md), in a partner shop's company dashboard -> Shop: its shops' status (Cleany
 // makes a shop active once it's ready: what's missing is listed), its branches (where it delivers from: an order goes
-// to the first branch whose delivery zones cover the address's area) and its own categories (chosen from Cleany's
-// list, in its order, some hidden) with its subcategories. Cleany's team can change the same in the main dashboard.
+// to the first branch whose delivery zones cover the address's area) and its own categories (Mart step 3: made by the
+// company, in its order, some switched off; Cleany's team can hide one from the app) with its subcategories. Cleany's
+// team can change the same in the main dashboard.
 
 const blank = (v: unknown) => (v === "" || v === null ? undefined : v);
 const shopOnly = { shopOnly: true } as const;
@@ -121,38 +130,77 @@ export const removeBranchRoute = route<{ id: string }>(async ({ params, user }) 
 
 // ---------------------------------------------------------------- the shop's categories and subcategories
 
-async function categoriesView(storeKey: string) {
-  const [mine, cleany] = await Promise.all([
-    storeCategories(db, storeKey),
-    queryRows<{ key: string; name_en: string; name_ar: string; icon: string; tint: string }>(`SELECT key, name_en, name_ar, icon, tint FROM shop_categories WHERE is_active ORDER BY sort_order, name_en`),
-  ]);
-  return {
-    store: storeKey,
-    /** The shop's categories in its order, with their subcategories */
-    categories: mine,
-    /** Cleany's list: the categories a shop can choose (only cleaning products, tools and equipment) */
-    cleany: cleany.map((c) => ({ key: c.key, nameEn: c.name_en, nameAr: c.name_ar || c.name_en, icon: c.icon, tint: c.tint })),
-  };
+/** The shop's categories with their photos */
+async function withPhotos<T extends { id: string }>(cats: T[]) {
+  const pics = await photosOf("shop_category", "photo", cats.map((c) => c.id));
+  return cats.map((c) => ({ ...c, photo: pics.get(c.id) ?? null }));
 }
+const oneCategory = async (user: AuthUser, id: string) => (await withPhotos([await categoryById(db, id, { storeKeys: await myKeys(user) })]))[0];
 
-// GET /api/v1/shop/store-categories?store -> { store, categories: [{ key, nameEn, nameAr, icon, tint, chosen, hidden, cleanyOff, products, allProducts,
-//   subcategories: [{ id, category, nameEn, nameAr, sortOrder, active, products }] }], cleany: [{ key, nameEn, nameAr, icon, tint }] }
-export const storeCategoriesRoute = route(
-  async ({ req, user }) => ok(await categoriesView((await theStore(user, parseQuery(req, storeQuery).store)).key)),
-  { ...shopOnly, empty: { store: null, categories: [], cleany: [] } },
+// GET /api/v1/shop/categories?store -> [{ id, store, key, nameEn, nameAr, descEn, descAr, icon, tint, photo, sortOrder, active, cleanyHidden, hiddenNote,
+//   products, allProducts, subcategories: [{ id, category, nameEn, nameAr, sortOrder, active, products }] }] the shop's own categories in its order
+//   (`store`: one of the company's; none: its first)
+export const categoriesRoute = route(
+  async ({ req, user }) => ok(await withPhotos(await storeCategories(db, (await theStore(user, parseQuery(req, storeQuery).store)).key))),
+  { ...shopOnly, empty: [] },
 );
 
-// PUT /api/v1/shop/store-categories?store { categories: [{ key, hidden? }] in the shop's order } -> as GET · SHOP_CATEGORY_NOT_FOUND
-//   · CATEGORY_IN_USE { categories } (one its products are in left out: keep it, hidden if need be)
-export const saveStoreCategoriesRoute = route(async ({ req, user }) => {
-  const store = await theStore(user, parseQuery(req, storeQuery).store);
-  const b = await parseBody(req, storeCategoriesBody);
-  await withTransaction((tx) => saveStoreCategories(tx, store.key, b));
-  return ok(await categoriesView(store.key));
+// POST /api/v1/shop/categories { store?, key?, nameEn, nameAr?, descEn?, descAr?, icon?, tint?, active?, sortOrder? } -> 201 the category (at the end
+//   of the shop's order unless `sortOrder`; its key made from the English name unless given) · STORE_NOT_FOUND · CATEGORY_KEY_TAKEN
+export const createCategoryRoute = route(async ({ req, user }) => {
+  const b = await parseBody(req, categoryCreateBody);
+  const store = await theStore(user, b.store);
+  const id = await withTransaction((tx) => createCategory(tx, store.key, b));
+  return created(await oneCategory(user, id));
 }, shopOnly);
 
-// POST /api/v1/shop/subcategories { store, category, nameEn, nameAr?, sortOrder?, active? } -> 201 the subcategory (its category becomes one of the
-//   shop's, at the end, if it wasn't) · SHOP_CATEGORY_NOT_FOUND
+// PATCH /api/v1/shop/categories/:id { nameEn?, nameAr?, descEn?, descAr?, icon?, tint?, active?, sortOrder? } -> the category · SHOP_CATEGORY_NOT_FOUND
+//   (switched off, it and its products are out of the app)
+export const updateCategoryRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const b = await parseBody(req, categoryPatchBody);
+  const cur = await categoryById(db, params.id, { storeKeys: await myKeys(user) });
+  await updateCategory(db, cur.id, b);
+  return ok(await oneCategory(user, cur.id));
+}, shopOnly);
+
+// DELETE /api/v1/shop/categories/:id -> { ok } (its subcategories go too) · CATEGORY_IN_USE { products } (move its products to another category first,
+//   or switch it off)
+export const removeCategoryRoute = route<{ id: string }>(async ({ params, user }) => {
+  const cur = await categoryById(db, params.id, { storeKeys: await myKeys(user) });
+  await withTransaction((tx) => removeCategory(tx, cur));
+  return ok({ ok: true });
+}, shopOnly);
+
+// PUT /api/v1/shop/categories/order { store?, ids: [every one of the shop's categories, in the new order] } -> the shop's categories as GET
+export const orderCategoriesRoute = route(async ({ req, user }) => {
+  const b = await parseBody(req, categoryOrderBody);
+  const store = await theStore(user, b.store);
+  await withTransaction((tx) => orderCategories(tx, store.key, b.ids));
+  return ok(await withPhotos(await storeCategories(db, store.key)));
+}, shopOnly);
+
+// POST /api/v1/shop/categories/:id/photo (multipart: file; JPG, PNG or WebP) -> the category (its tile in the app)
+export const uploadCategoryPhotoRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const cur = await categoryById(db, params.id, { storeKeys: await myKeys(user) });
+  const file = formFile(await readForm(req));
+  const body = Buffer.from(await file.arrayBuffer());
+  await withTransaction(async (tx) => {
+    await removeCurrent(tx, "shop_category", cur.id, "photo");
+    await savePicture(tx, body, { ownerType: "shop_category", ownerId: cur.id, purpose: "photo", originalName: file.name, user }, "shop");
+  });
+  return ok(await oneCategory(user, cur.id));
+}, shopOnly);
+
+// DELETE /api/v1/shop/categories/:id/photo -> the category · PICTURE_NOT_FOUND
+export const removeCategoryPhotoRoute = route<{ id: string }>(async ({ params, user }) => {
+  const cur = await oneCategory(user, params.id);
+  if (!cur.photo) throw new AppError("PICTURE_NOT_FOUND", "There's no photo to remove");
+  await removeCurrent(db, "shop_category", cur.id, "photo");
+  return ok(await oneCategory(user, cur.id));
+}, shopOnly);
+
+// POST /api/v1/shop/subcategories { store, category (one of the shop's categories, its key), nameEn, nameAr?, sortOrder?, active? } -> 201 the
+//   subcategory · SHOP_CATEGORY_NOT_FOUND
 export const createSubcategoryRoute = route(async ({ req, user }) => {
   const b = await parseBody(req, subcategoryCreateBody);
   await myStore(user, b.store);

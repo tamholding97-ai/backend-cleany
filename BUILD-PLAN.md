@@ -425,7 +425,7 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
 
 1. **Done (22 November):** a shop's status (setup → active once ready → suspended or closed, its company told), its
    branches and delivery areas (an order goes to the branch covering the address; `NOT_DELIVERED_HERE` otherwise),
-   its own categories from Cleany's list with subcategories, the Mart page (`GET /shop/mart`), Cleany's list of
+   its own categories from Cleany's list with subcategories (each shop's own from delivery 3), the Mart page (`GET /shop/mart`), Cleany's list of
    categories (add, remove), the dashboards' Shops (Status, Branches, Categories) and company Shop pages.
 2. **Done (22 November):** products' sizes and packs (one product in the app, a choice of sizes), up to 5 more photos,
    SKU (one per shop), barcode, brand, unit, warnings and the safety data sheet, a limit per order, Cleany's review
@@ -433,12 +433,23 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
    stock (an order goes out from a branch that has it all, its stock taken there and put back if cancelled),
    low-stock notices, the Excel/CSV import with a preview; the dashboards' Products & stock (Import, Review, the new
    tabs and fields) and the shop's review switch.
-3. Company users' roles by branch, invitations, drivers.
-4. The order's finer steps, the driver's steps, the required delivery photo, failed deliveries; the company
-   dashboard's Orders.
-5. Drivers' positions and the arrival time (needs the maps provider for traffic).
-6. Returns and refunds, the change log, document expiry, the shop's reports and exports.
-7. With the card gateway: card payments, balances owed to shops, payouts.
+3. **Done (22 November):** each shop's own categories and subcategories (its company makes them; Cleany's team can
+   hide one with a note), the shops near the customer (every shop, nearest first with a location; a branch's delivery
+   radius; the branch that delivers, is open and nearest; its stock in the catalogue, search and the cart), the fee by
+   distance and the arrival time, delivered now ("arriving in 20–40 min", for shops that turn it on), the cart's
+   discount and struck-through fee, re-checking the cart when the address changes, search grouped by shop, big brands;
+   the dashboards' Categories for each shop, a branch's radius, the big brand switch, the fee by distance and
+   delivering now.
+4. The order's steps (the shop accepts or rejects, marks it ready and assigns the driver; the driver picks it up, is on
+   the way and delivers with the required photo), failed deliveries, pushes sent at once, the companies' web Orders
+   page, the driver's contact while it's under way; a Socket.IO service for live updates and the drivers' positions,
+   with the arrival time worked out again as they move (the maps provider for traffic later).
+5. Company users' roles by branch, invitations, drivers; the shop's version of the sign-up form; companies changing
+   their shop's profile and delivery settings.
+6. Returns and refunds, the change log, document expiry, the shop's reports (Excel and PDF), the database's row-level
+   security.
+7. With the card gateway: card payments (Cleany collects and settles with each company), balances owed to shops,
+   payouts; a staging server.
 
 ## Connections to choose (each has a stand-in until then)
 

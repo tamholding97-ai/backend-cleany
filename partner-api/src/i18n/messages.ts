@@ -136,9 +136,10 @@ const ERRORS: Record<string, Text> = {
   BRANCH_NOT_FOUND: { en: "This branch doesn't exist.", ar: "هذا الفرع غير موجود." },
   BRANCH_BUSY: { en: "This branch has orders under way.", ar: "لدى هذا الفرع طلبات قيد التنفيذ." },
   SUBCATEGORY_NOT_FOUND: { en: "Choose one of this shop's subcategories in the product's category.", ar: "اختر فئة فرعية من فئات هذا المتجر ضمن فئة المنتج." },
-  CATEGORY_IN_USE: { en: "Products are in this category: keep it (it can be hidden).", ar: "توجد منتجات في هذه الفئة: أبقِها (يمكن إخفاؤها)." },
+  CATEGORY_IN_USE: { en: "Products are in this category: move them to another category first, or switch it off.", ar: "توجد منتجات في هذه الفئة: انقلها إلى فئة أخرى أولًا، أو أوقف الفئة." },
+  CATEGORY_KEY_TAKEN: { en: "This shop has a category with this id.", ar: "لدى هذا المتجر فئة بهذا المعرّف." },
   STORE_NOT_FOUND: { en: "This shop isn't one of your company's.", ar: "هذا المتجر ليس من متاجر شركتك." },
-  SHOP_CATEGORY_NOT_FOUND: { en: "Not one of Cleany's shop categories.", ar: "ليست من فئات متجر كليني." },
+  SHOP_CATEGORY_NOT_FOUND: { en: "Choose one of this shop's categories.", ar: "اختر فئة من فئات هذا المتجر." },
   ALREADY_ACCEPTED: { en: "Already accepted at another time: move the booking to change it.", ar: "تم قبوله بموعد آخر: انقل الحجز لتغيير الموعد." },
   // Cleany Mart, step 2
   SKU_TAKEN: { en: "Another product of this shop has this SKU.", ar: "منتج آخر في هذا المتجر يحمل رمز SKU هذا." },

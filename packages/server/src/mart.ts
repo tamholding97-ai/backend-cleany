@@ -1,15 +1,17 @@
 import { z } from "zod";
-import { CLEANY_STORE, inQatar, qatarPhone, storeHours, type StoreReadyCheck } from "@cleany/rules/shop";
+import { boundsOf, inBoundary, readBoundary, type AreaBoundary } from "@cleany/rules/areas";
+import { CLEANY_STORE, distanceKm, inQatar, qatarPhone, storeHours, type StoreReadyCheck } from "@cleany/rules/shop";
 import type { Queryable } from "./db";
 import { AppError } from "./errors";
 
 // Cleany Mart, step 1 (docs/mart/README.md), shared by the Companies API (a partner's company dashboard -> Shop: its
 // own shops) and the Dashboard API (Cleany Shop -> Shops: any shop):
 // - what a shop needs before Cleany makes it active (its company onboarded, a branch, a product in stock, a logo);
-// - its branches: where it delivers from. An order goes to the first branch (the main one, then in order) whose
-//   delivery zones (areas; none: every area) cover the address's area; a shop without branches delivers everywhere;
-// - its categories: the ones it chose from Cleany's list (only what Cleany allows), in its own order, some hidden,
-//   plus any its products are in; and its own subcategories under them.
+// - its branches: where it delivers from. A branch delivers to its delivery zones (areas; none: every area) and, with
+//   a radius, within so many km of its map pin (Mart step 3). An order goes out from the branch that delivers there,
+//   is open, is nearest and has everything in stock; a shop without branches delivers everywhere;
+// - its categories (Mart step 3: its own, made by its company, in its order, some switched off; Cleany's team can
+//   hide one from the app) and its own subcategories under them.
 
 const blank = (v: unknown) => (v === "" || v === null ? undefined : v);
 const UUID = /^[0-9a-f-]{36}$/i;
@@ -56,6 +58,7 @@ interface BranchRow {
   lng: string | null;
   phone: string;
   zones: string[];
+  radius_km: string | null;
   opens_at: string | null;
   closes_at: string | null;
   prep_minutes: number;
@@ -68,7 +71,7 @@ interface BranchRow {
   updated_at: Date;
 }
 
-const BRANCH_SELECT = `SELECT b.id, b.store_key, b.name_en, b.name_ar, b.area_key, b.address, b.lat, b.lng, b.phone, b.zones,
+const BRANCH_SELECT = `SELECT b.id, b.store_key, b.name_en, b.name_ar, b.area_key, b.address, b.lat, b.lng, b.phone, b.zones, b.radius_km,
          to_char(b.opens_at, 'HH24:MI') AS opens_at, to_char(b.closes_at, 'HH24:MI') AS closes_at, b.prep_minutes, b.is_main, b.sort_order, b.is_active,
          (SELECT count(*)::int FROM shop_orders o WHERE o.branch_id = b.id AND o.status NOT IN ('delivered', 'cancelled')) AS open_orders,
          (SELECT count(*)::int FROM shop_orders o WHERE o.branch_id = b.id) AS orders, b.created_at, b.updated_at
@@ -95,6 +98,8 @@ function presentBranch(r: BranchRow, areas: Awaited<ReturnType<typeof areaNames>
     phone: r.phone || null,
     /** The areas it delivers to; empty: every area */
     zones: r.zones.map(area),
+    /** It delivers within this many km of its map pin (null: no limit) */
+    radiusKm: r.radius_km === null ? null : Number(r.radius_km),
     /** Its hours each day, Qatar time ("08:00"; both null: all day) */
     opensAt: r.opens_at,
     closesAt: r.closes_at,
@@ -139,6 +144,8 @@ const branchFields = {
   phone: z.string().trim().max(20).default(""),
   /** The areas it delivers to (service area keys); empty: every area */
   zones: z.array(z.string().trim().min(1).max(60)).max(200).default([]),
+  /** It delivers within this many km of its map pin (needs the pin); null: no limit */
+  radiusKm: z.number().min(0.5).max(100).nullable().default(null),
   opensAt: time.nullable().default(null),
   closesAt: time.nullable().default(null),
   prepMinutes: z.number().int().min(0).max(1440).default(20),
@@ -158,6 +165,7 @@ async function checkBranch(q: Queryable, v: BranchValues) {
   const unknown = v.zones.filter((k) => !known(k));
   if (unknown.length) throw new AppError("AREA_NOT_FOUND", `Not an area Cleany serves: ${unknown.join(", ")}`, 400, { areas: unknown });
   if (v.location && !inQatar(v.location.lat, v.location.lng)) throw new AppError("VALIDATION_ERROR", "location: A place in Qatar");
+  if (v.radiusKm !== null && !v.location) throw new AppError("VALIDATION_ERROR", "location: Set the branch's map pin for its delivery radius");
   let phone = "";
   if (v.phone) {
     const p = qatarPhone(v.phone);
@@ -177,9 +185,9 @@ export async function createBranch(tx: Queryable, storeKey: string, body: Branch
   const main = v.main || !first.length;
   if (main) await tx.query(`UPDATE shop_branches SET is_main = false WHERE store_key = $1 AND is_main`, [storeKey]);
   const { rows } = await tx.query<{ id: string }>(
-    `INSERT INTO shop_branches (store_key, name_en, name_ar, area_key, address, lat, lng, phone, zones, opens_at, closes_at, prep_minutes, is_main, sort_order, is_active)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
-    [storeKey, v.nameEn, v.nameAr, v.area, v.address, v.location?.lat ?? null, v.location?.lng ?? null, v.phone, v.zones, v.opensAt, v.closesAt, v.prepMinutes, main, v.sortOrder, v.active],
+    `INSERT INTO shop_branches (store_key, name_en, name_ar, area_key, address, lat, lng, phone, zones, opens_at, closes_at, prep_minutes, is_main, sort_order, is_active, radius_km)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id`,
+    [storeKey, v.nameEn, v.nameAr, v.area, v.address, v.location?.lat ?? null, v.location?.lng ?? null, v.phone, v.zones, v.opensAt, v.closesAt, v.prepMinutes, main, v.sortOrder, v.active, v.radiusKm],
   );
   // The shop's first branch: the products' stock is in it from now on (each branch keeps its own)
   if (!first.length)
@@ -201,6 +209,7 @@ export async function updateBranch(tx: Queryable, cur: Branch, body: z.infer<typ
     location: body.location === undefined ? cur.location : body.location,
     phone: body.phone ?? cur.phone ?? "",
     zones: body.zones ?? cur.zones.map((z) => z.key),
+    radiusKm: body.radiusKm === undefined ? cur.radiusKm : body.radiusKm,
     opensAt: body.opensAt === undefined ? cur.opensAt : body.opensAt,
     closesAt: body.closesAt === undefined ? cur.closesAt : body.closesAt,
     prepMinutes: body.prepMinutes ?? cur.prepMinutes,
@@ -212,8 +221,8 @@ export async function updateBranch(tx: Queryable, cur: Branch, body: z.infer<typ
   if (v.main && !cur.main) await tx.query(`UPDATE shop_branches SET is_main = false WHERE store_key = $1 AND is_main`, [cur.store]);
   await tx.query(
     `UPDATE shop_branches SET name_en = $2, name_ar = $3, area_key = $4, address = $5, lat = $6, lng = $7, phone = $8, zones = $9, opens_at = $10, closes_at = $11,
-            prep_minutes = $12, is_main = $13, sort_order = $14, is_active = $15 WHERE id = $1`,
-    [cur.id, v.nameEn, v.nameAr, v.area, v.address, v.location?.lat ?? null, v.location?.lng ?? null, v.phone, v.zones, v.opensAt, v.closesAt, v.prepMinutes, v.main, v.sortOrder, v.active],
+            prep_minutes = $12, is_main = $13, sort_order = $14, is_active = $15, radius_km = $16 WHERE id = $1`,
+    [cur.id, v.nameEn, v.nameAr, v.area, v.address, v.location?.lat ?? null, v.location?.lng ?? null, v.phone, v.zones, v.opensAt, v.closesAt, v.prepMinutes, v.main, v.sortOrder, v.active, v.radiusKm],
   );
 }
 
@@ -249,56 +258,152 @@ export async function removeBranch(tx: Queryable, cur: Branch) {
   await tx.query(`DELETE FROM shop_branch_stock WHERE branch_id = $1`, [cur.id]);
 }
 
+// ---------------------------------------------------------------- the branch that serves a place (Mart step 3)
+
+/** Where the customer is: the area and the map pin (either may be unknown) */
+export interface Spot {
+  area: string | null;
+  lat: number | null;
+  lng: number | null;
+}
+export const NOWHERE: Spot = { area: null, lat: null, lng: null };
+
 /**
- * The branch an order to `area` goes out from: the first one on (the main one, then in order) whose zones cover it
- * (no zones: every area). null: the shop has no branches (it delivers everywhere). NOT_DELIVERED_HERE: none covers it.
+ * A place made whole from the areas' outlines (dashboard → Areas): a pin without an area gets the area it's in; an area
+ * without a pin gets its middle (for the distance, the arrival time and the fee). No outlines: as it is.
  */
-export async function branchFor(q: Queryable, storeKey: string, area: string | null) {
-  const { rows } = await q.query<{ id: string; zones: string[] }>(`SELECT b.id, b.zones FROM shop_branches b WHERE b.store_key = $1 AND b.deleted_at IS NULL AND b.is_active ORDER BY ${BRANCH_ORDER}`, [storeKey]);
-  if (!rows.length) return null;
-  const b = rows.find((r) => r.zones.length === 0 || (area !== null && r.zones.includes(area)));
-  if (!b) throw new AppError("NOT_DELIVERED_HERE", "This shop doesn't deliver to this area");
-  return b.id;
+export async function completeSpot(q: Queryable, spot: Spot): Promise<Spot> {
+  if (spot.area !== null && spot.lat !== null) return spot;
+  const { rows } = await q.query<{ key: string; boundary: unknown }>(`SELECT key, boundary FROM service_areas WHERE is_active AND boundary IS NOT NULL ORDER BY sort_order, key`);
+  const areas = rows.flatMap((r) => {
+    try {
+      const b = readBoundary(r.boundary);
+      return b ? [{ key: r.key, boundary: b as AreaBoundary }] : [];
+    } catch {
+      return [];
+    }
+  });
+  if (spot.lat !== null && spot.lng !== null) {
+    const lat = spot.lat;
+    const lng = spot.lng;
+    return { ...spot, area: areas.find((a) => inBoundary(a.boundary, lat, lng))?.key ?? null };
+  }
+  const mine = spot.area ? areas.find((a) => a.key === spot.area) : undefined;
+  return mine ? { ...spot, ...boundsOf(mine.boundary).center } : spot;
+}
+
+interface CoverRow {
+  id: string;
+  store_key: string;
+  name_en: string;
+  name_ar: string;
+  zones: string[];
+  lat: string | null;
+  lng: string | null;
+  radius_km: string | null;
+  opens_at: string | null;
+  closes_at: string | null;
+  prep_minutes: number;
+}
+
+/** A shop's branch that delivers to a place: how far it is and whether it's open now */
+export interface Serving {
+  id: string;
+  store: string;
+  nameEn: string;
+  nameAr: string;
+  /** km between the branch's pin and the place's (null: either has none) */
+  distanceKm: number | null;
+  openNow: boolean;
+  /** Its next opening (closed) or closing (open), as storeHours gives them; `hasHours`: false, open all day */
+  opensAt: string | null;
+  closesAt: string | null;
+  hasHours: boolean;
+  prepMinutes: number;
+}
+
+async function activeBranches(q: Queryable, storeKeys: string[]) {
+  const { rows } = await q.query<CoverRow>(
+    `SELECT b.id, b.store_key, b.name_en, b.name_ar, b.zones, b.lat, b.lng, b.radius_km, to_char(b.opens_at, 'HH24:MI') AS opens_at,
+            to_char(b.closes_at, 'HH24:MI') AS closes_at, b.prep_minutes
+       FROM shop_branches b WHERE b.store_key = ANY($1::text[]) AND b.deleted_at IS NULL AND b.is_active ORDER BY ${BRANCH_ORDER}`,
+    [storeKeys],
+  );
+  return rows;
 }
 
 /**
- * The branch an order goes out from, with its stock (Mart step 2): the first branch that's on (the main one first)
- * whose zones cover `area` and has every item in stock. `{ id: null }`: the shop has no branches. `{ short }`: branches
- * cover the area but none has everything (what the first of them has left of each item short).
- * NOT_DELIVERED_HERE: none covers it.
+ * The branches that deliver to a place, best first: open now, then the nearest, then the main one and the shop's
+ * order. A branch delivers there when the place's area is one of its zones (none: every area) and, with a radius, the
+ * place's pin is within it. What isn't known about the place (its area, its pin) doesn't count against a branch.
  */
-export async function pickBranch(q: Queryable, storeKey: string, area: string | null, items: Array<{ id: string; qty: number }>) {
-  const { rows } = await q.query<{ id: string; zones: string[] }>(`SELECT b.id, b.zones FROM shop_branches b WHERE b.store_key = $1 AND b.deleted_at IS NULL AND b.is_active ORDER BY ${BRANCH_ORDER}`, [storeKey]);
-  if (!rows.length) return { id: null as string | null, short: [] as Array<{ id: string; left: number }> };
-  const covering = rows.filter((r) => r.zones.length === 0 || (area !== null && r.zones.includes(area)));
-  if (!covering.length) throw new AppError("NOT_DELIVERED_HERE", "This shop doesn't deliver to this area");
+function rankBranches(rows: CoverRow[], spot: Spot, now: Date): Serving[] {
+  return rows
+    .map((b) => {
+      const km = b.lat !== null && b.lng !== null && spot.lat !== null && spot.lng !== null ? distanceKm({ lat: Number(b.lat), lng: Number(b.lng) }, { lat: spot.lat, lng: spot.lng }) : null;
+      return { b, km, hours: storeHours({ active: true, opensAt: b.opens_at, closesAt: b.closes_at, now }) };
+    })
+    .filter(({ b, km }) => !(b.zones.length && spot.area !== null && !b.zones.includes(spot.area)) && !(b.radius_km !== null && km !== null && km > Number(b.radius_km)))
+    .sort((x, y) => Number(y.hours.open) - Number(x.hours.open) || (x.km ?? Infinity) - (y.km ?? Infinity) || 0)
+    .map(({ b, km, hours }) => ({
+      id: b.id,
+      store: b.store_key,
+      nameEn: b.name_en,
+      nameAr: b.name_ar || b.name_en,
+      distanceKm: km,
+      openNow: hours.open,
+      opensAt: hours.opensAt,
+      closesAt: hours.closesAt,
+      hasHours: b.opens_at !== null,
+      prepMinutes: b.prep_minutes,
+    }));
+}
+
+/**
+ * Each shop's branch for a place: `branch` (the best one that delivers there; null: the shop has no branches, it
+ * delivers everywhere, or none delivers there) and `delivers` (false: it has branches and none delivers there)
+ */
+export async function servingBranches(q: Queryable, storeKeys: string[], spot: Spot, now = new Date()) {
+  const rows = storeKeys.length ? await activeBranches(q, storeKeys) : [];
+  const out = new Map<string, { branch: Serving | null; delivers: boolean }>();
+  for (const key of storeKeys) {
+    const mine = rows.filter((b) => b.store_key === key);
+    const best = mine.length ? (rankBranches(mine, spot, now)[0] ?? null) : null;
+    out.set(key, { branch: best, delivers: !mine.length || best !== null });
+  }
+  return out;
+}
+
+/**
+ * The branch an order goes out from, with its stock (Mart steps 2 and 3): of the branches that deliver to the place
+ * (best first: open, nearest), the first that has every item in stock. `{ id: null }`: the shop has no branches.
+ * `{ short }`: none has everything (what the best of them has left of each item short). NOT_DELIVERED_HERE: none
+ * delivers there.
+ */
+export async function pickBranch(q: Queryable, storeKey: string, spot: Spot, items: Array<{ id: string; qty: number }>, now = new Date()) {
+  const rows = await activeBranches(q, [storeKey]);
+  if (!rows.length) return { id: null as string | null, branch: null as Serving | null, short: [] as Array<{ id: string; left: number }> };
+  const ranked = rankBranches(rows, spot, now);
+  if (!ranked.length) throw new AppError("NOT_DELIVERED_HERE", "This shop doesn't deliver to this address");
   const { rows: stock } = await q.query<{ branch_id: string; product_id: string; stock: number }>(
     `SELECT branch_id, product_id, stock FROM shop_branch_stock WHERE branch_id = ANY($1::uuid[]) AND product_id = ANY($2::uuid[])`,
-    [covering.map((b) => b.id), items.map((i) => i.id)],
+    [ranked.map((b) => b.id), items.map((i) => i.id)],
   );
   const left = (branch: string, product: string) => stock.find((s) => s.branch_id === branch && s.product_id === product)?.stock ?? 0;
-  const ready = covering.find((b) => items.every((i) => left(b.id, i.id) >= i.qty));
-  if (ready) return { id: ready.id as string | null, short: [] as Array<{ id: string; left: number }> };
-  const first = covering[0].id;
-  return { id: null as string | null, short: items.filter((i) => left(first, i.id) < i.qty).map((i) => ({ id: i.id, left: left(first, i.id) })) };
-}
-
-/** Whether each shop delivers to `area` (a shop without branches does) */
-export async function deliversTo(q: Queryable, storeKeys: string[], area: string) {
-  const { rows } = await q.query<{ store_key: string; ok: boolean }>(
-    `SELECT s.key AS store_key,
-            NOT EXISTS (SELECT 1 FROM shop_branches b WHERE b.store_key = s.key AND b.deleted_at IS NULL AND b.is_active)
-            OR EXISTS (SELECT 1 FROM shop_branches b WHERE b.store_key = s.key AND b.deleted_at IS NULL AND b.is_active AND (cardinality(b.zones) = 0 OR $2 = ANY(b.zones))) AS ok
-       FROM shop_stores s WHERE s.key = ANY($1::text[])`,
-    [storeKeys, area],
-  );
-  return new Map(rows.map((r) => [r.store_key, r.ok]));
+  const ready = ranked.find((b) => items.every((i) => left(b.id, i.id) >= i.qty));
+  if (ready) return { id: ready.id as string | null, branch: ready as Serving | null, short: [] as Array<{ id: string; left: number }> };
+  const first = ranked[0];
+  return { id: null as string | null, branch: first as Serving | null, short: items.filter((i) => left(first.id, i.id) < i.qty).map((i) => ({ id: i.id, left: left(first.id, i.id) })) };
 }
 
 // ---------------------------------------------------------------- the shop's categories and subcategories
 
+// Mart step 3: each shop's own categories (its company makes them; Cleany's team keeps Cleany's own shop's, can change
+// any shop's and hide one from the app with a note). A product's category is one of its shop's, by its key.
+
 interface CategoryRow {
   id: string;
+  store_key: string;
   key: string;
   name_en: string;
   name_ar: string;
@@ -306,11 +411,10 @@ interface CategoryRow {
   desc_ar: string;
   icon: string;
   tint: string;
-  cleany_order: number;
-  is_active: boolean;
-  chosen: boolean;
-  hidden: boolean;
   sort_order: number;
+  is_active: boolean;
+  cleany_hidden: boolean;
+  hidden_note: string;
   products: number;
   all_products: number;
 }
@@ -325,95 +429,170 @@ interface SubcategoryRow {
   products: number;
 }
 
+const CATEGORY_SELECT = `SELECT c.id, c.store_key, c.key, c.name_en, c.name_ar, c.desc_en, c.desc_ar, c.icon, c.tint, c.sort_order, c.is_active, c.cleany_hidden, c.hidden_note,
+         (SELECT count(DISTINCT COALESCE(p.group_id, p.id))::int FROM shop_products p WHERE p.store_key = c.store_key AND p.category_key = c.key AND ${productShown("p")}) AS products,
+         (SELECT count(*)::int FROM shop_products p WHERE p.store_key = c.store_key AND p.category_key = c.key AND p.deleted_at IS NULL) AS all_products
+    FROM shop_categories c WHERE c.deleted_at IS NULL`;
 const SUB_SELECT = `SELECT s.id, s.store_key, s.category_key, s.name_en, s.name_ar, s.sort_order, s.is_active,
          (SELECT count(DISTINCT COALESCE(p.group_id, p.id))::int FROM shop_products p WHERE p.subcategory_id = s.id AND ${productShown("p")}) AS products
     FROM shop_subcategories s WHERE s.deleted_at IS NULL`;
 
+/** A category the customer app shows (SQL over a shop_categories row `c`): not removed, on, not hidden by Cleany */
+export const categoryShown = (c: string) => `(${c}.deleted_at IS NULL AND ${c}.is_active AND NOT ${c}.cleany_hidden)`;
+
 const presentSub = (s: SubcategoryRow) => ({ id: s.id, category: s.category_key, nameEn: s.name_en, nameAr: s.name_ar || s.name_en, sortOrder: s.sort_order, active: s.is_active, products: s.products });
 export type Subcategory = ReturnType<typeof presentSub>;
 
+const presentCategory = (c: CategoryRow, subs: SubcategoryRow[]) => ({
+  id: c.id,
+  store: c.store_key,
+  /** Its id in the shop: a product's `category`, the app's `category=` */
+  key: c.key,
+  nameEn: c.name_en,
+  /** Empty: none (the app shows the English name) */
+  nameAr: c.name_ar,
+  descEn: c.desc_en,
+  descAr: c.desc_ar,
+  /** The app's tile: its icon and colour (and its photo) */
+  icon: c.icon,
+  tint: c.tint,
+  sortOrder: c.sort_order,
+  /** The shop's switch: off, it and its products are out of the app */
+  active: c.is_active,
+  /** Hidden from the app by Cleany's team (it and its products), and why */
+  cleanyHidden: c.cleany_hidden,
+  hiddenNote: c.hidden_note || null,
+  /** Its products in the app (on, approved, not hidden; a product's sizes once); `allProducts`: every one */
+  products: c.products,
+  allProducts: c.all_products,
+  subcategories: subs.filter((s) => s.category_key === c.key).map(presentSub),
+});
+export type Category = ReturnType<typeof presentCategory>;
+
 /**
- * A shop's categories in its order (the chosen ones, then any its products are in, in Cleany's order), each with its
- * subcategories. `forApp`: what the customer app shows (on, not hidden, with products on: Cleany's shop shows its
- * empty ones too, as before; subcategories with products on).
+ * A shop's categories in its order, each with its subcategories. `forApp`: what the customer app shows (on, not hidden
+ * by Cleany, with products in the app: Cleany's shop shows its empty ones too, as before; subcategories that are on,
+ * with products in the app).
  */
 export async function storeCategories(q: Queryable, storeKey: string, forApp = false) {
   const [{ rows }, { rows: subs }] = await Promise.all([
-    q.query<CategoryRow>(
-      `SELECT c.id, c.key, c.name_en, c.name_ar, c.desc_en, c.desc_ar, c.icon, c.tint, c.sort_order AS cleany_order, c.is_active,
-              sc.store_key IS NOT NULL AS chosen, COALESCE(sc.is_hidden, false) AS hidden, COALESCE(sc.sort_order, 100000 + c.sort_order) AS sort_order,
-              (SELECT count(DISTINCT COALESCE(p.group_id, p.id))::int FROM shop_products p WHERE p.store_key = $1 AND p.category_key = c.key AND ${productShown("p")}) AS products,
-              (SELECT count(*)::int FROM shop_products p WHERE p.store_key = $1 AND p.category_key = c.key AND p.deleted_at IS NULL) AS all_products
-         FROM shop_categories c LEFT JOIN shop_store_categories sc ON sc.category_key = c.key AND sc.store_key = $1
-        WHERE sc.store_key IS NOT NULL OR EXISTS (SELECT 1 FROM shop_products p WHERE p.store_key = $1 AND p.category_key = c.key AND p.deleted_at IS NULL)
-        ORDER BY 13, c.sort_order, c.name_en`,
-      [storeKey],
-    ),
+    q.query<CategoryRow>(`${CATEGORY_SELECT} AND c.store_key = $1 ORDER BY c.sort_order, c.name_en`, [storeKey]),
     q.query<SubcategoryRow>(`${SUB_SELECT} AND s.store_key = $1 ORDER BY s.sort_order, s.name_en`, [storeKey]),
   ]);
-  const shown = forApp ? rows.filter((c) => c.is_active && !c.hidden && (storeKey === CLEANY_STORE || c.products > 0)) : rows;
-  return shown.map((c) => ({
-    id: c.id,
-    key: c.key,
-    nameEn: c.name_en,
-    nameAr: c.name_ar || c.name_en,
-    descEn: c.desc_en,
-    descAr: c.desc_ar,
-    icon: c.icon,
-    tint: c.tint,
-    /** The shop picked it (false: it's here because some of its products are in it) */
-    chosen: c.chosen,
-    /** Not shown in the app */
-    hidden: c.hidden,
-    /** Cleany switched it off: not shown in the app */
-    cleanyOff: !c.is_active,
-    /** Its products in the app (on, approved, not hidden; a product's sizes once); `allProducts`: every one */
-    products: c.products,
-    allProducts: c.all_products,
-    subcategories: subs.filter((s) => s.category_key === c.key && (!forApp || (s.is_active && s.products > 0))).map(presentSub),
-  }));
+  const shown = forApp ? rows.filter((c) => c.is_active && !c.cleany_hidden && (storeKey === CLEANY_STORE || c.products > 0)) : rows;
+  return shown.map((c) => presentCategory(c, forApp ? subs.filter((s) => s.is_active && s.products > 0) : subs));
 }
 
-export const storeCategoriesBody = z.object({
-  /** The shop's categories in its order: every category its products are in, plus the ones it chose (Cleany's list's keys) */
-  categories: z.array(z.object({ key: z.string().trim().min(1).max(60), hidden: z.boolean().default(false) })).max(100),
+/**
+ * One category: by its id, or by its key in the shop `keyOf` (the Dashboard API's older calls name Cleany's shop's by
+ * key). SHOP_CATEGORY_NOT_FOUND: none, removed, or not one of `storeKeys` when given.
+ */
+export async function categoryById(q: Queryable, ref: string, opts: { storeKeys?: string[]; keyOf?: string } = {}) {
+  const { rows } = UUID.test(ref)
+    ? await q.query<CategoryRow>(`${CATEGORY_SELECT} AND c.id = $1`, [ref])
+    : opts.keyOf
+      ? await q.query<CategoryRow>(`${CATEGORY_SELECT} AND c.store_key = $1 AND c.key = $2`, [opts.keyOf, ref])
+      : { rows: [] as CategoryRow[] };
+  const c = rows[0];
+  if (!c || (opts.storeKeys && !opts.storeKeys.includes(c.store_key))) throw new AppError("SHOP_CATEGORY_NOT_FOUND", "This category doesn't exist");
+  const { rows: subs } = await q.query<SubcategoryRow>(`${SUB_SELECT} AND s.store_key = $1 AND s.category_key = $2 ORDER BY s.sort_order, s.name_en`, [c.store_key, c.key]);
+  return presentCategory(c, subs);
+}
+
+const icon = z.string().trim().regex(/^[a-z][a-z0-9-]{0,39}$/, "An icon name (letters and dashes)");
+const tint = z.string().trim().toLowerCase().regex(/^#[0-9a-f]{6}$/, "A colour like #80612f");
+const categoryFields = {
+  nameEn: z.string().trim().min(1, "Write the English name").max(60),
+  nameAr: z.string().trim().max(60).default(""),
+  descEn: z.string().trim().max(300).default(""),
+  descAr: z.string().trim().max(300).default(""),
+  icon: icon.default("bag"),
+  tint: tint.default("#80612f"),
+  active: z.boolean().default(true),
+};
+export const categoryCreateBody = z.object({
+  /** The shop (the Dashboard API: none, Cleany's; the Companies API: none, the company's first) */
+  store: z.preprocess(blank, z.string().trim().toLowerCase().max(40).optional()),
+  /** Its id in the shop (lower-case letters, digits and _); none: made from the English name */
+  key: z.preprocess(blank, z.string().trim().toLowerCase().regex(/^[a-z][a-z0-9_]{1,59}$/, "Lower-case letters, digits and _, starting with a letter").optional()),
+  ...categoryFields,
+  /** Its place in the shop's order; none: the last */
+  sortOrder: z.number().int().min(0).max(10_000).optional(),
+});
+export const categoryPatchBody = z.object({ ...categoryFields, sortOrder: z.number().int().min(0).max(10_000) }).partial();
+export const categoryOrderBody = z.object({
+  store: z.preprocess(blank, z.string().trim().toLowerCase().max(40).optional()),
+  /** Every one of the shop's categories (their ids), in the new order */
+  ids: z.array(z.string().uuid()).min(1).max(200),
 });
 
-/** Saves the shop's categories and their order (CATEGORY_IN_USE: one its products are in left out); a category left out loses its subcategories */
-export async function saveStoreCategories(tx: Queryable, storeKey: string, body: z.infer<typeof storeCategoriesBody>) {
-  const keys = body.categories.map((c) => c.key);
-  if (new Set(keys).size !== keys.length) throw new AppError("VALIDATION_ERROR", "categories: Each category once");
-  const [{ rows: cats }, { rows: current }, { rows: used }] = await Promise.all([
-    tx.query<{ key: string; is_active: boolean }>(`SELECT key, is_active FROM shop_categories WHERE key = ANY($1::text[])`, [keys]),
-    tx.query<{ category_key: string }>(`SELECT category_key FROM shop_store_categories WHERE store_key = $1`, [storeKey]),
-    tx.query<{ category_key: string }>(`SELECT DISTINCT category_key FROM shop_products WHERE store_key = $1 AND deleted_at IS NULL`, [storeKey]),
-  ]);
-  // A category Cleany switched off can stay where it is (already the shop's, or its products are in it) but can't be added
-  const kept = (k: string) => current.some((c) => c.category_key === k) || used.some((u) => u.category_key === k);
-  const unknown = keys.filter((k) => !cats.some((c) => c.key === k && (c.is_active || kept(k))));
-  if (unknown.length) throw new AppError("SHOP_CATEGORY_NOT_FOUND", `Not one of Cleany's categories: ${unknown.join(", ")}`, 400, { categories: unknown });
-  const missing = used.map((u) => u.category_key).filter((k) => !keys.includes(k));
-  if (missing.length) throw new AppError("CATEGORY_IN_USE", `Some products are in ${missing.join(", ")}: keep it (it can be hidden)`, 400, { categories: missing });
-  await tx.query(`DELETE FROM shop_store_categories WHERE store_key = $1`, [storeKey]);
-  for (const [i, c] of body.categories.entries())
-    await tx.query(`INSERT INTO shop_store_categories (store_key, category_key, sort_order, is_hidden) VALUES ($1, $2, $3, $4)`, [storeKey, c.key, i, c.hidden]);
-  await tx.query(`UPDATE shop_subcategories SET deleted_at = now() WHERE store_key = $1 AND deleted_at IS NULL AND NOT (category_key = ANY($2::text[]))`, [storeKey, keys]);
+/** A key for a new category: from its English name, not used in the shop before (a removed one's neither) */
+async function newCategoryKey(q: Queryable, storeKey: string, nameEn: string) {
+  let base = nameEn.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 50);
+  if (!/^[a-z]/.test(base)) base = base ? `c_${base}`.slice(0, 50) : "category";
+  base = base.padEnd(2, "_");
+  const { rows } = await q.query<{ key: string }>(`SELECT key FROM shop_categories WHERE store_key = $1`, [storeKey]);
+  const taken = new Set(rows.map((r) => r.key));
+  if (!taken.has(base)) return base;
+  for (let i = 2; ; i++) if (!taken.has(`${base}_${i}`)) return `${base}_${i}`;
 }
 
-/** Adds the category to the shop's own (at the end) when it isn't there yet: a product or a subcategory put in it */
-export async function ensureStoreCategory(q: Queryable, storeKey: string, categoryKey: string) {
-  await q.query(
-    `INSERT INTO shop_store_categories (store_key, category_key, sort_order)
-     SELECT $1, $2, COALESCE(max(sort_order) + 1, 0) FROM shop_store_categories WHERE store_key = $1
-     ON CONFLICT DO NOTHING`,
-    [storeKey, categoryKey],
+/** Adds a category to a shop (CATEGORY_KEY_TAKEN: the key given is the shop's already); returns its id */
+export async function createCategory(tx: Queryable, storeKey: string, b: z.infer<typeof categoryCreateBody>) {
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtext('shop_categories:' || $1))`, [storeKey]);
+  if (b.key) {
+    const { rows } = await tx.query(`SELECT 1 FROM shop_categories WHERE store_key = $1 AND key = $2`, [storeKey, b.key]);
+    if (rows.length) throw new AppError("CATEGORY_KEY_TAKEN", "Another of this shop's categories has this id");
+  }
+  const key = b.key ?? (await newCategoryKey(tx, storeKey, b.nameEn));
+  const { rows } = await tx.query<{ id: string }>(
+    `INSERT INTO shop_categories (store_key, key, name_en, name_ar, desc_en, desc_ar, icon, tint, is_active, sort_order)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10, (SELECT COALESCE(max(sort_order), 0) + 1 FROM shop_categories WHERE store_key = $1 AND deleted_at IS NULL)))
+     RETURNING id`,
+    [storeKey, key, b.nameEn, b.nameAr, b.descEn, b.descAr, b.icon, b.tint, b.active, b.sortOrder ?? null],
   );
+  return rows[0].id;
 }
 
-/** One of Cleany's categories that's on (SHOP_CATEGORY_NOT_FOUND) */
-export async function checkCategory(q: Queryable, key: string) {
-  const { rows } = await q.query(`SELECT 1 FROM shop_categories WHERE key = $1 AND is_active`, [key]);
-  if (!rows.length) throw new AppError("SHOP_CATEGORY_NOT_FOUND", "This category doesn't exist");
+/** Changes a category (Cleany's team: `cleanyHidden` and its `hiddenNote` too) */
+export async function updateCategory(q: Queryable, id: string, b: z.infer<typeof categoryPatchBody> & { cleanyHidden?: boolean; hiddenNote?: string }) {
+  const cols: Array<[string, unknown]> = [
+    ["name_en", b.nameEn],
+    ["name_ar", b.nameAr],
+    ["desc_en", b.descEn],
+    ["desc_ar", b.descAr],
+    ["icon", b.icon],
+    ["tint", b.tint],
+    ["sort_order", b.sortOrder],
+    ["is_active", b.active],
+    ["cleany_hidden", b.cleanyHidden],
+    ["hidden_note", b.hiddenNote],
+  ];
+  const set = cols.filter(([, v]) => v !== undefined);
+  if (set.length) await q.query(`UPDATE shop_categories SET ${set.map(([c], i) => `${c} = $${i + 2}`).join(", ")} WHERE id = $1`, [id, ...set.map(([, v]) => v)]);
+}
+
+/** Removes a category with no products in it (CATEGORY_IN_USE: move them to another one first, or switch it off); its subcategories go too */
+export async function removeCategory(tx: Queryable, c: Category) {
+  const { rows } = await tx.query<{ n: number }>(`SELECT count(*)::int AS n FROM shop_products WHERE store_key = $1 AND category_key = $2 AND deleted_at IS NULL`, [c.store, c.key]);
+  const n = rows[0]?.n ?? 0;
+  if (n > 0) throw new AppError("CATEGORY_IN_USE", `${n} product${n === 1 ? " is" : "s are"} in this category: move ${n === 1 ? "it" : "them"} to another one first, or switch it off`, 400, { products: n });
+  await tx.query(`UPDATE shop_categories SET deleted_at = now(), is_active = false WHERE id = $1`, [c.id]);
+  await tx.query(`UPDATE shop_subcategories SET deleted_at = now() WHERE store_key = $1 AND category_key = $2 AND deleted_at IS NULL`, [c.store, c.key]);
+}
+
+/** Puts a shop's categories in this order (VALIDATION_ERROR: not each of its categories once) */
+export async function orderCategories(tx: Queryable, storeKey: string, ids: string[]) {
+  const { rows } = await tx.query<{ id: string }>(`SELECT id FROM shop_categories WHERE store_key = $1 AND deleted_at IS NULL`, [storeKey]);
+  const mine = new Set(rows.map((r) => r.id));
+  if (new Set(ids).size !== ids.length || ids.length !== mine.size || ids.some((id) => !mine.has(id))) throw new AppError("VALIDATION_ERROR", "ids: Each of the shop's categories once");
+  for (const [i, id] of ids.entries()) await tx.query(`UPDATE shop_categories SET sort_order = $2 WHERE id = $1`, [id, i + 1]);
+}
+
+/** One of the shop's categories (SHOP_CATEGORY_NOT_FOUND); a product can go in one that's switched off */
+export async function checkCategory(q: Queryable, storeKey: string, key: string) {
+  const { rows } = await q.query(`SELECT 1 FROM shop_categories WHERE store_key = $1 AND key = $2 AND deleted_at IS NULL`, [storeKey, key]);
+  if (!rows.length) throw new AppError("SHOP_CATEGORY_NOT_FOUND", "Choose one of this shop's categories");
 }
 
 /** A product's subcategory: one of the shop's, in the product's category (SUBCATEGORY_NOT_FOUND) */
@@ -441,10 +620,9 @@ const subFields = {
 export const subcategoryCreateBody = z.object({ store: z.string().trim().toLowerCase().max(40), category: z.string().trim().min(1).max(60), ...subFields });
 export const subcategoryPatchBody = z.object(subFields).partial();
 
-/** Adds a subcategory under one of Cleany's categories (put in the shop's own if it wasn't); returns its id */
+/** Adds a subcategory under one of the shop's categories (SHOP_CATEGORY_NOT_FOUND); returns its id */
 export async function createSubcategory(tx: Queryable, b: z.infer<typeof subcategoryCreateBody>) {
-  await checkCategory(tx, b.category);
-  await ensureStoreCategory(tx, b.store, b.category);
+  await checkCategory(tx, b.store, b.category);
   const { rows } = await tx.query<{ id: string }>(
     `INSERT INTO shop_subcategories (store_key, category_key, name_en, name_ar, sort_order, is_active) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
     [b.store, b.category, b.nameEn, b.nameAr, b.sortOrder, b.active],

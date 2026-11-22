@@ -5,6 +5,7 @@ import { companyBlob, companyFetch } from "@/lib/company-api-client";
 
 const urls = ({ id = null, small, medium, large }) => ({ id, urls: { small, medium, large } });
 const withUrls = (p) => (p ? { ...p, photo: p.photo ? urls(p.photo) : null, gallery: (p.gallery ?? []).map(urls) } : p);
+const withPhoto = (c) => (c ? { ...c, photo: c.photo ? urls(c.photo) : null } : c);
 const form = (file) => {
   const body = new FormData();
   body.append("file", file);
@@ -12,7 +13,14 @@ const form = (file) => {
 };
 
 export const companyShopService = {
-  categories: () => companyFetch("/api/v1/shop/categories"),
+  // Cleany Mart step 3: each of its shops' own categories (none: its first shop's), with their subcategories
+  categories: async (store) => (await companyFetch("/api/v1/shop/categories", { query: { store } })).map(withPhoto),
+  createCategory: async (body) => withPhoto(await companyFetch("/api/v1/shop/categories", { method: "POST", body })),
+  saveCategory: async ({ id, ...body }) => withPhoto(await companyFetch(`/api/v1/shop/categories/${id}`, { method: "PATCH", body })),
+  removeCategory: (id) => companyFetch(`/api/v1/shop/categories/${id}`, { method: "DELETE" }),
+  orderCategories: async ({ store, ids }) => (await companyFetch("/api/v1/shop/categories/order", { method: "PUT", body: { store, ids } })).map(withPhoto),
+  saveCategoryPhoto: ({ id, current, choice }) =>
+    choice?.file ? companyFetch(`/api/v1/shop/categories/${id}/photo`, { method: "POST", body: form(choice.file) }) : choice?.remove && current ? companyFetch(`/api/v1/shop/categories/${id}/photo`, { method: "DELETE" }) : null,
   // The company's shops ({ key, nameEn, nameAr }), from the products list
   stores: async () => (await companyFetch("/api/v1/shop/products", { query: { pageSize: 1 } })).stores,
   // { store, stock: all | low | out | inactive, category, q, page, pageSize } -> { items, total, page, pageSize, counts, stores }
@@ -51,8 +59,6 @@ export const companyShopService = {
   createBranch: (body) => companyFetch("/api/v1/shop/branches", { method: "POST", body }),
   saveBranch: ({ id, ...body }) => companyFetch(`/api/v1/shop/branches/${id}`, { method: "PATCH", body }),
   removeBranch: (id) => companyFetch(`/api/v1/shop/branches/${id}`, { method: "DELETE" }),
-  storeCategories: (store) => companyFetch("/api/v1/shop/store-categories", { query: { store } }),
-  saveStoreCategories: ({ store, categories }) => companyFetch("/api/v1/shop/store-categories", { method: "PUT", body: { categories }, query: { store } }),
   createSubcategory: (body) => companyFetch("/api/v1/shop/subcategories", { method: "POST", body }),
   saveSubcategory: ({ id, ...body }) => companyFetch(`/api/v1/shop/subcategories/${id}`, { method: "PATCH", body }),
   removeSubcategory: (id) => companyFetch(`/api/v1/shop/subcategories/${id}`, { method: "DELETE" }),
