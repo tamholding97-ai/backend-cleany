@@ -2,7 +2,8 @@ import { SERVICE_JOINS, SERVICE_SHOWS } from "@cleany/rules/catalog";
 import { activationChecklist, isVisible, type AccountStatus, type CompanyRole, type PartnerStatus } from "@cleany/rules/statuses";
 import { toNumber } from "@cleany/rules/money";
 import { WALLET_NOTICE_KINDS } from "@cleany/rules/partners";
-import { queryOne } from "@/lib/db";
+import { companyStores } from "@cleany/server/shop";
+import { db, queryOne } from "@/lib/db";
 import { toIso } from "@/utils/validation";
 
 // The signed-in login and its company, as the dashboard's company pages and the Team app show them: who you
@@ -63,6 +64,7 @@ export async function loadAccount(userId: string, { walletNotices = false }: { w
     [userId, walletNotices ? [] : WALLET_NOTICE_KINDS],
   );
   if (!r) return null;
+  const stores = await companyStores(db, r.company_id);
   const balance = toNumber(r.wallet_balance) ?? 0;
   const activationAmount = Number(r.activation_amount ?? 500);
   return {
@@ -70,8 +72,10 @@ export async function loadAccount(userId: string, { walletNotices = false }: { w
     company: {
       id: r.company_id,
       kind: r.kind,
-      /** Runs Cleany Shop (Cleany's own company): the Shop's orders and deliveries are open to it */
-      shop: r.kind === "cleany",
+      /** Runs a shop on Cleany (Cleany's own company: Cleany's shop; a partner shop's company, C170): the Shop's orders and deliveries are open to it */
+      shop: stores.length > 0,
+      /** Its shops ({ id: "lulu", nameEn, nameAr, active }) */
+      stores: stores.map((x) => ({ id: x.key, nameEn: x.name_en, nameAr: x.name_ar || x.name_en, active: x.is_active })),
       ref: r.ref,
       legalName: r.legal_name,
       nameEn: r.name_en,

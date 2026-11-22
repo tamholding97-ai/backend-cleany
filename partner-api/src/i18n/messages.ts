@@ -41,7 +41,7 @@ const ERRORS: Record<string, Text> = {
   BAD_LINK: { en: "This link isn't valid any more. Ask for a new one.", ar: "هذا الرابط لم يعد صالحًا. اطلب رابطًا جديدًا." },
   ACCOUNT_SUSPENDED: { en: "This login is suspended. Please contact your company's owner or Cleany.", ar: "تسجيل الدخول هذا موقوف. يرجى التواصل مع مالك الشركة أو مع كليني." },
   OWNER_ONLY: { en: "Only the company's owner can do this.", ar: "لا يمكن القيام بهذا إلا لمالك الشركة." },
-  CLEANY_ONLY: { en: "Only Cleany's own company runs Cleany Shop's orders.", ar: "تدير شركة كليني وحدها طلبات متجر كليني." },
+  NO_SHOP: { en: "Your company doesn't run a shop on Cleany.", ar: "لا تدير شركتك متجرًا على كليني." },
   WRONG_PASSWORD: { en: "Your current password isn't right.", ar: "كلمة المرور الحالية غير صحيحة." },
   // Services & prices
   SERVICE_NOT_FOUND: { en: "This service doesn't exist.", ar: "هذه الخدمة غير موجودة." },

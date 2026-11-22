@@ -16,6 +16,6 @@ export const Errors = {
   accountSuspended: () => new AppError("ACCOUNT_SUSPENDED", "This login is suspended", 401),
   sessionEnded: () => new AppError("SESSION_ENDED", "Signed out: sign in again", 401),
   ownerOnly: () => new AppError("OWNER_ONLY", "Only the company's owner can do this"),
-  cleanyOnly: () => new AppError("CLEANY_ONLY", "Only Cleany's own company runs Cleany Shop's orders"),
+  noShop: () => new AppError("NO_SHOP", "Your company doesn't run a shop on Cleany"),
   wrongPassword: () => new AppError("WRONG_PASSWORD", "The current password isn't right"),
 };

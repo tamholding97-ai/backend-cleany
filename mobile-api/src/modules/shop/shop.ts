@@ -2,12 +2,15 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { addDays, qatarDay } from "@cleany/rules/team";
 import {
+  belowMinOrder,
   cartTotals,
+  CLEANY_STORE,
   customerCanCancel,
   deliveryDays,
   CLOSES_BEFORE_MS,
   PAY_METHODS,
   paymentOnPlace,
+  readShopSettings,
   shopReceiptReady,
   shopSteps,
   SLOT_IDS,
@@ -33,8 +36,13 @@ import {
   shopOrderEvents,
   shopOrderItems,
   shopSettings,
+  STORE_SELECT,
+  storeByKey,
+  storeNow,
+  storeOrThrow,
   takenWindows,
   type ShopOrderRow,
+  type StoreRow,
 } from "@cleany/server/shop";
 import type { Locale } from "@/config/constants";
 import { errorMessage } from "@/i18n/messages";
@@ -56,6 +64,10 @@ import { paged, pageQuery } from "@/utils/paging";
 // customer's orders (tracking, cancelling until packed, buy again). Prices and stock are the server's: the app sends
 // products and quantities only. Products, stock, delivery settings and the orders are run in the dashboard
 // (Cleany Shop).
+//
+// Several shops (C170): Cleany's own and partner shops (Lulu…), each run by its company. Every call takes the shop
+// (`store`; none: Cleany's), a basket holds one shop's products at a time (another shop's: 409 CART_OTHER_STORE, or
+// `replace: true` to start a new basket), and the products, cart and orders carry their shop.
 
 const blank = (v: unknown) => (v === "" || v === null ? undefined : v);
 const pick = (locale: Locale, en: string, ar: string) => (locale === "ar" ? ar || en : en);
@@ -68,6 +80,7 @@ class ShopError extends AppError {
     code: string,
     message: string,
     readonly data: unknown,
+    readonly extra: { status?: 400 | 409; details?: Record<string, unknown>; text?: { en: string; ar: string } } = {},
   ) {
     super(code, message);
   }
@@ -76,7 +89,11 @@ async function answer(locale: Locale, fn: () => Promise<Response>) {
   try {
     return await fn();
   } catch (e) {
-    if (e instanceof ShopError) return NextResponse.json({ success: false, data: e.data, code: e.code, message: errorMessage(e.code, locale, e.message) }, { status: 400 });
+    if (e instanceof ShopError)
+      return NextResponse.json(
+        { success: false, data: e.data, code: e.code, message: e.extra.text?.[locale] ?? errorMessage(e.code, locale, e.message), ...(e.extra.details ? { details: e.extra.details } : {}) },
+        { status: e.extra.status ?? 400 },
+      );
     throw e;
   }
 }
@@ -84,6 +101,66 @@ async function answer(locale: Locale, fn: () => Promise<Response>) {
 async function assertOpen(q: Queryable = db) {
   if (!(await shopOpen(q))) throw new AppError("SHOP_CLOSED", "Cleany Shop is closed for now");
 }
+
+// ---------------------------------------------------------------- the shops
+
+const storeField = z.preprocess(blank, z.string().trim().toLowerCase().max(40).optional());
+
+/** The shop a call means (`store`; none: Cleany's): STORE_NOT_FOUND when there's no such shop on */
+const storeFor = (key: string | undefined, q: Queryable = db) => storeOrThrow(q, key || CLEANY_STORE);
+
+/** The shops' logos and covers */
+const storePictures = (rows: Array<{ id: string }>) => picturesFor("shop_store", [...new Set(rows.map((r) => r.id))]);
+const logoOf = (pics: Awaited<ReturnType<typeof storePictures>>, id: string) => pics.get(id)?.logo ?? null;
+
+/** A shop, short: on a product, the cart and an order */
+const briefStore = (s: { id: string; key: string; name_en: string; name_ar: string }, locale: Locale, logo: unknown) => ({ id: s.key, name: pick(locale, s.name_en, s.name_ar), logo });
+
+/** The shops as the list shows them (`short`: the search's) */
+async function presentStores(rows: StoreRow[], locale: Locale, short = false) {
+  const [pics, on, cleany] = await Promise.all([storePictures(rows), shopOpen(db), shopSettings(db)]);
+  const now = new Date();
+  return rows.map((r) => {
+    const settings = r.key === CLEANY_STORE ? cleany : readShopSettings(r.settings);
+    const hours = storeNow(r, on, now);
+    const tags = locale === "ar" && r.tags_ar.length ? r.tags_ar : r.tags_en;
+    const eta = r.eta_min !== null && r.eta_max !== null ? { min: r.eta_min, max: r.eta_max } : null;
+    const base = {
+      id: r.key,
+      name: pick(locale, r.name_en, r.name_ar),
+      logo: pics.get(r.id)?.logo ?? null,
+      // No shop ratings yet
+      rating: null,
+      eta,
+      /** 0: free delivery */
+      deliveryFee: settings.freeAll ? 0 : settings.fee,
+      open: hours.open,
+    };
+    if (short) return base;
+    return {
+      ...base,
+      tagline: pick(locale, r.tagline_en, r.tagline_ar) || null,
+      cover: pics.get(r.id)?.cover ?? null,
+      tags,
+      ratingCount: null,
+      freeOver: settings.freeAll ? null : settings.freeOver,
+      minOrder: Number(r.min_order) > 0 ? Number(r.min_order) : null,
+      opensAt: hours.opensAt,
+      closesAt: hours.closesAt,
+      promo: pick(locale, r.promo_en, r.promo_ar) || null,
+    };
+  });
+}
+
+// GET /api/v1/shop/stores (public) -> [{ id, name, tagline, logo, cover, tags, rating, ratingCount, eta, deliveryFee, freeOver, minOrder, open, opensAt, closesAt, promo }]
+// in the order to show them (the shops that are on; with one, the app keeps the single-shop Shop)
+export const storesRoute = publicRoute(
+  async ({ locale }) => {
+    const rows = await queryRows<StoreRow>(`${STORE_SELECT} AND s.is_active ORDER BY s.sort_order, s.name_en`);
+    return ok(await presentStores(rows, locale));
+  },
+  { empty: [] },
+);
 
 // ---------------------------------------------------------------- the catalogue
 
@@ -103,22 +180,36 @@ export interface ProductRow {
   how_ar: string;
   best_seller: boolean;
   used_by_team: boolean;
+  was_price: string | null;
+  store_key: string;
+  store_id: string;
+  store_en: string;
+  store_ar: string;
 }
 
-export const PRODUCT_SELECT = `SELECT p.id, p.category_key, p.name_en, p.name_ar, p.size_en, p.size_ar, p.price, p.stock, p.low_stock, p.desc_en, p.desc_ar, p.how_en, p.how_ar, p.best_seller, p.used_by_team
+const PRODUCT_COLUMNS = `p.id, p.category_key, p.name_en, p.name_ar, p.size_en, p.size_ar, p.price, p.stock, p.low_stock, p.desc_en, p.desc_ar, p.how_en, p.how_ar, p.best_seller, p.used_by_team,
+                         p.was_price, p.store_key, st.id AS store_id, st.name_en AS store_en, st.name_ar AS store_ar`;
+/** The products that can be shown: on, in a category that's on, of a shop that's on */
+export const PRODUCT_SELECT = `SELECT ${PRODUCT_COLUMNS}
                           FROM shop_products p JOIN shop_categories c ON c.key = p.category_key
+                          JOIN shop_stores st ON st.key = p.store_key AND st.deleted_at IS NULL AND st.is_active
                          WHERE p.deleted_at IS NULL AND p.is_active AND c.is_active`;
 
 export async function presentProducts(rows: ProductRow[], locale: Locale, full = false) {
-  const pics = await picturesFor("shop_product", rows.map((r) => r.id));
+  const [pics, logos] = await Promise.all([picturesFor("shop_product", rows.map((r) => r.id)), storePictures(rows.map((r) => ({ id: r.store_id })))]);
   return rows.map((r) => {
     const state = stockState(r.stock, r.low_stock);
+    const was = r.was_price === null ? null : Number(r.was_price);
     return {
       id: r.id,
       category: r.category_key,
       name: pick(locale, r.name_en, r.name_ar),
       size: pick(locale, r.size_en, r.size_ar),
       price: Number(r.price),
+      /** The price before a discount (struck through, "−20%"); null when it isn't on offer */
+      wasPrice: was !== null && was > Number(r.price) ? was : null,
+      /** Its shop */
+      store: briefStore({ id: r.store_id, key: r.store_key, name_en: r.store_en, name_ar: r.store_ar }, locale, logoOf(logos, r.store_id)),
       /** in · low ("Only 3 left": `left`) · out; `count`: how many there are */
       stock: { state, left: state === "in" ? null : r.stock, count: Math.max(0, r.stock) },
       bestSeller: r.best_seller,
@@ -130,9 +221,18 @@ export async function presentProducts(rows: ProductRow[], locale: Locale, full =
   });
 }
 
-const settingsView = (s: ShopSettings) => ({ fee: s.fee, freeOver: s.freeOver, freeAll: s.freeAll, maxPerProduct: s.maxPerProduct });
+const settingsView = (s: ShopSettings, store: StoreRow) => ({
+  fee: s.fee,
+  freeOver: s.freeOver,
+  freeAll: s.freeAll,
+  maxPerProduct: s.maxPerProduct,
+  /** The basket's products must reach this to order (null: no minimum) */
+  minOrder: Number(store.min_order) > 0 ? Number(store.min_order) : null,
+});
 
 const catalogQuery = z.object({
+  /** The shop ("lulu"; none: Cleany's) */
+  store: storeField,
   category: z.preprocess(blank, z.string().trim().max(60).optional()),
   /** Search: the name, size, description and search words, in English or Arabic */
   q: z.preprocess(blank, z.string().trim().max(60).optional()),
@@ -161,28 +261,36 @@ const CATALOG_SORT = {
 export const catalogRoute = publicRoute(
   async ({ req, locale }) => {
     const q = parseQuery(req, catalogQuery);
+    const store = await storeFor(q.store);
     const like = q.q ? likePattern(normalizeSearch(q.q)) : null;
-    const where = `${PRODUCT_SELECT} AND ($1::text IS NULL OR p.category_key = $1)
+    const where = `${PRODUCT_SELECT} AND p.store_key = $7 AND ($1::text IS NULL OR p.category_key = $1)
            AND ($2::text IS NULL OR ${["p.name_en", "p.name_ar", "p.size_en", "p.size_ar", "p.search_words", "p.desc_en", "p.desc_ar"].map((c) => `${normSql(c)} LIKE $2`).join(" OR ")})
            AND ($3::boolean IS NULL OR NOT $3 OR p.stock > 0) AND ($4::boolean IS NULL OR NOT $4 OR p.best_seller)
            AND ($5::numeric IS NULL OR p.price >= $5) AND ($6::numeric IS NULL OR p.price <= $6)`;
-    const values = [q.category ?? null, like, q.inStock ? q.inStock === "true" : null, q.bestSeller ? q.bestSeller === "true" : null, q.minPrice ?? null, q.maxPrice ?? null];
-    const [open, settings, cats, rows, count] = await Promise.all([
+    const values = [q.category ?? null, like, q.inStock ? q.inStock === "true" : null, q.bestSeller ? q.bestSeller === "true" : null, q.minPrice ?? null, q.maxPrice ?? null, store.key];
+    const [shopOn, settings, cats, rows, count, [shown]] = await Promise.all([
       shopOpen(db),
-      shopSettings(db),
+      shopSettings(db, store.key),
+      // A partner's shop shows the categories it has products in; Cleany's every category (as before)
       queryRows<{ id: string; key: string; name_en: string; name_ar: string; desc_en: string; desc_ar: string; icon: string; tint: string; sort_order: number; n: number }>(
-        `SELECT c.id, c.key, c.name_en, c.name_ar, c.desc_en, c.desc_ar, c.icon, c.tint, c.sort_order,
-                (SELECT count(*)::int FROM shop_products p WHERE p.category_key = c.key AND p.is_active AND p.deleted_at IS NULL) AS n
-           FROM shop_categories c WHERE c.is_active ORDER BY c.sort_order, c.name_en`,
+        `SELECT * FROM (SELECT c.id, c.key, c.name_en, c.name_ar, c.desc_en, c.desc_ar, c.icon, c.tint, c.sort_order,
+                (SELECT count(*)::int FROM shop_products p WHERE p.category_key = c.key AND p.store_key = $1 AND p.is_active AND p.deleted_at IS NULL) AS n
+           FROM shop_categories c WHERE c.is_active) x WHERE $1 = '${CLEANY_STORE}' OR x.n > 0 ORDER BY x.sort_order, x.name_en`,
+        [store.key],
       ),
-      queryRows<ProductRow>(`${where} ORDER BY ${CATALOG_SORT[q.sort]} LIMIT $7 OFFSET $8`, [...values, q.pageSize, (q.page - 1) * q.pageSize]),
+      queryRows<ProductRow>(`${where} ORDER BY ${CATALOG_SORT[q.sort]} LIMIT $8 OFFSET $9`, [...values, q.pageSize, (q.page - 1) * q.pageSize]),
       queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM (${where}) x`, values),
+      presentStores([store], locale),
     ]);
     const total = count?.n ?? 0;
     const catPics = await picturesFor("shop_category", cats.map((c) => c.id));
     return ok({
-      /** The Shop's switch (Customer app -> Home & pop-up): off, the app hides the Shop tab */
-      open,
+      /** The shop's switch: off (the Shop switch in Customer app -> Home & pop-up, the shop's own, or outside its hours), it can be browsed but not ordered from */
+      open: shown.open,
+      /** The shop (as in GET /shop/stores) */
+      store: shown,
+      /** The Shop tab's switch (off: the app hides the Shop tab) */
+      shopOn,
       /** The shop's categories, in order: their names (both languages too), icon, colour and photo */
       categories: cats.map((c) => ({
         key: c.key,
@@ -201,10 +309,10 @@ export const catalogRoute = publicRoute(
       page: q.page,
       pageSize: q.pageSize,
       pages: Math.max(1, Math.ceil(total / q.pageSize)),
-      settings: settingsView(settings),
+      settings: settingsView(settings, store),
     });
   },
-  { empty: { open: false, categories: [], products: [], total: 0, page: 1, pageSize: 50, pages: 1, settings: null } },
+  { empty: { open: false, store: null, shopOn: false, categories: [], products: [], total: 0, page: 1, pageSize: 50, pages: 1, settings: null } },
 );
 
 async function productRow(id: string, q: Queryable = db) {
@@ -218,7 +326,11 @@ export const productRoute = publicRoute<{ id: string }>(
   async ({ req, params, locale, client }) => {
     const r = await productRow(params.id);
     await noteViewed(req, client.deviceId, "product", r.id);
-    const related = await queryRows<ProductRow>(`${PRODUCT_SELECT} AND p.category_key = $1 AND p.id <> $2 AND p.stock > 0 ORDER BY p.best_seller DESC, p.sort_order LIMIT 4`, [r.category_key, r.id]);
+    const related = await queryRows<ProductRow>(`${PRODUCT_SELECT} AND p.category_key = $1 AND p.id <> $2 AND p.store_key = $3 AND p.stock > 0 ORDER BY p.best_seller DESC, p.sort_order LIMIT 4`, [
+      r.category_key,
+      r.id,
+      r.store_key,
+    ]);
     const [product] = await presentProducts([r], locale, true);
     return ok({ ...product, related: await presentProducts(related, locale) });
   },
@@ -254,13 +366,19 @@ async function cartId(o: Owner, q: Queryable = db) {
   return r!.id;
 }
 
-/** A guest's cart joins the customer's at sign-in (quantities added, at most the per-product limit) */
+/**
+ * A guest's cart joins the customer's at sign-in (quantities added, at most the per-product limit). Two shops' carts:
+ * the guest's (the newest) is kept, and the customer's earlier one is emptied.
+ */
 async function joinGuestCart(memberId: string, deviceId: string) {
   const guest = await findCart({ deviceId });
   if (!guest) return;
-  const max = (await shopSettings(db)).maxPerProduct;
+  const guestStore = await cartStore(guest);
+  const max = (await shopSettings(db, guestStore ?? CLEANY_STORE)).maxPerProduct;
   await withTransaction(async (tx) => {
     const mine = await cartId({ memberId }, tx);
+    const myStore = await cartStore(mine, tx);
+    if (guestStore && myStore && myStore !== guestStore) await tx.query(`DELETE FROM shop_cart_lines WHERE cart_id = $1`, [mine]);
     await tx.query(
       `INSERT INTO shop_cart_lines (cart_id, product_id, qty) SELECT $1, product_id, LEAST(qty, $3) FROM shop_cart_lines WHERE cart_id = $2
        ON CONFLICT (cart_id, product_id) DO UPDATE SET qty = LEAST(shop_cart_lines.qty + EXCLUDED.qty, $3)`,
@@ -276,31 +394,64 @@ interface LineRow extends ProductRow {
 async function cartLines(id: string | null, q: Queryable = db, lock = false) {
   if (!id) return [];
   return queryRows<LineRow>(
-    `SELECT l.qty, p.id, p.category_key, p.name_en, p.name_ar, p.size_en, p.size_ar, p.price, p.stock, p.low_stock, p.desc_en, p.desc_ar, p.how_en, p.how_ar, p.best_seller, p.used_by_team
+    `SELECT l.qty, ${PRODUCT_COLUMNS}
        FROM shop_cart_lines l JOIN shop_products p ON p.id = l.product_id JOIN shop_categories c ON c.key = p.category_key
+       JOIN shop_stores st ON st.key = p.store_key AND st.deleted_at IS NULL AND st.is_active
       WHERE l.cart_id = $1 AND p.deleted_at IS NULL AND p.is_active AND c.is_active ORDER BY l.added_at, p.name_en ${lock ? "FOR UPDATE OF p" : ""}`,
     [id],
     q,
   );
 }
 
+/** The shop of a cart's products (null: empty). A basket holds one shop's at a time. */
+async function cartStore(id: string | null, q: Queryable = db) {
+  if (!id) return null;
+  return (await queryOne<{ key: string }>(`SELECT p.store_key AS key FROM shop_cart_lines l JOIN shop_products p ON p.id = l.product_id WHERE l.cart_id = $1 ORDER BY l.added_at LIMIT 1`, [id], q))?.key ?? null;
+}
+
 async function cartView(id: string | null, locale: Locale, type: DeliveryType | null = null) {
-  const [lines, settings] = await Promise.all([cartLines(id), shopSettings(db)]);
-  const products = await presentProducts(lines, locale);
+  const lines = await cartLines(id);
+  const store = lines.length ? await storeByKey(db, lines[0].store_key) : null;
+  const settings = await shopSettings(db, store?.key ?? CLEANY_STORE);
+  const [products, logos] = await Promise.all([presentProducts(lines, locale), store ? storePictures([store]) : null]);
   return {
     lines: lines.map((l, i) => ({ ...products[i], qty: l.qty, total: Math.round(Number(l.price) * l.qty * 100) / 100, short: l.qty > l.stock })),
     ...cartTotals(lines.map((l) => ({ price: Number(l.price), qty: l.qty })), type, settings),
+    /** The basket's products must reach this to order (null: no minimum) */
+    minOrder: store && Number(store.min_order) > 0 ? Number(store.min_order) : null,
+    /** The basket's shop (null: empty) */
+    store: store ? briefStore(store, locale, logoOf(logos!, store.id)) : null,
   };
 }
 
-// GET /api/v1/shop/cart (signed in, or a guest with X-Device-Id) -> { lines: [{ …product, qty, total, short }], count, subtotal, fee, total, freeOver, freeAll, toFree }
+// GET /api/v1/shop/cart (signed in, or a guest with X-Device-Id) -> { lines: [{ …product, qty, total, short }], count, subtotal, fee, total, freeOver, freeAll, toFree, minOrder, store }
 export const cartRoute = publicRoute(async (ctx) => ok(await cartView(await findCart(await cartOwner(ctx)), ctx.locale)), {
-  empty: { lines: [], count: 0, subtotal: 0, fee: 0, total: 0, freeOver: 0, freeAll: false, toFree: 0 },
+  empty: { lines: [], count: 0, subtotal: 0, fee: 0, total: 0, freeOver: 0, freeAll: false, toFree: 0, minOrder: null, store: null },
 });
 
-const setQtyBody = z.object({ productId: z.string().uuid(), qty: z.number().int().min(0).max(99) });
+/** Another shop's product while the basket holds this one's: 409 CART_OTHER_STORE with the basket's shop */
+async function otherStore(cartStoreKey: string, locale: Locale) {
+  const s = await storeByKey(db, cartStoreKey);
+  const name = { en: s?.name_en ?? cartStoreKey, ar: s?.name_ar || s?.name_en || cartStoreKey };
+  const logos = s ? await storePictures([s]) : null;
+  return new ShopError("CART_OTHER_STORE", `Your basket has items from ${name.en}.`, null, {
+    status: 409,
+    details: { store: s ? briefStore(s, locale, logoOf(logos!, s.id)) : { id: cartStoreKey, name: name[locale], logo: null } },
+    text: { en: `Your basket has items from ${name.en}.`, ar: `سلتك فيها منتجات من ${name.ar}.` },
+  });
+}
 
-// POST /api/v1/shop/cart { productId, qty } (0 takes it out) -> the cart · OUT_OF_STOCK { left } · MAX_QTY · PRODUCT_NOT_FOUND · SHOP_CLOSED
+const setQtyBody = z.object({
+  productId: z.string().uuid(),
+  qty: z.number().int().min(0).max(99),
+  /** The product's shop (optional: the product says it) */
+  store: z.string().trim().toLowerCase().max(40).optional(),
+  /** true: the basket holds another shop's products; empty it first */
+  replace: z.boolean().default(false),
+});
+
+// POST /api/v1/shop/cart { productId, qty, store?, replace? } (0 takes it out) -> the cart · OUT_OF_STOCK { left } · MAX_QTY · PRODUCT_NOT_FOUND · SHOP_CLOSED
+//   · 409 CART_OTHER_STORE { details: { store } } (the basket holds another shop's products: send again with replace: true)
 export const setQtyRoute = publicRoute(async (ctx) =>
   answer(ctx.locale, async () => {
     const b = await parseBody(ctx.req, setQtyBody);
@@ -311,10 +462,17 @@ export const setQtyRoute = publicRoute(async (ctx) =>
       return ok(await cartView(id, ctx.locale));
     }
     await assertOpen();
-    const [p, settings] = await Promise.all([productRow(b.productId), shopSettings(db)]);
+    const p = await productRow(b.productId);
+    if (b.store && b.store !== p.store_key) throw new AppError("PRODUCT_NOT_FOUND", "This product isn't available");
+    const settings = await shopSettings(db, p.store_key);
     if (b.qty > settings.maxPerProduct) throw new ShopError("MAX_QTY", `At most ${settings.maxPerProduct} of one product`, { max: settings.maxPerProduct });
     if (b.qty > p.stock) throw new ShopError("OUT_OF_STOCK", "Not enough in stock", { left: p.stock });
     const id = await cartId(owner);
+    const current = await cartStore(id);
+    if (current && current !== p.store_key) {
+      if (!b.replace) throw await otherStore(current, ctx.locale);
+      await db.query(`DELETE FROM shop_cart_lines WHERE cart_id = $1`, [id]);
+    }
     await db.query(`INSERT INTO shop_cart_lines (cart_id, product_id, qty) VALUES ($1, $2, $3) ON CONFLICT (cart_id, product_id) DO UPDATE SET qty = EXCLUDED.qty`, [id, p.id, b.qty]);
     return ok(await cartView(id, ctx.locale));
   }),
@@ -322,38 +480,43 @@ export const setQtyRoute = publicRoute(async (ctx) =>
 
 // ---------------------------------------------------------------- delivery
 
-/** The customer's next visit by Cleany's own team that an order can come with (confirmed or team assigned, 3 h to 7 days away) */
-async function nextVisit(memberId: string, q: Queryable = db) {
+/**
+ * The customer's next visit by the shop's own company that an order can come with (Cleany's shop: Cleany's team;
+ * confirmed or team assigned, 3 h to 7 days away)
+ */
+async function nextVisit(memberId: string, companyId: string | null, q: Queryable = db) {
+  if (!companyId) return null;
   const r = await queryOne<{ id: string; ref: string; start_at: Date; end_at: Date | null; address: Record<string, string>; area_key: string | null; contact_phone: string | null }>(
-    `SELECT b.id, b.ref, b.start_at, b.end_at, b.address, b.area_key, b.contact_phone FROM bookings b JOIN companies c ON c.id = b.company_id AND c.kind = 'cleany'
-      WHERE b.member_id = $1 AND b.status IN ('confirmed', 'assigned') AND b.start_at IS NOT NULL
+    `SELECT b.id, b.ref, b.start_at, b.end_at, b.address, b.area_key, b.contact_phone FROM bookings b
+      WHERE b.member_id = $1 AND b.company_id = $2 AND b.status IN ('confirmed', 'assigned') AND b.start_at IS NOT NULL
         AND b.start_at >= now() + interval '3 hours' AND b.start_at <= now() + interval '7 days'
       ORDER BY b.start_at LIMIT 1`,
-    [memberId],
+    [memberId, companyId],
     q,
   );
   return r && visitFits(r.start_at, new Date()) ? r : null;
 }
 
-async function windows(q: Queryable = db) {
+async function windows(store: string, q: Queryable = db) {
   const now = new Date();
-  const settings = await shopSettings(q);
-  const taken = await takenWindows(q, qatarDay(now), addDays(qatarDay(now), 14));
+  const settings = await shopSettings(q, store);
+  const taken = await takenWindows(q, qatarDay(now), addDays(qatarDay(now), 14), store);
   return { now, settings, taken, days: deliveryDays({ now, settings, taken }), standard: standardWindow({ now, settings, taken }) };
 }
 
-// GET /api/v1/shop/delivery (public; signed in: the visit) -> { days: [{ day, slots: [{ id, from, to, open, why }] }], standard: { day, slot, from, to } | null,
+// GET /api/v1/shop/delivery?store (public; signed in: the visit) -> { days: [{ day, slots: [{ id, from, to, open, why }] }], standard: { day, slot, from, to } | null,
 //   visit: { bookingId, ref, startAt, endAt, address } | null }   why (a slot not open): past · friday · closed · full
 export const deliveryRoute = publicRoute(
   async ({ req }) => {
+    const store = await storeFor(parseQuery(req, z.object({ store: storeField })).store);
     const member = await memberIfSignedIn(req);
-    const [w, visit] = await Promise.all([windows(), member ? nextVisit(member.id) : null]);
+    const [w, visit] = await Promise.all([windows(store.key), member ? nextVisit(member.id, store.run_by) : null]);
     return ok({
       /** Each window's `closesAt`: orders for it close 2 hours before it starts */
       cutoffMinutes: CLOSES_BEFORE_MS / 60_000,
       days: w.days,
       standard: w.standard,
-      /** "With my next visit": Cleany's own visit in the next days, where it's delivered */
+      /** "With my next visit": a visit by the shop's own company in the next days (Cleany's shop: Cleany's team), where it's delivered */
       visit: visit
         ? { bookingId: visit.id, ref: visit.ref, startAt: visit.start_at.toISOString(), endAt: visit.end_at?.toISOString() ?? null, address: { ...visit.address, area: visit.area_key } }
         : null,
@@ -362,13 +525,18 @@ export const deliveryRoute = publicRoute(
   { empty: { days: [], standard: null, visit: null } },
 );
 
-const quoteBody = z.object({ delivery: z.object({ type: z.enum(["window", "standard", "visit"]) }) });
+const quoteBody = z.object({ delivery: z.object({ type: z.enum(["window", "standard", "visit"]) }), store: z.string().trim().toLowerCase().max(40).optional() });
 
-// POST /api/v1/shop/quote { delivery: { type } } -> the cart's totals with that delivery's fee
-export const quoteRoute = publicRoute(async (ctx) => {
-  const b = await parseBody(ctx.req, quoteBody);
-  return ok(await cartView(await findCart(await cartOwner(ctx)), ctx.locale, b.delivery.type));
-});
+// POST /api/v1/shop/quote { delivery: { type }, store? } -> the cart's totals with that delivery's fee (the cart's shop's)
+export const quoteRoute = publicRoute(async (ctx) =>
+  answer(ctx.locale, async () => {
+    const b = await parseBody(ctx.req, quoteBody);
+    const id = await findCart(await cartOwner(ctx));
+    const current = await cartStore(id);
+    if (b.store && current && b.store !== current) throw await otherStore(current, ctx.locale);
+    return ok(await cartView(id, ctx.locale, b.delivery.type));
+  }),
+);
 
 // ---------------------------------------------------------------- placing an order
 
@@ -386,6 +554,8 @@ const placeBody = z.object({
   expectTotal: z.number().min(0).optional(),
   contactPhone: z.string().trim().max(20).optional(),
   notes: z.string().trim().max(500).default(""),
+  /** The cart's shop (optional; another one: 409 CART_OTHER_STORE) */
+  store: z.string().trim().toLowerCase().max(40).optional(),
 });
 
 async function customerOrder(id: string, memberId: string, locale: Locale) {
@@ -403,6 +573,7 @@ async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = 
   const pics = withItems ? await picturesFor("shop_product", [...new Set([...items.values()].flat().map((i) => i.productId))]) : null;
   const photos = withItems ? new Map(await Promise.all(rows.map(async (r) => [r.id, await shopDeliveryPhotos(db, r.id)] as const))) : null;
   const history = withItems ? new Map(await Promise.all(rows.map(async (r) => [r.id, await shopOrderEvents(db, r.id)] as const))) : null;
+  const logos = await storePictures(rows.map((r) => ({ id: r.store_id })));
   /** Who did it, as the customer reads it */
   const who = (type: string) => (type === "customer" ? "you" : type === "staff" ? "driver" : type === "system" ? "system" : "cleany");
   return rows.map((r) => {
@@ -423,6 +594,8 @@ async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = 
     return {
       id: o.id,
       ref: o.ref,
+      /** Its shop */
+      store: briefStore({ id: r.store_id, key: r.store_key, name_en: r.store_en, name_ar: r.store_ar }, locale, logoOf(logos, r.store_id)),
       status: o.status,
       /** The status in words, in the request's language (show it for a status the app doesn't know) */
       statusLabel: shopStatusLabel(o.status, o.delivery.type)[locale],
@@ -477,7 +650,7 @@ async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = 
 
 // POST /api/v1/shop/orders (Idempotency-Key header) { delivery, addressId?, payMethod, expectTotal?, contactPhone?, notes? } -> 201 the order
 //   CART_EMPTY · OUT_OF_STOCK { items: [{ id, left }] } · WINDOW_CLOSED · NO_DELIVERY_TIME · VISIT_UNAVAILABLE · ADDRESS_REQUIRED · AREA_NOT_FOUND
-//   · PRICE_CHANGED { total } · ONLINE_PAYMENT_OFF · SHOP_CLOSED
+//   · PRICE_CHANGED { total } · ONLINE_PAYMENT_OFF · SHOP_CLOSED · STORE_CLOSED { opensAt } · BELOW_MIN_ORDER { minOrder, subtotal } · 409 CART_OTHER_STORE
 export const placeRoute = route(async ({ req, member, locale }) =>
   answer(locale, async () => {
     const b = await parseBody(req, placeBody);
@@ -500,17 +673,23 @@ export const placeRoute = route(async ({ req, member, locale }) =>
       const cart = await findCart({ memberId: member.id }, tx);
       const lines = await cartLines(cart, tx, true);
       if (!lines.length) throw new AppError("CART_EMPTY", "Your cart is empty");
+      const storeKey = lines[0].store_key;
+      if (b.store && b.store !== storeKey) throw await otherStore(storeKey, locale);
+      const store = await storeOrThrow(tx, storeKey);
+      // Browsing and filling the basket stay open; ordering waits for the shop's hours
+      const hours = storeNow(store, true);
+      if (!hours.open) throw new ShopError("STORE_CLOSED", "This shop is closed now", { opensAt: hours.opensAt }, { details: { opensAt: hours.opensAt } });
       const short = lines.filter((l) => l.qty > l.stock);
       if (short.length) throw new ShopError("OUT_OF_STOCK", "Not enough in stock", { items: short.map((l) => ({ id: l.id, left: l.stock })) });
 
       // When and where
-      const w = await windows(tx);
+      const w = await windows(storeKey, tx);
       let day: string;
       let slot: string | null = null;
       let bookingId: string | null = null;
       let where: { address: Record<string, unknown>; area: string | null; phone: string | null };
       if (b.delivery.type === "visit") {
-        const visit = await nextVisit(member.id, tx);
+        const visit = await nextVisit(member.id, store.run_by, tx);
         if (!visit || visit.id !== b.delivery.bookingId) throw new AppError("VISIT_UNAVAILABLE", "This visit can't bring the order");
         day = qatarDay(visit.start_at);
         bookingId = visit.id;
@@ -533,12 +712,18 @@ export const placeRoute = route(async ({ req, member, locale }) =>
       }
 
       const totals = cartTotals(lines.map((l) => ({ price: Number(l.price), qty: l.qty })), b.delivery.type, w.settings);
+      const minOrder = Number(store.min_order);
+      if (belowMinOrder(totals.subtotal, minOrder))
+        throw new ShopError("BELOW_MIN_ORDER", `The minimum order is QAR ${minOrder}`, { minOrder, subtotal: totals.subtotal }, {
+          details: { minOrder, subtotal: totals.subtotal },
+          text: { en: `The minimum order at this shop is QAR ${minOrder}: add QAR ${(minOrder - totals.subtotal).toFixed(2)} more.`, ar: `الحد الأدنى للطلب في هذا المتجر ${minOrder} ر.ق: أضف ${(minOrder - totals.subtotal).toFixed(2)} ر.ق أخرى.` },
+        });
       if (b.expectTotal !== undefined && Math.abs(b.expectTotal - totals.total) > 0.005) throw new ShopError("PRICE_CHANGED", "The total has changed", { total: totals.total, subtotal: totals.subtotal, fee: totals.fee });
 
       const row = await queryOne<{ id: string; ref: string }>(
-        `INSERT INTO shop_orders (member_id, delivery_type, delivery_day, delivery_slot, booking_id, address, area_key, contact_phone, notes, subtotal, fee, total, pay_method, payment_status, idempotency_key)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id, ref`,
-        [member.id, b.delivery.type, day, slot, bookingId, JSON.stringify(where.address), where.area, b.contactPhone || where.phone, b.notes || null, totals.subtotal, totals.fee, totals.total, b.payMethod, paymentOnPlace(b.payMethod), key],
+        `INSERT INTO shop_orders (member_id, delivery_type, delivery_day, delivery_slot, booking_id, address, area_key, contact_phone, notes, subtotal, fee, total, pay_method, payment_status, idempotency_key, store_key)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id, ref`,
+        [member.id, b.delivery.type, day, slot, bookingId, JSON.stringify(where.address), where.area, b.contactPhone || where.phone, b.notes || null, totals.subtotal, totals.fee, totals.total, b.payMethod, paymentOnPlace(b.payMethod), key, storeKey],
         tx,
       );
       const id = row!.id;
@@ -556,7 +741,7 @@ export const placeRoute = route(async ({ req, member, locale }) =>
         ]);
         await moveStock(tx, l.id, -l.qty, "order", { orderId: id });
       }
-      // Placed: it waits for Cleany's company to accept it (the Team app's bell says so)
+      // Placed: it waits for the shop's company to accept it (the Team app's bell says so)
       await tx.query(`INSERT INTO shop_order_events (order_id, kind, status, actor_type, actor_id) VALUES ($1, 'status', 'placed', 'customer', $2)`, [id, member.id]);
       // Only what was ordered leaves the cart: a line added (or raised) meanwhile stays, with what's left of it
       const ordered = [cart, lines.map((l) => l.id), lines.map((l) => l.qty)];
@@ -618,7 +803,7 @@ export const trackRoute = route<{ id: string }>(
   { empty: null },
 );
 
-/** The order's receipt (SHOP_RECEIPT_NOT_READY until it's delivered or paid online): seller, customer, items and money, both languages */
+/** The order's receipt (SHOP_RECEIPT_NOT_READY until it's delivered or paid online): seller (the shop's company), customer, items and money, both languages */
 export async function shopReceipt(id: string, memberId: string) {
   const r = UUID.test(id) ? await queryOne<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE o.id = $1 AND o.member_id = $2`, [id, memberId]) : null;
   if (!r) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
@@ -626,12 +811,14 @@ export async function shopReceipt(id: string, memberId: string) {
   if (!shopReceiptReady(o.status, o.payment.status)) throw new AppError("SHOP_RECEIPT_NOT_READY", "The receipt is ready once the order is delivered or paid");
   const [items, seller] = await Promise.all([
     shopOrderItems(db, [r.id]),
-    queryOne<{ name_en: string; name_ar: string; cr_number: string | null }>(`SELECT COALESCE(NULLIF(name_en, ''), legal_name) AS name_en, name_ar, cr_number FROM companies WHERE kind = 'cleany' LIMIT 1`),
+    queryOne<{ name_en: string; name_ar: string; cr_number: string | null }>(`SELECT COALESCE(NULLIF(name_en, ''), legal_name) AS name_en, name_ar, cr_number FROM companies WHERE id = $1`, [r.company_id]),
   ]);
   const settled = o.payment.status === "paid" || o.payment.status === "collected";
   return {
     number: o.ref,
     issuedAt: o.times.delivered ?? o.times.placed ?? o.createdAt,
+    /** The shop it came from */
+    store: { id: o.store.key, nameEn: o.store.nameEn, nameAr: o.store.nameAr },
     seller: { nameEn: seller?.name_en ?? "Cleany", nameAr: seller?.name_ar || "كليني", crNumber: seller?.cr_number ?? null },
     customer: { name: o.customer.name, phone: o.contactPhone || o.customer.phone },
     address: o.address,
@@ -690,12 +877,26 @@ export const cancelRoute = route<{ id: string }>(async ({ req, params, member, l
   return ok(await customerOrder(params.id, member.id, locale));
 });
 
-// POST /api/v1/shop/orders/:id/buy-again (signed in) -> { added: [productId], skipped: [productId], cart } (what's in stock goes back in the cart)
-export const buyAgainRoute = route<{ id: string }>(async ({ params, member, locale }) => {
+// POST /api/v1/shop/orders/:id/buy-again { replace? } (signed in) -> { added: [productId], skipped: [productId], cart } (what's in stock goes back in the cart)
+//   · 409 CART_OTHER_STORE { details: { store } } (the basket holds another shop's products: send again with replace: true)
+export const buyAgainRoute = route<{ id: string }>(async ({ req, params, member, locale }) =>
+  answer(locale, async () => {
+  const text = await req.text();
+  let replace = false;
+  try {
+    replace = text.trim() ? JSON.parse(text)?.replace === true : false;
+  } catch {
+    throw new AppError("INVALID_REQUEST", "Request body must be valid JSON");
+  }
   await assertOpen();
   const o = await customerOrder(params.id, member.id, locale);
-  const settings = await shopSettings(db);
+  const settings = await shopSettings(db, o.store.id);
   const id = await cartId({ memberId: member.id });
+  const current = await cartStore(id);
+  if (current && current !== o.store.id) {
+    if (!replace) throw await otherStore(current, locale);
+    await db.query(`DELETE FROM shop_cart_lines WHERE cart_id = $1`, [id]);
+  }
   const added: string[] = [];
   const skipped: string[] = [];
   for (const i of o.items ?? []) {
@@ -710,4 +911,42 @@ export const buyAgainRoute = route<{ id: string }>(async ({ params, member, loca
     added.push(i.productId);
   }
   return ok({ added, skipped, cart: await cartView(id, locale) });
+  }),
+);
+
+// ---------------------------------------------------------------- one search across the shops
+
+const searchQuery = z.object({
+  /** At least 2 letters: the shops' names and tags, the products' names (English and Arabic, whatever the language) */
+  q: z.preprocess(blank, z.string().trim().min(2).max(60)),
+  /** Only this shop's products (and no shops) */
+  store: storeField,
+  page: z.preprocess(blank, z.coerce.number().int().min(1).max(10_000).default(1)),
+  pageSize: z.preprocess(blank, z.coerce.number().int().min(1).max(30).default(30)),
 });
+
+// GET /api/v1/shop/search?q&store&page&pageSize (public) -> { shops, products, total, page, pages } (total, page, pages: the products')
+export const searchRoute = publicRoute(
+  async ({ req, locale }) => {
+    const q = parseQuery(req, searchQuery);
+    const store = q.store ? await storeFor(q.store) : null;
+    if (!(await shopOpen(db))) return ok({ shops: [], products: [], total: 0, page: q.page, pages: 1 });
+    const like = likePattern(normalizeSearch(q.q));
+    const match = ["p.name_en", "p.name_ar", "p.search_words", "c.name_en", "c.name_ar"].map((c) => `${normSql(c)} LIKE $1`).join(" OR ");
+    const where = `${PRODUCT_SELECT} AND ($2::text IS NULL OR p.store_key = $2) AND (${match})`;
+    const [rows, count, shops] = await Promise.all([
+      queryRows<ProductRow>(`${where} ORDER BY (p.stock > 0) DESC, p.best_seller DESC, st.sort_order, p.sort_order, p.name_en LIMIT $3 OFFSET $4`, [like, store?.key ?? null, q.pageSize, (q.page - 1) * q.pageSize]),
+      queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM (${where}) x`, [like, store?.key ?? null]),
+      store
+        ? Promise.resolve([] as StoreRow[])
+        : queryRows<StoreRow>(
+            `${STORE_SELECT} AND s.is_active AND (${["s.name_en", "s.name_ar", "array_to_string(s.tags_en, ' ')", "array_to_string(s.tags_ar, ' ')"].map((c) => `${normSql(c)} LIKE $1`).join(" OR ")})
+              ORDER BY s.sort_order, s.name_en LIMIT 10`,
+            [like],
+          ),
+    ]);
+    const total = count?.n ?? 0;
+    return ok({ shops: await presentStores(shops, locale, true), products: await presentProducts(rows, locale), total, page: q.page, pages: Math.max(1, Math.ceil(total / q.pageSize)) });
+  },
+  { empty: { shops: [], products: [], total: 0, page: 1, pages: 1 } },
+);

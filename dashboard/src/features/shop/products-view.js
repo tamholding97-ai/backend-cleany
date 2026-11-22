@@ -24,49 +24,82 @@ import { useAuth } from "@/features/auth/auth-provider";
 import { useErrorMessage } from "@/hooks/use-error-message";
 import { cn } from "@/lib/cn";
 import { savePicture } from "@/services/attachments.service";
+import { companyShopService } from "@/services/company-shop.service";
 import { shopService } from "@/services/shop.service";
 
 // Cleany Shop -> Products & stock: the products by category, in English and Arabic, with a picture, the price, the
 // stock and its low-stock line. Stock changes (a count, a delivery, damage) are written down with a note; orders and
-// cancelled orders change it by themselves.
+// cancelled orders change it by themselves. The same screen is a partner shop's company dashboard → Shop (C170):
+// its own shops' products through the Companies API (CompanyProductsView), without the categories (Cleany's list).
 
 const TABS = ["all", "low", "out", "inactive"];
 const STOCK_TONE = { in: "success", low: "warning", out: "danger" };
 const pick = (locale, en, ar) => (locale === "ar" ? ar || en : en);
 
+/** The main dashboard's: every shop's products (the Dashboard API) */
 export function ProductsView() {
+  const { can } = useAuth();
+  const api = {
+    key: "shop",
+    admin: true,
+    manage: can("shop.manage"),
+    service: shopService,
+    stores: shopService.stores,
+    savePhoto: ({ id, current, choice }) => savePicture({ ownerType: "shop_product", ownerId: id, purpose: "photo", current, choice }),
+  };
+  return <Products api={api} />;
+}
+
+/** A partner shop's company dashboard → Shop: its own shops' products (the Companies API) */
+export function CompanyProductsView() {
+  const api = {
+    key: "companyShop",
+    admin: false,
+    manage: true,
+    service: companyShopService,
+    stores: companyShopService.stores,
+    savePhoto: ({ id, current, choice }) => (choice?.file ? companyShopService.uploadPhoto({ id, file: choice.file }) : choice?.remove && current ? companyShopService.removePhoto(id) : null),
+  };
+  return <Products api={api} />;
+}
+
+function Products({ api }) {
   const t = useTranslations("shop.products");
   const tc = useTranslations("common");
   const locale = useLocale();
   const format = useFormatter();
   const errorMessage = useErrorMessage();
-  const { can } = useAuth();
-  const manage = can("shop.manage");
+  const manage = api.manage;
   const [tab, setTab] = useState("all");
   const [category, setCategory] = useState("");
+  const [store, setStore] = useState("");
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [editing, setEditing] = useState(null);
   const [stockFor, setStockFor] = useState(null);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
-  const query = { stock: tab, category, q: q.trim(), page, pageSize };
-  const cats = useQuery({ queryKey: ["shop", "categories"], queryFn: shopService.categories });
-  const { data, isPending, isError, error, refetch } = useQuery({ queryKey: ["shop", "products", query], queryFn: () => shopService.products(query), placeholderData: keepPreviousData });
+  const query = { stock: tab, store, category, q: q.trim(), page, pageSize };
+  const cats = useQuery({ queryKey: [api.key, "categories"], queryFn: api.service.categories });
+  const stores = useQuery({ queryKey: [api.key, "stores"], queryFn: api.stores });
+  const several = (stores.data?.length ?? 0) > 1;
+  const { data, isPending, isError, error, refetch } = useQuery({ queryKey: [api.key, "products", query], queryFn: () => api.service.products(query), placeholderData: keepPreviousData });
   const money = (n) => format.number(n, { style: "currency", currency: "QAR" });
 
   return (
     <>
       <PageHeader
         title={t("title")}
-        description={t("description")}
+        description={api.admin ? t("description") : t("companyDescription")}
         actions={
           manage && (
             <>
-              <Button variant="secondary" onClick={() => setCategoriesOpen(true)}>
-                <Tags className="size-4" aria-hidden />
-                {t("categories")}
-              </Button>
+              {api.admin && (
+                <Button variant="secondary" onClick={() => setCategoriesOpen(true)}>
+                  <Tags className="size-4" aria-hidden />
+                  {t("categories")}
+                </Button>
+              )}
               <Button onClick={() => setEditing("new")}>
                 <Plus className="size-4" aria-hidden />
                 {t("add")}
@@ -87,6 +120,16 @@ export function ProductsView() {
             options={TABS.map((s) => ({ value: s, label: `${t(`tabs.${s}`)}${data?.counts?.[s] !== undefined ? ` ${data.counts[s]}` : ""}` }))}
           />
           <div className="ms-auto flex flex-wrap gap-2">
+            {several && (
+              <Select aria-label={t("shop")} value={store} onChange={(e) => (setStore(e.target.value), setPage(1))} className="w-48">
+                <option value="">{t("allShops")}</option>
+                {stores.data.map((x) => (
+                  <option key={x.key} value={x.key}>
+                    {pick(locale, x.nameEn, x.nameAr)}
+                  </option>
+                ))}
+              </Select>
+            )}
             <Select aria-label={t("category")} value={category} onChange={(e) => (setCategory(e.target.value), setPage(1))} className="w-48">
               <option value="">{t("allCategories")}</option>
               {(cats.data ?? []).map((c) => (
@@ -112,6 +155,7 @@ export function ProductsView() {
               <thead>
                 <tr>
                   <Th>{t("product")}</Th>
+                  {several && <Th>{t("shop")}</Th>}
                   <Th>{t("category")}</Th>
                   <Th className="text-end">{t("price")}</Th>
                   <Th>{t("stock")}</Th>
@@ -142,8 +186,12 @@ export function ProductsView() {
                         </div>
                       </div>
                     </Td>
+                    {several && <Td className="text-muted">{pick(locale, p.store.nameEn, p.store.nameAr)}</Td>}
                     <Td className="text-muted">{pick(locale, p.category.nameEn, p.category.nameAr)}</Td>
-                    <Td className="text-end tabular-nums">{money(p.price)}</Td>
+                    <Td className="text-end tabular-nums">
+                      {p.wasPrice && <span className="text-muted me-1.5 text-[12px] line-through">{money(p.wasPrice)}</span>}
+                      {money(p.price)}
+                    </Td>
                     <Td>
                       <Badge tone={STOCK_TONE[p.stockState]} dot>
                         {p.stockState === "out" ? t("outOfStock") : t("inStock", { count: p.stock })}
@@ -171,14 +219,14 @@ export function ProductsView() {
           </>
         )}
       </Panel>
-      {editing && <ProductDialog item={editing === "new" ? null : editing} categories={cats.data ?? []} onClose={() => setEditing(null)} />}
-      {stockFor && <StockDialog product={stockFor} manage={manage} onClose={() => setStockFor(null)} />}
+      {editing && <ProductDialog api={api} item={editing === "new" ? null : editing} categories={cats.data ?? []} stores={stores.data ?? []} defaultStore={store} onClose={() => setEditing(null)} />}
+      {stockFor && <StockDialog api={api} product={stockFor} manage={manage} onClose={() => setStockFor(null)} />}
       {categoriesOpen && <CategoriesDialog categories={cats.data ?? []} onClose={() => setCategoriesOpen(false)} />}
     </>
   );
 }
 
-function ProductDialog({ item, categories, onClose }) {
+function ProductDialog({ api, item, categories, stores, defaultStore, onClose }) {
   const t = useTranslations("shop.products");
   const tc = useTranslations("common");
   const locale = useLocale();
@@ -186,6 +234,8 @@ function ProductDialog({ item, categories, onClose }) {
   const queryClient = useQueryClient();
   const [confirm, confirmDialog] = useConfirm();
   const [v, setV] = useState(() => ({
+    store: item?.store.key ?? (defaultStore || stores[0]?.key || "cleany"),
+    wasPrice: item?.wasPrice ? String(item.wasPrice) : "",
     category: item?.category.key ?? categories[0]?.key ?? "",
     nameEn: item?.nameEn ?? "",
     nameAr: item?.nameAr ?? "",
@@ -207,7 +257,7 @@ function ProductDialog({ item, categories, onClose }) {
   const set = (k) => (e) => setV((x) => ({ ...x, [k]: e.target.value }));
   const done = (message) => {
     toast.success(message);
-    queryClient.invalidateQueries({ queryKey: ["shop"] });
+    queryClient.invalidateQueries({ queryKey: [api.key] });
     onClose();
   };
   const save = useMutation({
@@ -219,6 +269,7 @@ function ProductDialog({ item, categories, onClose }) {
         sizeEn: v.sizeEn.trim(),
         sizeAr: v.sizeAr.trim(),
         price: Number(v.price),
+        wasPrice: v.wasPrice.trim() === "" ? null : Number(v.wasPrice),
         lowStock: Number(v.lowStock) || 0,
         descEn: v.descEn.trim(),
         descAr: v.descAr.trim(),
@@ -229,15 +280,15 @@ function ProductDialog({ item, categories, onClose }) {
         usedByTeam: v.usedByTeam,
         active: v.active,
       };
-      const saved = item ? await shopService.saveProduct({ id: item.id, ...body }) : await shopService.createProduct({ ...body, stock: Number(v.stock) || 0 });
-      await savePicture({ ownerType: "shop_product", ownerId: saved.id, purpose: "photo", current: item?.photo ?? null, choice: photo });
+      const saved = item ? await api.service.saveProduct({ id: item.id, ...body }) : await api.service.createProduct({ ...body, store: v.store, stock: Number(v.stock) || 0 });
+      await api.savePhoto({ id: saved.id, current: item?.photo ?? null, choice: photo });
       return saved;
     },
     onSuccess: () => done(t(item ? "saved" : "added")),
     onError: (err) => toast.error(errorMessage(err)),
   });
-  const remove = useMutation({ mutationFn: () => shopService.removeProduct(item.id), onSuccess: () => done(t("deleted")), onError: (err) => toast.error(errorMessage(err)) });
-  const ready = v.nameEn.trim() && v.category && Number(v.price) > 0;
+  const remove = useMutation({ mutationFn: () => api.service.removeProduct(item.id), onSuccess: () => done(t("deleted")), onError: (err) => toast.error(errorMessage(err)) });
+  const ready = v.nameEn.trim() && v.category && Number(v.price) > 0 && (v.wasPrice.trim() === "" || Number(v.wasPrice) > Number(v.price));
   const area = (k, dir) => <textarea id={`sp-${k}`} rows={3} maxLength={2000} className={cn(controlClass, "h-auto min-h-20 py-2")} value={v[k]} onChange={set(k)} dir={dir} />;
 
   return (
@@ -246,6 +297,17 @@ function ProductDialog({ item, categories, onClose }) {
         <div className="grid gap-4 md:grid-cols-[auto_minmax(0,1fr)]">
           <ImagePicker label={t("photo")} hint={t("photoHint")} current={item?.photo ?? null} value={photo} onChange={setPhoto} aspect="aspect-square" width="w-44" />
           <div className="grid gap-3">
+            {stores.length > 1 && (
+              <Field label={t("shop")} htmlFor="sp-store" hint={item ? t("shopFixed") : undefined}>
+                <Select id="sp-store" value={v.store} onChange={set("store")} disabled={Boolean(item)}>
+                  {stores.map((x) => (
+                    <option key={x.key} value={x.key}>
+                      {pick(locale, x.nameEn, x.nameAr)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
             <Field label={t("category")} htmlFor="sp-cat">
               <Select id="sp-cat" value={v.category} onChange={set("category")}>
                 {categories.map((c) => (
@@ -271,9 +333,12 @@ function ProductDialog({ item, categories, onClose }) {
             </div>
           </div>
         </div>
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-4">
           <Field label={t("priceQar")} htmlFor="sp-price">
             <Input id="sp-price" type="number" min="0.5" step="0.5" inputMode="decimal" value={v.price} onChange={set("price")} />
+          </Field>
+          <Field label={t("wasPrice")} htmlFor="sp-was" hint={t("wasPriceHint")}>
+            <Input id="sp-was" type="number" min="0.5" step="0.5" inputMode="decimal" value={v.wasPrice} onChange={set("wasPrice")} />
           </Field>
           {!item && (
             <Field label={t("openingStock")} htmlFor="sp-stock">
@@ -306,10 +371,12 @@ function ProductDialog({ item, categories, onClose }) {
             <Switch checked={v.bestSeller} onChange={(on) => setV((x) => ({ ...x, bestSeller: on }))} label={t("bestSeller")} />
             {t("bestSeller")}
           </div>
-          <div className="text-ink flex items-center gap-2 text-[13px]">
-            <Switch checked={v.usedByTeam} onChange={(on) => setV((x) => ({ ...x, usedByTeam: on }))} label={t("usedByTeam")} />
-            {t("usedByTeam")}
-          </div>
+          {api.admin && (
+            <div className="text-ink flex items-center gap-2 text-[13px]">
+              <Switch checked={v.usedByTeam} onChange={(on) => setV((x) => ({ ...x, usedByTeam: on }))} label={t("usedByTeam")} />
+              {t("usedByTeam")}
+            </div>
+          )}
           <div className="text-ink flex items-center gap-2 text-[13px]">
             <Switch checked={v.active} onChange={(on) => setV((x) => ({ ...x, active: on }))} label={t("showInApp")} />
             {t("showInApp")}
@@ -342,21 +409,21 @@ function ProductDialog({ item, categories, onClose }) {
   );
 }
 
-function StockDialog({ product, manage, onClose }) {
+function StockDialog({ api, product, manage, onClose }) {
   const t = useTranslations("shop.products");
   const tc = useTranslations("common");
   const locale = useLocale();
   const format = useFormatter();
   const errorMessage = useErrorMessage();
   const queryClient = useQueryClient();
-  const { data, isPending } = useQuery({ queryKey: ["shop", "product", product.id], queryFn: () => shopService.product(product.id) });
+  const { data, isPending } = useQuery({ queryKey: [api.key, "product", product.id], queryFn: () => api.service.product(product.id) });
   const [v, setV] = useState({ reason: "received", qty: "", note: "" });
   const save = useMutation({
-    mutationFn: () => shopService.moveStock({ id: product.id, reason: v.reason, qty: Number(v.qty), note: v.note.trim() }),
+    mutationFn: () => api.service.moveStock({ id: product.id, reason: v.reason, qty: Number(v.qty), note: v.note.trim() }),
     onSuccess: (fresh) => {
       toast.success(t("stockSaved", { count: fresh.stock }));
-      queryClient.setQueryData(["shop", "product", product.id], fresh);
-      queryClient.invalidateQueries({ queryKey: ["shop", "products"] });
+      queryClient.setQueryData([api.key, "product", product.id], fresh);
+      queryClient.invalidateQueries({ queryKey: [api.key, "products"] });
       setV({ reason: v.reason, qty: "", note: "" });
     },
     onError: (err) => toast.error(errorMessage(err)),

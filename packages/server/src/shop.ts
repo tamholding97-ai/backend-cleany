@@ -13,8 +13,11 @@ import {
   trackOrder,
   windowLabel,
   canCollectLater,
+  CLEANY_STORE,
+  storeHours,
   type ShopSettings,
 } from "@cleany/rules/shop";
+import { orderFee } from "@cleany/rules/money";
 import { addDays, qatarDay } from "@cleany/rules/team";
 import { addJobPhotos, listBookingFiles } from "./booking-files";
 import type { Queryable } from "./db";
@@ -24,10 +27,88 @@ import { AppError } from "./errors";
 // (Cleany's own company accepts them in the Team app and gives each delivery to a team member) and the Dashboard API
 // (Cleany Shop -> Shop orders). The rules are @cleany/rules/shop.
 
-export async function shopSettings(q: Queryable): Promise<ShopSettings> {
-  const { rows } = await q.query<{ value: unknown }>(`SELECT value FROM platform_settings WHERE key = 'shop'`);
+/** A shop's delivery settings: Cleany's in platform_settings 'shop' (the dashboard's Delivery page), a partner shop's on its row */
+export async function shopSettings(q: Queryable, store: string = CLEANY_STORE): Promise<ShopSettings> {
+  const { rows } =
+    store === CLEANY_STORE
+      ? await q.query<{ value: unknown }>(`SELECT value FROM platform_settings WHERE key = 'shop'`)
+      : await q.query<{ value: unknown }>(`SELECT settings AS value FROM shop_stores WHERE key = $1`, [store]);
   return readShopSettings(rows[0]?.value ?? null);
 }
+
+// ---------------------------------------------------------------- the shops (C170)
+
+export interface StoreRow {
+  id: string;
+  key: string;
+  company_id: string | null;
+  /** The company that runs it (Cleany's own for its shop) */
+  run_by: string | null;
+  company_en: string | null;
+  company_ar: string | null;
+  name_en: string;
+  name_ar: string;
+  tagline_en: string;
+  tagline_ar: string;
+  promo_en: string;
+  promo_ar: string;
+  tags_en: string[];
+  tags_ar: string[];
+  eta_min: number | null;
+  eta_max: number | null;
+  min_order: string;
+  commission_pct: string;
+  opens_at: string | null;
+  closes_at: string | null;
+  settings: unknown;
+  sort_order: number;
+  is_active: boolean;
+  created_at: Date;
+  updated_at: Date;
+}
+
+/** Cleany's own company, for SQL (a shop without a company is Cleany's) */
+export const CLEANY_COMPANY_SQL = `(SELECT id FROM companies WHERE kind = 'cleany' AND deleted_at IS NULL LIMIT 1)`;
+
+export const STORE_SELECT = `SELECT s.id, s.key, s.company_id, COALESCE(s.company_id, ${CLEANY_COMPANY_SQL}) AS run_by, co.name_en AS company_en, co.name_ar AS company_ar,
+         s.name_en, s.name_ar, s.tagline_en, s.tagline_ar, s.promo_en, s.promo_ar, s.tags_en, s.tags_ar, s.eta_min, s.eta_max, s.min_order, s.commission_pct,
+         to_char(s.opens_at, 'HH24:MI') AS opens_at, to_char(s.closes_at, 'HH24:MI') AS closes_at, s.settings, s.sort_order, s.is_active, s.created_at, s.updated_at
+    FROM shop_stores s LEFT JOIN companies co ON co.id = COALESCE(s.company_id, ${CLEANY_COMPANY_SQL})
+   WHERE s.deleted_at IS NULL`;
+
+/** The company running an order's shop, in SQL over SHOP_ORDER_SELECT (`ss`: the order's shop) */
+export const ORDER_COMPANY_SQL = `COALESCE(ss.company_id, ${CLEANY_COMPANY_SQL})`;
+
+/** The shops a company runs (Cleany's own company: Cleany's shop; removed ones left out) */
+export async function companyStores(q: Queryable, companyId: string) {
+  const { rows } = await q.query<{ id: string; key: string; name_en: string; name_ar: string; is_active: boolean }>(
+    `SELECT s.id, s.key, s.name_en, s.name_ar, s.is_active FROM shop_stores s
+      WHERE s.deleted_at IS NULL AND COALESCE(s.company_id, ${CLEANY_COMPANY_SQL}) = $1 ORDER BY s.sort_order, s.name_en`,
+    [companyId],
+  );
+  return rows;
+}
+
+/** A shop by its key (null when there's none, or it's removed) */
+export async function storeByKey(q: Queryable, key: string) {
+  const { rows } = await q.query<StoreRow>(`${STORE_SELECT} AND s.key = $1`, [key]);
+  return rows[0] ?? null;
+}
+
+/** A shop by its key: STORE_NOT_FOUND when there's none, or (`listed`) it's switched off */
+export async function storeOrThrow(q: Queryable, key: string, listed = true) {
+  const s = await storeByKey(q, key);
+  if (!s || (listed && !s.is_active)) throw new AppError("STORE_NOT_FOUND", "This shop doesn't exist");
+  return s;
+}
+
+/** Whether it takes orders now (the Shop switch, the shop on, and its hours), with its next opening or closing */
+export function storeNow(s: Pick<StoreRow, "is_active" | "opens_at" | "closes_at">, shopOn: boolean, now = new Date()) {
+  return storeHours({ active: shopOn && s.is_active, opensAt: s.opens_at, closesAt: s.closes_at, now });
+}
+
+/** The shop on a product, an order or a cart, short ({ key, name both languages }); the photos are added by each API */
+export const storeBrief = (s: { id: string; key: string; name_en: string; name_ar: string }) => ({ uuid: s.id, key: s.key, nameEn: s.name_en, nameAr: s.name_ar || s.name_en });
 
 /** The Shop's on/off switch (Customer app -> Home & pop-up; missing counts as on) */
 export async function shopOpen(q: Queryable) {
@@ -36,20 +117,26 @@ export async function shopOpen(q: Queryable) {
 }
 
 /** Orders per window from `from` to `to` ("2026-11-20|w14" -> n), for the windows' capacity */
-export async function takenWindows(q: Queryable, from: string, to: string) {
+export async function takenWindows(q: Queryable, from: string, to: string, store: string = CLEANY_STORE) {
   const { rows } = await q.query<{ day: string; slot: string; n: string }>(
     `SELECT to_char(delivery_day, 'YYYY-MM-DD') AS day, delivery_slot AS slot, count(*) AS n FROM shop_orders
-      WHERE status <> 'cancelled' AND delivery_slot IS NOT NULL AND delivery_day BETWEEN $1::date AND $2::date GROUP BY 1, 2`,
-    [from, to],
+      WHERE status <> 'cancelled' AND delivery_slot IS NOT NULL AND delivery_day BETWEEN $1::date AND $2::date AND store_key = $3 GROUP BY 1, 2`,
+    [from, to, store],
   );
   return new Map(rows.map((r) => [`${r.day}|${r.slot}`, Number(r.n)]));
 }
 
 /** Changes a product's stock (never below 0: OUT_OF_STOCK) and writes why; returns the new stock */
-export async function moveStock(q: Queryable, productId: string, change: number, reason: "order" | "cancel" | "count" | "received" | "damaged", by: { orderId?: string | null; note?: string | null; userId?: string | null } = {}) {
+export async function moveStock(
+  q: Queryable,
+  productId: string,
+  change: number,
+  reason: "order" | "cancel" | "count" | "received" | "damaged",
+  by: { orderId?: string | null; note?: string | null; userId?: string | null; companyUserId?: string | null } = {},
+) {
   const { rows } = await q.query<{ stock: number }>(`UPDATE shop_products SET stock = stock + $2 WHERE id = $1 AND stock + $2 >= 0 RETURNING stock`, [productId, change]);
   if (!rows[0]) throw new AppError("OUT_OF_STOCK", "Not enough in stock");
-  await q.query(`INSERT INTO shop_stock_moves (product_id, change, stock_after, reason, order_id, note, user_id) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [
+  await q.query(`INSERT INTO shop_stock_moves (product_id, change, stock_after, reason, order_id, note, user_id, company_user_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, [
     productId,
     change,
     rows[0].stock,
@@ -57,6 +144,7 @@ export async function moveStock(q: Queryable, productId: string, change: number,
     by.orderId ?? null,
     by.note ?? null,
     by.userId ?? null,
+    by.companyUserId ?? null,
   ]);
   return rows[0].stock;
 }
@@ -106,6 +194,13 @@ export interface ShopOrderRow {
   cancelled_at: Date | null;
   created_at: Date;
   items: number;
+  /** Its shop (C170) and the company that runs it */
+  store_key: string;
+  store_id: string;
+  store_en: string;
+  store_ar: string;
+  company_id: string | null;
+  fee_amount: string | null;
 }
 
 export const SHOP_ORDER_SELECT = `
@@ -115,8 +210,10 @@ export const SHOP_ORDER_SELECT = `
          o.pay_method, o.payment_status, o.driver_id, d.name AS driver_name, d.phone AS driver_phone, d.van_plate AS driver_plate,
          o.staff_id, st.name AS staff_name, st.name_ar AS staff_name_ar, st.phone AS staff_phone, o.accepted_at, o.picked_up_at, o.cancel_reason,
          o.cancelled_by, o.packed_at, o.out_at, o.delivered_at, o.cancelled_at, o.created_at,
-         (SELECT COALESCE(sum(i.qty), 0)::int FROM shop_order_items i WHERE i.order_id = o.id) AS items
+         (SELECT COALESCE(sum(i.qty), 0)::int FROM shop_order_items i WHERE i.order_id = o.id) AS items,
+         o.store_key, ss.id AS store_id, ss.name_en AS store_en, ss.name_ar AS store_ar, COALESCE(ss.company_id, ${CLEANY_COMPANY_SQL}) AS company_id, o.fee_amount
     FROM shop_orders o
+    JOIN shop_stores ss ON ss.key = o.store_key
     JOIN members m ON m.id = o.member_id
     LEFT JOIN bookings b ON b.id = o.booking_id
     LEFT JOIN service_areas ar ON ar.key = o.area_key
@@ -155,6 +252,10 @@ export function presentShopOrder(r: ShopOrderRow, now = new Date()) {
     cancel: r.cancelled_at ? { at: iso(r.cancelled_at), by: r.cancelled_by, reason: r.cancel_reason } : null,
     times: { placed: iso(r.created_at), accepted: iso(r.accepted_at), packed: iso(r.packed_at), pickedUp: iso(r.picked_up_at), out: iso(r.out_at), delivered: iso(r.delivered_at), cancelled: iso(r.cancelled_at) },
     customer: { id: r.member_id, name: r.member_name, phone: r.member_phone, email: r.member_email },
+    /** Its shop; `companyId`: the company that runs it */
+    store: { uuid: r.store_id, key: r.store_key, nameEn: r.store_en, nameAr: r.store_ar || r.store_en, companyId: r.company_id },
+    /** Cleany's order fee taken from the shop's company (a partner's shop, once accepted) */
+    orderFee: r.fee_amount === null ? null : Number(r.fee_amount),
     createdAt: r.created_at.toISOString(),
   };
 }
@@ -189,17 +290,70 @@ export async function shopOrderEvents(q: Queryable, orderId: string) {
 
 // ---------------------------------------------------------------- telling Cleany's company and its team
 
-/** Cleany's own company (it runs the shop's orders in the Team app) */
+/** Cleany's own company (it runs Cleany's shop's orders in the Team app) */
 export async function cleanyCompanyId(q: Queryable) {
   const { rows } = await q.query<{ id: string }>(`SELECT id FROM companies WHERE kind = 'cleany' AND deleted_at IS NULL LIMIT 1`);
   return rows[0]?.id ?? null;
 }
 
+/** The company that runs an order's shop */
+export async function orderCompanyId(q: Queryable, orderId: string) {
+  const { rows } = await q.query<{ id: string | null }>(
+    `SELECT COALESCE(s.company_id, ${CLEANY_COMPANY_SQL}) AS id FROM shop_orders o JOIN shop_stores s ON s.key = o.store_key WHERE o.id = $1`,
+    [orderId],
+  );
+  return rows[0]?.id ?? null;
+}
+
+// ---------------------------------------------------------------- Cleany's order fee (a partner's shop)
+
+const TX_REF = `'TX-' || to_char(now() AT TIME ZONE 'Asia/Qatar', 'YYYY') || '-' || lpad(nextval('wallet_tx_ref_seq')::text, 5, '0')`;
+
+/** Takes a partner shop's order fee from its company's main wallet when it accepts the order (the shop's share of the products) */
+export async function takeShopFee(q: Queryable, orderId: string) {
+  const { rows } = await q.query<{ ref: string; subtotal: string; company_id: string | null; kind: string | null; pct: string }>(
+    `SELECT o.ref, o.subtotal, s.company_id, co.kind, s.commission_pct AS pct FROM shop_orders o JOIN shop_stores s ON s.key = o.store_key
+       LEFT JOIN companies co ON co.id = s.company_id WHERE o.id = $1`,
+    [orderId],
+  );
+  const o = rows[0];
+  if (!o || !o.company_id || o.kind !== "partner") return null;
+  const pct = Number(o.pct);
+  const fee = orderFee(Number(o.subtotal), pct);
+  if (fee <= 0) return null;
+  const taken = await q.query(`SELECT 1 FROM wallet_tx WHERE shop_order_id = $1 AND kind = 'order_fee' AND status = 'successful'`, [orderId]);
+  if (taken.rows.length) return null;
+  await q.query(
+    `INSERT INTO wallet_tx (company_id, ref, kind, method, amount, status, shop_order_id, order_total, pct, note, created_by_type)
+     VALUES ($1, ${TX_REF}, 'order_fee', 'wallet', $2, 'successful', $3, $4, $5, $6, 'system')`,
+    [o.company_id, -fee, orderId, o.subtotal, pct, `Order fee · ${o.ref}`],
+  );
+  await q.query(`UPDATE shop_orders SET fee_pct = $2, fee_amount = $3 WHERE id = $1`, [orderId, pct, fee]);
+  return fee;
+}
+
+/** Gives a shop order's fee back to the wallet (the order was cancelled or rejected) */
+export async function refundShopFee(q: Queryable, orderId: string) {
+  const { rows } = await q.query<{ id: string; company_id: string; amount: string; ref: string }>(
+    `SELECT t.id, t.company_id, t.amount, o.ref FROM wallet_tx t JOIN shop_orders o ON o.id = t.shop_order_id
+      WHERE t.shop_order_id = $1 AND t.kind = 'order_fee' AND t.status = 'successful' AND NOT EXISTS (SELECT 1 FROM wallet_tx r WHERE r.refund_of = t.id)`,
+    [orderId],
+  );
+  for (const t of rows) {
+    await q.query(
+      `INSERT INTO wallet_tx (company_id, ref, kind, method, amount, status, shop_order_id, refund_of, note, created_by_type)
+       VALUES ($1, ${TX_REF}, 'refund', 'wallet', $2, 'successful', $3, $4, $5, 'system')`,
+      [t.company_id, -Number(t.amount), orderId, t.id, `Order fee back · ${t.ref}`],
+    );
+  }
+  return rows.length > 0;
+}
+
 export type ShopCompanyNoticeKind = "shop_new" | "shop_cancelled" | "shop_moved" | "shop_unpaid";
 
-/** The bell of Cleany's company (its dashboard and the Team app), for a shop order */
+/** The bell of the company that runs the order's shop (its dashboard and the Team app) */
 export async function noticeShopCompany(q: Queryable, kind: ShopCompanyNoticeKind, o: { id: string; ref: string }, when?: { en: string; ar: string }) {
-  const companyId = await cleanyCompanyId(q);
+  const companyId = await orderCompanyId(q, o.id);
   if (!companyId) return;
   const w = when ?? { en: "", ar: "" };
   const text = {
@@ -238,6 +392,12 @@ export async function noticeShopStaff(
 /** The customer's bell (push with Firebase) for a step of their order */
 export async function noticeShopCustomer(q: Queryable, memberId: string, kind: Parameters<typeof shopNotice>[0], v: Parameters<typeof shopNotice>[1], orderId: string) {
   const n = shopNotice(kind, v);
+  // Its shop (C170), for the app to show with the notice
+  const { rows: shop } = await q.query<{ key: string; name_en: string; name_ar: string }>(
+    `SELECT s.key, s.name_en, s.name_ar FROM shop_orders o JOIN shop_stores s ON s.key = o.store_key WHERE o.id = $1`,
+    [orderId],
+  );
+  const store = shop[0] ? { id: shop[0].key, nameEn: shop[0].name_en, nameAr: shop[0].name_ar || shop[0].name_en } : null;
   await q.query(`INSERT INTO notifications (member_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [
     memberId,
     n.kind,
@@ -245,7 +405,7 @@ export async function noticeShopCustomer(q: Queryable, memberId: string, kind: P
     n.title.ar,
     n.body.en,
     n.body.ar,
-    JSON.stringify({ shopOrderId: orderId, ref: v.ref }),
+    JSON.stringify({ shopOrderId: orderId, ref: v.ref, store }),
   ]);
 }
 
@@ -268,6 +428,8 @@ export async function acceptShopOrder(tx: Queryable, id: string, by: ShopActor, 
   if (["confirmed", "packed", "out_for_delivery", "delivered"].includes(o.status)) return { id: o.id, ref: o.ref, memberId: o.member_id, already: true };
   if (o.status !== "placed") throw new AppError("WRONG_STEP", o.status === "cancelled" ? "This order was cancelled" : "This order can't be accepted now");
   await tx.query(`UPDATE shop_orders SET status = 'confirmed', accepted_at = now() WHERE id = $1`, [o.id]);
+  // A partner's shop: Cleany's order fee comes from its wallet now
+  await takeShopFee(tx, o.id);
   await tx.query(`INSERT INTO shop_order_events (order_id, kind, status, actor_type, actor_id) VALUES ($1, 'status', 'confirmed', $2, $3)`, [o.id, actorType(by), by.id]);
   if (tell) await noticeShopCustomer(tx, o.member_id, "shop_accepted", { ref: o.ref }, o.id);
   return { id: o.id, ref: o.ref, memberId: o.member_id, already: false };
@@ -380,6 +542,8 @@ export async function cancelShopOrder(tx: Queryable, id: string, by: ShopActor &
   ]);
   await tx.query(`INSERT INTO shop_order_events (order_id, kind, status, note, actor_type, actor_id) VALUES ($1, 'status', 'cancelled', $2, $3, $4)`, [o.id, reason, actorType(by), by.id]);
   if (payment !== o.payment_status) await tx.query(`INSERT INTO shop_order_events (order_id, kind, status, actor_type, actor_id) VALUES ($1, 'payment', $2, $3, $4)`, [o.id, payment, actorType(by), by.id]);
+  // Its order fee goes back to the shop's wallet
+  await refundShopFee(tx, o.id);
   if (o.staff_id && !(by.type === "staff" && by.id === o.staff_id)) await noticeShopStaff(tx, o.staff_id, "delivery_cancelled", { id: o.id, ref: o.ref, day: o.delivery_day, slot: o.delivery_slot });
   if (by.type !== "company") await noticeShopCompany(tx, "shop_cancelled", o);
   return { id: o.id, ref: o.ref, memberId: o.member_id, refund: payment === "refunded" };
@@ -414,17 +578,17 @@ export async function followVisits(tx: Queryable, now = new Date()) {
       WHERE o.booking_id = b.id AND o.delivery_type = 'visit' AND o.status NOT IN ('delivered', 'cancelled')
         AND b.status NOT IN ('cancelled', 'unable') AND b.start_at IS NOT NULL AND o.delivery_day <> (b.start_at AT TIME ZONE 'Asia/Qatar')::date`,
   );
-  const { rows } = await tx.query<{ id: string; ref: string; member_id: string }>(
-    `SELECT o.id, o.ref, o.member_id FROM shop_orders o LEFT JOIN bookings b ON b.id = o.booking_id
+  const { rows } = await tx.query<{ id: string; ref: string; member_id: string; store_key: string }>(
+    `SELECT o.id, o.ref, o.member_id, o.store_key FROM shop_orders o LEFT JOIN bookings b ON b.id = o.booking_id
       WHERE o.delivery_type = 'visit' AND o.status NOT IN ('delivered', 'cancelled') AND (b.id IS NULL OR b.status IN ('cancelled', 'unable'))
       FOR UPDATE OF o`,
   );
   if (!rows.length) return { moved: 0 };
-  const settings = await shopSettings(tx);
   const today = qatarDay(now);
   let moved = 0;
   for (const o of rows) {
-    const taken = await takenWindows(tx, today, addDays(today, 14));
+    const settings = await shopSettings(tx, o.store_key);
+    const taken = await takenWindows(tx, today, addDays(today, 14), o.store_key);
     const to = nextDayWindow({ now, settings: { ...settings, capacity: 0 }, taken, after: today });
     if (!to) continue;
     await tx.query(`UPDATE shop_orders SET delivery_type = 'window', delivery_day = $2, delivery_slot = $3 WHERE id = $1`, [o.id, to.day, to.slot]);

@@ -40,11 +40,14 @@ export function ShopOrdersView() {
   const [tab, setTab] = useState("to_accept");
   const [day, setDay] = useState("");
   const [slot, setSlot] = useState("");
+  const [store, setStore] = useState("");
+  const stores = useQuery({ queryKey: ["shop", "stores"], queryFn: shopService.stores });
+  const several = (stores.data?.length ?? 0) > 1;
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [open, setOpen] = useState(null);
-  const query = { tab, day, slot, q: q.trim(), page, pageSize };
+  const query = { tab, store, day, slot, q: q.trim(), page, pageSize };
   const { data, isPending, isError, error, refetch } = useQuery({ queryKey: ["shop", "orders", query], queryFn: () => shopService.orders(query), placeholderData: keepPreviousData, refetchInterval: 60_000 });
   const money = (n) => format.number(n, { style: "currency", currency: "QAR" });
   const reset = (fn) => (e) => (fn(e.target.value), setPage(1));
@@ -61,6 +64,16 @@ export function ShopOrdersView() {
             options={TABS.map((s) => ({ value: s, label: `${t(`tabs.${s}`)}${data?.counts?.[s] !== undefined ? ` ${data.counts[s]}` : ""}` }))}
           />
           <div className="flex flex-wrap gap-2">
+            {several && (
+              <Select aria-label={t("shop")} value={store} onChange={reset(setStore)} className="w-48">
+                <option value="">{t("allShops")}</option>
+                {stores.data.map((x) => (
+                  <option key={x.key} value={x.key}>
+                    {pick(locale, x.nameEn, x.nameAr)}
+                  </option>
+                ))}
+              </Select>
+            )}
             <Input type="date" aria-label={t("day")} value={day} onChange={reset(setDay)} className="w-44" />
             <Select aria-label={t("window")} value={slot} onChange={reset(setSlot)} className="w-48">
               <option value="">{t("anyWindow")}</option>
@@ -101,7 +114,10 @@ export function ShopOrdersView() {
                       <button type="button" className="text-brand-strong font-medium hover:underline" onClick={(e) => (e.stopPropagation(), setOpen(o.id))}>
                         {o.ref}
                       </button>
-                      <p className="text-muted text-[12px]">{t("items", { count: o.itemCount })}</p>
+                      <p className="text-muted text-[12px]">
+                        {several && `${pick(locale, o.store.nameEn, o.store.nameAr)} · `}
+                        {t("items", { count: o.itemCount })}
+                      </p>
                     </Td>
                     <Td>
                       <p className="text-ink">{o.customer.name}</p>
@@ -187,6 +203,12 @@ function OrderDialog({ id, onClose }) {
               {t(`statuses.${o.status}`)}
             </Badge>
             <span className="text-muted text-[13px]">{t("placedAt", { when: when(o.createdAt) })}</span>
+            {o.store.key !== "cleany" && (
+              <Badge tone="brand">
+                {t("fromShop", { name: pick(locale, o.store.nameEn, o.store.nameAr) })}
+                {o.orderFee !== null && ` · ${t("orderFee", { amount: format.number(o.orderFee, { style: "currency", currency: "QAR" }) })}`}
+              </Badge>
+            )}
           </div>
 
           <div className="grid gap-4 md:grid-cols-3">

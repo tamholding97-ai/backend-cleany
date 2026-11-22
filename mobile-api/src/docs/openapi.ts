@@ -21,9 +21,9 @@ const PAGING = [
   { name: "pageSize", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 50, default: 20 } },
 ];
 
-function errors(status: 400 | 401, list: [string, string][]) {
+function errors(status: 400 | 401 | 409, list: [string, string][]) {
   return {
-    description: `${status === 400 ? "Application error" : "Authentication error"}. Branch on \`code\`:\n\n${list
+    description: `${status === 400 ? "Application error" : status === 409 ? "Conflict (the one 409: a basket holds one shop at a time)" : "Authentication error"}. Branch on \`code\`:\n\n${list
       .map(([code, message]) => `- \`${code}\` — ${message}`)
       .join("\n")}`,
     content: {
@@ -547,7 +547,7 @@ export const openApiSpec = {
     { name: "Profile", description: "The signed-in member" },
     { name: "Website", description: "What cleany.qa reads: the content published in the dashboard" },
     { name: "Search", description: "One search box for the service categories, services, partner companies and shop products, in English or Arabic; recent searches (the customer's, or a guest's by X-Device-Id), popular and trending searches, recently viewed, and companies near you." },
-    { name: "Cleany Shop", description: "The catalogue, the cart (a guest's by X-Device-Id joins the customer's at sign-in), delivery times, checkout and the customer's orders. Prices and stock are the server's." },
+    { name: "Cleany Shop", description: "The shops (C170: Cleany's own and partner shops such as Lulu, each run by its company; GET /shop/stores), a shop's catalogue, the cart (one shop at a time; a guest's by X-Device-Id joins the customer's at sign-in), delivery times, checkout, the customer's orders and one search across the shops. Every call takes the shop (`store`: its id, e.g. `lulu`; none: Cleany's, as before). Prices and stock are the server's." },
     { name: "Addresses", description: "The customer's saved addresses (the booking form's step 3 can use one: `addressId`)" },
     {
       name: "Two-factor",
@@ -2525,14 +2525,48 @@ export const openApiSpec = {
         responses: { 200: ok("The companies", { type: "object" }, { area: { key: "al_sadd", name: "Al Sadd" }, items: [{ id: "…", name: "Sidra Cleaning Services" }], total: 1, page: 1, pageSize: 20, pages: 1 }), 400: errors(400, [["AREA_REQUIRED", "No area and no saved address"], ["AREA_NOT_FOUND", "Not an area Cleany serves"], ["ADDRESS_NOT_FOUND", "Not this customer's"]]) },
       },
     },
+    "/api/v1/shop/stores": {
+      get: {
+        tags: ["Cleany Shop"],
+        summary: "The shops, in the order to show them (C170): Cleany's own and partner shops; one (or none): keep the single-shop Shop",
+        description:
+          "No sign-in. Names, taglines, tags and promos in the request's language. `logo` (square) and `cover` (3:1): `{ small, medium, large }` or null. `eta { min, max }`: minutes (null: not shown; Cleany's shop delivers in day windows). " +
+          "`deliveryFee` (0: free delivery), `freeOver` (null: always free), `minOrder` (null: none): QAR. `open`: takes orders now; `opensAt` (closed: the next opening) / `closesAt` (open): instants, null when it has no hours. " +
+          "`rating` / `ratingCount`: null (no shop ratings yet). `promo`: the ribbon (null: none). Shops switched off aren't listed.",
+        responses: {
+          200: ok("The shops", { type: "array" }, [
+            { id: "cleany", name: "Cleany Shop", logo: null, rating: null, eta: null, deliveryFee: 10, open: true, tagline: "Cleaning products our teams use", cover: null, tags: [], ratingCount: null, freeOver: 150, minOrder: null, opensAt: null, closesAt: null, promo: null },
+            { id: "lulu", name: "Lulu Hypermarket", logo: { small: "…", medium: "…", large: "…" }, rating: null, eta: { min: 35, max: 50 }, deliveryFee: 12, open: true, tagline: "Household essentials at everyday prices", cover: { small: "…", medium: "…", large: "…" }, tags: ["Groceries", "Cleaning", "Offers"], ratingCount: null, freeOver: 100, minOrder: 40, opensAt: null, closesAt: "2026-11-22T20:00:00.000Z", promo: "Up to 25% off" },
+          ]),
+        },
+      },
+    },
+    "/api/v1/shop/search": {
+      get: {
+        tags: ["Cleany Shop"],
+        summary: "One search across the shops (their names and tags) and their products, or within one shop (`store`: its products only, no shops)",
+        description:
+          "No sign-in. `q` (2 letters at least; shorter: VALIDATION_ERROR) matches English and Arabic whatever the language, ignoring case, Arabic diacritics and the alef / taa marbuta / yaa spellings. " +
+          "`shops`: a short version of GET /shop/stores (id, name, logo, rating, eta, deliveryFee, open), up to 10. `products`: as in GET /shop, each with its `store`; `total`, `page`, `pages`: the products'. The Shop switched off: nothing found.",
+        parameters: [
+          { name: "q", in: "query", required: true, schema: { type: "string", minLength: 2 } },
+          { ...{ name: "store", in: "query", description: "The shop's id (GET /shop/stores); none: Cleany's. STORE_NOT_FOUND: no such shop on.", schema: { type: "string", example: "lulu" } }, description: "Only this shop's products (and no shops)" },
+          { name: "page", in: "query", schema: { type: "integer", default: 1 } },
+          { name: "pageSize", in: "query", schema: { type: "integer", default: 30, maximum: 30 } },
+        ],
+        responses: { 200: ok("Shops and products", { type: "object" }, { shops: [{ id: "lulu", name: "Lulu Hypermarket", logo: null, rating: null, eta: { min: 35, max: 50 }, deliveryFee: 12, open: true }], products: [{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, wasPrice: null, store: { id: "cleany", name: "Cleany Shop", logo: null }, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }], total: 1, page: 1, pages: 1 }) },
+      },
+    },
     "/api/v1/shop": {
       get: {
         tags: ["Cleany Shop"],
-        summary: "The catalogue: the categories, the products (or a category's, or a search in English or Arabic), the delivery money; `open` false hides the Shop",
+        summary: "A shop's catalogue (`store`; none: Cleany's): the categories, the products (or a category's, or a search in English or Arabic), the delivery money; `shopOn` false hides the Shop tab",
         description:
-          "No sign-in. Stock: `in` · `low` (`left`: Only 3 left) · `out`, with `count` (how many there are). `usedByTeam`: \"Used by our team\". " +
-          "Products have no ratings. Each category: `nameEn` / `nameAr`, `icon`, `tint`, `photo` (set in the dashboard → Shop → Products → Categories) and `order`.",
+          "No sign-in. Stock: `in` · `low` (`left`: Only 3 left) · `out`, with `count` (how many there are). `usedByTeam`: \"Used by our team\". `wasPrice`: the price before a discount (strike it through, \"−20%\"); null when not on offer. `store`: the product's shop. " +
+          "Products have no ratings. Each category: `nameEn` / `nameAr`, `icon`, `tint`, `photo` (set in the dashboard → Shop → Products → Categories) and `order`; a partner shop lists only the categories it has products in. " +
+          "`open`: the shop takes orders now (the Shop switch, the shop on, its hours; closed it can still be browsed and the basket filled). `store`: the shop as GET /shop/stores shows it. `settings.minOrder`: the basket's products must reach it to order (null: none).",
         parameters: [
+          { name: "store", in: "query", description: "The shop's id (GET /shop/stores); none: Cleany's. STORE_NOT_FOUND: no such shop on.", schema: { type: "string", example: "lulu" } },
           { name: "category", in: "query", schema: { type: "string" } },
           { name: "q", in: "query", schema: { type: "string" } },
           { name: "sort", in: "query", schema: {type: "string",enum: ["featured","best_sellers","price_asc","price_desc","name","newest"],default: "featured"} },
@@ -2543,31 +2577,36 @@ export const openApiSpec = {
           { name: "page", in: "query", schema: {type: "integer",default: 1} },
           { name: "pageSize", in: "query", schema: {type: "integer",default: 50,maximum: 100} },
         ],
-        responses: { 200: ok("The catalogue", { type: "object" }, { open: true, categories: [{ key: "kitchen_care", name: "Kitchen Care", nameEn: "Kitchen Care", nameAr: "العناية بالمطبخ", description: "Degreasers and dish care.", icon: "utensils", tint: "#b38446", photo: null, order: 30, products: 3 }], products: [{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }], total: 1, page: 1, pageSize: 50, pages: 1, settings: { fee: 10, freeOver: 150, freeAll: false, maxPerProduct: 10 } }) },
+        responses: { 200: ok("The catalogue", { type: "object" }, { open: true, shopOn: true, store: { id: "cleany", name: "Cleany Shop", logo: null, rating: null, eta: null, deliveryFee: 10, open: true, tagline: "Cleaning products our teams use", cover: null, tags: [], ratingCount: null, freeOver: 150, minOrder: null, opensAt: null, closesAt: null, promo: null }, categories: [{ key: "kitchen_care", name: "Kitchen Care", nameEn: "Kitchen Care", nameAr: "العناية بالمطبخ", description: "Degreasers and dish care.", icon: "utensils", tint: "#b38446", photo: null, order: 30, products: 3 }], products: [{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, wasPrice: null, store: { id: "cleany", name: "Cleany Shop", logo: null }, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }], total: 1, page: 1, pageSize: 50, pages: 1, settings: { fee: 10, freeOver: 150, freeAll: false, maxPerProduct: 10, minOrder: null } }) },
       },
     },
     "/api/v1/shop/products/{id}": {
       get: {
         tags: ["Cleany Shop"],
-        summary: "A product with its description and how to use, and `related` (You may also like)",
+        summary: "A product with its description and how to use, its `store`, and `related` (You may also like, from the same shop)",
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
         description: "PRODUCT_NOT_FOUND: no such product, or it's switched off (GET: HTTP 200 with success false).",
-        responses: { 200: ok("The product", { type: "object" }, { ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }, description: "For hobs, hoods and greasy pans.", howToUse: "Spray, leave 2 minutes, wipe off.", related: [] }) },
+        responses: { 200: ok("The product", { type: "object" }, { ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, wasPrice: null, store: { id: "cleany", name: "Cleany Shop", logo: null }, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }, description: "For hobs, hoods and greasy pans.", howToUse: "Spray, leave 2 minutes, wipe off.", related: [] }) },
       },
     },
     "/api/v1/shop/cart": {
       get: {
         tags: ["Cleany Shop"],
         summary: "The cart with its totals (the fee for a chosen day and time; `toFree`: how much more for free delivery)",
-        description: "Signed in, or a guest with X-Device-Id (without either: CART_NEEDS_DEVICE). Signing in with the same X-Device-Id joins the guest's cart to the customer's.",
-        responses: { 200: ok("The cart", { type: "object" }, { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114 }) },
+        description:
+          "Signed in, or a guest with X-Device-Id (without either: CART_NEEDS_DEVICE). Signing in with the same X-Device-Id joins the guest's cart to the customer's; when the two are from different shops, the guest's (the newest) is kept and the customer's earlier one emptied. " +
+          "A basket holds one shop's products: `store` is its shop (null when empty), `minOrder` that shop's minimum (null: none), and the fee and free-delivery amount are that shop's.",
+        responses: { 200: ok("The cart", { type: "object" }, { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, wasPrice: null, store: { id: "cleany", name: "Cleany Shop", logo: null }, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114, minOrder: null, store: { id: "cleany", name: "Cleany Shop", logo: null } }) },
       },
       post: {
         tags: ["Cleany Shop"],
-        summary: "Set a product's quantity in the cart (0 takes it out)",
-        description: "Signed in, or a guest with X-Device-Id.",
-        requestBody: jsonBody({ type: "object", required: ["productId", "qty"] }, { productId: "…", qty: 2 }),
-        responses: { 200: ok("The cart", { type: "object" }, { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114 }), 400: errors(400, [["OUT_OF_STOCK", "data: { left }"], ["MAX_QTY", "data: { max }"], ["PRODUCT_NOT_FOUND", "Not available"], ["SHOP_CLOSED", "The Shop is off"], ["CART_NEEDS_DEVICE", "No X-Device-Id and not signed in"]]) },
+        summary: "Set a product's quantity in the cart (0 takes it out); another shop's product: 409 CART_OTHER_STORE, or `replace: true` to start a new basket",
+        description:
+          "Signed in, or a guest with X-Device-Id. `store`: the product's shop (optional; a different one: PRODUCT_NOT_FOUND). While the basket holds another shop's products the answer is HTTP 409 " +
+          "`CART_OTHER_STORE` with `details.store` (the basket's shop) and a message naming it (\"Your basket has items from Lulu Hypermarket.\"); ask the customer, then send the same request with `replace: true`: the basket is emptied and the item added (200, the new cart). " +
+          "A shop closed for now still takes items in the basket (only ordering waits).",
+        requestBody: jsonBody({ type: "object", required: ["productId", "qty"] }, { productId: "…", qty: 1, store: "almeera", replace: true }),
+        responses: { 200: ok("The cart", { type: "object" }, { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, wasPrice: null, store: { id: "cleany", name: "Cleany Shop", logo: null }, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114, minOrder: null, store: { id: "cleany", name: "Cleany Shop", logo: null } }), 400: errors(400, [["OUT_OF_STOCK", "data: { left }"], ["MAX_QTY", "data: { max }"], ["PRODUCT_NOT_FOUND", "Not available"], ["SHOP_CLOSED", "The Shop is off"], ["CART_NEEDS_DEVICE", "No X-Device-Id and not signed in"]]), 409: errors(409, [["CART_OTHER_STORE", "The basket holds another shop's products: details.store; send again with replace: true"]]) },
       },
     },
     "/api/v1/shop/delivery": {
@@ -2577,7 +2616,8 @@ export const openApiSpec = {
         description:
           "`why` when a slot is shut: friday (Fridays open from 2 PM) · closed (the shop's day off or the window is switched off) · past (over, or less than 2 hours away) · full (no place left). " +
           "Each slot's `closesAt`: when it stops taking orders (`cutoffMinutes`, 120, before it starts). " +
-          "`visit` (signed in): Cleany's own next visit that can bring it: `bookingId`, `ref`, `startAt`, `endAt` and its `address`.",
+          "`visit` (signed in): the next visit by the shop's own company that can bring it (Cleany's shop: Cleany's team; null for a shop whose company has no visit with the customer): `bookingId`, `ref`, `startAt`, `endAt` and its `address`. `store`: whose times (none: Cleany's).",
+        parameters: [{ name: "store", in: "query", description: "The shop's id (GET /shop/stores); none: Cleany's. STORE_NOT_FOUND: no such shop on.", schema: { type: "string", example: "lulu" } }],
         responses: { 200: ok("The times", { type: "object" }, { cutoffMinutes: 120, days: [{ day: "2026-11-13", slots: [{ id: "w10", from: "10:00", to: "14:00", open: false, why: "friday", closesAt: "2026-11-13T05:00:00.000Z" }, { id: "w14", from: "14:00", to: "18:00", open: true, why: null, closesAt: "2026-11-13T09:00:00.000Z" }] }], standard: { day: "2026-11-14", slot: "w10", from: "10:00", to: "14:00" }, visit: { bookingId: "…", ref: "CLN-40012", startAt: "…" } }) },
       },
     },
@@ -2585,9 +2625,9 @@ export const openApiSpec = {
       post: {
         tags: ["Cleany Shop"],
         summary: "The cart's totals with a delivery: `window` (QAR 10 under QAR 150) · `standard` (free in 2-3 days) · `visit` (free)",
-        description: "Signed in, or a guest with X-Device-Id. Errors: CART_NEEDS_DEVICE (neither), VALIDATION_ERROR (an unknown delivery type), SHOP_CLOSED.",
-        requestBody: jsonBody({ type: "object" }, { delivery: { type: "standard" } }),
-        responses: { 200: ok("The cart", { type: "object" }, { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114 }) },
+        description: "Signed in, or a guest with X-Device-Id. The cart's shop's fee. `store` (optional): the cart's shop; another one: 409 CART_OTHER_STORE. Errors: CART_NEEDS_DEVICE (neither), VALIDATION_ERROR (an unknown delivery type), SHOP_CLOSED.",
+        requestBody: jsonBody({ type: "object" }, { delivery: { type: "standard" }, store: "lulu" }),
+        responses: { 200: ok("The cart", { type: "object" }, { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, wasPrice: null, store: { id: "cleany", name: "Cleany Shop", logo: null }, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114, minOrder: null, store: { id: "cleany", name: "Cleany Shop", logo: null } }) },
       },
     },
     "/api/v1/shop/orders": {
@@ -2595,7 +2635,7 @@ export const openApiSpec = {
         tags: ["Cleany Shop"],
         summary: "The customer's orders, newest first; `tab=active`: the ones on their way (Bookings → Upcoming), soonest first; `tab=past`: the order history (delivered or cancelled)",
         description:
-          "`status`: `placed` (waiting for Cleany to accept it) → `confirmed` (accepted: being prepared) → `packed` → `out_for_delivery` → `delivered`, or `cancelled` (by the customer until it's packed, " +
+          "`store { id, name, logo }`: the shop it's from (one list across every shop). `status`: `placed` (waiting for the shop's company to accept it) → `confirmed` (accepted: being prepared) → `packed` → `out_for_delivery` → `delivered`, or `cancelled` (by the customer until it's packed, " +
           "or by Cleany: the reason is in the notification): the full list, the first status included. `statusLabel`: the status in words in the request's language (With your team for an order coming with a visit); show it for any status the app doesn't know. `can.cancel` while it's placed or confirmed; `can.receipt` once it's delivered or paid online. `counts { active, past }` for the tabs' badges " +
           "(`active=true` still works: the same as `tab=active`). `steps`: the timeline (placed → accepted → packed → on the way, \"With your team\" for an order coming with a visit → delivered; " +
           "a cancelled order ends with `cancelled`), each with its time, `done` and the `current` one. `delivery.window`: the delivery time's hours. `driver` once Cleany has chosen who brings it (accepted or packed, on its way, delivered): a Cleany team " +
@@ -2605,17 +2645,18 @@ export const openApiSpec = {
           "delivery address on a map (null without a pin).",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "tab", in: "query", schema: { type: "string", enum: ["active", "past"] } }, { name: "active", in: "query", schema: { type: "boolean" } }, { name: "status", in: "query", schema: {type: "string",enum: ["placed","confirmed","packed","out_for_delivery","delivered","cancelled"]} }, { name: "page", in: "query", schema: { type: "integer" } }, { name: "pageSize", in: "query", schema: { type: "integer" } }],
-        responses: { 200: ok("A page of orders", { type: "object" }, { items: [{ id: "…", ref: "CS-2026-0141", status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null, late: false }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false } }], total: 1, page: 1, pageSize: 20, pages: 1, counts: { active: 1, past: 4 } }) },
+        responses: { 200: ok("A page of orders", { type: "object" }, { items: [{ id: "…", ref: "CS-2026-0141", store: { id: "cleany", name: "Cleany Shop", logo: null }, status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null, late: false }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false } }], total: 1, page: 1, pageSize: 20, pages: 1, counts: { active: 1, past: 4 } }) },
       },
       post: {
         tags: ["Cleany Shop"],
         summary: "Place the order from the cart (prices and stock checked again; the stock is kept for it)",
-        description: "Header `Idempotency-Key`: the same key returns the first order. `delivery`: { type: window, day, slot } · { type: standard } · { type: visit, bookingId }. `addressId` for window and standard. `payMethod`: card_on_delivery · cash (online comes with the card gateway). `expectTotal`: the total the app showed. The new order is `placed`: it waits for Cleany to accept it (the customer is told: `shop_accepted`), and the customer can cancel it until it's packed.",
+        description: "Header `Idempotency-Key`: the same key returns the first order. `delivery`: { type: window, day, slot } · { type: standard } · { type: visit, bookingId }. `addressId` for window and standard. `payMethod`: card_on_delivery · cash (online comes with the card gateway). `expectTotal`: the total the app showed. `store` (optional): the cart's shop (another one: 409 CART_OTHER_STORE). The order is the cart's shop's: its delivery times and fee, its minimum (BELOW_MIN_ORDER with `details { minOrder, subtotal }`) and its hours (STORE_CLOSED with `details.opensAt`). The new order is `placed`: it waits for the shop's company to accept it (the customer is told: `shop_accepted`), and the customer can cancel it until it's packed. A visit can bring it only when the shop's own company does the visit.",
         security: [{ bearerAuth: [] }],
-        requestBody: jsonBody({ type: "object", required: ["delivery", "payMethod"] }, { delivery: { type: "window", day: "2026-11-21", slot: "w14" }, addressId: "…", payMethod: "cash", expectTotal: 46 }),
+        requestBody: jsonBody({ type: "object", required: ["delivery", "payMethod"] }, { delivery: { type: "window", day: "2026-11-21", slot: "w14" }, addressId: "…", payMethod: "cash", expectTotal: 46, store: "cleany" }),
         responses: {
-          201: ok("The order", { type: "object" }, { id: "…", ref: "CS-2026-0141", status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null, late: false }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false } }),
-          400: errors(400, [["CARD_PAYMENT_OFF", "card_on_delivery: cash only until the card gateway (values.shopPaymentMethods)"], ["CART_EMPTY", "Nothing in the cart"], ["OUT_OF_STOCK", "data: { items: [{ id, left }] }"], ["WINDOW_CLOSED", "That time isn't open"], ["NO_DELIVERY_TIME", "Nothing free in two weeks"], ["VISIT_UNAVAILABLE", "Not a visit that can bring it"], ["ADDRESS_REQUIRED", "No addressId"], ["AREA_NOT_FOUND", "An area Cleany doesn't serve"], ["PRICE_CHANGED", "data: { total, subtotal, fee }"], ["ONLINE_PAYMENT_OFF", "Online payment isn't on yet"], ["SHOP_CLOSED", "The Shop is off"]]),
+          201: ok("The order", { type: "object" }, { id: "…", ref: "CS-2026-0141", store: { id: "cleany", name: "Cleany Shop", logo: null }, status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null, late: false }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false } }),
+          400: errors(400, [["CARD_PAYMENT_OFF", "card_on_delivery: cash only until the card gateway (values.shopPaymentMethods)"], ["CART_EMPTY", "Nothing in the cart"], ["OUT_OF_STOCK", "data: { items: [{ id, left }] }"], ["WINDOW_CLOSED", "That time isn't open"], ["NO_DELIVERY_TIME", "Nothing free in two weeks"], ["VISIT_UNAVAILABLE", "Not a visit that can bring it"], ["ADDRESS_REQUIRED", "No addressId"], ["AREA_NOT_FOUND", "An area Cleany doesn't serve"], ["PRICE_CHANGED", "data: { total, subtotal, fee }"], ["ONLINE_PAYMENT_OFF", "Online payment isn't on yet"], ["SHOP_CLOSED", "The Shop is off"], ["STORE_CLOSED", "The shop is outside its hours or off: details.opensAt"], ["BELOW_MIN_ORDER", "Under the shop's minimum: details { minOrder, subtotal }"], ["STORE_NOT_FOUND", "The cart's shop was removed"]]),
+          409: errors(409, [["CART_OTHER_STORE", "`store` isn't the cart's shop: details.store"]]),
         },
       },
     },
@@ -2646,7 +2687,7 @@ export const openApiSpec = {
         tags: ["Cleany Shop"],
         summary: "The order's receipt once it's delivered or paid online (`can.receipt`); ?format=html: the printable page in English and Arabic",
         description:
-          "Both languages in the JSON (`nameEn` / `nameAr`). `paid` and `due`: what was paid (online, or collected on delivery) and what is still owed. `htmlUrl`: the printable page " +
+          "Both languages in the JSON (`nameEn` / `nameAr`). `seller`: the company that runs the order's `store`. `paid` and `due`: what was paid (online, or collected on delivery) and what is still owed. `htmlUrl`: the printable page " +
           "as a signed link (7 days, no token needed: open it in a browser or share it).",
         security: [{ bearerAuth: [] }, {}],
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }, { name: "format", in: "query", schema: { type: "string", enum: ["html"] } }],
@@ -2654,6 +2695,7 @@ export const openApiSpec = {
           200: ok("The receipt", { type: "object" }, {
             number: "CS-2026-0141",
             issuedAt: "…",
+            store: { id: "cleany", nameEn: "Cleany Shop", nameAr: "متجر كليني" },
             seller: { nameEn: "Cleany", nameAr: "كليني", crNumber: null },
             customer: { name: "Aisha", phone: "+974 5555 0101" },
             address: { street: "Al Sadd St", area: { key: "al_sadd", nameEn: "Al Sadd", nameAr: "السد" } },
@@ -2692,11 +2734,12 @@ export const openApiSpec = {
     "/api/v1/shop/orders/{id}/buy-again": {
       post: {
         tags: ["Cleany Shop"],
-        summary: "Buy again: the order's products back in the cart (what's in stock, up to the per-product limit)",
-        description: "`added` and `skipped` are product ids; skipped: out of stock or no longer sold. SHOP_ORDER_NOT_FOUND: not this customer's.",
+        summary: "Buy again: the order's products back in the cart (what's in stock, up to the per-product limit); the basket holding another shop's: 409 CART_OTHER_STORE, or `{ replace: true }` to empty it first",
+        description: "`added` and `skipped` are product ids; skipped: out of stock or no longer sold. SHOP_ORDER_NOT_FOUND: not this customer's. The body is optional.",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
-        responses: { 200: ok("Added and skipped, and the cart", { type: "object" }, { added: ["…"], skipped: [], cart: { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114 } }) },
+        requestBody: jsonBody({ type: "object" }, { replace: true }),
+        responses: { 200: ok("Added and skipped, and the cart", { type: "object" }, { added: ["…"], skipped: [], cart: { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, wasPrice: null, store: { id: "cleany", name: "Cleany Shop", logo: null }, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" } }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, fee: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114, minOrder: null, store: { id: "cleany", name: "Cleany Shop", logo: null } } }) },
       },
     },
     "/api/v1/addresses": {

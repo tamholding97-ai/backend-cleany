@@ -8,7 +8,7 @@ import { getPrivate, putPrivate } from "@/lib/storage";
 import { ok } from "@/lib/response";
 import type { StaffUser } from "@/middleware/auth.middleware";
 import { staffRoute } from "@/middleware/route";
-import { productPhotos } from "@/modules/shop/orders";
+import { photosOf, productPhotos } from "@/modules/shop/orders";
 
 // The Team app's deliveries (Cleany Shop, Cleany's own team): the team member Cleany's company gave the delivery to
 // (it's in their My jobs) runs it: picked up (packed then, if it wasn't), on the way (the customer tracks it) and
@@ -41,11 +41,13 @@ async function delivery(staff: StaffUser, id: string) {
   const o = presentShopOrder(r);
   const [items, photos] = await Promise.all([shopOrderItems(db, [r.id]), shopDeliveryPhotos(db, r.id)]);
   const list = items.get(r.id) ?? [];
-  const pictures = await productPhotos(list.map((i) => i.productId));
+  const [pictures, logos] = await Promise.all([productPhotos(list.map((i) => i.productId)), photosOf("shop_store", "logo", [r.store_id])]);
   const url = (f: BookingFile) => ({ ...f, url: `/api/v1/staff/deliveries/${r.id}/files/${f.id}` });
   return {
     id: o.id,
     ref: o.ref,
+    /** The shop the items come from (where to pick them up) */
+    store: { id: o.store.key, nameEn: o.store.nameEn, nameAr: o.store.nameAr, logo: logos.get(r.store_id) ?? null },
     status: o.status,
     /** driver (the delivery is theirs) · visit_team (it comes with the visit they're on) */
     role,

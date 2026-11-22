@@ -33,6 +33,8 @@ interface TxRow {
   category_ar: string | null;
   booking_id: string | null;
   booking_ref: string | null;
+  shop_order_id: string | null;
+  shop_order_ref: string | null;
   order_total: string | null;
   pct: string | null;
   reference: string | null;
@@ -45,11 +47,12 @@ interface TxRow {
 }
 
 const SELECT = `SELECT t.id, t.ref, t.kind, t.method, t.amount, t.status, t.category_key, c.name_en AS category_en, c.name_ar AS category_ar,
-                       t.booking_id, b.ref AS booking_ref, t.order_total, t.pct, t.reference, t.note, t.reason, o.ref AS refund_of_ref,
+                       t.booking_id, b.ref AS booking_ref, t.shop_order_id, so.ref AS shop_order_ref, t.order_total, t.pct, t.reference, t.note, t.reason, o.ref AS refund_of_ref,
                        t.created_by_type, t.created_at, t.decided_at
                   FROM wallet_tx t
                   LEFT JOIN service_categories c ON c.key = t.category_key
                   LEFT JOIN bookings b ON b.id = t.booking_id
+                  LEFT JOIN shop_orders so ON so.id = t.shop_order_id
                   LEFT JOIN wallet_tx o ON o.id = t.refund_of`;
 
 const present = (r: TxRow) => ({
@@ -62,6 +65,8 @@ const present = (r: TxRow) => ({
   /** null: the main wallet */
   wallet: r.category_key ? { key: r.category_key, nameEn: r.category_en, nameAr: r.category_ar } : null,
   booking: r.booking_id ? { id: r.booking_id, ref: r.booking_ref, total: r.order_total === null ? null : Number(r.order_total), pct: r.pct === null ? null : Number(r.pct) } : null,
+  /** A shop order's fee (C170): the order, its products' total and the share */
+  shopOrder: r.shop_order_id ? { id: r.shop_order_id, ref: r.shop_order_ref, total: r.order_total === null ? null : Number(r.order_total), pct: r.pct === null ? null : Number(r.pct) } : null,
   reference: r.reference,
   note: r.note,
   reason: r.reason,

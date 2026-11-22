@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { stockState, STOCK_REASONS } from "@cleany/rules/shop";
+import { CLEANY_STORE, stockState, STOCK_REASONS } from "@cleany/rules/shop";
 import { moveStock } from "@cleany/server/shop";
 import { audit } from "@/lib/audit";
 import { queryOne, queryRows, withTransaction } from "@/lib/db";
@@ -10,7 +10,8 @@ import { picturesFor } from "@/modules/attachments/attachments.service";
 
 // Cleany Shop -> Products & stock (shop.view; changes shop.manage): the products in their categories, in English and
 // Arabic, with a picture (POST /api/v1/attachments, ownerType shop_product, purpose photo), the price, the stock and
-// its low-stock line; every stock change is kept (an order, a cancelled order, a count, a delivery, damage).
+// its low-stock line; every stock change is kept (an order, a cancelled order, a count, a delivery, damage). Each
+// product belongs to a shop (C170: Cleany's, or a partner's such as Lulu; `store` filters the list).
 
 const blank = (v: unknown) => (v === "" || v === null ? undefined : v);
 const UUID = /^[0-9a-f-]{36}$/i;
@@ -126,24 +127,32 @@ interface ProductRow {
   sold: number;
   created_at: Date;
   updated_at: Date;
+  was_price: string | null;
+  store_key: string;
+  store_en: string;
+  store_ar: string;
 }
 
-const SELECT = `SELECT p.id, p.category_key, c.name_en AS category_en, c.name_ar AS category_ar, p.name_en, p.name_ar, p.size_en, p.size_ar, p.price, p.stock,
+const SELECT = `SELECT p.was_price, p.store_key, st.name_en AS store_en, st.name_ar AS store_ar, p.id, p.category_key, c.name_en AS category_en, c.name_ar AS category_ar, p.name_en, p.name_ar, p.size_en, p.size_ar, p.price, p.stock,
                        p.low_stock, p.desc_en, p.desc_ar, p.how_en, p.how_ar, p.search_words, p.best_seller, p.used_by_team, p.sort_order, p.is_active,
                        (SELECT COALESCE(sum(i.qty), 0)::int FROM shop_order_items i JOIN shop_orders o ON o.id = i.order_id WHERE i.product_id = p.id AND o.status <> 'cancelled') AS sold,
                        p.created_at, p.updated_at
-                  FROM shop_products p JOIN shop_categories c ON c.key = p.category_key`;
+                  FROM shop_products p JOIN shop_categories c ON c.key = p.category_key JOIN shop_stores st ON st.key = p.store_key`;
 
 async function present(rows: ProductRow[]) {
   const pics = await picturesFor("shop_product", rows.map((r) => r.id));
   return rows.map((r) => ({
     id: r.id,
+    /** Its shop */
+    store: { key: r.store_key, nameEn: r.store_en, nameAr: r.store_ar },
     category: { key: r.category_key, nameEn: r.category_en, nameAr: r.category_ar },
     nameEn: r.name_en,
     nameAr: r.name_ar,
     sizeEn: r.size_en,
     sizeAr: r.size_ar,
     price: Number(r.price),
+    /** The price before a discount (the app strikes it through); null: not on offer */
+    wasPrice: r.was_price === null ? null : Number(r.was_price),
     stock: r.stock,
     lowStock: r.low_stock,
     stockState: stockState(r.stock, r.low_stock),
@@ -172,6 +181,8 @@ const STOCK_SQL = {
 } as const;
 
 const listQuery = z.object({
+  /** One shop's products ("lulu"); none: every shop's */
+  store: z.preprocess(blank, z.string().trim().toLowerCase().max(40).optional()),
   stock: z.preprocess(blank, z.enum(["all", "low", "out", "inactive"]).default("all")),
   category: z.preprocess(blank, z.string().trim().max(60).optional()),
   q: z.preprocess(blank, z.string().trim().max(100).optional()),
@@ -195,10 +206,11 @@ export const listRoute = route(
   async ({ req }) => {
     const q = parseQuery(req, listQuery);
     const like = q.q ? `%${q.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null;
-    const where = `p.deleted_at IS NULL AND ($1::text IS NULL OR p.category_key = $1) AND ($2::text IS NULL OR p.name_en ILIKE $2 OR p.name_ar ILIKE $2 OR p.search_words ILIKE $2)`;
+    const where = `p.deleted_at IS NULL AND ($1::text IS NULL OR p.category_key = $1) AND ($2::text IS NULL OR p.name_en ILIKE $2 OR p.name_ar ILIKE $2 OR p.search_words ILIKE $2) AND ($3::text IS NULL OR p.store_key = $3)`;
+    const values = [q.category ?? null, like, q.store ?? null];
     const [rows, counts] = await Promise.all([
-      queryRows<ProductRow>(`${SELECT} WHERE ${where} AND ${STOCK_SQL[q.stock]} ORDER BY ${PRODUCT_SORT[q.sort]} LIMIT $3 OFFSET $4`, [q.category ?? null, like, q.pageSize, (q.page - 1) * q.pageSize]),
-      queryOne<Record<keyof typeof STOCK_SQL, string>>(`SELECT ${Object.entries(STOCK_SQL).map(([k, s]) => `count(*) FILTER (WHERE ${s}) AS ${k}`).join(", ")} FROM shop_products p WHERE ${where}`, [q.category ?? null, like]),
+      queryRows<ProductRow>(`${SELECT} WHERE ${where} AND ${STOCK_SQL[q.stock]} ORDER BY ${PRODUCT_SORT[q.sort]} LIMIT $4 OFFSET $5`, [...values, q.pageSize, (q.page - 1) * q.pageSize]),
+      queryOne<Record<keyof typeof STOCK_SQL, string>>(`SELECT ${Object.entries(STOCK_SQL).map(([k, s]) => `count(*) FILTER (WHERE ${s}) AS ${k}`).join(", ")} FROM shop_products p WHERE ${where}`, values),
     ]);
     const n = Object.fromEntries(Object.keys(STOCK_SQL).map((k) => [k, Number(counts?.[k as keyof typeof STOCK_SQL] ?? 0)])) as Record<keyof typeof STOCK_SQL, number>;
     return ok({ items: await present(rows), total: n[q.stock], page: q.page, pageSize: q.pageSize, counts: n });
@@ -214,8 +226,8 @@ async function one(id: string) {
 
 async function moves(id: string) {
   const rows = await queryRows<{ id: string; change: number; stock_after: number; reason: string; order_id: string | null; order_ref: string | null; note: string | null; user_name: string | null; created_at: Date }>(
-    `SELECT m.id, m.change, m.stock_after, m.reason, m.order_id, o.ref AS order_ref, m.note, u.name AS user_name, m.created_at
-       FROM shop_stock_moves m LEFT JOIN shop_orders o ON o.id = m.order_id LEFT JOIN users u ON u.id = m.user_id
+    `SELECT m.id, m.change, m.stock_after, m.reason, m.order_id, o.ref AS order_ref, m.note, COALESCE(u.name, cu.name) AS user_name, m.created_at
+       FROM shop_stock_moves m LEFT JOIN shop_orders o ON o.id = m.order_id LEFT JOIN users u ON u.id = m.user_id LEFT JOIN company_users cu ON cu.id = m.company_user_id
       WHERE m.product_id = $1 ORDER BY m.created_at DESC, m.id DESC LIMIT 30`,
     [id],
   );
@@ -233,6 +245,8 @@ const fields = {
   sizeEn: text(40).default(""),
   sizeAr: text(40).default(""),
   price: z.number().positive().max(100_000),
+  /** The price before a discount (higher than the price); null: not on offer */
+  wasPrice: z.number().positive().max(100_000).nullable().default(null),
   lowStock: z.number().int().min(0).max(10_000).default(5),
   descEn: text(2000).default(""),
   descAr: text(2000).default(""),
@@ -244,8 +258,20 @@ const fields = {
   sortOrder: z.number().int().min(0).max(10_000).default(0),
   active: z.boolean().default(true),
 };
-const createBody = z.object({ ...fields, stock: z.number().int().min(0).max(100_000).default(0) });
+const createBody = z.object({
+  ...fields,
+  stock: z.number().int().min(0).max(100_000).default(0),
+  /** Its shop (none: Cleany's) */
+  store: z.string().trim().toLowerCase().max(40).default(CLEANY_STORE),
+});
 const patchBody = z.object(fields).partial();
+
+async function checkStore(key: string) {
+  if (!(await queryOne(`SELECT 1 FROM shop_stores WHERE key = $1 AND deleted_at IS NULL`, [key]))) throw new AppError("STORE_NOT_FOUND", "This shop doesn't exist");
+}
+function checkWasPrice(price: number, was: number | null | undefined) {
+  if (was !== null && was !== undefined && was <= price) throw new AppError("VALIDATION_ERROR", "wasPrice: Higher than the price");
+}
 
 async function checkCategory(key: string | undefined) {
   if (key !== undefined && !(await queryOne(`SELECT 1 FROM shop_categories WHERE key = $1`, [key]))) throw new AppError("SHOP_CATEGORY_NOT_FOUND", "This category doesn't exist");
@@ -256,11 +282,13 @@ export const createRoute = route(
   async ({ req, user }) => {
     const b = await parseBody(req, createBody);
     await checkCategory(b.category);
+    await checkStore(b.store);
+    checkWasPrice(b.price, b.wasPrice);
     const id = await withTransaction(async (tx) => {
       const row = await queryOne<{ id: string }>(
-        `INSERT INTO shop_products (category_key, name_en, name_ar, size_en, size_ar, price, low_stock, desc_en, desc_ar, how_en, how_ar, search_words, best_seller, sort_order, is_active, created_by, used_by_team)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id`,
-        [b.category, b.nameEn, b.nameAr, b.sizeEn, b.sizeAr, b.price, b.lowStock, b.descEn, b.descAr, b.howEn, b.howAr, b.searchWords, b.bestSeller, b.sortOrder, b.active, user.id, b.usedByTeam],
+        `INSERT INTO shop_products (category_key, name_en, name_ar, size_en, size_ar, price, low_stock, desc_en, desc_ar, how_en, how_ar, search_words, best_seller, sort_order, is_active, created_by, used_by_team, store_key, was_price)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) RETURNING id`,
+        [b.category, b.nameEn, b.nameAr, b.sizeEn, b.sizeAr, b.price, b.lowStock, b.descEn, b.descAr, b.howEn, b.howAr, b.searchWords, b.bestSeller, b.sortOrder, b.active, user.id, b.usedByTeam, b.store, b.wasPrice],
         tx,
       );
       if (b.stock > 0) await moveStock(tx, row!.id, b.stock, "received", { note: "Opening stock", userId: user.id });
@@ -278,7 +306,9 @@ export const updateRoute = route<{ id: string }>(
     const b = await parseBody(req, patchBody);
     const cur = await one(params.id);
     await checkCategory(b.category);
+    checkWasPrice(b.price ?? cur.price, b.wasPrice === undefined ? (b.price === undefined ? undefined : cur.wasPrice) : b.wasPrice);
     const cols: Array<[string, unknown]> = [
+      ["was_price", b.wasPrice],
       ["category_key", b.category],
       ["name_en", b.nameEn],
       ["name_ar", b.nameAr],

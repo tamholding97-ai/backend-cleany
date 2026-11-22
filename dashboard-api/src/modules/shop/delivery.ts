@@ -1,24 +1,35 @@
 import { z } from "zod";
-import { deliveryDays, readShopSettings, SHOP_SLOTS, shopSettingsRow } from "@cleany/rules/shop";
+import { CLEANY_STORE, deliveryDays, readShopSettings, SHOP_SLOTS, shopSettingsRow } from "@cleany/rules/shop";
 import { addDays, qatarDay } from "@cleany/rules/team";
 import { shopSettings, takenWindows } from "@cleany/server/shop";
 import { audit } from "@/lib/audit";
 import { db, queryOne, queryRows } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { created, ok } from "@/lib/response";
-import { parseBody, route } from "@/middleware/route";
+import { parseBody, parseQuery, route } from "@/middleware/route";
 
 // Cleany Shop -> Delivery & drivers (shop.view; changes shop.manage): the delivery fee, the free-delivery amount, free
 // delivery on every order, "free in 2-3 days", the most of one product, the windows' capacity and the days without
-// delivery; the next 7 days' windows with their orders; and the drivers (name, phone, van).
+// delivery; the next 7 days' windows with their orders; and the drivers (name, phone, van). Each shop has its own
+// (C170: `?store=lulu`; none: Cleany's, kept in platform_settings 'shop').
 
-async function loadSettings() {
+const storeQuery = z.object({ store: z.preprocess((v) => (v === "" || v === null ? undefined : v), z.string().trim().toLowerCase().max(40).default(CLEANY_STORE)) });
+
+async function checkStore(store: string) {
+  if (!(await queryOne(`SELECT 1 FROM shop_stores WHERE key = $1 AND deleted_at IS NULL`, [store]))) throw new AppError("STORE_NOT_FOUND", "This shop doesn't exist");
+}
+
+async function loadSettings(store: string) {
   const now = new Date();
-  const settings = await shopSettings(db);
+  const settings = await shopSettings(db, store);
   const today = qatarDay(now);
-  const taken = await takenWindows(db, today, addDays(today, 7));
-  const saved = await queryOne<{ updated_at: Date }>(`SELECT updated_at FROM platform_settings WHERE key = 'shop'`);
+  const taken = await takenWindows(db, today, addDays(today, 7), store);
+  const saved =
+    store === CLEANY_STORE
+      ? await queryOne<{ updated_at: Date }>(`SELECT updated_at FROM platform_settings WHERE key = 'shop'`)
+      : await queryOne<{ updated_at: Date }>(`SELECT updated_at FROM shop_stores WHERE key = $1`, [store]);
   return {
+    store,
     settings,
     slots: SHOP_SLOTS,
     /** The next 7 days: each window open or why not, with its orders */
@@ -27,8 +38,15 @@ async function loadSettings() {
   };
 }
 
-// GET /api/v1/shop/settings -> { settings: { fee, freeOver, freeAll, standardDays, maxPerProduct, capacity, closedDays }, slots, days, updatedAt }
-export const settingsRoute = route(async () => ok(await loadSettings()), { permission: "shop.view" });
+// GET /api/v1/shop/settings?store -> { store, settings: { fee, freeOver, freeAll, standardDays, maxPerProduct, capacity, closedDays }, slots, days, updatedAt }
+export const settingsRoute = route(
+  async ({ req }) => {
+    const { store } = parseQuery(req, storeQuery);
+    await checkStore(store);
+    return ok(await loadSettings(store));
+  },
+  { permission: "shop.view" },
+);
 
 const settingsBody = z.object({
   fee: z.number().min(0).max(1000),
@@ -40,24 +58,28 @@ const settingsBody = z.object({
   closedDays: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).max(100),
 });
 
-// PUT /api/v1/shop/settings { fee, freeOver, freeAll, standardDays, maxPerProduct, capacity, closedDays } -> as GET
+// PUT /api/v1/shop/settings?store { fee, freeOver, freeAll, standardDays, maxPerProduct, capacity, closedDays } -> as GET
 export const saveSettingsRoute = route(
   async ({ req, user }) => {
+    const { store } = parseQuery(req, storeQuery);
+    await checkStore(store);
     const b = await parseBody(req, settingsBody);
     const today = qatarDay(new Date());
     // Past days drop off by themselves
     const s = readShopSettings(shopSettingsRow({ ...b, closedDays: b.closedDays.filter((d) => d >= today) }));
-    await queryOne(
-      `INSERT INTO platform_settings (key, value, updated_by) VALUES ('shop', $1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by`,
-      [JSON.stringify(shopSettingsRow(s)), user.id],
-    );
+    if (store === CLEANY_STORE)
+      await queryOne(
+        `INSERT INTO platform_settings (key, value, updated_by) VALUES ('shop', $1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by`,
+        [JSON.stringify(shopSettingsRow(s)), user.id],
+      );
+    else await queryOne(`UPDATE shop_stores SET settings = $2 WHERE key = $1`, [store, JSON.stringify(shopSettingsRow(s))]);
     await audit(req, user.id, {
       action: "shop_settings.update",
-      entityType: "settings",
-      entityId: null,
-      summary: `Delivery QAR ${s.fee}, free from QAR ${s.freeOver}${s.freeAll ? ", free on every order" : ""}; ${s.capacity || "no"} limit per window; ${s.closedDays.length} closed days`,
+      entityType: store === CLEANY_STORE ? "settings" : "shop_store",
+      entityId: store === CLEANY_STORE ? null : store,
+      summary: `${store === CLEANY_STORE ? "" : `${store}: `}Delivery QAR ${s.fee}, free from QAR ${s.freeOver}${s.freeAll ? ", free on every order" : ""}; ${s.capacity || "no"} limit per window; ${s.closedDays.length} closed days`,
     });
-    return ok(await loadSettings());
+    return ok(await loadSettings(store));
   },
   { permission: "shop.manage" },
 );

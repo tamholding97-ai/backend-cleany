@@ -36,4 +36,6 @@ export const OWNERS: Record<string, OwnerRule> = {
   // Website -> Inquiries & leads: the company profile PDF downloaded from the website (one per language)
   website_profile: { table: "website_profiles", folder: "website", permission: "inquiries.manage", purposes: { pdf: { single: true, pdf: true } } },
   shop_category: { table: "shop_categories", folder: "shop", permission: "shop.manage", purposes: { photo: { single: true } } },
+  // Cleany Shop -> Shops (C170): a shop's logo (square) and cover (3:1) in the app's shop list
+  shop_store: { table: "shop_stores", folder: "shop", permission: "shop.manage", purposes: { logo: { single: true }, cover: { single: true } } },
 };

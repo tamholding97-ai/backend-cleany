@@ -12,6 +12,7 @@ import { hitRateLimit } from "@/lib/rate-limit";
 import { recordIfSlow } from "@/lib/request-checks";
 import { fail } from "@/lib/response";
 import type { AuthUser } from "@/modules/auth/auth.types";
+import { companyStores } from "@cleany/server/shop";
 import { authenticate, authenticateApplicant, authenticateStaff, type Applicant, type StaffUser } from "./auth.middleware";
 
 type Params = Record<string, string | string[]>;
@@ -42,8 +43,8 @@ export interface RouteOptions {
   empty?: unknown;
   /** Only the company's owner (OWNER_ONLY for a manager) */
   ownerOnly?: boolean;
-  /** Only Cleany's own company (CLEANY_ONLY for a partner's login): Cleany Shop's orders */
-  cleanyOnly?: boolean;
+  /** Only a company that runs a shop on Cleany (Cleany's own company, or a partner shop's: NO_SHOP for the others): the Shop's orders */
+  shopOnly?: boolean;
   /** The version check itself (GET /app/version) */
   skipVersionCheck?: boolean;
 }
@@ -130,7 +131,7 @@ export function route<P extends Params = Params>(fn: (ctx: Context<P>) => Promis
       // A runaway loop or a stolen token can't hammer the API: 300 requests a minute per login
       if (hitRateLimit(`company-user:${user.id}`, 300, 60_000)) throw Errors.tooManyAttempts();
       if (options.ownerOnly && user.role !== "owner") throw Errors.ownerOnly();
-      if (options.cleanyOnly && user.companyKind !== "cleany") throw Errors.cleanyOnly();
+      if (options.shopOnly && !(await companyStores(db, user.companyId)).length) throw Errors.noShop();
       // "Last active", for the company's Users page; never fails the request
       void db
         .query(`UPDATE company_users SET last_active_at = now() WHERE id = $1 AND (last_active_at IS NULL OR last_active_at < now() - interval '1 minute')`, [user.id])

@@ -1,0 +1,22 @@
+-- Several shops in the sample data (C170; npm run db:seed:demo; never in production): a second shop, "Sidra Mart",
+-- run by the sample partner Sidra (it accepts and delivers its orders in the Team app; Cleany's order fee is 10% of the
+-- products, from Sidra's wallet), with a minimum order of QAR 30, 35–50 minutes, open 07:00–23:00 and five made-up
+-- products (one on offer). Runs again without adding twice.
+
+INSERT INTO shop_stores (key, company_id, name_en, name_ar, tagline_en, tagline_ar, promo_en, promo_ar, tags_en, tags_ar, eta_min, eta_max, min_order, commission_pct, opens_at, closes_at, sort_order, settings)
+SELECT 'sidra-mart', c.id, 'Sidra Mart', 'سدرة مارت', 'Household essentials, delivered fast', 'مستلزمات المنزل بتوصيل سريع', 'Up to 20% off', 'خصم حتى 20%',
+       ARRAY['Groceries', 'Cleaning', 'Offers'], ARRAY['بقالة', 'تنظيف', 'عروض'], 35, 50, 30, 10, '07:00', '23:00', 10,
+       '{"fee": 12, "free_over": 100, "free_all": false, "standard_days": 1, "max_per_product": 10, "capacity": 0, "closed_days": []}'::jsonb
+  FROM companies c WHERE c.id = '5a1d0000-0000-4000-8000-000000000001'
+ON CONFLICT (key) DO NOTHING;
+
+INSERT INTO shop_products (store_key, category_key, name_en, name_ar, size_en, size_ar, price, was_price, stock, desc_en, desc_ar, search_words, best_seller, sort_order)
+SELECT 'sidra-mart', v.* FROM (VALUES
+  ('kitchen_care', 'Dishwashing Liquid, Lemon', 'سائل غسيل الأطباق، ليمون', '1.5 L', '1.5 لتر', 11.00, NULL::numeric, 90, 'Lemon dish soap for everyday washing.', 'صابون أطباق بالليمون للغسيل اليومي.', 'dish soap lemon صحون', true, 1),
+  ('cleaning_solutions', 'Floor Cleaner, Pine', 'منظف الأرضيات، صنوبر', '2 L', '2 لتر', 16.00, 20.00, 40, 'Fresh pine floor cleaner.', 'منظف أرضيات بعطر الصنوبر.', 'floor pine أرضيات', false, 2),
+  ('laundry_care', 'Laundry Powder', 'مسحوق الغسيل', '3 kg', '3 كغ', 32.00, 40.00, 25, 'Powder for front and top loaders.', 'مسحوق للغسالات الأمامية والعلوية.', 'washing powder غسيل', true, 3),
+  ('cleaning_tools', 'Kitchen Sponges ×6', 'إسفنج المطبخ ×6', '6 pieces', '6 قطع', 9.00, NULL, 60, 'Two-sided sponges.', 'إسفنج بوجهين.', 'sponge إسفنج', false, 4),
+  ('bathroom_care', 'Toilet Rolls ×10', 'مناديل الحمام ×10', '10 rolls', '10 لفات', 19.00, NULL, 50, 'Soft three-ply rolls.', 'لفات ناعمة بثلاث طبقات.', 'tissue toilet مناديل', false, 5)
+) AS v(category_key, name_en, name_ar, size_en, size_ar, price, was_price, stock, desc_en, desc_ar, search_words, best_seller, sort_order)
+WHERE EXISTS (SELECT 1 FROM shop_stores s WHERE s.key = 'sidra-mart')
+  AND NOT EXISTS (SELECT 1 FROM shop_products p WHERE p.name_en = v.name_en AND p.store_key = 'sidra-mart' AND p.deleted_at IS NULL);

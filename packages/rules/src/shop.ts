@@ -322,3 +322,35 @@ export function shopNotice(kind: (typeof SHOP_NOTICE_KINDS)[number], v: { ref: s
       return { kind, title: { en: "Delivery moved", ar: "تم تغيير موعد التوصيل" }, body: { en: `${v.ref}: your visit was cancelled, so your order comes ${w.en}, still free.`, ar: `${v.ref}: أُلغيت زيارتك، لذا يصلك طلبك ${w.ar} مجانًا.` } };
   }
 }
+
+// ---------------------------------------------------------------- several shops (C170)
+
+/** Cleany's own shop: the one the App API means when no `store` is sent */
+export const CLEANY_STORE = "cleany";
+export const STORE_KEY = /^[a-z][a-z0-9-]{1,39}$/;
+
+/**
+ * A shop's ordering hours today, Qatar time ("08:00" to "22:00"; closing before opening runs past midnight; none: all
+ * day). `open` when the shop is on and inside its hours; `opensAt` (closed: the next opening) or `closesAt` (open).
+ */
+export function storeHours(v: { active: boolean; opensAt: string | null; closesAt: string | null; now: Date }) {
+  if (!v.active) return { open: false, opensAt: null, closesAt: null };
+  if (!v.opensAt || !v.closesAt) return { open: true, opensAt: null, closesAt: null };
+  const from = v.opensAt.slice(0, 5);
+  const to = v.closesAt.slice(0, 5);
+  const today = qatarDay(v.now);
+  const t = v.now.getTime();
+  // Today's span and yesterday's (one running past midnight may still be on)
+  const spans = [addDays(today, -1), today, addDays(today, 1)].map((d) => {
+    const start = qatarTime(d, from);
+    const end = to > from ? qatarTime(d, to) : qatarTime(addDays(d, 1), to);
+    return { start, end };
+  });
+  const now = spans.find((s) => s.start.getTime() <= t && t < s.end.getTime());
+  if (now) return { open: true, opensAt: null, closesAt: now.end.toISOString() };
+  const next = spans.find((s) => s.start.getTime() > t);
+  return { open: false, opensAt: next?.start.toISOString() ?? null, closesAt: null };
+}
+
+/** The basket is below the shop's minimum (0: none) */
+export const belowMinOrder = (subtotal: number, minOrder: number) => minOrder > 0 && subtotal > 0 && subtotal < minOrder;

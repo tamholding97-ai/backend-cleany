@@ -3,6 +3,38 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## C170: several shops (22 November)
+
+Built as you proposed. The differences:
+
+- **Envelope:** it stays `{ success, data, code, message }` (and `details` where said), not `status`.
+- **409:** `CART_OTHER_STORE` is the one error answered with HTTP 409, on `POST /shop/cart`, `POST /shop/orders/{id}/buy-again`, and `POST /shop/quote` and `POST /shop/orders` when `store` isn't the cart's. Everything else keeps the usual rule: a GET's errors answer HTTP 200 with `success: false` (`STORE_NOT_FOUND`, and `VALIDATION_ERROR` for a search under 2 characters), and other calls answer 400.
+- **Shop ids:** Cleany's shop is `cleany`. A partner shop's id is set when Cleany's team adds it (lower case, e.g. `lulu`) and never changes.
+
+What exists now:
+
+- **`GET /shop/stores`:** the fields you listed. `rating` and `ratingCount` are null, because there are no shop ratings yet. `eta` is null for Cleany's shop, which delivers in day windows.
+- **`GET /shop?store=`:** also returns `store` (as in the list) and `shopOn` (the Shop tab's switch). `open` is now the shop's own state. `settings.minOrder` is the minimum. A partner shop lists only the categories it has products in.
+- **`store` on every call:** `GET /shop/delivery?store=`, and `store` in the body of `POST /shop/quote` and `POST /shop/orders`. With no `store`, the call means Cleany's shop, as before.
+- **Products:** each carries `store { id, name, logo }` and `wasPrice`. A product's `related` list comes from its own shop.
+- **Cart:** the cart carries `store` and `minOrder`. Sending `replace: true` empties the basket and adds the item.
+- **Signing in:** when a guest's basket and the customer's are from different shops, the guest's basket is kept.
+- **Delivery with a visit:** offered only when the shop's own company does that visit, so Cleany's shop works as before.
+- **Orders:** the list, the detail and the reply to placing an order carry `store`. Push `data` carries `store` too.
+- **Receipts:** the receipt carries `store`, and its `seller` is the shop's company.
+- **New errors:** `STORE_CLOSED` comes with `details.opensAt`, and `BELOW_MIN_ORDER` comes with `details { minOrder, subtotal }`.
+- **`GET /shop/search?q=&store=`:** as you proposed. `total`, `page` and `pages` count the products.
+
+Partner API (section 7):
+
+- **Who fulfils a shop:** each shop is run by one company. Cleany's own company runs Cleany's shop, and a partner company runs its own shop.
+- **What a company sees:** only its own shops' orders and deliveries. Another company's order answers `SHOP_ORDER_NOT_FOUND`.
+- **`store`:** every Shop order row, detail and delivery carries it, with the logo where shown.
+- **`GET /me`:** `company.shop` is true for any company that runs a shop, and `company.stores` lists its shops. A company without a shop gets `NO_SHOP` on the Shop calls; this replaces `CLEANY_ONLY`.
+- **The fee:** when a partner accepts an order, Cleany's fee (the shop's share of the products) comes out of its wallet. The order's `orderFee` shows the amount, and the fee goes back if the order is cancelled or rejected.
+
+Test data: a sample second shop, **Sidra Mart**, run by Sidra (`ops@sidra.qa`). Until Cleany's team adds a real partner shop, the live list holds only Cleany's shop, so the app keeps today's single Shop.
+
 ## The list of 21 November
 
 - **C169:** the facility management form's `total_area` is optional (`required: false` on GET /booking/form, also on the website). POST /bookings and /estimate already took it as optional.

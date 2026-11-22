@@ -1,4 +1,4 @@
-import { CalendarDays, Clock, ChartColumn, ClipboardList, FileText, KeyRound, LayoutGrid, Rocket, Sparkles, Star, Store, UserCog, UsersRound, Wallet } from "lucide-react";
+import { CalendarDays, Clock, ChartColumn, ClipboardList, FileText, KeyRound, LayoutGrid, Package, Rocket, Sparkles, Star, Store, UserCog, UsersRound, Wallet } from "lucide-react";
 
 // A partner company's menu, under /company (BUILD-PLAN.md lists every page).
 // `group` -> messages company.nav.groups.<group>, `key` -> messages company.nav.items.<key>
@@ -6,6 +6,7 @@ import { CalendarDays, Clock, ChartColumn, ClipboardList, FileText, KeyRound, La
 // `untilActive` -> shown until Cleany activates the company (Getting started)
 // `partnerOnly` -> not for Cleany's own company (it uses this dashboard for its team, hours, schedule and orders;
 //   its services, prices and profile are kept in the main dashboard, and it has no wallet or agreement)
+// `shopOnly` -> only a partner that runs a shop on Cleany (C170: its products and stock; Cleany's shop is kept in the main dashboard)
 // Pages not built yet show "Coming soon" until their section is built.
 export const COMPANY_NAV_GROUPS = [
   {
@@ -28,6 +29,7 @@ export const COMPANY_NAV_GROUPS = [
     group: "company",
     items: [
       { key: "services", href: "/company/services", icon: Sparkles, partnerOnly: true },
+      { key: "shop", href: "/company/shop", icon: Package, partnerOnly: true, shopOnly: true },
       { key: "profile", href: "/company/profile", icon: Store, partnerOnly: true },
       { key: "reviews", href: "/company/reviews", icon: Star },
     ],

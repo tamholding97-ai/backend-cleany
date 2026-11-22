@@ -14,7 +14,8 @@ import { notifyMember } from "@/modules/notifications/notifications.service";
 // (accepted → packed → out for delivery with a driver → delivered, cash or card collected), or cancelled with the stock
 // back and an online payment refunded. Orders coming with a visit show the visit, so the team takes them. Cleany's own
 // company runs the same orders in the Team app (it accepts them and gives each delivery to a team member: `staff`).
-// The customer is told at each step (the app's bell, push and email).
+// The customer is told at each step (the app's bell, push and email). Every shop's orders are here (C170: `store`
+// filters them); a partner shop's company runs its own in the Team app the same way.
 
 const blank = (v: unknown) => (v === "" || v === null ? undefined : v);
 const UUID = /^[0-9a-f-]{36}$/i;
@@ -31,6 +32,8 @@ const TAB_SQL = {
 
 const listQuery = z.object({
   tab: z.preprocess(blank, z.enum(["to_accept", "to_pack", "to_send", "out", "delivered", "cancelled", "all"]).default("to_accept")),
+  /** One shop's orders ("lulu"); none: every shop's */
+  store: z.preprocess(blank, z.string().trim().toLowerCase().max(40).optional()),
   /** The delivery day ("2026-11-20") and window */
   day: z.preprocess(blank, z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()),
   slot: z.preprocess(blank, z.enum([...SLOT_IDS, "visit"]).optional()),
@@ -57,16 +60,19 @@ export const listRoute = route(
                    AND ($3::text IS NULL OR o.ref ILIKE $3 OR m.name ILIKE $3 OR m.phone ILIKE $3 OR m.email ILIKE $3) AND ($4::uuid IS NULL OR o.member_id = $4)
                    AND ($5::text IS NULL OR o.pay_method = $5)
                    AND ($6::date IS NULL OR (o.created_at AT TIME ZONE 'Asia/Qatar')::date >= $6::date)
-                   AND ($7::date IS NULL OR (o.created_at AT TIME ZONE 'Asia/Qatar')::date <= $7::date)`;
+                   AND ($7::date IS NULL OR (o.created_at AT TIME ZONE 'Asia/Qatar')::date <= $7::date)
+                   AND ($10::text IS NULL OR o.store_key = $10)`;
     const values = [q.day ?? null, q.slot ?? null, like, q.memberId ?? null, q.payMethod ?? null, q.from ?? null, q.to ?? null];
+    const store = q.store ?? null;
     // Waiting work: soonest delivery first; done: newest first
     const sort = q.sort ?? (["delivered", "cancelled", "all"].includes(q.tab) ? "newest" : "delivery");
     const order = { delivery: "o.delivery_day, o.delivery_slot NULLS FIRST, o.created_at", newest: "o.created_at DESC", oldest: "o.created_at", total: "o.total DESC, o.created_at DESC" }[sort];
     const [rows, counts] = await Promise.all([
-      queryRows<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE ${where} AND ${TAB_SQL[q.tab]} ORDER BY ${order} LIMIT $8 OFFSET $9`, [...values, q.pageSize, (q.page - 1) * q.pageSize]),
+      queryRows<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE ${where} AND ${TAB_SQL[q.tab]} ORDER BY ${order} LIMIT $8 OFFSET $9`, [...values, q.pageSize, (q.page - 1) * q.pageSize, store]),
       queryOne<Record<keyof typeof TAB_SQL, string>>(
-        `SELECT ${Object.entries(TAB_SQL).map(([k, s]) => `count(*) FILTER (WHERE ${s}) AS ${k}`).join(", ")} FROM shop_orders o JOIN members m ON m.id = o.member_id WHERE ${where}`,
-        values,
+        `SELECT ${Object.entries(TAB_SQL).map(([k, s]) => `count(*) FILTER (WHERE ${s}) AS ${k}`).join(", ")} FROM shop_orders o JOIN members m ON m.id = o.member_id
+          WHERE ${where.replaceAll("$10", "$8")}`,
+        [...values, store],
       ),
     ]);
     const n = Object.fromEntries(Object.keys(TAB_SQL).map((k) => [k, Number(counts?.[k as keyof typeof TAB_SQL] ?? 0)])) as Record<keyof typeof TAB_SQL, number>;

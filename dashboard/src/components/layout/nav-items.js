@@ -30,6 +30,7 @@ import {
   Power,
   Settings,
   ShoppingBag,
+  Store,
   Smartphone,
   Sparkles,
   Star,
@@ -96,6 +97,7 @@ export const NAV_GROUPS = [
   {
     group: "shop",
     items: [
+      { key: "shopStores", href: "/shop/stores", icon: Store, permission: "shop.view" },
       { key: "shopProducts", href: "/shop/products", icon: Package, permission: "shop.view" },
       { key: "shopOrders", href: "/shop/orders", icon: ShoppingBag, permission: "shopOrders.manage" },
       { key: "shopDelivery", href: "/shop/delivery", icon: Truck, permission: "shop.view" },

@@ -876,6 +876,80 @@ describe("Cleany Shop: the catalogue, a guest's cart joining the customer's, che
   });
 });
 
+describe("Several shops (C170): the list, a shop's catalogue, one shop per basket, the minimum, an order with its shop, search", () => {
+  const shop = (method, path, opts) => call(method, `/api/v1/shop${path}`, opts);
+  let token, dish, degreaser, mart;
+
+  test("the shops in order (Cleany's first); a shop's catalogue and delivery; an unknown shop", async () => {
+    const stores = data(await shop("GET", "/stores"));
+    assert.equal(stores[0].id, "cleany");
+    mart = stores.find((s) => s.id === "sidra-mart");
+    assert.ok(mart, "the sample shop (seeds/demo/007_shops_demo.sql)");
+    assert.deepEqual([mart.eta, mart.deliveryFee, mart.freeOver, mart.minOrder, mart.promo], [{ min: 35, max: 50 }, 12, 100, 30, "Up to 20% off"]);
+    assert.equal(data(await shop("GET", "/stores", { lang: "ar" })).find((s) => s.id === "sidra-mart").tags[0], "بقالة");
+    const cat = data(await shop("GET", "?store=sidra-mart"));
+    assert.equal(cat.store.id, "sidra-mart");
+    assert.ok(cat.products.length >= 5 && cat.products.every((p) => p.store.id === "sidra-mart"));
+    assert.ok(cat.categories.every((c) => c.products > 0));
+    assert.equal(cat.settings.minOrder, 30);
+    dish = cat.products.find((p) => p.name === "Dishwashing Liquid, Lemon");
+    assert.equal(cat.products.find((p) => p.name === "Floor Cleaner, Pine").wasPrice, 20);
+    // Without a shop: Cleany's, as before
+    assert.ok(data(await shop("GET", "")).products.every((p) => p.store.id === "cleany"));
+    degreaser = data(await shop("GET", "?q=Degreaser")).products[0];
+    assert.equal(data(await shop("GET", `/products/${dish.id}`)).store.id, "sidra-mart");
+    assert.equal(data(await shop("GET", "/delivery?store=sidra-mart")).days.length, 7);
+    expectError(await shop("GET", "?store=nowhere"), 200, "STORE_NOT_FOUND");
+  });
+
+  test("one shop per basket: another shop's product is 409 CART_OTHER_STORE until replace: true", async () => {
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Shops Customer", phone, password: PASSWORD, acceptedLegal: legal } }));
+    token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    const first = data(await shop("POST", "/cart", { token, body: { productId: degreaser.id, qty: 1 } }));
+    assert.deepEqual([first.store.id, first.minOrder], ["cleany", null]);
+    const clash = await shop("POST", "/cart", { token, body: { productId: dish.id, qty: 1, store: "sidra-mart" } });
+    assert.equal(clash.status, 409);
+    const body = clash.body;
+    assert.deepEqual([body.success, body.code, body.details.store.id], [false, "CART_OTHER_STORE", "cleany"]);
+    assert.match(body.message, /Cleany Shop/);
+    const replaced = data(await shop("POST", "/cart", { token, body: { productId: dish.id, qty: 2, store: "sidra-mart", replace: true } }));
+    assert.deepEqual([replaced.store.id, replaced.lines.map((l) => l.id), replaced.subtotal, replaced.fee, replaced.minOrder], ["sidra-mart", [dish.id], 22, 12, 30]);
+  });
+
+  test("ordering: below the shop's minimum, then placed with its shop (or STORE_CLOSED outside its hours)", async () => {
+    const address = data(await call("POST", "/api/v1/addresses", { token, body: { label: "Home", area: "al_sadd", street: "Mart St" } }), 201);
+    const body = { delivery: { type: "standard" }, addressId: address.id, payMethod: "cash", store: "sidra-mart" };
+    const open = data(await shop("GET", "/stores")).find((s) => s.id === "sidra-mart").open;
+    if (!open) return expectError(await shop("POST", "/orders", { token, body }), 400, "STORE_CLOSED");
+    const low = await shop("POST", "/orders", { token, body });
+    const refused = low.body;
+    assert.deepEqual([low.status, refused.code, refused.details], [400, "BELOW_MIN_ORDER", { minOrder: 30, subtotal: 22 }]);
+    data(await shop("POST", "/cart", { token, body: { productId: dish.id, qty: 3 } }));
+    const order = data(await shop("POST", "/orders", { token, body }), 201);
+    assert.deepEqual([order.store.id, order.subtotal, order.status], ["sidra-mart", 33, "placed"]);
+    assert.equal(data(await shop("GET", "/orders", { token })).items[0].store.id, "sidra-mart");
+    // Buying Cleany's again while the basket is empty is fine; a Sidra Mart order back into a Cleany basket clashes
+    data(await shop("POST", "/cart", { token, body: { productId: degreaser.id, qty: 1 } }));
+    const again = await shop("POST", `/orders/${order.id}/buy-again`, { token });
+    assert.equal(again.status, 409);
+    const moved = data(await shop("POST", `/orders/${order.id}/buy-again`, { token, body: { replace: true } }));
+    assert.equal(moved.cart.store.id, "sidra-mart");
+    data(await shop("POST", `/orders/${order.id}/cancel`, { token, body: {} }));
+  });
+
+  test("one search across the shops (English or Arabic), or within one", async () => {
+    const all = data(await shop("GET", "/search?q=dish"));
+    assert.ok(all.products.some((p) => p.store.id === "sidra-mart") && all.products.some((p) => p.store.id === "cleany"));
+    assert.ok(data(await shop("GET", "/search?q=sidra")).shops.some((s) => s.id === "sidra-mart"));
+    assert.ok(data(await shop("GET", "/search?q=" + encodeURIComponent("بقاله"))).shops.some((s) => s.id === "sidra-mart"));
+    const one = data(await shop("GET", "/search?q=dish&store=sidra-mart"));
+    assert.ok(one.shops.length === 0 && one.products.every((p) => p.store.id === "sidra-mart"));
+    expectError(await shop("GET", "/search?q=d"), 200, "VALIDATION_ERROR");
+  });
+});
+
 describe("Search: everything in one box, recent and trending searches, recently viewed, companies near you", () => {
   test("search all kinds in English and Arabic (letter forms don't matter); one kind a page at a time", async () => {
     const all = data(await call("GET", "/api/v1/search?q=clean"));
@@ -1539,7 +1613,7 @@ describe("[step3a] Cleany Shop in the Team app: Cleany's company accepts or reje
   };
   const notices = async (staffToken) => data(await company("GET", "/api/v1/staff/notices", { token: staffToken })).notices.filter((n) => n.data.shopOrderId === order.id).map((n) => n.kind);
 
-  test("[step3a] a new order waits to be accepted; Cleany's company sees it in New (a partner can't)", async () => {
+  test("[step3a] a new order waits to be accepted; Cleany's company sees it in New (another company's shop can't)", async () => {
     const phone = uniquePhone();
     const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
     data(await call("POST", "/api/v1/auth/register", { body: { name: "Shop Team App", phone, password: PASSWORD, acceptedLegal: legal } }));
@@ -1563,8 +1637,11 @@ describe("[step3a] Cleany Shop in the Team app: Cleany's company accepts or reje
     assert.ok(bell.some((n) => n.kind === "shop_new" && n.data.shopOrderId === order.id), "Cleany's bell");
 
     sidra = await companyLogin("ops@sidra.qa");
-    expectError(await company("GET", "/api/v1/shop/orders", { token: sidra }), 200, "CLEANY_ONLY");
-    expectError(await company("POST", S("/accept"), { token: sidra }), 400, "CLEANY_ONLY");
+    // A partner sees only its own shop's orders (Sidra runs the sample "Sidra Mart"; C170): not Cleany's
+    const theirs = data(await company("GET", "/api/v1/shop/orders?tab=new&pageSize=50", { token: sidra })).orders;
+    assert.ok(theirs.every((o) => o.store.id !== "cleany") && !theirs.some((o) => o.id === order.id));
+    expectError(await company("GET", S(), { token: sidra }), 200, "SHOP_ORDER_NOT_FOUND");
+    expectError(await company("POST", S("/accept"), { token: sidra }), 400, "SHOP_ORDER_NOT_FOUND");
   });
 
   test("[step3a] the order's details; accepted (the customer told); then given to Ana, then to Rahul", async () => {

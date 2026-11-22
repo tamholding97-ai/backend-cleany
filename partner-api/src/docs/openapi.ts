@@ -63,7 +63,7 @@ type Method = "get" | "post" | "put" | "patch" | "delete";
  * "signedIn" (any login of the company), "owner" (the owner only), "staff" (a team member in the Team app),
  * "cleany" (a login of Cleany's own company: Cleany Shop's orders)
  */
-type Access = "public" | "applicant" | "signedIn" | "owner" | "staff" | "cleany";
+type Access = "public" | "applicant" | "signedIn" | "owner" | "staff" | "shop";
 interface RouteDoc {
   method: Method;
   path: string;
@@ -196,7 +196,8 @@ const ME_EXAMPLE = {
   company: {
     id: "…",
     kind: "partner",
-    shop: false,
+    shop: true,
+    stores: [{ id: "sidra-mart", nameEn: "Sidra Mart", nameAr: "سدرة مارت", active: true }],
     ref: "CP-2026-0001",
     nameEn: "Sidra Cleaning Services",
     nameAr: "سدرة لخدمات التنظيف",
@@ -256,6 +257,7 @@ const APPLICATION_EXAMPLE = {
 const SHOP_ROW_EXAMPLE = {
   id: "…",
   ref: "CS-2026-0141",
+  store: { id: "cleany", nameEn: "Cleany Shop", nameAr: "متجر كليني", logo: null },
   status: "confirmed",
   tab: "current",
   customer: { name: "Aisha", phone: "+974 5555 0101" },
@@ -289,6 +291,7 @@ const SHOP_ORDER_EXAMPLE = {
   fee: 10,
   times: { placed: "…", accepted: "…", packed: null, pickedUp: null, out: null, delivered: null, cancelled: null },
   cancel: null,
+  orderFee: null,
   /** The photos the driver (or the visit's team) took when it was delivered */
   deliveryPhotos: [],
   events: [
@@ -563,7 +566,7 @@ const ROUTES: RouteDoc[] = [
     access: "signedIn",
     summary: "The login, its company, the activation checklist and whether customers can see it",
     description:
-      "`checklist`: applied · documents (approved) · agreement (verified) · funded (the activation amount in the wallet) · activated (by Cleany); `ready` when only Cleany's Activate is left; `needed` is what's missing in the wallet. `visible`: published, active and a balance above zero. `company.shop`: true for Cleany's own company, which runs Cleany Shop (its /shop/orders and the deliveries); false for a partner (those answer `CLEANY_ONLY`).",
+      "`checklist`: applied · documents (approved) · agreement (verified) · funded (the activation amount in the wallet) · activated (by Cleany); `ready` when only Cleany's Activate is left; `needed` is what's missing in the wallet. `visible`: published, active and a balance above zero. `company.shop`: true for a company that runs a shop on Cleany (Cleany's own company; a partner shop's, C170): its /shop/orders and the deliveries; false otherwise (those answer `NO_SHOP`). `company.stores`: its shops `{ id, nameEn, nameAr, active }`.",
     example: ME_EXAMPLE,
   },
   {
@@ -1298,7 +1301,7 @@ const ROUTES: RouteDoc[] = [
   {"method":"get","path":"/api/v1/staff/schedule","tag":"Team app: employees","access":"staff","summary":"The member's own days: shift (or off) and their jobs and site visits, in order","description":"Query: `from` (YYYY-MM-DD, default today in Qatar), `days` (1–31, default 7).","query":["from","days"],"example":{"from":"2026-11-12","today":"2026-11-12","open":[],"days":[{"day":"2026-11-12","shift":{"from":"08:00","to":"17:00"},"items":[{"kind":"job","bookingId":"…","ref":"CLN-40012","status":"assigned","start":"…","end":"…"}]}]}},
   {"method":"get","path":"/api/v1/staff/jobs/{id}","tag":"Team app: employees","access":"staff","summary":"One of the member's jobs (the booking id): the visit, customer, address, services, payment, the customer's photos and videos, and the steps open to them","description":"`role`: `work` (assigned to the job) or `site_visit` (the inspection before a quotation). No order fee, no customer email and no internal timeline. `order.answers`: the booking form's answers; `files`: the customer's photos and videos (GET each `url` with the member's token). `can.start` is true from `assigned`: On the way and Arrived are optional. A site visit (`role: site_visit`): `can.inspect`, then `can.sendFinal` (the final quotation, with `quoteRules` for its preview). `shopOrders`: Cleany Shop orders the customer asked to come with this visit (Cleany's own visits): bring them and hand them over with GET /staff/deliveries/{id} and its steps (`can` once Cleany's company accepted them). Another job answers ORDER_NOT_FOUND.","example":JOB_EXAMPLE,"errors":[["ORDER_NOT_FOUND","Not one of the member's jobs"]]},
   {"method":"get","path":"/api/v1/staff/jobs/{id}/files/{fileId}","tag":"Team app: employees","access":"staff","summary":"One of the customer's photos or videos on the member's job","description":FILE_TEXT,"file":true,"errors":[["ORDER_NOT_FOUND","Not one of the member's jobs"],["FILE_NOT_FOUND","Not this job's"]]},
-  {"method":"get","path":"/api/v1/staff/jobs","tag":"Team app: employees","access":"staff","summary":"My jobs: the member's own work, site visits and Cleany Shop deliveries, Active (soonest first) or Past (latest first), with each tab's count","description":"Active: the jobs they're on that are assigned or under way, the site visits booked with them, and the deliveries given to them (`kind: delivery`: `shopOrderId` opens it, GET /staff/deliveries/{id}; `bookingId` is null; `start` and `end` are the delivery time; `delivery { type, itemCount, total, payment, window }` (`type`: window · standard), `customer.phone` to call (the order's contact number, else the customer's; null on other rows); no `category` or `services`). Past: the jobs done, the visits inspected and the orders delivered. A job taken off them, moved or cancelled leaves the list (their notices say so); so does a delivery. A job's `shopOrders`: how many Cleany Shop orders come with the visit, still to hand over (they're on the job, not separate rows). `startOpensAt`: when the app shows Start (an hour before the arrival time). `money` (a job): `{ total, collected, balance }`; a job done with cash still owed is in **Past** with `balance` above 0 (POST /staff/jobs/{id}/payment still records it). `createdAt`: when the order was made; `doneAt`: when the job was done, or the visit inspected or the order delivered. Query: `tab` (active · past), `page`, `pageSize` (20, up to 100).","query":["tab","page","pageSize"],"example":{"items":[{"bookingId":"…","shopOrderId":null,"ref":"CLN-40003","kind":"job","status":"assigned","start":"2026-11-16T10:00:00.000Z","end":"2026-11-16T14:00:00.000Z","startOpensAt":"2026-11-16T09:00:00.000Z","doneAt":null,"createdAt":"2026-11-14T08:12:00.000Z","money":{"total":141,"collected":0,"balance":141},"category":{"key":"residential_cleaning","nameEn":"Residential Cleaning","nameAr":"تنظيف المنازل"},"services":[{"typeKey":"res_regular","nameEn":"Regular home cleaning","nameAr":"تنظيف منزلي دوري"}],"customer":{"name":"Mariam Al Thani"},"area":{"key":"the_pearl","nameEn":"The Pearl","nameAr":"اللؤلؤة"},"address":{"zone":"66","street":"Porto Arabia Drive","building":"12","buildingName":"Tower 12","unit":"1504","floor":"15"},"shopOrders":0,"delivery":null},{"bookingId":null,"shopOrderId":"…","ref":"CS-2026-0141","kind":"delivery","status":"confirmed","start":"2026-11-21T11:00:00.000Z","end":"2026-11-21T15:00:00.000Z","startOpensAt":null,"doneAt":null,"category":null,"services":[],"customer":{"name":"Aisha","phone":"+974 5512 7788"},"area":{"key":"al_sadd","nameEn":"Al Sadd","nameAr":"السد"},"address":{"zone":"38","street":"Al Sadd St","building":"12","buildingName":"","unit":"4","floor":"2"},"shopOrders":0,"delivery":{"itemCount":3,"total":111,"payment":{"method":"cash","status":"due"},"window":{"from":"14:00","to":"18:00"}}}],"counts":{"active":4,"past":12},"total":4,"page":1,"pageSize":20,"pages":1}},
+  {"method":"get","path":"/api/v1/staff/jobs","tag":"Team app: employees","access":"staff","summary":"My jobs: the member's own work, site visits and Cleany Shop deliveries, Active (soonest first) or Past (latest first), with each tab's count","description":"Active: the jobs they're on that are assigned or under way, the site visits booked with them, and the deliveries given to them (`kind: delivery`: `shopOrderId` opens it, GET /staff/deliveries/{id}; `bookingId` is null; `start` and `end` are the delivery time; `delivery { store, type, itemCount, total, payment, window }` (`store { id, nameEn, nameAr }`: the shop to pick it up from; `type`: window · standard), `customer.phone` to call (the order's contact number, else the customer's; null on other rows); no `category` or `services`). Past: the jobs done, the visits inspected and the orders delivered. A job taken off them, moved or cancelled leaves the list (their notices say so); so does a delivery. A job's `shopOrders`: how many Cleany Shop orders come with the visit, still to hand over (they're on the job, not separate rows). `startOpensAt`: when the app shows Start (an hour before the arrival time). `money` (a job): `{ total, collected, balance }`; a job done with cash still owed is in **Past** with `balance` above 0 (POST /staff/jobs/{id}/payment still records it). `createdAt`: when the order was made; `doneAt`: when the job was done, or the visit inspected or the order delivered. Query: `tab` (active · past), `page`, `pageSize` (20, up to 100).","query":["tab","page","pageSize"],"example":{"items":[{"bookingId":"…","shopOrderId":null,"ref":"CLN-40003","kind":"job","status":"assigned","start":"2026-11-16T10:00:00.000Z","end":"2026-11-16T14:00:00.000Z","startOpensAt":"2026-11-16T09:00:00.000Z","doneAt":null,"createdAt":"2026-11-14T08:12:00.000Z","money":{"total":141,"collected":0,"balance":141},"category":{"key":"residential_cleaning","nameEn":"Residential Cleaning","nameAr":"تنظيف المنازل"},"services":[{"typeKey":"res_regular","nameEn":"Regular home cleaning","nameAr":"تنظيف منزلي دوري"}],"customer":{"name":"Mariam Al Thani"},"area":{"key":"the_pearl","nameEn":"The Pearl","nameAr":"اللؤلؤة"},"address":{"zone":"66","street":"Porto Arabia Drive","building":"12","buildingName":"Tower 12","unit":"1504","floor":"15"},"shopOrders":0,"delivery":null},{"bookingId":null,"shopOrderId":"…","ref":"CS-2026-0141","kind":"delivery","status":"confirmed","start":"2026-11-21T11:00:00.000Z","end":"2026-11-21T15:00:00.000Z","startOpensAt":null,"doneAt":null,"category":null,"services":[],"customer":{"name":"Aisha","phone":"+974 5512 7788"},"area":{"key":"al_sadd","nameEn":"Al Sadd","nameAr":"السد"},"address":{"zone":"38","street":"Al Sadd St","building":"12","buildingName":"","unit":"4","floor":"2"},"shopOrders":0,"delivery":{"itemCount":3,"total":111,"payment":{"method":"cash","status":"due"},"window":{"from":"14:00","to":"18:00"}}}],"counts":{"active":4,"past":12},"total":4,"page":1,"pageSize":20,"pages":1}},
   {"method":"get","path":"/api/v1/staff/notices","tag":"Team app: employees","access":"staff","summary":"The member's own notices (their bell), newest first","description":"`kind`: `job_assigned` (a job given to them; `data.start`), `job_removed` (the office gave it to someone else), `job_moved` (the customer moved it: the office sets the new time and team), `job_cancelled` (it won't go ahead), `visit_assigned` / `visit_moved` (a site visit with them; `data.start`), `quote_accepted` / `quote_declined` (the customer's answer to their quotation). `data.bookingId` opens the job (GET /staff/jobs/{id}); `data.ref` is its reference. Cleany's own team, Cleany Shop's deliveries (`data.shopOrderId`, `data.day`, `data.slot`): `delivery_assigned` (a delivery given to them), `delivery_removed` (given to someone else), `delivery_cancelled` (it won't go out). Texts in `Accept-Language`. Query: `limit` (30, up to 100), `before` (a `createdAt`, for the next page).","query":["limit","before"],"example":{"notices":[{"id":"…","kind":"job_assigned","title":"New job","body":"CLN-40003, Mon 16 Nov, 13:00: you're on the team.","data":{"bookingId":"…","ref":"CLN-40003","start":"2026-11-16T10:00:00.000Z"},"read":false,"createdAt":"…"}],"unread":1,"more":false}},
   {"method":"post","path":"/api/v1/staff/notices/{id}/read","tag":"Team app: employees","access":"staff","summary":"Mark one of the member's notices read (the push they tapped: its `noticeId`); answers the unread count left","example":{"id":"…","unread":2},"errors":[["NOTICE_NOT_FOUND","Not the member's notice"]]},
   {"method":"post","path":"/api/v1/staff/notices/read-all","tag":"Team app: employees","access":"staff","summary":"Mark all the member's notices read","example":{"unread":0}},
@@ -1312,31 +1315,42 @@ const ROUTES: RouteDoc[] = [
   {"method":"post","path":"/api/v1/staff/jobs/{id}/inspection","tag":"Team app: employees","access":"staff","summary":"The site visit's inspection, by its technician: the issue found, notes, up to 4 photos (visit_scheduled → inspected)","description":"JSON, or multipart/form-data with the same fields and `photos` (0–4 pictures, JPG, PNG or WebP, 10 MB each). Answers the job: `siteVisit.photos`, and `can.sendFinal` for the quotation.","body":{"issue":"Blocked drain line","findings":"Tray cracked"},"multipart":{"issue":"What was found (1000 characters)","findings":"Notes (4000 characters)","photos":"0–4 pictures"},"example":VISIT_JOB_EXAMPLE,"errors":[["WRONG_STEP","Not booked, or already recorded"],["TOO_MANY_PHOTOS","More than 4"],["FILE_TOO_LARGE","A photo over 10 MB"],["FILE_NOT_ALLOWED","Not a JPG, PNG or WebP picture (send iPhone photos as JPEG)"]]},
   {"method":"post","path":"/api/v1/staff/jobs/{id}/final-quote","tag":"Team app: employees","access":"staff","summary":"The final quotation, by the technician who did the site visit (inspected → quote_sent; sent again, it replaces the earlier one)","description":"The work line by line, materials and parts (qty × price), labour, the time it takes. The server adds VAT (`quoteRules.vatRate`, percent) and the total; valid `quoteRules.validDays` (3). The customer accepts or declines it in the app; accepted, the company books the work like any order. Same body as POST /orders/{id}/final-quote.","body":{"issue":"Blocked drain line, cracked drain tray","work":["Clear the drain line","Replace the drain tray"],"materials":[{"name":"Drain tray","qty":1,"price":85}],"labour":180,"duration":{"value":3,"unit":"hours"},"note":"Parts in stock."},"example":VISIT_JOB_EXAMPLE,"errors":[["WRONG_STEP","Before the inspection, or the customer already answered"],["QUOTE_EMPTY","Adds up to nothing"],["QUOTE_TOO_HIGH","More than QAR 1,000,000 in all"],["ORDER_NOT_FOUND","Not the member's site visit"]]},
   {"method":"post","path":"/api/v1/staff/jobs/{id}/issue","tag":"Team app: employees","access":"staff","summary":"Report an issue to the office (the order's timeline and the company's bell)","body":{"note":"The customer isn't home"},"example":{"ok":true}},
-  // ---------------------------------------------------------------- Cleany Shop's orders (Cleany's own company)
+  // ---------------------------------------------------------------- a partner shop's products and stock (the company dashboard → Shop, C170)
+  {"method":"get","path":"/api/v1/shop/categories","tag":"Shop: products","access":"shop","summary":"The categories a product can be in (Cleany's list), in order","example":[{"key":"kitchen_care","nameEn":"Kitchen Care","nameAr":"العناية بالمطبخ"}]},
+  {"method":"get","path":"/api/v1/shop/products","tag":"Shop: products","access":"shop","summary":"The products of the company's partner shops, with each tab's count (all · low · out · inactive) and the company's shops","description":"Cleany's own shop isn't kept here (Cleany's team keeps it in the main dashboard). Query: `store`, `stock` (all · low: at or under its low-stock line · out · inactive), `category`, `q` (the names and search words), `page`, `pageSize` (50, up to 100). `wasPrice`: the price before an offer (struck through in the app). Changes show in the customer app at once.","query":["store","stock","category","q","page","pageSize"],"example":{"items":[{"id":"…","store":{"key":"lulu","nameEn":"Lulu Hypermarket","nameAr":"لولو"},"category":{"key":"kitchen_care","nameEn":"Kitchen Care","nameAr":"العناية بالمطبخ"},"nameEn":"Dishwashing Liquid, Lemon","nameAr":"سائل غسيل الأطباق، ليمون","sizeEn":"1.5 L","sizeAr":"1.5 لتر","price":11,"wasPrice":null,"stock":90,"lowStock":5,"stockState":"in","descEn":"…","descAr":"…","howEn":"","howAr":"","searchWords":"dish","bestSeller":true,"sortOrder":1,"active":true,"sold":12,"photo":{"small":"…","medium":"…","large":"…"},"createdAt":"…","updatedAt":"…"}],"total":1,"page":1,"pageSize":50,"counts":{"all":1,"low":0,"out":0,"inactive":0},"stores":[{"key":"lulu","nameEn":"Lulu Hypermarket","nameAr":"لولو"}]}},
+  {"method":"post","path":"/api/v1/shop/products","tag":"Shop: products","access":"shop","summary":"Add a product to one of the company's shops (its opening stock written as received)","body":{"store":"lulu","category":"kitchen_care","nameEn":"Dishwashing Liquid, Lemon","nameAr":"سائل غسيل الأطباق، ليمون","sizeEn":"1.5 L","price":11,"wasPrice":null,"stock":90,"lowStock":5,"bestSeller":true,"active":true},"example":{"id":"…","store":{"key":"lulu","nameEn":"Lulu Hypermarket","nameAr":"لولو"},"category":{"key":"kitchen_care","nameEn":"Kitchen Care","nameAr":"العناية بالمطبخ"},"nameEn":"Dishwashing Liquid, Lemon","nameAr":"سائل غسيل الأطباق، ليمون","sizeEn":"1.5 L","sizeAr":"1.5 لتر","price":11,"wasPrice":null,"stock":90,"lowStock":5,"stockState":"in","descEn":"…","descAr":"…","howEn":"","howAr":"","searchWords":"dish","bestSeller":true,"sortOrder":1,"active":true,"sold":12,"photo":{"small":"…","medium":"…","large":"…"},"createdAt":"…","updatedAt":"…"},"errors":[["STORE_NOT_FOUND","Not one of the company's shops"],["SHOP_CATEGORY_NOT_FOUND","No such category"]]},
+  {"method":"get","path":"/api/v1/shop/products/{id}","tag":"Shop: products","access":"shop","summary":"One product with its last 30 stock changes (`moves`: an order, a cancelled order, a count, a delivery, damage; `by`: the login, or Cleany)","errors":[["PRODUCT_NOT_FOUND","Not one of the company's products"]]},
+  {"method":"patch","path":"/api/v1/shop/products/{id}","tag":"Shop: products","access":"shop","summary":"Change a product (any field but its shop and the stock); a new price counts for new orders only","body":{"price":10,"wasPrice":11},"errors":[["PRODUCT_NOT_FOUND","Not one of the company's products"],["SHOP_CATEGORY_NOT_FOUND","No such category"]]},
+  {"method":"delete","path":"/api/v1/shop/products/{id}","tag":"Shop: products","access":"shop","summary":"Delete a product (gone from the app and the baskets; kept on past orders)","example":{"ok":true},"errors":[["PRODUCT_NOT_FOUND","Not one of the company's products"]]},
+  {"method":"post","path":"/api/v1/shop/products/{id}/stock","tag":"Shop: products","access":"shop","summary":"Change the stock: `count` (the number on the shelf now) · `received` (added) · `damaged` (taken out), with a note","body":{"reason":"received","qty":24,"note":"Delivery from the warehouse"},"errors":[["NO_CHANGE","Already that"],["OUT_OF_STOCK","Fewer in stock than taken out"],["PRODUCT_NOT_FOUND","Not one of the company's products"]]},
+  {"method":"post","path":"/api/v1/shop/products/{id}/photo","tag":"Shop: products","access":"shop","summary":"Upload the product's photo (live in the app at once; replaces the current one)","multipart":{"file":"A JPG, PNG or WebP picture, square, 10 MB at most"},"errors":[["FILE_TOO_LARGE","Over 10 MB"],["FILE_NOT_ALLOWED","Not a JPG, PNG or WebP picture"],["PRODUCT_NOT_FOUND","Not one of the company's products"]]},
+  {"method":"delete","path":"/api/v1/shop/products/{id}/photo","tag":"Shop: products","access":"shop","summary":"Remove the product's photo","errors":[["PICTURE_NOT_FOUND","No photo"],["PRODUCT_NOT_FOUND","Not one of the company's products"]]},
+  // ---------------------------------------------------------------- the Shop's orders (the company's own shops, C170)
   {
     method: "get",
     path: "/api/v1/shop/orders",
-    tag: "Cleany Shop: orders",
-    access: "cleany",
-    summary: "Cleany Shop's orders: new (waiting to be accepted) · current (accepted, packed or on the way) · past (delivered or cancelled), with each tab's count",
+    tag: "Shop: orders",
+    access: "shop",
+    summary: "The company's shop orders: new (waiting to be accepted) · current (accepted, packed or on the way) · past (delivered or cancelled), with each tab's count",
     description:
-      "Query: `tab` (new, the default · current · past), `q` (the reference, the customer's name or phone), `day` (the delivery day, YYYY-MM-DD), `page`, `pageSize` (20, up to 50). " +
+      "The orders of the company's own shops only (GET /me → `company.stores`); each row's `store { id, nameEn, nameAr, logo }` says which shop the items come from. " +
+      "Query: `tab` (new, the default · current · past), `q` (the reference, the customer's name or phone), `day` (the delivery day, YYYY-MM-DD), `store` (one of its shops), `page`, `pageSize` (20, up to 50). " +
       "New: the oldest first; current: the soonest delivery first; past: the latest first. `delivery.type`: `window` (the day and time the customer chose), `standard` " +
       "(free, in 2–3 days: `day` and `slot` are set too) or `visit` (it comes with the customer's visit: `delivery.visit`, the visit's team brings it, no driver to choose). " +
       "`delivery.slot`: w10 (10 AM–2 PM) · w14 (2–6 PM) · w18 (6–9 PM). `customer.phone`: the number to call for this order. `driver`: the team member delivering it, or null. " +
       "`status`: placed · confirmed · packed · out_for_delivery · delivered · cancelled. `payment.method`: online · card_on_delivery · cash; `payment.status`: paid · due · collected · refunded · void.",
-    query: ["tab", "q", "day", "page", "pageSize"],
+    query: ["tab", "q", "day", "store", "page", "pageSize"],
     example: { orders: [SHOP_ROW_EXAMPLE], counts: { new: 2, current: 5, past: 31 }, total: 5, page: 1, pageSize: 20, pages: 1 },
   },
   {
     method: "get",
     path: "/api/v1/shop/orders/{id}",
-    tag: "Cleany Shop: orders",
-    access: "cleany",
+    tag: "Shop: orders",
+    access: "shop",
     summary: "One order: the customer, the address, the items with their photos, the totals, the payment, the delivery day and time, its driver, the timeline and what can be done now",
     description:
       "`delivery.visit`: an order coming with the customer's visit (`delivery.type: visit`): `{ id, ref, status, startAt }`, the visit's booking (`id`: GET /orders/{id} or /staff/jobs/{id}), its reference, its status and arrival time (null until it's accepted); null for a delivery on its own. " +
-      "`can.accept` (a new order), `can.reject` (until it's packed), `can.assign` (accepted, before it's on its way; not for an order coming with a visit). `times`: when it was placed, accepted, packed, " +
+      "`orderFee`: Cleany's order fee taken from the company's main wallet when it accepted the order (a partner's shop: the shop's commission of the products; given back if the order is cancelled or rejected); null for Cleany's shop or before it's accepted. `can.accept` (a new order), `can.reject` (until it's packed), `can.assign` (accepted, before it's on its way; not for an order coming with a visit). `times`: when it was placed, accepted, packed, " +
       "picked up, sent out, delivered or cancelled; the driver's steps are in the Team app (GET /staff/deliveries/{id}). `deliveryPhotos`: the photos taken when it was delivered (GET each `url` " +
       "with the same token). `delivery.window`: the delivery time's hours. `cancel`: `{ at, by (customer · admin · company · system), reason }`. `events[].by.type`: customer · admin (Cleany's team) · company_user (a login of " +
       "this company; `name`) · staff (a team member; `name`) · system.",
@@ -1346,8 +1360,8 @@ const ROUTES: RouteDoc[] = [
   {
     method: "post",
     path: "/api/v1/shop/orders/{id}/accept",
-    tag: "Cleany Shop: orders",
-    access: "cleany",
+    tag: "Shop: orders",
+    access: "shop",
     summary: "Accept a new order (placed → confirmed): the customer is told it's being prepared",
     example: { ...SHOP_ORDER_EXAMPLE, driver: null, events: SHOP_ORDER_EXAMPLE.events.slice(0, 2), can: { accept: false, reject: true, assign: true } },
     errors: [["SHOP_ORDER_NOT_FOUND", "No such order"], ["WRONG_STEP", "Cancelled (accepted already: 200, the order)"]],
@@ -1355,8 +1369,8 @@ const ROUTES: RouteDoc[] = [
   {
     method: "post",
     path: "/api/v1/shop/orders/{id}/reject",
-    tag: "Cleany Shop: orders",
-    access: "cleany",
+    tag: "Shop: orders",
+    access: "shop",
     summary: "Reject an order (new or accepted, until it's packed), with the reason: it's cancelled, the stock goes back, anything paid online is refunded, and the customer is told why",
     description: "`reason` (1–500 characters) is shown to the customer with the cancellation: write it for them. Its driver, if it had one, is told it won't go out.",
     body: { reason: "Sorry, this product just ran out of stock." },
@@ -1366,8 +1380,8 @@ const ROUTES: RouteDoc[] = [
   {
     method: "get",
     path: "/api/v1/shop/orders/{id}/candidates",
-    tag: "Cleany Shop: orders",
-    access: "cleany",
+    tag: "Shop: orders",
+    access: "shop",
     summary: "Who can deliver it: the company's active team members, with hints for the delivery's day and time",
     description:
       "Anyone listed can be chosen. Hints: `onShift` (works that day during the window), `jobs` (their jobs and site visits during the window), `deliveries` (the deliveries " +
@@ -1381,8 +1395,8 @@ const ROUTES: RouteDoc[] = [
   {
     method: "post",
     path: "/api/v1/shop/orders/{id}/assign",
-    tag: "Cleany Shop: orders",
-    access: "cleany",
+    tag: "Shop: orders",
+    access: "shop",
     summary: "Give the delivery to a team member (after accepting it, until it's on its way); choosing someone else takes it from the one before",
     description: "The team member gets `delivery_assigned` in the Team app (GET /staff/notices, and a push); the one it was taken from gets `delivery_removed`.",
     body: { staffId: "…" },
@@ -1397,8 +1411,8 @@ const ROUTES: RouteDoc[] = [
   {
     method: "post",
     path: "/api/v1/shop/orders/{id}/payment",
-    tag: "Cleany Shop: orders",
-    access: "cleany",
+    tag: "Shop: orders",
+    access: "shop",
     summary: "Record the money of an order delivered without it (`can.collect`: delivered, `payment.status: due`): collected",
     description: "`method`: cash (the default) or card_on_delivery, how the customer paid. The driver can do the same in the Team app (POST /staff/deliveries/{id}/payment).",
     body: { method: "cash" },
@@ -1408,8 +1422,8 @@ const ROUTES: RouteDoc[] = [
   {
     method: "get",
     path: "/api/v1/shop/orders/{id}/files/{fileId}",
-    tag: "Cleany Shop: orders",
-    access: "cleany",
+    tag: "Shop: orders",
+    access: "shop",
     summary: "A photo taken when the order was delivered (image/webp, private: load it with the token)",
     file: true,
     errors: [["SHOP_ORDER_NOT_FOUND", "No such order"], ["FILE_NOT_FOUND", "Not this order's"]],
@@ -1516,14 +1530,14 @@ const ACCESS_TEXT: Record<Access, string> = {
   signedIn: "Any login of the company (owner or manager).",
   owner: "**The company's owner only** (a manager gets OWNER_ONLY).",
   staff: "A **team member** signed in to the Team app (the `accessToken` from POST /staff/auth/login). Company logins' tokens don't work here, nor this one elsewhere.",
-  cleany: "A login of **Cleany's own company** (owner or manager). A partner's login gets CLEANY_ONLY.",
+  shop: "A login (owner or manager) of a **company that runs a shop** on Cleany: Cleany's own company (Cleany's shop) or a partner shop's (C170, e.g. Lulu). Each sees only its own shops' orders (another's: SHOP_ORDER_NOT_FOUND); a company without a shop gets NO_SHOP.",
 };
 
 function operation(r: RouteDoc) {
   const usual: [string, string][] = [
     ["VALIDATION_ERROR", "A field is missing or invalid; `field` names it, `message` says why"],
     ...(r.access === "owner" ? ([["OWNER_ONLY", "Not the owner"]] as [string, string][]) : []),
-    ...(r.access === "cleany" ? ([["CLEANY_ONLY", "A partner's login: only Cleany's own company runs the shop's orders"]] as [string, string][]) : []),
+    ...(r.access === "shop" ? ([["NO_SHOP", "The company doesn't run a shop on Cleany"]] as [string, string][]) : []),
     ...(r.errors ?? []),
   ];
   return {

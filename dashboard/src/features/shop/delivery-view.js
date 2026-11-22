@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useFormatter, useTranslations } from "next-intl";
+import { useSearchParams } from "next/navigation";
+import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { AlertCircle, Pencil, Plus, Trash2, Truck, X } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
@@ -18,12 +19,14 @@ import { StateMessage } from "@/components/ui/state-message";
 import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/features/auth/auth-provider";
 import { useErrorMessage } from "@/hooks/use-error-message";
+import { useRouter } from "@/i18n/navigation";
 import { cn } from "@/lib/cn";
 import { shopService } from "@/services/shop.service";
 
 // Cleany Shop -> Delivery & drivers: the delivery fee and the free-delivery amount, free delivery on every order,
 // "free in 2-3 days", the most of one product per order, how many orders a delivery window takes and the days without
-// delivery; the next 7 days' windows with their orders; and the drivers with their van and phone.
+// delivery; the next 7 days' windows with their orders; and the drivers with their van and phone. Each shop has its
+// own settings (C170: `?store=lulu`); the drivers are Cleany's shop's (a partner shop delivers with its own team).
 
 const SLOT_LABEL = { w10: "10–14", w14: "14–18", w18: "18–21" };
 
@@ -35,7 +38,20 @@ export function DeliveryView() {
   const queryClient = useQueryClient();
   const { can } = useAuth();
   const manage = can("shop.manage");
-  const { data, isPending, isError, error, refetch } = useQuery({ queryKey: ["shop", "settings"], queryFn: shopService.settings });
+  const locale = useLocale();
+  const router = useRouter();
+  const store = useSearchParams().get("store") || "cleany";
+  const stores = useQuery({ queryKey: ["shop", "stores"], queryFn: shopService.stores });
+  const { data, isPending, isError, error, refetch } = useQuery({ queryKey: ["shop", "settings", store], queryFn: () => shopService.settings(store) });
+  const shopPicker = (stores.data?.length ?? 0) > 1 && (
+    <Select aria-label={t("shop")} value={store} onChange={(e) => (setV(null), router.replace(e.target.value === "cleany" ? "/shop/delivery" : `/shop/delivery?store=${e.target.value}`))} className="w-56">
+      {stores.data.map((x) => (
+        <option key={x.key} value={x.key}>
+          {locale === "ar" ? x.nameAr || x.nameEn : x.nameEn}
+        </option>
+      ))}
+    </Select>
+  );
   const [v, setV] = useState(null);
   const [closedDay, setClosedDay] = useState("");
   useEffect(() => {
@@ -44,6 +60,7 @@ export function DeliveryView() {
   const save = useMutation({
     mutationFn: () =>
       shopService.saveSettings({
+        store,
         fee: Number(v.fee),
         freeOver: Number(v.freeOver),
         freeAll: v.freeAll,
@@ -53,7 +70,7 @@ export function DeliveryView() {
         closedDays: v.closedDays,
       }),
     onSuccess: (fresh) => {
-      queryClient.setQueryData(["shop", "settings"], fresh);
+      queryClient.setQueryData(["shop", "settings", store], fresh);
       toast.success(t("saved"));
     },
     onError: (err) => toast.error(errorMessage(err)),
@@ -62,7 +79,7 @@ export function DeliveryView() {
   if (isPending || (!v && !isError))
     return (
       <>
-        <PageHeader title={t("title")} description={t("description")} />
+        <PageHeader title={t("title")} description={t("description")} actions={shopPicker} />
         <div className="grid h-64 place-items-center">
           <Spinner label={tc("loading")} />
         </div>
@@ -71,7 +88,7 @@ export function DeliveryView() {
   if (isError)
     return (
       <>
-        <PageHeader title={t("title")} description={t("description")} />
+        <PageHeader title={t("title")} description={t("description")} actions={shopPicker} />
         <StateMessage icon={AlertCircle} title={t("loadFailed")} description={errorMessage(error)} action={<Button variant="secondary" onClick={() => refetch()}>{tc("retry")}</Button>} />
       </>
     );
@@ -83,7 +100,7 @@ export function DeliveryView() {
 
   return (
     <>
-      <PageHeader title={t("title")} description={t("description")} />
+      <PageHeader title={t("title")} description={t("description")} actions={shopPicker} />
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_420px]">
         <div className="flex flex-col gap-4">
           <Panel className="p-5">
@@ -192,7 +209,14 @@ export function DeliveryView() {
             </div>
           )}
         </div>
-        <Drivers manage={manage} />
+        {store === "cleany" ? (
+          <Drivers manage={manage} />
+        ) : (
+          <Panel className="p-5">
+            <h2 className="text-ink text-[15px] font-semibold">{t("partnerTeamTitle")}</h2>
+            <p className="text-muted mt-1 text-[12.5px]">{t("partnerTeamText")}</p>
+          </Panel>
+        )}
       </div>
     </>
   );

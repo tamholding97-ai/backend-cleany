@@ -111,8 +111,10 @@ export function CompanyAuthProvider({ children }) {
   const isOwner = account?.user?.role === "owner";
   /** `ownerOnly` items are for the owner; everything else for every login of the company */
   const cleany = account?.company?.kind === "cleany";
-  // ownerOnly: the owner only; partnerOnly: not Cleany's own company (company-nav-items.js)
-  const can = useCallback((rule) => (!rule?.ownerOnly || isOwner) && !(rule?.partnerOnly && cleany), [isOwner, cleany]);
+  // A partner that runs a shop on Cleany (C170)
+  const shop = Boolean(account?.company?.shop) && !cleany;
+  // ownerOnly: the owner only; partnerOnly: not Cleany's own company; shopOnly: a partner with a shop (company-nav-items.js)
+  const can = useCallback((rule) => (!rule?.ownerOnly || isOwner) && !(rule?.partnerOnly && cleany) && !(rule?.shopOnly && !shop), [isOwner, cleany, shop]);
 
   const value = useMemo(
     () => ({ account, user: account?.user ?? null, company: account?.company ?? null, status, login, signedIn, logout, refresh, can, isOwner }),

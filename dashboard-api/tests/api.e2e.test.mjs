@@ -651,6 +651,34 @@ describe("Cleany Shop: products & stock, delivery & drivers, orders", () => {
     expectError(await call("GET", `/api/v1/shop/products/${made.id}`, { token }), 400, "PRODUCT_NOT_FOUND");
   });
 
+  test("shops (C170): Cleany's first; a partner shop added for a company, its own delivery settings, a product in it, changed, removed", async () => {
+    const shops = data(await call("GET", "/api/v1/shop/stores", { token }));
+    assert.deepEqual([shops[0].key, shops[0].cleany, shops[0].settings], ["cleany", true, null]);
+    const companies = data(await call("GET", "/api/v1/shop/store-companies", { token }));
+    const najma = companies.find((c) => c.nameEn.startsWith("Najma"));
+    assert.ok(najma, "a sample partner company");
+    const key = `e2e-${unique()}`.toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 40);
+    expectError(await call("POST", "/api/v1/shop/stores", { token, body: { key: "cleany", companyId: najma.id, nameEn: "X" } }), 400, "STORE_KEY_TAKEN");
+    expectError(await call("POST", "/api/v1/shop/stores", { token, body: { key, companyId: najma.id, nameEn: "X", opensAt: "08:00" } }), 400, "VALIDATION_ERROR");
+    const made = data(await call("POST", "/api/v1/shop/stores", { token, body: { key, companyId: najma.id, nameEn: "E2E Mart", tagsEn: ["Groceries"], etaMin: 30, etaMax: 45, minOrder: 25, opensAt: "08:00", closesAt: "22:00" } }), 201);
+    assert.deepEqual([made.key, made.company.id, made.minOrder, made.opensAt, made.products], [key, najma.id, 25, "08:00", 0]);
+    assert.equal(typeof made.commissionPct, "number");
+    const settings = data(await call("GET", `/api/v1/shop/settings?store=${key}`, { token }));
+    const saved = data(await call("PUT", `/api/v1/shop/settings?store=${key}`, { token, body: { ...settings.settings, fee: 7, freeOver: 80 } }));
+    assert.deepEqual([saved.store, saved.settings.fee], [key, 7]);
+    assert.notEqual(data(await call("GET", "/api/v1/shop/settings", { token })).settings.fee, 7, "Cleany's shop keeps its own");
+    const cats = data(await call("GET", "/api/v1/shop/categories", { token }));
+    const p = data(await call("POST", "/api/v1/shop/products", { token, body: { store: key, category: cats[0].key, nameEn: "E2E Mart Soap", price: 8, wasPrice: 10, stock: 5 } }), 201);
+    assert.deepEqual([p.store.key, p.wasPrice], [key, 10]);
+    expectError(await call("POST", "/api/v1/shop/products", { token, body: { store: key, category: cats[0].key, nameEn: "E2E", price: 8, wasPrice: 6 } }), 400, "VALIDATION_ERROR");
+    assert.ok(data(await call("GET", `/api/v1/shop/products?store=${key}`, { token })).items.every((x) => x.store.key === key));
+    const changed = data(await call("PATCH", `/api/v1/shop/stores/${key}`, { token, body: { active: false, commissionPct: 12 } }));
+    assert.deepEqual([changed.active, changed.commissionPct, changed.products], [false, 12, 1]);
+    expectError(await call("DELETE", "/api/v1/shop/stores/cleany", { token }), 400, "CLEANY_STORE");
+    data(await call("DELETE", `/api/v1/shop/stores/${key}`, { token }));
+    expectError(await call("GET", `/api/v1/shop/stores/${key}`, { token }), 400, "STORE_NOT_FOUND");
+  });
+
   test("delivery settings saved and back; the next 7 days' windows; a driver added, edited, removed", async () => {
     const before = data(await call("GET", "/api/v1/shop/settings", { token }));
     assert.equal(before.days.length, 7);
