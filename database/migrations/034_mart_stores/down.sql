@@ -1,0 +1,10 @@
+DROP INDEX idx_shop_products_subcategory;
+ALTER TABLE shop_products DROP COLUMN subcategory_id;
+DROP TABLE shop_subcategories;
+DROP TABLE shop_store_categories;
+DROP INDEX idx_shop_orders_branch;
+ALTER TABLE shop_orders DROP COLUMN branch_id;
+DROP TABLE shop_branches;
+ALTER TABLE shop_stores ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT true;
+UPDATE shop_stores SET is_active = (status = 'active');
+ALTER TABLE shop_stores DROP COLUMN status_at, DROP COLUMN status_reason, DROP COLUMN status;

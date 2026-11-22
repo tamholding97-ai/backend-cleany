@@ -24,10 +24,11 @@ export interface AppHome {
   texts: Record<AppText, { en: string; ar: string }>;
 }
 
-export const APP_TEXTS = ["brandLine", "welcomeTitle", "welcomeText"] as const;
+/** Home's brand line and welcome texts; Cleany Mart's page title and introduction (GET /shop/mart, Mart step 1) */
+export const APP_TEXTS = ["brandLine", "welcomeTitle", "welcomeText", "martTitle", "martIntro"] as const;
 export type AppText = (typeof APP_TEXTS)[number];
 /** Each text's most characters */
-export const APP_TEXT_MAX: Record<AppText, number> = { brandLine: 80, welcomeTitle: 60, welcomeText: 200 };
+export const APP_TEXT_MAX: Record<AppText, number> = { brandLine: 80, welcomeTitle: 60, welcomeText: 200, martTitle: 40, martIntro: 160 };
 
 export const APP_HOME_DEFAULTS: Omit<AppHome, "categories"> = {
   nextAvailable: { enabled: true, when: "open", who: "no_upcoming", everyDays: 1, aheadDays: 3, max: 4 },
@@ -36,6 +37,8 @@ export const APP_HOME_DEFAULTS: Omit<AppHome, "categories"> = {
     brandLine: { en: "Cleaning and home services in Qatar", ar: "خدمات التنظيف والمنزل في قطر" },
     welcomeTitle: { en: "Welcome to Cleany", ar: "مرحبًا بك في كليني" },
     welcomeText: { en: "Book trusted teams for your home or business, at a time that suits you.", ar: "احجز فرقًا موثوقة لمنزلك أو عملك، في الوقت الذي يناسبك." },
+    martTitle: { en: "Cleany Mart", ar: "كليني مارت" },
+    martIntro: { en: "Cleaning products, tools and equipment from Cleany and trusted stores.", ar: "منتجات وأدوات ومعدات التنظيف من كليني ومتاجر موثوقة." },
   },
 };
 

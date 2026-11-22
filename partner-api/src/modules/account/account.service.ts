@@ -74,8 +74,8 @@ export async function loadAccount(userId: string, { walletNotices = false }: { w
       kind: r.kind,
       /** Runs a shop on Cleany (Cleany's own company: Cleany's shop; a partner shop's company, C170): the Shop's orders and deliveries are open to it */
       shop: stores.length > 0,
-      /** Its shops ({ id: "lulu", nameEn, nameAr, active }) */
-      stores: stores.map((x) => ({ id: x.key, nameEn: x.name_en, nameAr: x.name_ar || x.name_en, active: x.is_active })),
+      /** Its shops ({ id: "lulu", nameEn, nameAr, active: in the customer app now, status: setup · active · suspended · closed }) */
+      stores: stores.map((x) => ({ id: x.key, nameEn: x.name_en, nameAr: x.name_ar || x.name_en, active: x.live, status: x.status })),
       ref: r.ref,
       legalName: r.legal_name,
       nameEn: r.name_en,

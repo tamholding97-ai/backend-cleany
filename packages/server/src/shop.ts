@@ -16,6 +16,7 @@ import {
   CLEANY_STORE,
   storeHours,
   type ShopSettings,
+  type StoreStatus,
 } from "@cleany/rules/shop";
 import { orderFee } from "@cleany/rules/money";
 import { addDays, qatarDay } from "@cleany/rules/team";
@@ -62,7 +63,12 @@ export interface StoreRow {
   closes_at: string | null;
   settings: unknown;
   sort_order: number;
-  is_active: boolean;
+  /** setup · active · suspended · closed (Cleany sets it, Mart step 1) */
+  status: StoreStatus;
+  status_reason: string;
+  status_at: Date | null;
+  /** In the app: active, and its company onboarded and active (storeLive) */
+  live: boolean;
   created_at: Date;
   updated_at: Date;
 }
@@ -70,9 +76,16 @@ export interface StoreRow {
 /** Cleany's own company, for SQL (a shop without a company is Cleany's) */
 export const CLEANY_COMPANY_SQL = `(SELECT id FROM companies WHERE kind = 'cleany' AND deleted_at IS NULL LIMIT 1)`;
 
+/**
+ * A shop is in the app (SQL over a shop_stores row `a`): active, not removed, and its company onboarded and active
+ * (Cleany's own shop: active). A shop that isn't takes no new orders; its open ones go on.
+ */
+export const storeLive = (a: string) =>
+  `(${a}.status = 'active' AND ${a}.deleted_at IS NULL AND (${a}.company_id IS NULL OR EXISTS (SELECT 1 FROM companies lk WHERE lk.id = ${a}.company_id AND lk.deleted_at IS NULL AND lk.partner_status = 'active' AND lk.account_status = 'active')))`;
+
 export const STORE_SELECT = `SELECT s.id, s.key, s.company_id, COALESCE(s.company_id, ${CLEANY_COMPANY_SQL}) AS run_by, co.name_en AS company_en, co.name_ar AS company_ar,
          s.name_en, s.name_ar, s.tagline_en, s.tagline_ar, s.promo_en, s.promo_ar, s.tags_en, s.tags_ar, s.eta_min, s.eta_max, s.min_order, s.commission_pct,
-         to_char(s.opens_at, 'HH24:MI') AS opens_at, to_char(s.closes_at, 'HH24:MI') AS closes_at, s.settings, s.sort_order, s.is_active, s.created_at, s.updated_at
+         to_char(s.opens_at, 'HH24:MI') AS opens_at, to_char(s.closes_at, 'HH24:MI') AS closes_at, s.settings, s.sort_order, s.status, s.status_reason, s.status_at, ${storeLive("s")} AS live, s.created_at, s.updated_at
     FROM shop_stores s LEFT JOIN companies co ON co.id = COALESCE(s.company_id, ${CLEANY_COMPANY_SQL})
    WHERE s.deleted_at IS NULL`;
 
@@ -81,8 +94,8 @@ export const ORDER_COMPANY_SQL = `COALESCE(ss.company_id, ${CLEANY_COMPANY_SQL})
 
 /** The shops a company runs (Cleany's own company: Cleany's shop; removed ones left out) */
 export async function companyStores(q: Queryable, companyId: string) {
-  const { rows } = await q.query<{ id: string; key: string; name_en: string; name_ar: string; is_active: boolean }>(
-    `SELECT s.id, s.key, s.name_en, s.name_ar, s.is_active FROM shop_stores s
+  const { rows } = await q.query<{ id: string; key: string; name_en: string; name_ar: string; status: StoreStatus; live: boolean }>(
+    `SELECT s.id, s.key, s.name_en, s.name_ar, s.status, ${storeLive("s")} AS live FROM shop_stores s
       WHERE s.deleted_at IS NULL AND COALESCE(s.company_id, ${CLEANY_COMPANY_SQL}) = $1 ORDER BY s.sort_order, s.name_en`,
     [companyId],
   );
@@ -95,16 +108,16 @@ export async function storeByKey(q: Queryable, key: string) {
   return rows[0] ?? null;
 }
 
-/** A shop by its key: STORE_NOT_FOUND when there's none, or (`listed`) it's switched off */
+/** A shop by its key: STORE_NOT_FOUND when there's none, or (`listed`) it isn't in the app (storeLive) */
 export async function storeOrThrow(q: Queryable, key: string, listed = true) {
   const s = await storeByKey(q, key);
-  if (!s || (listed && !s.is_active)) throw new AppError("STORE_NOT_FOUND", "This shop doesn't exist");
+  if (!s || (listed && !s.live)) throw new AppError("STORE_NOT_FOUND", "This shop doesn't exist");
   return s;
 }
 
-/** Whether it takes orders now (the Shop switch, the shop on, and its hours), with its next opening or closing */
-export function storeNow(s: Pick<StoreRow, "is_active" | "opens_at" | "closes_at">, shopOn: boolean, now = new Date()) {
-  return storeHours({ active: shopOn && s.is_active, opensAt: s.opens_at, closesAt: s.closes_at, now });
+/** Whether it takes orders now (the Shop switch, the shop in the app, and its hours), with its next opening or closing */
+export function storeNow(s: Pick<StoreRow, "live" | "opens_at" | "closes_at">, shopOn: boolean, now = new Date()) {
+  return storeHours({ active: shopOn && s.live, opensAt: s.opens_at, closesAt: s.closes_at, now });
 }
 
 /** The shop on a product, an order or a cart, short ({ key, name both languages }); the photos are added by each API */
@@ -147,6 +160,26 @@ export async function moveStock(
     by.companyUserId ?? null,
   ]);
   return rows[0].stock;
+}
+
+/**
+ * A stock change from the dashboards (count: the number on the shelf now · received: added · damaged: taken out),
+ * worked out from the stock as it is under a lock, so two at once can't both count from the same number (NO_CHANGE ·
+ * OUT_OF_STOCK); returns the new stock
+ */
+export async function adjustStock(
+  tx: Queryable,
+  productId: string,
+  reason: "count" | "received" | "damaged",
+  qty: number,
+  by: { note?: string | null; userId?: string | null; companyUserId?: string | null } = {},
+) {
+  const { rows } = await tx.query<{ stock: number }>(`SELECT stock FROM shop_products WHERE id = $1 FOR UPDATE`, [productId]);
+  const stock = rows[0]?.stock ?? 0;
+  const change = reason === "count" ? qty - stock : reason === "received" ? qty : -qty;
+  if (change === 0) throw new AppError("NO_CHANGE", "The stock is already that");
+  if (stock + change < 0) throw new AppError("OUT_OF_STOCK", `Only ${stock} in stock`);
+  return moveStock(tx, productId, change, reason, by);
 }
 
 export interface ShopOrderRow {
@@ -201,6 +234,11 @@ export interface ShopOrderRow {
   store_ar: string;
   company_id: string | null;
   fee_amount: string | null;
+  /** The branch it goes out from (Mart step 1; null: a shop without branches) */
+  branch_id: string | null;
+  branch_en: string | null;
+  branch_ar: string | null;
+  branch_phone: string | null;
 }
 
 export const SHOP_ORDER_SELECT = `
@@ -211,14 +249,16 @@ export const SHOP_ORDER_SELECT = `
          o.staff_id, st.name AS staff_name, st.name_ar AS staff_name_ar, st.phone AS staff_phone, o.accepted_at, o.picked_up_at, o.cancel_reason,
          o.cancelled_by, o.packed_at, o.out_at, o.delivered_at, o.cancelled_at, o.created_at,
          (SELECT COALESCE(sum(i.qty), 0)::int FROM shop_order_items i WHERE i.order_id = o.id) AS items,
-         o.store_key, ss.id AS store_id, ss.name_en AS store_en, ss.name_ar AS store_ar, COALESCE(ss.company_id, ${CLEANY_COMPANY_SQL}) AS company_id, o.fee_amount
+         o.store_key, ss.id AS store_id, ss.name_en AS store_en, ss.name_ar AS store_ar, COALESCE(ss.company_id, ${CLEANY_COMPANY_SQL}) AS company_id, o.fee_amount,
+         o.branch_id, br.name_en AS branch_en, br.name_ar AS branch_ar, br.phone AS branch_phone
     FROM shop_orders o
     JOIN shop_stores ss ON ss.key = o.store_key
     JOIN members m ON m.id = o.member_id
     LEFT JOIN bookings b ON b.id = o.booking_id
     LEFT JOIN service_areas ar ON ar.key = o.area_key
     LEFT JOIN shop_drivers d ON d.id = o.driver_id
-    LEFT JOIN company_staff st ON st.id = o.staff_id`;
+    LEFT JOIN company_staff st ON st.id = o.staff_id
+    LEFT JOIN shop_branches br ON br.id = o.branch_id`;
 
 const iso = (d: Date | null) => d?.toISOString() ?? null;
 
@@ -254,6 +294,8 @@ export function presentShopOrder(r: ShopOrderRow, now = new Date()) {
     customer: { id: r.member_id, name: r.member_name, phone: r.member_phone, email: r.member_email },
     /** Its shop; `companyId`: the company that runs it */
     store: { uuid: r.store_id, key: r.store_key, nameEn: r.store_en, nameAr: r.store_ar || r.store_en, companyId: r.company_id },
+    /** The shop's branch it goes out from (null: the shop has no branches) */
+    branch: r.branch_id ? { id: r.branch_id, nameEn: r.branch_en, nameAr: r.branch_ar || r.branch_en, phone: r.branch_phone || null } : null,
     /** Cleany's order fee taken from the shop's company (a partner's shop, once accepted) */
     orderFee: r.fee_amount === null ? null : Number(r.fee_amount),
     createdAt: r.created_at.toISOString(),

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { stockState, STOCK_REASONS } from "@cleany/rules/shop";
-import { moveStock } from "@cleany/server/shop";
+import { checkProductSubcategory, ensureStoreCategory } from "@cleany/server/mart";
+import { adjustStock, moveStock } from "@cleany/server/shop";
 import { db, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { created, ok } from "@/lib/response";
@@ -20,14 +21,14 @@ const notFound = () => new AppError("PRODUCT_NOT_FOUND", "This product doesn't e
 const shopOnly = { shopOnly: true } as const;
 
 /** The partner shops this company runs (Cleany's own shop isn't kept here) */
-async function myStores(user: AuthUser, q: Queryable = db) {
+export async function myStores(user: AuthUser, q: Queryable = db) {
   return queryRows<{ key: string; name_en: string; name_ar: string }>(
     `SELECT key, name_en, name_ar FROM shop_stores WHERE company_id = $1 AND deleted_at IS NULL ORDER BY sort_order, name_en`,
     [user.companyId],
     q,
   );
 }
-async function myStore(user: AuthUser, key: string, q: Queryable = db) {
+export async function myStore(user: AuthUser, key: string, q: Queryable = db) {
   const s = (await myStores(user, q)).find((x) => x.key === key);
   if (!s) throw new AppError("STORE_NOT_FOUND", "This shop isn't one of your company's");
   return s;
@@ -41,6 +42,9 @@ interface ProductRow {
   category_key: string;
   category_en: string;
   category_ar: string;
+  subcategory_id: string | null;
+  sub_en: string | null;
+  sub_ar: string | null;
   name_en: string;
   name_ar: string;
   size_en: string;
@@ -63,10 +67,12 @@ interface ProductRow {
 }
 
 const SELECT = `SELECT p.id, p.store_key, st.name_en AS store_en, st.name_ar AS store_ar, p.category_key, c.name_en AS category_en, c.name_ar AS category_ar,
+                       p.subcategory_id, sub.name_en AS sub_en, sub.name_ar AS sub_ar,
                        p.name_en, p.name_ar, p.size_en, p.size_ar, p.price, p.was_price, p.stock, p.low_stock, p.desc_en, p.desc_ar, p.how_en, p.how_ar,
                        p.search_words, p.best_seller, p.sort_order, p.is_active, p.created_at, p.updated_at,
                        (SELECT COALESCE(sum(i.qty), 0)::int FROM shop_order_items i JOIN shop_orders o ON o.id = i.order_id WHERE i.product_id = p.id AND o.status <> 'cancelled') AS sold
                   FROM shop_products p JOIN shop_categories c ON c.key = p.category_key JOIN shop_stores st ON st.key = p.store_key
+                  LEFT JOIN shop_subcategories sub ON sub.id = p.subcategory_id AND sub.deleted_at IS NULL
                  WHERE p.deleted_at IS NULL AND st.company_id = $1 AND st.deleted_at IS NULL`;
 
 async function present(rows: ProductRow[]) {
@@ -75,6 +81,8 @@ async function present(rows: ProductRow[]) {
     id: r.id,
     store: { key: r.store_key, nameEn: r.store_en, nameAr: r.store_ar || r.store_en },
     category: { key: r.category_key, nameEn: r.category_en, nameAr: r.category_ar },
+    /** The shop's subcategory in the category (Mart; null: none) */
+    subcategory: r.subcategory_id ? { id: r.subcategory_id, nameEn: r.sub_en, nameAr: r.sub_ar || r.sub_en } : null,
     nameEn: r.name_en,
     nameAr: r.name_ar,
     sizeEn: r.size_en,
@@ -175,6 +183,8 @@ export const detailRoute = route<{ id: string }>(async ({ params, user }) => ok(
 const text = (max: number) => z.string().trim().max(max);
 const fields = {
   category: z.string().trim().min(1).max(60),
+  /** One of the shop's subcategories in that category (its id; null: none) */
+  subcategory: z.string().uuid().nullable().default(null),
   nameEn: text(100).min(1, "Write the English name"),
   nameAr: text(100).default(""),
   sizeEn: text(40).default(""),
@@ -201,20 +211,23 @@ function checkWasPrice(price: number, was: number | null | undefined) {
   if (was !== null && was !== undefined && was <= price) throw new AppError("VALIDATION_ERROR", "wasPrice: Higher than the price");
 }
 
-// POST /api/v1/shop/products { store, category, nameEn, nameAr?, sizeEn?, sizeAr?, price, wasPrice?, stock?, lowStock?, descEn?, descAr?, howEn?, howAr?,
-//   searchWords?, bestSeller?, sortOrder?, active? } -> 201 the product · STORE_NOT_FOUND (not the company's shop) · SHOP_CATEGORY_NOT_FOUND
+// POST /api/v1/shop/products { store, category, subcategory?, nameEn, nameAr?, sizeEn?, sizeAr?, price, wasPrice?, stock?, lowStock?, descEn?, descAr?, howEn?,
+//   howAr?, searchWords?, bestSeller?, sortOrder?, active? } -> 201 the product · STORE_NOT_FOUND (not the company's shop) · SHOP_CATEGORY_NOT_FOUND
+//   · SUBCATEGORY_NOT_FOUND (the category becomes one of the shop's own, at the end, if it wasn't)
 export const createRoute = route(async ({ req, user }) => {
   const b = await parseBody(req, createBody);
   await myStore(user, b.store);
   await checkCategory(b.category);
+  await checkProductSubcategory(db, b.store, b.category, b.subcategory);
   checkWasPrice(b.price, b.wasPrice);
   const id = await withTransaction(async (tx) => {
     const row = await queryOne<{ id: string }>(
-      `INSERT INTO shop_products (store_key, category_key, name_en, name_ar, size_en, size_ar, price, was_price, low_stock, desc_en, desc_ar, how_en, how_ar, search_words, best_seller, sort_order, is_active)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id`,
-      [b.store, b.category, b.nameEn, b.nameAr, b.sizeEn, b.sizeAr, b.price, b.wasPrice, b.lowStock, b.descEn, b.descAr, b.howEn, b.howAr, b.searchWords, b.bestSeller, b.sortOrder, b.active],
+      `INSERT INTO shop_products (store_key, category_key, subcategory_id, name_en, name_ar, size_en, size_ar, price, was_price, low_stock, desc_en, desc_ar, how_en, how_ar, search_words, best_seller, sort_order, is_active)
+       VALUES ($1, $2, $18, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id`,
+      [b.store, b.category, b.nameEn, b.nameAr, b.sizeEn, b.sizeAr, b.price, b.wasPrice, b.lowStock, b.descEn, b.descAr, b.howEn, b.howAr, b.searchWords, b.bestSeller, b.sortOrder, b.active, b.subcategory],
       tx,
     );
+    await ensureStoreCategory(tx, b.store, b.category);
     if (b.stock > 0) await moveStock(tx, row!.id, b.stock, "received", { note: "Opening stock", companyUserId: user.id });
     return row!.id;
   });
@@ -226,9 +239,15 @@ export const updateRoute = route<{ id: string }>(async ({ req, params, user }) =
   const b = await parseBody(req, patchBody);
   const cur = await one(user, params.id);
   await checkCategory(b.category);
+  const category = b.category ?? cur.category.key;
+  // Another category: its subcategory goes unless a new one comes with it
+  const subcategory = b.subcategory !== undefined ? b.subcategory : category !== cur.category.key ? null : undefined;
+  await checkProductSubcategory(db, cur.store.key, category, subcategory);
   checkWasPrice(b.price ?? cur.price, b.wasPrice === undefined ? (b.price === undefined ? undefined : cur.wasPrice) : b.wasPrice);
+  if (b.category) await ensureStoreCategory(db, cur.store.key, b.category);
   const cols: Array<[string, unknown]> = [
     ["category_key", b.category],
+    ["subcategory_id", subcategory],
     ["name_en", b.nameEn],
     ["name_ar", b.nameAr],
     ["size_en", b.sizeEn],
@@ -271,10 +290,7 @@ const stockBody = z.object({
 export const stockRoute = route<{ id: string }>(async ({ req, params, user }) => {
   const b = await parseBody(req, stockBody);
   const cur = await one(user, params.id);
-  const change = b.reason === "count" ? b.qty - cur.stock : b.reason === "received" ? b.qty : -b.qty;
-  if (change === 0) throw new AppError("NO_CHANGE", "The stock is already that");
-  if (cur.stock + change < 0) throw new AppError("OUT_OF_STOCK", `Only ${cur.stock} in stock`);
-  await withTransaction((tx) => moveStock(tx, cur.id, change, b.reason, { note: b.note || null, companyUserId: user.id }));
+  await withTransaction((tx) => adjustStock(tx, cur.id, b.reason, b.qty, { note: b.note || null, companyUserId: user.id }));
   return ok({ ...(await one(user, cur.id)), moves: await moves(cur.id) });
 }, shopOnly);
 

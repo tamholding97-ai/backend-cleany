@@ -354,3 +354,29 @@ export function storeHours(v: { active: boolean; opensAt: string | null; closesA
 
 /** The basket is below the shop's minimum (0: none) */
 export const belowMinOrder = (subtotal: number, minOrder: number) => minOrder > 0 && subtotal > 0 && subtotal < minOrder;
+
+// ---------------------------------------------------------------- Cleany Mart (docs/mart/README.md)
+
+/**
+ * A shop's status, set by Cleany: setup (being prepared, not in the app) · active (in the app, taking orders) ·
+ * suspended (out of the app for now: no new orders, the open ones go on) · closed (the same, for good)
+ */
+export const STORE_STATUSES = ["setup", "active", "suspended", "closed"] as const;
+export type StoreStatus = (typeof STORE_STATUSES)[number];
+
+/**
+ * What a shop needs before Cleany can make it active: its company onboarded and active, a branch, a product in stock
+ * and a logo (Cleany's own shop: a product in stock)
+ */
+export const STORE_READY_CHECKS = ["company", "branch", "products", "logo"] as const;
+export type StoreReadyCheck = (typeof STORE_READY_CHECKS)[number];
+
+/** A Qatar phone number (+974 and 8 digits, spaces and dashes allowed) as "+97444001234", or null when it isn't one */
+export function qatarPhone(v: string): string | null {
+  const digits = v.replace(/[\s-]/g, "");
+  const m = /^(?:\+974|00974)?(\d{8})$/.exec(digits);
+  return m ? `+974${m[1]}` : null;
+}
+
+/** A map pin in Qatar (with a margin for the coast and the islands) */
+export const inQatar = (lat: number, lng: number) => lat >= 24.3 && lat <= 26.3 && lng >= 50.6 && lng <= 51.8;

@@ -35,8 +35,9 @@ async function toErrorResponse(error: unknown, req: NextRequest, userId: string 
   let code = "INTERNAL_SERVER_ERROR";
   let message = "Internal server error";
   let status: 400 | 401 | 500 = 500;
+  let details: Record<string, unknown> | undefined;
   if (error instanceof AppError) {
-    ({ code, message, status } = error);
+    ({ code, message, status, details } = error);
   } else if (error instanceof ZodError) {
     const issue = error.issues[0];
     const where = issue?.path.length ? `${issue.path.join(".")}: ` : "";
@@ -45,7 +46,7 @@ async function toErrorResponse(error: unknown, req: NextRequest, userId: string 
     console.error(`[api] ${req.method} ${req.nextUrl.pathname}`, error);
   }
   await logApiError(error, req, status, message, userId);
-  return fail(code, message, status);
+  return fail(code, message, status, details);
 }
 
 /** A route that needs no sign-in (login, health). */

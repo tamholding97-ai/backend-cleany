@@ -22,7 +22,9 @@ import {
   type DeliveryType,
   type ShopSettings,
 } from "@cleany/rules/shop";
+import { readAppHome } from "@cleany/rules/app-home";
 import { bookingFileFor, fileResponse } from "@cleany/server/booking-files";
+import { branchFor, deliversTo, storeCategories } from "@cleany/server/mart";
 import { likePattern, normalizeSearch, normSql } from "@cleany/server/search-text";
 import {
   cancelShopOrder,
@@ -39,6 +41,7 @@ import {
   STORE_SELECT,
   storeByKey,
   storeNow,
+  storeLive,
   storeOrThrow,
   takenWindows,
   type ShopOrderRow,
@@ -116,9 +119,9 @@ const logoOf = (pics: Awaited<ReturnType<typeof storePictures>>, id: string) => 
 /** A shop, short: on a product, the cart and an order */
 const briefStore = (s: { id: string; key: string; name_en: string; name_ar: string }, locale: Locale, logo: unknown) => ({ id: s.key, name: pick(locale, s.name_en, s.name_ar), logo });
 
-/** The shops as the list shows them (`short`: the search's) */
-async function presentStores(rows: StoreRow[], locale: Locale, short = false) {
-  const [pics, on, cleany] = await Promise.all([storePictures(rows), shopOpen(db), shopSettings(db)]);
+/** The shops as the list shows them (`short`: the search's; `area`: whether each delivers there) */
+async function presentStores(rows: StoreRow[], locale: Locale, short = false, area?: string) {
+  const [pics, on, cleany, delivers] = await Promise.all([storePictures(rows), shopOpen(db), shopSettings(db), area ? deliversTo(db, rows.map((r) => r.key), area) : null]);
   const now = new Date();
   return rows.map((r) => {
     const settings = r.key === CLEANY_STORE ? cleany : readShopSettings(r.settings);
@@ -148,18 +151,53 @@ async function presentStores(rows: StoreRow[], locale: Locale, short = false) {
       opensAt: hours.opensAt,
       closesAt: hours.closesAt,
       promo: pick(locale, r.promo_en, r.promo_ar) || null,
+      /** With `?area=`: whether it delivers there (its branches' zones); null without one */
+      deliversHere: delivers ? (delivers.get(r.key) ?? true) : null,
     };
   });
 }
 
-// GET /api/v1/shop/stores (public) -> [{ id, name, tagline, logo, cover, tags, rating, ratingCount, eta, deliveryFee, freeOver, minOrder, open, opensAt, closesAt, promo }]
-// in the order to show them (the shops that are on; with one, the app keeps the single-shop Shop)
+const storesQuery = z.object({
+  /** The customer's area (a service area's key, e.g. their address's): each shop says whether it delivers there */
+  area: z.preprocess(blank, z.string().trim().max(60).optional()),
+});
+
+// GET /api/v1/shop/stores?area (public) -> [{ id, name, tagline, logo, cover, tags, rating, ratingCount, eta, deliveryFee, freeOver, minOrder, open, opensAt,
+// closesAt, promo, deliversHere }] in the order to show them (the shops in the app; with one, the app keeps the single-shop Shop)
 export const storesRoute = publicRoute(
-  async ({ locale }) => {
-    const rows = await queryRows<StoreRow>(`${STORE_SELECT} AND s.is_active ORDER BY s.sort_order, s.name_en`);
-    return ok(await presentStores(rows, locale));
+  async ({ req, locale }) => {
+    const q = parseQuery(req, storesQuery);
+    const rows = await queryRows<StoreRow>(`${STORE_SELECT} AND ${storeLive("s")} ORDER BY s.sort_order, s.name_en`);
+    return ok(await presentStores(rows, locale, false, q.area));
   },
   { empty: [] },
+);
+
+// GET /api/v1/shop/mart?area (public) -> { title, intro, featured, stores, shopOn } Cleany Mart's page: its title and
+// introduction (Customer app -> Home & pop-up -> texts), Cleany's own shop for the banner at the top (its cover, tagline
+// and promo, set in Cleany Shop -> Shops) and the other shops in the app below it ("Companies & stores")
+export const martRoute = publicRoute(
+  async ({ req, locale }) => {
+    const q = parseQuery(req, storesQuery);
+    const [rows, home, shopOn] = await Promise.all([
+      queryRows<StoreRow>(`${STORE_SELECT} AND ${storeLive("s")} ORDER BY s.sort_order, s.name_en`),
+      queryOne<{ value: unknown }>(`SELECT value FROM platform_settings WHERE key = 'app_home'`),
+      shopOpen(db),
+    ]);
+    const texts = readAppHome(home?.value ?? null, []).texts;
+    const shown = await presentStores(rows, locale, false, q.area);
+    return ok({
+      title: pick(locale, texts.martTitle.en, texts.martTitle.ar),
+      intro: pick(locale, texts.martIntro.en, texts.martIntro.ar),
+      /** Cleany's own shop, for the banner (null: it isn't in the app) */
+      featured: shown.find((x) => x.id === CLEANY_STORE) ?? null,
+      /** The other shops, in order */
+      stores: shown.filter((x) => x.id !== CLEANY_STORE),
+      /** The Shop tab's switch (off: the app hides the Shop tab) */
+      shopOn,
+    });
+  },
+  { empty: { title: "Cleany Mart", intro: "", featured: null, stores: [], shopOn: false } },
 );
 
 // ---------------------------------------------------------------- the catalogue
@@ -185,14 +223,19 @@ export interface ProductRow {
   store_id: string;
   store_en: string;
   store_ar: string;
+  subcategory_id: string | null;
+  sub_en: string | null;
+  sub_ar: string | null;
 }
 
 const PRODUCT_COLUMNS = `p.id, p.category_key, p.name_en, p.name_ar, p.size_en, p.size_ar, p.price, p.stock, p.low_stock, p.desc_en, p.desc_ar, p.how_en, p.how_ar, p.best_seller, p.used_by_team,
-                         p.was_price, p.store_key, st.id AS store_id, st.name_en AS store_en, st.name_ar AS store_ar`;
+                         p.was_price, p.store_key, st.id AS store_id, st.name_en AS store_en, st.name_ar AS store_ar,
+                         sub.id AS subcategory_id, sub.name_en AS sub_en, sub.name_ar AS sub_ar`;
 /** The products that can be shown: on, in a category that's on, of a shop that's on */
 export const PRODUCT_SELECT = `SELECT ${PRODUCT_COLUMNS}
                           FROM shop_products p JOIN shop_categories c ON c.key = p.category_key
-                          JOIN shop_stores st ON st.key = p.store_key AND st.deleted_at IS NULL AND st.is_active
+                          JOIN shop_stores st ON st.key = p.store_key AND ${storeLive("st")}
+                          LEFT JOIN shop_subcategories sub ON sub.id = p.subcategory_id AND sub.deleted_at IS NULL AND sub.is_active
                          WHERE p.deleted_at IS NULL AND p.is_active AND c.is_active`;
 
 export async function presentProducts(rows: ProductRow[], locale: Locale, full = false) {
@@ -203,6 +246,8 @@ export async function presentProducts(rows: ProductRow[], locale: Locale, full =
     return {
       id: r.id,
       category: r.category_key,
+      /** Its shop's subcategory in the category (Mart; null: none) */
+      subcategory: r.subcategory_id ? { id: r.subcategory_id, name: pick(locale, r.sub_en ?? "", r.sub_ar ?? "") } : null,
       name: pick(locale, r.name_en, r.name_ar),
       size: pick(locale, r.size_en, r.size_ar),
       price: Number(r.price),
@@ -234,6 +279,8 @@ const catalogQuery = z.object({
   /** The shop ("lulu"; none: Cleany's) */
   store: storeField,
   category: z.preprocess(blank, z.string().trim().max(60).optional()),
+  /** One of the shop's subcategories (its id, from `categories[].subcategories`) */
+  subcategory: z.preprocess(blank, z.string().uuid().optional()),
   /** Search: the name, size, description and search words, in English or Arabic */
   q: z.preprocess(blank, z.string().trim().max(60).optional()),
   /** featured (the shop's order; the default) · best_sellers · price_asc · price_desc · name · newest */
@@ -266,19 +313,14 @@ export const catalogRoute = publicRoute(
     const where = `${PRODUCT_SELECT} AND p.store_key = $7 AND ($1::text IS NULL OR p.category_key = $1)
            AND ($2::text IS NULL OR ${["p.name_en", "p.name_ar", "p.size_en", "p.size_ar", "p.search_words", "p.desc_en", "p.desc_ar"].map((c) => `${normSql(c)} LIKE $2`).join(" OR ")})
            AND ($3::boolean IS NULL OR NOT $3 OR p.stock > 0) AND ($4::boolean IS NULL OR NOT $4 OR p.best_seller)
-           AND ($5::numeric IS NULL OR p.price >= $5) AND ($6::numeric IS NULL OR p.price <= $6)`;
-    const values = [q.category ?? null, like, q.inStock ? q.inStock === "true" : null, q.bestSeller ? q.bestSeller === "true" : null, q.minPrice ?? null, q.maxPrice ?? null, store.key];
+           AND ($5::numeric IS NULL OR p.price >= $5) AND ($6::numeric IS NULL OR p.price <= $6) AND ($8::uuid IS NULL OR p.subcategory_id = $8)`;
+    const values = [q.category ?? null, like, q.inStock ? q.inStock === "true" : null, q.bestSeller ? q.bestSeller === "true" : null, q.minPrice ?? null, q.maxPrice ?? null, store.key, q.subcategory ?? null];
     const [shopOn, settings, cats, rows, count, [shown]] = await Promise.all([
       shopOpen(db),
       shopSettings(db, store.key),
-      // A partner's shop shows the categories it has products in; Cleany's every category (as before)
-      queryRows<{ id: string; key: string; name_en: string; name_ar: string; desc_en: string; desc_ar: string; icon: string; tint: string; sort_order: number; n: number }>(
-        `SELECT * FROM (SELECT c.id, c.key, c.name_en, c.name_ar, c.desc_en, c.desc_ar, c.icon, c.tint, c.sort_order,
-                (SELECT count(*)::int FROM shop_products p WHERE p.category_key = c.key AND p.store_key = $1 AND p.is_active AND p.deleted_at IS NULL) AS n
-           FROM shop_categories c WHERE c.is_active) x WHERE $1 = '${CLEANY_STORE}' OR x.n > 0 ORDER BY x.sort_order, x.name_en`,
-        [store.key],
-      ),
-      queryRows<ProductRow>(`${where} ORDER BY ${CATALOG_SORT[q.sort]} LIMIT $8 OFFSET $9`, [...values, q.pageSize, (q.page - 1) * q.pageSize]),
+      // The shop's own categories, in its order (Mart): a partner's shop shows the ones it has products in; Cleany's every one (as before)
+      storeCategories(db, store.key, true),
+      queryRows<ProductRow>(`${where} ORDER BY ${CATALOG_SORT[q.sort]} LIMIT $9 OFFSET $10`, [...values, q.pageSize, (q.page - 1) * q.pageSize]),
       queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM (${where}) x`, values),
       presentStores([store], locale),
     ]);
@@ -291,18 +333,20 @@ export const catalogRoute = publicRoute(
       store: shown,
       /** The Shop tab's switch (off: the app hides the Shop tab) */
       shopOn,
-      /** The shop's categories, in order: their names (both languages too), icon, colour and photo */
-      categories: cats.map((c) => ({
+      /** The shop's own categories, in its order: their names (both languages too), icon, colour, photo and its subcategories in them */
+      categories: cats.map((c, i) => ({
         key: c.key,
-        name: pick(locale, c.name_en, c.name_ar),
-        nameEn: c.name_en,
-        nameAr: c.name_ar || c.name_en,
-        description: pick(locale, c.desc_en, c.desc_ar),
+        name: pick(locale, c.nameEn, c.nameAr),
+        nameEn: c.nameEn,
+        nameAr: c.nameAr,
+        description: pick(locale, c.descEn, c.descAr),
         icon: c.icon,
         tint: c.tint,
         photo: catPics.get(c.id)?.photo ?? null,
-        order: c.sort_order,
-        products: c.n,
+        order: i + 1,
+        products: c.products,
+        /** The shop's subcategories in it that have products ({ id, name, products }; filter with `subcategory=`) */
+        subcategories: c.subcategories.map((x) => ({ id: x.id, name: pick(locale, x.nameEn, x.nameAr), products: x.products })),
       })),
       products: await presentProducts(rows, locale),
       total,
@@ -396,7 +440,8 @@ async function cartLines(id: string | null, q: Queryable = db, lock = false) {
   return queryRows<LineRow>(
     `SELECT l.qty, ${PRODUCT_COLUMNS}
        FROM shop_cart_lines l JOIN shop_products p ON p.id = l.product_id JOIN shop_categories c ON c.key = p.category_key
-       JOIN shop_stores st ON st.key = p.store_key AND st.deleted_at IS NULL AND st.is_active
+       JOIN shop_stores st ON st.key = p.store_key AND ${storeLive("st")}
+       LEFT JOIN shop_subcategories sub ON sub.id = p.subcategory_id AND sub.deleted_at IS NULL AND sub.is_active
       WHERE l.cart_id = $1 AND p.deleted_at IS NULL AND p.is_active AND c.is_active ORDER BY l.added_at, p.name_en ${lock ? "FOR UPDATE OF p" : ""}`,
     [id],
     q,
@@ -596,6 +641,8 @@ async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = 
       ref: o.ref,
       /** Its shop */
       store: briefStore({ id: r.store_id, key: r.store_key, name_en: r.store_en, name_ar: r.store_ar }, locale, logoOf(logos, r.store_id)),
+      /** The shop's branch it comes from (Mart; null: the shop has no branches) */
+      branch: o.branch ? { name: pick(locale, o.branch.nameEn ?? "", o.branch.nameAr ?? "") } : null,
       status: o.status,
       /** The status in words, in the request's language (show it for a status the app doesn't know) */
       statusLabel: shopStatusLabel(o.status, o.delivery.type)[locale],
@@ -651,6 +698,7 @@ async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = 
 // POST /api/v1/shop/orders (Idempotency-Key header) { delivery, addressId?, payMethod, expectTotal?, contactPhone?, notes? } -> 201 the order
 //   CART_EMPTY · OUT_OF_STOCK { items: [{ id, left }] } · WINDOW_CLOSED · NO_DELIVERY_TIME · VISIT_UNAVAILABLE · ADDRESS_REQUIRED · AREA_NOT_FOUND
 //   · PRICE_CHANGED { total } · ONLINE_PAYMENT_OFF · SHOP_CLOSED · STORE_CLOSED { opensAt } · BELOW_MIN_ORDER { minOrder, subtotal } · 409 CART_OTHER_STORE
+//   · NOT_DELIVERED_HERE (none of the shop's branches delivers to the address's area) · STORE_NOT_FOUND (the shop isn't in the app any more)
 export const placeRoute = route(async ({ req, member, locale }) =>
   answer(locale, async () => {
     const b = await parseBody(req, placeBody);
@@ -669,6 +717,11 @@ export const placeRoute = route(async ({ req, member, locale }) =>
     const placed = await withTransaction(async (tx) => {
       // One order at a time, so two customers can't take the last item or a window's last place
       await tx.query(`SELECT pg_advisory_xact_lock(hashtext('shop_place'))`);
+      // The same Idempotency-Key again, sent while the first was being placed: that order, not a second one
+      if (key) {
+        const again = await queryOne<{ id: string }>(`SELECT id FROM shop_orders WHERE member_id = $1 AND idempotency_key = $2`, [member.id, key], tx);
+        if (again) return again.id;
+      }
       await assertOpen(tx);
       const cart = await findCart({ memberId: member.id }, tx);
       const lines = await cartLines(cart, tx, true);
@@ -711,6 +764,9 @@ export const placeRoute = route(async ({ req, member, locale }) =>
         where = { address: rest, area: area.key, phone: null };
       }
 
+      // The branch it goes out from (Mart): the first whose delivery zones cover the area; a shop without branches: none
+      const branchId = await branchFor(tx, storeKey, where.area);
+
       const totals = cartTotals(lines.map((l) => ({ price: Number(l.price), qty: l.qty })), b.delivery.type, w.settings);
       const minOrder = Number(store.min_order);
       if (belowMinOrder(totals.subtotal, minOrder))
@@ -721,9 +777,9 @@ export const placeRoute = route(async ({ req, member, locale }) =>
       if (b.expectTotal !== undefined && Math.abs(b.expectTotal - totals.total) > 0.005) throw new ShopError("PRICE_CHANGED", "The total has changed", { total: totals.total, subtotal: totals.subtotal, fee: totals.fee });
 
       const row = await queryOne<{ id: string; ref: string }>(
-        `INSERT INTO shop_orders (member_id, delivery_type, delivery_day, delivery_slot, booking_id, address, area_key, contact_phone, notes, subtotal, fee, total, pay_method, payment_status, idempotency_key, store_key)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id, ref`,
-        [member.id, b.delivery.type, day, slot, bookingId, JSON.stringify(where.address), where.area, b.contactPhone || where.phone, b.notes || null, totals.subtotal, totals.fee, totals.total, b.payMethod, paymentOnPlace(b.payMethod), key, storeKey],
+        `INSERT INTO shop_orders (member_id, delivery_type, delivery_day, delivery_slot, booking_id, address, area_key, contact_phone, notes, subtotal, fee, total, pay_method, payment_status, idempotency_key, store_key, branch_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id, ref`,
+        [member.id, b.delivery.type, day, slot, bookingId, JSON.stringify(where.address), where.area, b.contactPhone || where.phone, b.notes || null, totals.subtotal, totals.fee, totals.total, b.payMethod, paymentOnPlace(b.payMethod), key, storeKey, branchId],
         tx,
       );
       const id = row!.id;
@@ -940,7 +996,7 @@ export const searchRoute = publicRoute(
       store
         ? Promise.resolve([] as StoreRow[])
         : queryRows<StoreRow>(
-            `${STORE_SELECT} AND s.is_active AND (${["s.name_en", "s.name_ar", "array_to_string(s.tags_en, ' ')", "array_to_string(s.tags_ar, ' ')"].map((c) => `${normSql(c)} LIKE $1`).join(" OR ")})
+            `${STORE_SELECT} AND ${storeLive("s")} AND (${["s.name_en", "s.name_ar", "array_to_string(s.tags_en, ' ')", "array_to_string(s.tags_ar, ' ')"].map((c) => `${normSql(c)} LIKE $1`).join(" OR ")})
               ORDER BY s.sort_order, s.name_en LIMIT 10`,
             [like],
           ),

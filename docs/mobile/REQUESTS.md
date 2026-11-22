@@ -3,6 +3,21 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## Cleany Mart, delivery 1 (22 November)
+
+From the requirements "Cleany Mart" (21 November); the design and what comes next: `docs/mart/README.md`.
+
+| Item | Done |
+| --- | --- |
+| Cleany's shop first, the other shops below ("Companies & stores") | `GET /shop/mart` (title, intro, `featured`, `stores`); README §4.13 |
+| Only active shops, of active companies | Lists, pages and baskets leave out shops that aren't in the app; their orders still show |
+| A shop's own categories and subcategories | `GET /shop?store=…` → `categories[].subcategories`, `&subcategory=`, products' `subcategory` |
+| Branches and delivery areas | `?area=` → `deliversHere`; checkout `NOT_DELIVERED_HERE`; the order's `branch` |
+| Shop owners: status, branches, categories | Companies API `/shop/stores`, `/shop/branches`, `/shop/areas`, `/shop/store-categories`, `/shop/subcategories` |
+
+Next: sizes and packs, Excel import (2); roles and drivers (3); the order's new steps and the delivery photo (4); the
+live map and arrival time (5); returns and reports (6).
+
 ## C170: several shops (22 November)
 
 Built as you proposed. The differences:

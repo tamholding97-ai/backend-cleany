@@ -343,7 +343,18 @@ async function company(method, path, { token, body, lang } = {}) {
   const text = await res.text();
   return { status: res.status, body: text ? JSON.parse(text) : null };
 }
-const companyLogin = async (email) => data(await company("POST", "/api/v1/auth/login", { body: { email, password: "cleany123" } })).accessToken;
+/**
+ * A company user's access token, reused for a few minutes (it lasts 15): the Companies API allows 10 sign-ins per email
+ * and 30 per address in 15 minutes, and this file signs Sidra and Cleany in many times
+ */
+const companyTokens = new Map();
+const companyLogin = async (email) => {
+  const kept = companyTokens.get(email);
+  if (kept && Date.now() - kept.at < 5 * 60_000) return kept.token;
+  const token = data(await company("POST", "/api/v1/auth/login", { body: { email, password: "cleany123" } })).accessToken;
+  companyTokens.set(email, { token, at: Date.now() });
+  return token;
+};
 /** A day of the week (0 Sunday … 6 Saturday) at least `ahead` days away */
 const nextDay = (weekday, ahead = 3) => {
   const d = new Date(Date.now() + ahead * 86400_000);
@@ -886,7 +897,7 @@ describe("Several shops (C170): the list, a shop's catalogue, one shop per baske
     mart = stores.find((s) => s.id === "sidra-mart");
     assert.ok(mart, "the sample shop (seeds/demo/007_shops_demo.sql)");
     assert.deepEqual([mart.eta, mart.deliveryFee, mart.freeOver, mart.minOrder, mart.promo], [{ min: 35, max: 50 }, 12, 100, 30, "Up to 20% off"]);
-    assert.equal(data(await shop("GET", "/stores", { lang: "ar" })).find((s) => s.id === "sidra-mart").tags[0], "بقالة");
+    assert.equal(data(await shop("GET", "/stores", { lang: "ar" })).find((s) => s.id === "sidra-mart").tags[0], "تنظيف");
     const cat = data(await shop("GET", "?store=sidra-mart"));
     assert.equal(cat.store.id, "sidra-mart");
     assert.ok(cat.products.length >= 5 && cat.products.every((p) => p.store.id === "sidra-mart"));
@@ -943,10 +954,116 @@ describe("Several shops (C170): the list, a shop's catalogue, one shop per baske
     const all = data(await shop("GET", "/search?q=dish"));
     assert.ok(all.products.some((p) => p.store.id === "sidra-mart") && all.products.some((p) => p.store.id === "cleany"));
     assert.ok(data(await shop("GET", "/search?q=sidra")).shops.some((s) => s.id === "sidra-mart"));
-    assert.ok(data(await shop("GET", "/search?q=" + encodeURIComponent("بقاله"))).shops.some((s) => s.id === "sidra-mart"));
+    assert.ok(data(await shop("GET", "/search?q=" + encodeURIComponent("أدوات"))).shops.some((s) => s.id === "sidra-mart"));
     const one = data(await shop("GET", "/search?q=dish&store=sidra-mart"));
     assert.ok(one.shops.length === 0 && one.products.every((p) => p.store.id === "sidra-mart"));
     expectError(await shop("GET", "/search?q=d"), 200, "VALIDATION_ERROR");
+  });
+});
+
+describe("[m1] Cleany Mart: the Mart page, a shop's branches and delivery areas, its own categories and subcategories, a suspended shop", () => {
+  const shop = (method, path, opts) => call(method, `/api/v1/shop${path}`, opts);
+  let token, sidra, branch, dish, addressId;
+
+  test("[m1a] the Mart page: its title, Cleany's shop for the banner, the other shops; ?area says who delivers there", async () => {
+    const mart = data(await shop("GET", "/mart"));
+    assert.equal(mart.title, "Cleany Mart");
+    assert.equal(data(await shop("GET", "/mart", { lang: "ar" })).title, "كليني مارت");
+    assert.equal(mart.featured.id, "cleany");
+    assert.ok(mart.stores.some((s) => s.id === "sidra-mart") && !mart.stores.some((s) => s.id === "cleany"));
+    assert.ok(data(await shop("GET", "/stores")).every((s) => s.deliversHere === null));
+    assert.ok(data(await shop("GET", "/stores?area=al_sadd")).every((s) => s.deliversHere === true), "the sample shop's branch delivers everywhere");
+    const cat = data(await shop("GET", "?store=sidra-mart"));
+    assert.ok(cat.categories.length && cat.categories.every((c) => Array.isArray(c.subcategories)));
+    assert.ok(cat.products.every((p) => p.subcategory === null));
+    dish = cat.products.find((p) => p.name === "Dishwashing Liquid, Lemon");
+  });
+
+  test("[m1b] a branch's delivery areas: another area isn't delivered to (NOT_DELIVERED_HERE); the order carries its branch", async () => {
+    sidra = await companyLogin("ops@sidra.qa");
+    const mine = data(await company("GET", "/api/v1/shop/stores", { token: sidra })).find((s) => s.key === "sidra-mart");
+    assert.deepEqual([mine.status, mine.live, mine.readiness.checks.branch], ["active", true, true]);
+    [branch] = data(await company("GET", "/api/v1/shop/branches?store=sidra-mart", { token: sidra }));
+    assert.deepEqual([branch.nameEn, branch.main, branch.zones], ["Al Sadd", true, []]);
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Mart Customer", phone, password: PASSWORD, acceptedLegal: legal } }));
+    token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    addressId = data(await call("POST", "/api/v1/addresses", { token, body: { label: "Home", area: "al_sadd", street: "Mart St" } }), 201).id;
+    data(await shop("POST", "/cart", { token, body: { productId: dish.id, qty: 3, store: "sidra-mart", replace: true } }));
+    const body = { delivery: { type: "standard" }, addressId, payMethod: "cash", store: "sidra-mart" };
+    try {
+      const moved = data(await company("PATCH", `/api/v1/shop/branches/${branch.id}`, { token: sidra, body: { zones: ["al_wakrah"] } }));
+      assert.deepEqual(moved.zones.map((z) => z.key), ["al_wakrah"]);
+      assert.equal(data(await shop("GET", "/stores?area=al_sadd")).find((s) => s.id === "sidra-mart").deliversHere, false);
+      assert.equal(data(await shop("GET", "/mart?area=al_wakrah")).stores.find((s) => s.id === "sidra-mart").deliversHere, true);
+      const open = data(await shop("GET", "/stores")).find((s) => s.id === "sidra-mart").open;
+      if (open) expectError(await shop("POST", "/orders", { token, body }), 400, "NOT_DELIVERED_HERE");
+    } finally {
+      data(await company("PATCH", `/api/v1/shop/branches/${branch.id}`, { token: sidra, body: { zones: [] } }));
+    }
+    const open = data(await shop("GET", "/stores")).find((s) => s.id === "sidra-mart").open;
+    if (!open) return;
+    const order = data(await shop("POST", "/orders", { token, body }), 201);
+    assert.deepEqual(order.branch, { name: "Al Sadd" });
+    const theirs = data(await company("GET", `/api/v1/shop/orders/${order.id}`, { token: sidra }));
+    assert.equal(theirs.branch.id, branch.id);
+    assert.ok(data(await company("GET", `/api/v1/shop/orders?tab=new&branch=${branch.id}`, { token: sidra })).orders.some((o) => o.id === order.id));
+    data(await shop("POST", `/orders/${order.id}/cancel`, { token, body: {} }));
+  });
+
+  test("[m1c] the shop's own categories: a subcategory filters the catalogue; one its products are in can't be left out, only hidden", async () => {
+    const sub = data(await company("POST", "/api/v1/shop/subcategories", { token: sidra, body: { store: "sidra-mart", category: "kitchen_care", nameEn: "Dish care", nameAr: "العناية بالأطباق" } }), 201);
+    try {
+      const p = data(await company("PATCH", `/api/v1/shop/products/${dish.id}`, { token: sidra, body: { subcategory: sub.id } }));
+      assert.equal(p.subcategory.id, sub.id);
+      expectError(await company("PATCH", `/api/v1/shop/products/${dish.id}`, { token: sidra, body: { category: "laundry_care", subcategory: sub.id } }), 400, "SUBCATEGORY_NOT_FOUND");
+      const cat = data(await shop("GET", `?store=sidra-mart&subcategory=${sub.id}`, { lang: "ar" }));
+      assert.deepEqual(cat.products.map((x) => x.id), [dish.id]);
+      assert.deepEqual(cat.products[0].subcategory, { id: sub.id, name: "العناية بالأطباق" });
+      assert.deepEqual(cat.categories.find((c) => c.key === "kitchen_care").subcategories, [{ id: sub.id, name: "العناية بالأطباق", products: 1 }]);
+      const view = data(await company("GET", "/api/v1/shop/store-categories?store=sidra-mart", { token: sidra }));
+      const keys = view.categories.map((c) => c.key);
+      const left = await company("PUT", "/api/v1/shop/store-categories?store=sidra-mart", { token: sidra, body: { categories: keys.filter((k) => k !== "kitchen_care").map((key) => ({ key })) } });
+      expectError(left, 400, "CATEGORY_IN_USE");
+      assert.deepEqual(left.body.details, { categories: ["kitchen_care"] });
+      const hidden = keys.find((k) => k !== "kitchen_care");
+      const saved = data(await company("PUT", "/api/v1/shop/store-categories?store=sidra-mart", { token: sidra, body: { categories: [...keys].reverse().map((key) => ({ key, hidden: key === hidden })) } }));
+      assert.deepEqual(saved.categories.map((c) => c.key), [...keys].reverse());
+      const shown = data(await shop("GET", "?store=sidra-mart")).categories.map((c) => c.key);
+      assert.deepEqual(shown, [...keys].reverse().filter((k) => k !== hidden), "in the shop's order, the hidden one left out");
+      data(await company("PUT", "/api/v1/shop/store-categories?store=sidra-mart", { token: sidra, body: { categories: keys.map((key) => ({ key })) } }));
+    } finally {
+      data(await company("DELETE", `/api/v1/shop/subcategories/${sub.id}`, { token: sidra }));
+    }
+    assert.equal(data(await company("GET", `/api/v1/shop/products/${dish.id}`, { token: sidra })).subcategory, null);
+  });
+
+  test("[m1d] a suspended shop leaves the app (its company told why), and comes back once it's ready", { skip: !process.env.DASHBOARD_API_URL || !process.env.ADMIN_EMAIL }, async () => {
+    const adminToken = data(await admin("POST", "/api/v1/auth/login", { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).accessToken;
+    const store = data(await admin("GET", "/api/v1/shop/stores/sidra-mart", { token: adminToken }));
+    if (!store.logo) {
+      const form = new FormData();
+      form.set("ownerType", "shop_store");
+      form.set("ownerId", store.uuid);
+      form.set("purpose", "logo");
+      form.append("file", new Blob([png(256, 256)], { type: "image/png" }), "logo.png");
+      const up = await fetch(`${DASHBOARD_API_URL}/api/v1/attachments`, { method: "POST", headers: { Authorization: `Bearer ${adminToken}` }, body: form });
+      assert.equal(up.status, 201, await up.text());
+    }
+    try {
+      const off = data(await admin("PATCH", "/api/v1/shop/stores/sidra-mart", { token: adminToken, body: { status: "suspended", statusReason: "E2E: documents to renew" } }));
+      assert.deepEqual([off.status, off.live, off.statusReason], ["suspended", false, "E2E: documents to renew"]);
+      assert.ok(!data(await shop("GET", "/stores")).some((s) => s.id === "sidra-mart"));
+      assert.ok(!data(await shop("GET", "/mart")).stores.some((s) => s.id === "sidra-mart"));
+      expectError(await shop("GET", "?store=sidra-mart"), 200, "STORE_NOT_FOUND");
+      const theirs = data(await company("GET", "/api/v1/shop/stores", { token: sidra })).find((s) => s.key === "sidra-mart");
+      assert.deepEqual([theirs.status, theirs.live, theirs.statusReason], ["suspended", false, "E2E: documents to renew"]);
+    } finally {
+      const back = data(await admin("PATCH", "/api/v1/shop/stores/sidra-mart", { token: adminToken, body: { status: "active" } }));
+      assert.deepEqual([back.status, back.live, back.statusReason], ["active", true, null]);
+    }
+    assert.ok(data(await shop("GET", "/stores")).some((s) => s.id === "sidra-mart"));
   });
 });
 

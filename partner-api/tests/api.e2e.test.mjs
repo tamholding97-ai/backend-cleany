@@ -1144,3 +1144,69 @@ describe("the wallet's history and receipts (Sidra)", () => {
     expectError(await call("GET", "/api/v1/wallets/history?month=2026-13", { token: sidra }), 200, "VALIDATION_ERROR");
   });
 });
+
+describe("[m1] Cleany Mart: a new partner shop in setup, its branches and own categories, kept to its company", () => {
+  test("the company sees what's missing, adds branches (one main) and subcategories, can't reach another company's; Cleany can't make it active before it's ready", async (t) => {
+    if (!ADMIN.password) return t.skip("set DASHBOARD_API_URL, ADMIN_EMAIL and ADMIN_PASSWORD to add the shop");
+    const admin = data(await team("POST", "/api/v1/auth/login", { body: ADMIN })).accessToken;
+    const marjanId = "5a1d0000-0000-4000-8000-000000000002";
+    const key = `e2e-m1-${Date.now().toString(36)}`;
+    data(await team("POST", "/api/v1/shop/stores", { token: admin, body: { key, companyId: marjanId, nameEn: "E2E Marjan Shop" } }), 201);
+    const marjan = data(await call("POST", "/api/v1/auth/login", { body: { email: "hello@marjan.qa", password: "cleany123" } })).accessToken;
+    const sidra = data(await call("POST", "/api/v1/auth/login", { body: { email: "ops@sidra.qa", password: "cleany123" } })).accessToken;
+    try {
+      const mine = data(await call("GET", "/api/v1/shop/stores", { token: marjan })).find((s) => s.key === key);
+      assert.deepEqual([mine.status, mine.live], ["setup", false]);
+      assert.ok(["company", "branch", "products", "logo"].every((k) => mine.readiness.missing.includes(k)), "Marjan isn't onboarded yet, and the shop is empty");
+      // Branches: checked, the first is the main one, one main at a time
+      expectError(await call("POST", "/api/v1/shop/branches", { token: marjan, body: { store: key, nameEn: "X", location: { lat: 40.7, lng: -74 } } }), 400, "VALIDATION_ERROR");
+      expectError(await call("POST", "/api/v1/shop/branches", { token: marjan, body: { store: key, nameEn: "X", phone: "123" } }), 400, "VALIDATION_ERROR");
+      expectError(await call("POST", "/api/v1/shop/branches", { token: marjan, body: { store: key, nameEn: "X", zones: ["atlantis"] } }), 400, "AREA_NOT_FOUND");
+      expectError(await call("POST", "/api/v1/shop/branches", { token: marjan, body: { store: "sidra-mart", nameEn: "X" } }), 400, "STORE_NOT_FOUND");
+      const a = data(await call("POST", "/api/v1/shop/branches", { token: marjan, body: { store: key, nameEn: "Old Airport", nameAr: "المطار القديم", area: "old_airport", location: { lat: 25.25, lng: 51.55 }, phone: "+974 4455 6677", zones: ["old_airport", "al_wakrah"], prepMinutes: 25 } }), 201);
+      assert.deepEqual([a.main, a.phone, a.location, a.prepMinutes], [true, "+97444556677", { lat: 25.25, lng: 51.55 }, 25]);
+      const b = data(await call("POST", "/api/v1/shop/branches", { token: marjan, body: { store: key, nameEn: "Al Wakrah", opensAt: "09:00", closesAt: "21:00" } }), 201);
+      assert.equal(b.main, false);
+      data(await call("PATCH", `/api/v1/shop/branches/${b.id}`, { token: marjan, body: { main: true } }));
+      const list = data(await call("GET", `/api/v1/shop/branches?store=${key}`, { token: marjan }));
+      assert.deepEqual(list.map((x) => [x.id, x.main]), [[b.id, true], [a.id, false]], "the main one first");
+      // Another company's branch and shop stay out of reach
+      const [theirs] = data(await call("GET", "/api/v1/shop/branches?store=sidra-mart", { token: sidra }));
+      expectError(await call("PATCH", `/api/v1/shop/branches/${theirs.id}`, { token: marjan, body: { nameEn: "Mine now" } }), 400, "BRANCH_NOT_FOUND");
+      expectError(await call("DELETE", `/api/v1/shop/branches/${theirs.id}`, { token: marjan }), 400, "BRANCH_NOT_FOUND");
+      expectError(await call("GET", "/api/v1/shop/branches?store=sidra-mart", { token: marjan }), 200, "STORE_NOT_FOUND");
+      expectError(await call("PATCH", `/api/v1/shop/branches/${a.id}`, { token: sidra, body: { nameEn: "Mine now" } }), 400, "BRANCH_NOT_FOUND");
+      // Its own categories: a subcategory puts the category in the shop's list; a product in it can't be left out
+      const view = data(await call("GET", `/api/v1/shop/store-categories?store=${key}`, { token: marjan }));
+      assert.deepEqual(view.categories, []);
+      assert.ok(view.cleany.some((c) => c.key === "cleaning_tools"));
+      const sub = data(await call("POST", "/api/v1/shop/subcategories", { token: marjan, body: { store: key, category: "cleaning_tools", nameEn: "Mops", nameAr: "ممسحات" } }), 201);
+      const other = data(await call("POST", "/api/v1/shop/subcategories", { token: marjan, body: { store: key, category: "bathroom_care", nameEn: "Tiles" } }), 201);
+      expectError(await call("POST", "/api/v1/shop/products", { token: marjan, body: { store: key, category: "cleaning_tools", subcategory: other.id, nameEn: "E2E Mop", price: 25 } }), 400, "SUBCATEGORY_NOT_FOUND");
+      const mop = data(await call("POST", "/api/v1/shop/products", { token: marjan, body: { store: key, category: "cleaning_tools", subcategory: sub.id, nameEn: "E2E Mop", price: 25, stock: 4 } }), 201);
+      assert.deepEqual(mop.subcategory, { id: sub.id, nameEn: "Mops", nameAr: "ممسحات" });
+      const now = data(await call("GET", `/api/v1/shop/store-categories?store=${key}`, { token: marjan }));
+      assert.deepEqual(now.categories.map((c) => [c.key, c.chosen, c.subcategories.length]), [["cleaning_tools", true, 1], ["bathroom_care", true, 1]]);
+      expectError(await call("PUT", `/api/v1/shop/store-categories?store=${key}`, { token: marjan, body: { categories: [{ key: "bathroom_care" }] } }), 400, "CATEGORY_IN_USE");
+      const saved = data(await call("PUT", `/api/v1/shop/store-categories?store=${key}`, { token: marjan, body: { categories: [{ key: "cleaning_tools" }] } }));
+      assert.deepEqual(saved.categories.map((c) => c.key), ["cleaning_tools"], "bathroom_care left out, with its subcategory");
+      expectError(await call("PATCH", `/api/v1/shop/subcategories/${other.id}`, { token: marjan, body: { nameEn: "Back" } }), 400, "SUBCATEGORY_NOT_FOUND");
+      expectError(await call("PATCH", `/api/v1/shop/subcategories/${sub.id}`, { token: sidra, body: { nameEn: "Mine" } }), 400, "SUBCATEGORY_NOT_FOUND");
+      // A count from the stock as it is now
+      assert.equal(data(await call("POST", `/api/v1/shop/products/${mop.id}/stock`, { token: marjan, body: { reason: "count", qty: 7 } })).stock, 7);
+      expectError(await call("POST", `/api/v1/shop/products/${mop.id}/stock`, { token: marjan, body: { reason: "count", qty: 7 } }), 400, "NO_CHANGE");
+      // Cleany can't make it active yet (Marjan isn't onboarded, no logo); suspending it tells the company why
+      const early = await team("PATCH", `/api/v1/shop/stores/${key}`, { token: admin, body: { status: "active" } });
+      expectError(early, 400, "STORE_NOT_READY");
+      assert.deepEqual(early.body.details.missing.sort(), ["company", "logo"]);
+      data(await team("PATCH", `/api/v1/shop/stores/${key}`, { token: admin, body: { status: "suspended", statusReason: "E2E: waiting for the contract" } }));
+      const after = data(await call("GET", "/api/v1/shop/stores", { token: marjan })).find((s) => s.key === key);
+      assert.deepEqual([after.status, after.statusReason], ["suspended", "E2E: waiting for the contract"]);
+      // Removing the main branch makes the other the main one
+      data(await call("DELETE", `/api/v1/shop/branches/${b.id}`, { token: marjan }));
+      assert.equal(data(await call("GET", `/api/v1/shop/branches?store=${key}`, { token: marjan }))[0].main, true);
+    } finally {
+      data(await team("DELETE", `/api/v1/shop/stores/${key}`, { token: admin }));
+    }
+  });
+});

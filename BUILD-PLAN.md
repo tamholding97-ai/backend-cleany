@@ -418,6 +418,24 @@ the company pages.
    Left for Cleany's team (content, no code): the list's section 4 (legal texts, contact details, photos, summaries,
    area outlines, badges, app versions; C131: train a team member for the three plumbing services or switch them off).
 
+## Cleany Mart (22 November 2026)
+
+The requirements "Cleany Mart" (21 November): the shop becomes a marketplace of cleaning shops, Cleany's first. The
+design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mart - Workflow (EN-AR).pdf". In order:
+
+1. **Done (22 November):** a shop's status (setup → active once ready → suspended or closed, its company told), its
+   branches and delivery areas (an order goes to the branch covering the address; `NOT_DELIVERED_HERE` otherwise),
+   its own categories from Cleany's list with subcategories, the Mart page (`GET /shop/mart`), Cleany's list of
+   categories (add, remove), the dashboards' Shops (Status, Branches, Categories) and company Shop pages.
+2. Products: several images, sizes and packs, SKU and barcode, warnings and safety sheets, statuses and review, stock
+   per branch held for orders, low-stock notices, Excel/CSV import.
+3. Company users' roles by branch, invitations, drivers.
+4. The order's finer steps, the driver's steps, the required delivery photo, failed deliveries; the company
+   dashboard's Orders.
+5. Drivers' positions and the arrival time (needs the maps provider for traffic).
+6. Returns and refunds, the change log, document expiry, the shop's reports and exports.
+7. With the card gateway: card payments, balances owed to shops, payouts.
+
 ## Connections to choose (each has a stand-in until then)
 
 | | Until it's chosen |

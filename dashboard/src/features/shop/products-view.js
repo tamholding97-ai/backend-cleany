@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
-import { AlertCircle, Boxes, Package, Pencil, Plus, Star, Tags, Trash2 } from "lucide-react";
+import { AlertCircle, Boxes, FolderTree, MapPin, Package, Pencil, Plus, Star, Tags, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -26,11 +26,14 @@ import { cn } from "@/lib/cn";
 import { savePicture } from "@/services/attachments.service";
 import { companyShopService } from "@/services/company-shop.service";
 import { shopService } from "@/services/shop.service";
+import { BranchesDialog, StoreCategoriesDialog, StoreStatusBanner, useStoreSubcategories } from "./mart-dialogs";
 
 // Cleany Shop -> Products & stock: the products by category, in English and Arabic, with a picture, the price, the
 // stock and its low-stock line. Stock changes (a count, a delivery, damage) are written down with a note; orders and
 // cancelled orders change it by themselves. The same screen is a partner shop's company dashboard → Shop (C170):
 // its own shops' products through the Companies API (CompanyProductsView), without the categories (Cleany's list).
+// Cleany Mart (step 1): a product can be in one of its shop's subcategories; the company dashboard also shows where
+// each of its shops stands (setup, active…) and keeps its branches and own categories (mart-dialogs.js).
 
 const TABS = ["all", "low", "out", "inactive"];
 const STOCK_TONE = { in: "success", low: "warning", out: "danger" };
@@ -65,6 +68,7 @@ export function CompanyProductsView() {
 
 function Products({ api }) {
   const t = useTranslations("shop.products");
+  const tm = useTranslations("shop.mart");
   const tc = useTranslations("common");
   const locale = useLocale();
   const format = useFormatter();
@@ -79,7 +83,10 @@ function Products({ api }) {
   const [editing, setEditing] = useState(null);
   const [stockFor, setStockFor] = useState(null);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
+  const [martOpen, setMartOpen] = useState(null);
   const query = { stock: tab, store, category, q: q.trim(), page, pageSize };
+  const mine = useQuery({ queryKey: [api.key, "my-stores"], queryFn: companyShopService.myStores, enabled: !api.admin });
+  const martApi = { key: api.key, ...api.service };
   const cats = useQuery({ queryKey: [api.key, "categories"], queryFn: api.service.categories });
   const stores = useQuery({ queryKey: [api.key, "stores"], queryFn: api.stores });
   const several = (stores.data?.length ?? 0) > 1;
@@ -100,6 +107,18 @@ function Products({ api }) {
                   {t("categories")}
                 </Button>
               )}
+              {!api.admin && (
+                <>
+                  <Button variant="secondary" onClick={() => setMartOpen("branches")}>
+                    <MapPin className="size-4" aria-hidden />
+                    {tm("branches")}
+                  </Button>
+                  <Button variant="secondary" onClick={() => setMartOpen("categories")}>
+                    <FolderTree className="size-4" aria-hidden />
+                    {tm("categories")}
+                  </Button>
+                </>
+              )}
               <Button onClick={() => setEditing("new")}>
                 <Plus className="size-4" aria-hidden />
                 {t("add")}
@@ -108,6 +127,7 @@ function Products({ api }) {
           )
         }
       />
+      {!api.admin && <StoreStatusBanner stores={mine.data} />}
       <Panel>
         <div className="border-line flex flex-wrap items-center gap-3 border-b px-5 py-3">
           <StatusTabs
@@ -222,6 +242,8 @@ function Products({ api }) {
       {editing && <ProductDialog api={api} item={editing === "new" ? null : editing} categories={cats.data ?? []} stores={stores.data ?? []} defaultStore={store} onClose={() => setEditing(null)} />}
       {stockFor && <StockDialog api={api} product={stockFor} manage={manage} onClose={() => setStockFor(null)} />}
       {categoriesOpen && <CategoriesDialog categories={cats.data ?? []} onClose={() => setCategoriesOpen(false)} />}
+      {martOpen === "branches" && <BranchesDialog api={martApi} stores={stores.data ?? []} initialStore={store || undefined} onClose={() => setMartOpen(null)} />}
+      {martOpen === "categories" && <StoreCategoriesDialog api={martApi} stores={stores.data ?? []} initialStore={store || undefined} onClose={() => setMartOpen(null)} />}
     </>
   );
 }
@@ -237,6 +259,7 @@ function ProductDialog({ api, item, categories, stores, defaultStore, onClose })
     store: item?.store.key ?? (defaultStore || stores[0]?.key || "cleany"),
     wasPrice: item?.wasPrice ? String(item.wasPrice) : "",
     category: item?.category.key ?? categories[0]?.key ?? "",
+    subcategory: item?.subcategory?.id ?? "",
     nameEn: item?.nameEn ?? "",
     nameAr: item?.nameAr ?? "",
     sizeEn: item?.sizeEn ?? "",
@@ -260,10 +283,14 @@ function ProductDialog({ api, item, categories, stores, defaultStore, onClose })
     queryClient.invalidateQueries({ queryKey: [api.key] });
     onClose();
   };
+  // The shop's subcategories in the chosen category (Cleany Mart)
+  const storeCats = useStoreSubcategories({ key: api.key, storeCategories: api.service.storeCategories }, v.store);
+  const subs = (storeCats.data?.categories ?? []).find((c) => c.key === v.category)?.subcategories ?? [];
   const save = useMutation({
     mutationFn: async () => {
       const body = {
         category: v.category,
+        subcategory: v.subcategory || null,
         nameEn: v.nameEn.trim(),
         nameAr: v.nameAr.trim(),
         sizeEn: v.sizeEn.trim(),
@@ -308,15 +335,27 @@ function ProductDialog({ api, item, categories, stores, defaultStore, onClose })
                 </Select>
               </Field>
             )}
-            <Field label={t("category")} htmlFor="sp-cat">
-              <Select id="sp-cat" value={v.category} onChange={set("category")}>
-                {categories.map((c) => (
-                  <option key={c.key} value={c.key}>
-                    {pick(locale, c.nameEn, c.nameAr)}
-                  </option>
-                ))}
-              </Select>
-            </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label={t("category")} htmlFor="sp-cat">
+                <Select id="sp-cat" value={v.category} onChange={(e) => setV((x) => ({ ...x, category: e.target.value, subcategory: "" }))}>
+                  {categories.map((c) => (
+                    <option key={c.key} value={c.key}>
+                      {pick(locale, c.nameEn, c.nameAr)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label={t("subcategory")} htmlFor="sp-sub" hint={subs.length ? undefined : t("noSubcategories")}>
+                <Select id="sp-sub" value={v.subcategory} onChange={set("subcategory")} disabled={!subs.length}>
+                  <option value="">{t("noSubcategory")}</option>
+                  {subs.map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {pick(locale, x.nameEn, x.nameAr)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label={t("nameEn")} htmlFor="sp-nen">
                 <Input id="sp-nen" maxLength={100} value={v.nameEn} onChange={set("nameEn")} dir="ltr" />
@@ -500,8 +539,30 @@ function CategoriesDialog({ categories, onClose }) {
   const tc = useTranslations("common");
   const errorMessage = useErrorMessage();
   const queryClient = useQueryClient();
+  const [confirm, confirmDialog] = useConfirm();
   const [rows, setRows] = useState(() => categories.map((c) => ({ ...c })));
   const [photos, setPhotos] = useState({});
+  const [fresh, setFresh] = useState({ nameEn: "", nameAr: "" });
+  // Cleany Mart: Cleany's list is what every shop chooses its categories from (cleaning products, tools and equipment)
+  const add = useMutation({
+    mutationFn: () => shopService.createCategory({ nameEn: fresh.nameEn.trim(), nameAr: fresh.nameAr.trim() }),
+    onSuccess: (c) => {
+      setRows((list) => [...list, { ...c }]);
+      setFresh({ nameEn: "", nameAr: "" });
+      queryClient.invalidateQueries({ queryKey: ["shop"] });
+      toast.success(t("categoryAdded"));
+    },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  const drop = useMutation({
+    mutationFn: (key) => shopService.removeCategory(key),
+    onSuccess: (_, key) => {
+      setRows((list) => list.filter((r) => r.key !== key));
+      queryClient.invalidateQueries({ queryKey: ["shop"] });
+      toast.success(t("categoryDeleted"));
+    },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
   const save = useMutation({
     mutationFn: async () => {
       for (const r of rows) {
@@ -546,10 +607,35 @@ function CategoriesDialog({ categories, onClose }) {
             <div className="text-muted flex items-center gap-2 text-[13px] sm:col-span-2">
               <Switch checked={r.active} onChange={(on) => set(r.key, "active", on)} label={t("showInApp")} />
               {t("showInApp")} · {t("productsCount", { count: r.products })}
+              {r.products === 0 && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-danger ms-auto"
+                  loading={drop.isPending && drop.variables === r.key}
+                  onClick={async () => {
+                    if (await confirm({ title: t("deleteCategory"), description: t("deleteCategoryText", { name: r.nameEn }), confirmLabel: t("delete") })) drop.mutate(r.key);
+                  }}
+                >
+                  <Trash2 className="size-4" aria-hidden />
+                  {t("delete")}
+                </Button>
+              )}
             </div>
           </li>
         ))}
       </ul>
+      <div className="border-line mt-3 flex flex-wrap items-end gap-2 rounded-xl border border-dashed p-3">
+        <Field label={t("newCategory")} htmlFor="sc-new-en" hint={t("newCategoryHint")} className="min-w-56 flex-1">
+          <Input id="sc-new-en" maxLength={60} value={fresh.nameEn} onChange={(e) => setFresh((x) => ({ ...x, nameEn: e.target.value }))} dir="ltr" placeholder="Floor Care" />
+        </Field>
+        <Input aria-label={t("nameAr")} maxLength={60} value={fresh.nameAr} onChange={(e) => setFresh((x) => ({ ...x, nameAr: e.target.value }))} dir="rtl" placeholder="العناية بالأرضيات" className="min-w-48 flex-1" />
+        <Button variant="secondary" disabled={!fresh.nameEn.trim()} loading={add.isPending} onClick={() => add.mutate()}>
+          <Plus className="size-4" aria-hidden />
+          {t("addCategory")}
+        </Button>
+      </div>
+      {confirmDialog}
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="secondary" onClick={onClose}>
           {tc("cancel")}

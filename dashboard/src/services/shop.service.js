@@ -8,9 +8,24 @@ export const shopService = {
   saveStore: ({ key, ...body }) => apiFetch(`/api/v1/shop/stores/${key}`, { method: "PATCH", body }),
   removeStore: (key) => apiFetch(`/api/v1/shop/stores/${key}`, { method: "DELETE" }),
   storeCompanies: () => apiFetch("/api/v1/shop/store-companies"),
+  // Cleany Mart: a shop's status (setup | active | suspended | closed, with a reason), branches, own categories and subcategories
+  setStoreStatus: ({ key, status, statusReason }) => apiFetch(`/api/v1/shop/stores/${key}`, { method: "PATCH", body: { status, statusReason } }),
+  areas: () => apiFetch("/api/v1/shop/areas"),
+  branches: (store) => apiFetch("/api/v1/shop/branches", { query: { store } }),
+  createBranch: (body) => apiFetch("/api/v1/shop/branches", { method: "POST", body }),
+  saveBranch: ({ id, ...body }) => apiFetch(`/api/v1/shop/branches/${id}`, { method: "PATCH", body }),
+  removeBranch: (id) => apiFetch(`/api/v1/shop/branches/${id}`, { method: "DELETE" }),
+  storeCategories: (store) => apiFetch("/api/v1/shop/store-categories", { query: { store } }),
+  saveStoreCategories: ({ store, categories }) => apiFetch("/api/v1/shop/store-categories", { method: "PUT", body: { categories }, query: { store } }),
+  createSubcategory: (body) => apiFetch("/api/v1/shop/subcategories", { method: "POST", body }),
+  saveSubcategory: ({ id, ...body }) => apiFetch(`/api/v1/shop/subcategories/${id}`, { method: "PATCH", body }),
+  removeSubcategory: (id) => apiFetch(`/api/v1/shop/subcategories/${id}`, { method: "DELETE" }),
 
   categories: () => apiFetch("/api/v1/shop/categories"),
   saveCategory: ({ key, ...body }) => apiFetch(`/api/v1/shop/categories/${key}`, { method: "PATCH", body }),
+  // Cleany's list of categories (Cleany Mart: what every shop chooses from)
+  createCategory: (body) => apiFetch("/api/v1/shop/categories", { method: "POST", body }),
+  removeCategory: (key) => apiFetch(`/api/v1/shop/categories/${key}`, { method: "DELETE" }),
   // { stock: all | low | out | inactive, category, q, page, pageSize } -> { items, total, page, pageSize, counts }
   products: (query) => apiFetch("/api/v1/shop/products", { query }),
   product: (id) => apiFetch(`/api/v1/shop/products/${id}`),

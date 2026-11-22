@@ -133,6 +133,13 @@ const ERRORS: Record<string, Text> = {
   PAID_ONLINE: { en: "This booking is paid online.", ar: "هذا الحجز مدفوع إلكترونيًا." },
   QUOTE_EMPTY: { en: "The quotation adds up to nothing.", ar: "مجموع عرض السعر صفر." },
   QUOTE_TOO_HIGH: { en: "A quotation can be up to QAR 1,000,000.", ar: "لا يمكن أن يتجاوز عرض السعر 1,000,000 ر.ق." },
+  BRANCH_NOT_FOUND: { en: "This branch doesn't exist.", ar: "هذا الفرع غير موجود." },
+  BRANCH_BUSY: { en: "This branch has orders under way.", ar: "لدى هذا الفرع طلبات قيد التنفيذ." },
+  SUBCATEGORY_NOT_FOUND: { en: "Choose one of this shop's subcategories in the product's category.", ar: "اختر فئة فرعية من فئات هذا المتجر ضمن فئة المنتج." },
+  CATEGORY_IN_USE: { en: "Products are in this category: keep it (it can be hidden).", ar: "توجد منتجات في هذه الفئة: أبقِها (يمكن إخفاؤها)." },
+  STORE_NOT_FOUND: { en: "This shop isn't one of your company's.", ar: "هذا المتجر ليس من متاجر شركتك." },
+  SHOP_CATEGORY_NOT_FOUND: { en: "Not one of Cleany's shop categories.", ar: "ليست من فئات متجر كليني." },
+  ALREADY_ACCEPTED: { en: "Already accepted at another time: move the booking to change it.", ar: "تم قبوله بموعد آخر: انقل الحجز لتغيير الموعد." },
 };
 
 /** Why a field was refused, in Arabic (English: zod's own words) */

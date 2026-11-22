@@ -27,4 +27,17 @@ export const companyShopService = {
   moveStock: async ({ id, ...body }) => withUrls(await companyFetch(`/api/v1/shop/products/${id}/stock`, { method: "POST", body })),
   uploadPhoto: ({ id, file }) => companyFetch(`/api/v1/shop/products/${id}/photo`, { method: "POST", body: form(file) }),
   removePhoto: (id) => companyFetch(`/api/v1/shop/products/${id}/photo`, { method: "DELETE" }),
+
+  // Cleany Mart: where each of its shops stands (status, what's missing), its branches, own categories and subcategories
+  myStores: () => companyFetch("/api/v1/shop/stores"),
+  areas: () => companyFetch("/api/v1/shop/areas"),
+  branches: (store) => companyFetch("/api/v1/shop/branches", { query: { store } }),
+  createBranch: (body) => companyFetch("/api/v1/shop/branches", { method: "POST", body }),
+  saveBranch: ({ id, ...body }) => companyFetch(`/api/v1/shop/branches/${id}`, { method: "PATCH", body }),
+  removeBranch: (id) => companyFetch(`/api/v1/shop/branches/${id}`, { method: "DELETE" }),
+  storeCategories: (store) => companyFetch("/api/v1/shop/store-categories", { query: { store } }),
+  saveStoreCategories: ({ store, categories }) => companyFetch("/api/v1/shop/store-categories", { method: "PUT", body: { categories }, query: { store } }),
+  createSubcategory: (body) => companyFetch("/api/v1/shop/subcategories", { method: "POST", body }),
+  saveSubcategory: ({ id, ...body }) => companyFetch(`/api/v1/shop/subcategories/${id}`, { method: "PATCH", body }),
+  removeSubcategory: (id) => companyFetch(`/api/v1/shop/subcategories/${id}`, { method: "DELETE" }),
 };

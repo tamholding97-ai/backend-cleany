@@ -140,6 +140,7 @@ REQUEST_NOT_FOUND: { en: "This request doesn't exist.", ar: "هذا الطلب �
   ALT_DATE_INVALID: { en: "Choose another day as the alternative.", ar: "اختر يومًا آخر كبديل." },
   BOOKING_NOT_FOUND: { en: "This booking doesn't exist.", ar: "هذا الحجز غير موجود." },
   QUOTE_EXPIRED: { en: "This quotation has expired: ask for a new one.", ar: "انتهت صلاحية عرض السعر: اطلب عرضًا جديدًا." },
+  NOT_DELIVERED_HERE: { en: "This shop doesn't deliver to this area yet.", ar: "هذا المتجر لا يوصل إلى هذه المنطقة حاليًا." },
 };
 
 /** Field names for validation messages. */

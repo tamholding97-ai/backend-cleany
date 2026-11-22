@@ -279,7 +279,7 @@ export const createRoute = publicRoute(async ({ req, ip, locale }) => {
     await tx.query(
       `INSERT INTO company_notices (company_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, 'order_new', $2, $3, $4, $5, $6)`,
       result.pricing === "quote"
-        ? [company.id, "New quotation request", "طلب عرض سعر جديد", `${row!.ref}: book the free site visit.`, `${row!.ref}: احجز زيارة المعاينة المجانية.`, JSON.stringify({ bookingId: id })]
+        ? [company.id, "New quotation request", "طلب عرض سعر جديد", `${row!.ref}: book the site visit.`, `${row!.ref}: احجز زيارة المعاينة.`, JSON.stringify({ bookingId: id })]
         : [company.id, "New order", "طلب جديد", `${row!.ref}: accept it at an exact arrival time.`, `${row!.ref}: اقبله وحدّد موعد الوصول.`, JSON.stringify({ bookingId: id })],
     );
     if (member) {

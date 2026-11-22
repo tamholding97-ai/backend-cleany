@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
-import { AlertCircle, Pencil, Plus, Store, Trash2, Truck } from "lucide-react";
+import { AlertCircle, FolderTree, MapPin, Pencil, Plus, Store, Trash2, Truck } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -24,10 +24,16 @@ import { Link } from "@/i18n/navigation";
 import { cn } from "@/lib/cn";
 import { savePicture } from "@/services/attachments.service";
 import { shopService } from "@/services/shop.service";
+import { BranchesDialog, STATUS_TONE, StoreCategoriesDialog, StoreStatusDialog } from "./mart-dialogs";
 
 // Cleany Shop -> Shops (C170): the shops in the app's Shop tab, in the order shown. Cleany's own shop and partner
 // shops such as Lulu, each run by one partner company: it accepts the shop's orders and delivers them with its own
 // team in the Team app, and Cleany's fee (a share of the products) comes from its wallet when it accepts one.
+// Cleany Mart (step 1): each shop's status is Cleany's to set (setup -> active once it's ready -> suspended or closed,
+// with a reason its company sees), and its branches and own categories are kept here too (mart-dialogs.js).
+
+/** The Dashboard API's Mart calls, for the shared dialogs */
+const martApi = { key: "shop", ...shopService };
 
 const pick = (locale, en, ar) => (locale === "ar" ? ar || en : en);
 const tagsText = (list) => (list ?? []).join(", ");
@@ -40,6 +46,7 @@ const tagsList = (text) =>
 
 export function StoresView() {
   const t = useTranslations("shop.stores");
+  const tm = useTranslations("shop.mart");
   const tc = useTranslations("common");
   const locale = useLocale();
   const format = useFormatter();
@@ -47,6 +54,9 @@ export function StoresView() {
   const { can } = useAuth();
   const manage = can("shop.manage");
   const [editing, setEditing] = useState(null);
+  const [statusFor, setStatusFor] = useState(null);
+  const [branchesFor, setBranchesFor] = useState(null);
+  const [categoriesFor, setCategoriesFor] = useState(null);
   const { data, isPending, isError, error, refetch } = useQuery({ queryKey: ["shop", "stores"], queryFn: shopService.stores });
   const money = (n) => format.number(n, { style: "currency", currency: "QAR" });
 
@@ -90,7 +100,7 @@ export function StoresView() {
             </thead>
             <tbody>
               {data.map((s) => (
-                <tr key={s.key} className={cn(!s.active && "opacity-60")}>
+                <tr key={s.key} className={cn(!s.live && "opacity-70")}>
                   <Td>
                     <div className="flex items-center gap-3">
                       <div className="bg-paper grid size-10 shrink-0 place-items-center overflow-hidden rounded-lg">
@@ -112,12 +122,23 @@ export function StoresView() {
                   <Td className="text-end tabular-nums">{s.products}</Td>
                   <Td className="text-end tabular-nums">{s.openOrders}</Td>
                   <Td>
-                    <Badge tone={!s.active ? "neutral" : s.openNow ? "success" : "warning"} dot>
-                      {!s.active ? t("off") : s.openNow ? t("openNow") : t("closedNow")}
-                    </Badge>
+                    <button type="button" disabled={!manage} onClick={() => setStatusFor(s)} className="flex flex-col items-start gap-1 text-start disabled:cursor-default" aria-label={tm("changeStatus")}>
+                      <Badge tone={STATUS_TONE[s.status] ?? "neutral"} dot>
+                        {tm(`status.${s.status}`)}
+                      </Badge>
+                      <span className="text-muted text-[12px]">
+                        {s.status === "setup" ? (s.readiness?.ready ? tm("readyToGo") : tm("missingCount", { n: s.readiness?.missing?.length ?? 0 })) : s.live ? (s.openNow ? t("openNow") : t("closedNow")) : s.status === "active" ? tm("companyOff") : tm("outOfApp")}
+                      </span>
+                    </button>
                   </Td>
                   <Td>
                     <div className="flex justify-end gap-1.5">
+                      <Button size="sm" variant="secondary" onClick={() => setBranchesFor(s)} aria-label={tm("branchesOf", { name: s.nameEn })} title={tm("branches")}>
+                        <MapPin className="size-4" aria-hidden />
+                      </Button>
+                      <Button size="sm" variant="secondary" onClick={() => setCategoriesFor(s)} aria-label={tm("categoriesOf", { name: s.nameEn })} title={tm("categories")}>
+                        <FolderTree className="size-4" aria-hidden />
+                      </Button>
                       <Link href={`/shop/delivery?store=${s.key}`} className={buttonVariants({ variant: "secondary", size: "sm" })}>
                         <Truck className="size-4" aria-hidden />
                         {t("delivery")}
@@ -136,12 +157,16 @@ export function StoresView() {
         )}
       </Panel>
       {editing && <StoreDialog item={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
+      {statusFor && <StoreStatusDialog store={statusFor} save={shopService.setStoreStatus} onClose={() => setStatusFor(null)} />}
+      {branchesFor && <BranchesDialog api={martApi} initialStore={branchesFor.key} manage={manage} onClose={() => setBranchesFor(null)} />}
+      {categoriesFor && <StoreCategoriesDialog api={martApi} initialStore={categoriesFor.key} manage={manage} onClose={() => setCategoriesFor(null)} />}
     </>
   );
 }
 
 function StoreDialog({ item, onClose }) {
   const t = useTranslations("shop.stores");
+  const tm = useTranslations("shop.mart");
   const tc = useTranslations("common");
   const locale = useLocale();
   const errorMessage = useErrorMessage();
@@ -168,7 +193,6 @@ function StoreDialog({ item, onClose }) {
     opensAt: item?.opensAt ?? "08:00",
     closesAt: item?.closesAt ?? "22:00",
     sortOrder: String(item?.sortOrder ?? 10),
-    active: item?.active ?? true,
   }));
   const [logo, setLogo] = useState({});
   const [cover, setCover] = useState({});
@@ -196,7 +220,6 @@ function StoreDialog({ item, onClose }) {
         opensAt: v.allDay ? null : v.opensAt,
         closesAt: v.allDay ? null : v.closesAt,
         sortOrder: Number(v.sortOrder) || 0,
-        active: v.active,
         ...(cleany ? {} : { companyId: v.companyId, ...(v.commissionPct.trim() === "" ? {} : { commissionPct: Number(v.commissionPct) }) }),
       };
       const saved = item ? await shopService.saveStore({ key: item.key, ...body }) : await shopService.createStore({ key: v.key.trim().toLowerCase(), ...body });
@@ -249,7 +272,7 @@ function StoreDialog({ item, onClose }) {
             <Input id="st-tar" maxLength={120} value={v.taglineAr} onChange={set("taglineAr")} dir="rtl" />
           </Field>
           <Field label={t("tagsEn")} htmlFor="st-gen" hint={t("tagsHint")}>
-            <Input id="st-gen" value={v.tagsEn} onChange={set("tagsEn")} dir="ltr" placeholder="Groceries, Cleaning" />
+            <Input id="st-gen" value={v.tagsEn} onChange={set("tagsEn")} dir="ltr" placeholder="Cleaning, Tools" />
           </Field>
           <Field label={t("tagsAr")} htmlFor="st-gar">
             <Input id="st-gar" value={v.tagsAr} onChange={set("tagsAr")} dir="rtl" />
@@ -295,11 +318,8 @@ function StoreDialog({ item, onClose }) {
           <Field label={t("sortOrder")} htmlFor="st-sort" hint={t("sortHint")}>
             <Input id="st-sort" type="number" min="0" step="1" inputMode="numeric" value={v.sortOrder} onChange={set("sortOrder")} className="w-28" />
           </Field>
-          <div className="text-ink flex h-9 items-center gap-2 text-[13px]">
-            <Switch checked={v.active} onChange={(on) => setV((x) => ({ ...x, active: on }))} label={t("showInApp")} />
-            {t("showInApp")}
-          </div>
         </div>
+        {!item && <p className="text-muted text-[13px]">{tm("startsInSetup")}</p>}
         <div className="flex flex-wrap items-center justify-end gap-2">
           {item && !cleany && (
             <Button

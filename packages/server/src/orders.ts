@@ -567,11 +567,17 @@ function alreadyDone(move: OrderMove, o: OrderRow) {
 /** The steps that take team members' time: one at a time per company (as new bookings and moves are), so two at once can't both take someone */
 const STAFFING: readonly OrderMove[] = ["accept", "assign", "scheduleVisit"];
 
-/** One step: lock the order, check the step is open, do it, write the timeline */
-async function step<T>(q: Queryable, companyId: string, id: string, move: OrderMove, fn: (o: OrderRow) => Promise<T>): Promise<T | undefined> {
+/**
+ * One step: lock the order, check the step is open, do it, write the timeline. Sent again once done: the order as it
+ * is, unless `same` says the repeat asks for something else (an accept at another time: ALREADY_ACCEPTED)
+ */
+async function step<T>(q: Queryable, companyId: string, id: string, move: OrderMove, fn: (o: OrderRow) => Promise<T>, same?: (o: OrderRow) => void): Promise<T | undefined> {
   const o = await lockOrder(q, companyId, id);
   if (!canOrder(move, o.status)) {
-    if (alreadyDone(move, o)) return undefined;
+    if (alreadyDone(move, o)) {
+      same?.(o);
+      return undefined;
+    }
     throw wrongStep();
   }
   if (STAFFING.includes(move)) await q.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [companyId]);
@@ -628,6 +634,10 @@ export async function acceptOrder(q: Queryable, companyId: string, id: string, a
     await setStatus(q, o.id, "confirmed", "start_at = $3, end_at = $4, time_confirmed_at = now()", [start, end]);
     await addEvent(q, o.id, actor, "status", { status: "confirmed", data: { start: start.toISOString(), end: end.toISOString() } });
     await notifyCustomer(q, o, "booking_confirmed", start);
+  }, (o) => {
+    // Accepted already: the same time is a retry; another one is a change (move the booking for that)
+    if (o.start_at && o.start_at.getTime() !== new Date(body.start).getTime())
+      throw new AppError("ALREADY_ACCEPTED", `Already accepted for ${o.start_at.toISOString()}: move the booking to change the time`);
   });
 }
 

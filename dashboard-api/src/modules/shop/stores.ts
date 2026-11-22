@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { CLEANY_STORE, readShopSettings, STORE_KEY, storeHours } from "@cleany/rules/shop";
+import { CLEANY_STORE, readShopSettings, STORE_KEY, STORE_STATUSES, storeHours, type StoreStatus } from "@cleany/rules/shop";
+import { storeReadiness } from "@cleany/server/mart";
 import { shopOpen, STORE_SELECT, type StoreRow } from "@cleany/server/shop";
 import { audit } from "@/lib/audit";
-import { db, queryOne, queryRows, withTransaction } from "@/lib/db";
+import { db, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { created, ok } from "@/lib/response";
 import { parseBody, route } from "@/middleware/route";
@@ -14,27 +15,38 @@ import { picturesFor } from "@/modules/attachments/attachments.service";
 // order fee (the shop's commission of the products) comes from the company's wallet when it accepts one. A shop's
 // logo and cover: POST /api/v1/attachments (ownerType shop_store, purpose logo or cover, the shop's `uuid`). Its
 // delivery settings: GET / PUT /api/v1/shop/settings?store=…
+//
+// Cleany Mart (step 1): a shop's status is Cleany's to set: setup (a new shop: its company adds its products, branches
+// and categories) -> active (in the app) once it's ready (its company onboarded and active, a branch, a product in
+// stock, a logo) -> suspended (out of the app for now: no new orders, the open ones go on) or closed; its company is
+// told. Its branches and categories: /api/v1/shop/branches, /api/v1/shop/store-categories (modules/shop/mart.ts).
 
 const notFound = () => new AppError("STORE_NOT_FOUND", "This shop doesn't exist");
 
 interface Row extends StoreRow {
   company_kind: string | null;
+  partner_status: string | null;
+  account_status: string | null;
   products: number;
   open_orders: number;
   orders: number;
 }
 
-const SELECT = `SELECT x.*, co2.kind AS company_kind,
+const SELECT = `SELECT x.*, co2.kind AS company_kind, co2.partner_status, co2.account_status,
                        (SELECT count(*)::int FROM shop_products p WHERE p.store_key = x.key AND p.deleted_at IS NULL) AS products,
                        (SELECT count(*)::int FROM shop_orders o WHERE o.store_key = x.key AND o.status NOT IN ('delivered', 'cancelled')) AS open_orders,
                        (SELECT count(*)::int FROM shop_orders o WHERE o.store_key = x.key) AS orders
                   FROM (${STORE_SELECT}) x LEFT JOIN companies co2 ON co2.id = x.run_by`;
 
 async function present(rows: Row[]) {
-  const [pics, on] = await Promise.all([picturesFor("shop_store", rows.map((r) => r.id)), shopOpen(db)]);
+  const [pics, on, ready] = await Promise.all([
+    picturesFor("shop_store", rows.map((r) => r.id)),
+    shopOpen(db),
+    Promise.all(rows.map((r) => storeReadiness(db, r.key))),
+  ]);
   const now = new Date();
-  return rows.map((r) => {
-    const hours = storeHours({ active: on && r.is_active, opensAt: r.opens_at, closesAt: r.closes_at, now });
+  return rows.map((r, i) => {
+    const hours = storeHours({ active: on && r.live, opensAt: r.opens_at, closesAt: r.closes_at, now });
     return {
       /** For its logo and cover (attachments) */
       uuid: r.id,
@@ -42,7 +54,9 @@ async function present(rows: Row[]) {
       key: r.key,
       cleany: r.key === CLEANY_STORE,
       /** The company that runs it (Cleany's own for Cleany's shop) */
-      company: r.run_by ? { id: r.run_by, nameEn: r.company_en, nameAr: r.company_ar, kind: r.company_kind } : null,
+      company: r.run_by
+        ? { id: r.run_by, nameEn: r.company_en, nameAr: r.company_ar, kind: r.company_kind, partnerStatus: r.partner_status, accountStatus: r.account_status }
+        : null,
       nameEn: r.name_en,
       nameAr: r.name_ar,
       taglineEn: r.tagline_en,
@@ -59,8 +73,17 @@ async function present(rows: Row[]) {
       opensAt: r.opens_at,
       closesAt: r.closes_at,
       sortOrder: r.sort_order,
-      active: r.is_active,
-      /** Taking orders now (the Shop switch, the shop on, its hours) */
+      /** setup · active · suspended · closed (Cleany sets it) */
+      status: r.status,
+      statusReason: r.status_reason || null,
+      statusAt: r.status_at?.toISOString() ?? null,
+      /** The status is active (kept for the dashboard's older screens) */
+      active: r.status === "active",
+      /** In the customer app now: active, and its company onboarded and active */
+      live: r.live,
+      /** What it needs before it can be made active (company, branch, products, logo) */
+      readiness: ready[i],
+      /** Taking orders now (the Shop switch, the shop in the app, its hours) */
       openNow: hours.open,
       logo: pics.get(r.id)?.logo ?? null,
       cover: pics.get(r.id)?.cover ?? null,
@@ -82,7 +105,8 @@ async function one(key: string) {
 }
 
 // GET /api/v1/shop/stores -> [{ uuid, key, cleany, company, nameEn, nameAr, taglineEn, taglineAr, promoEn, promoAr, tagsEn, tagsAr, etaMin, etaMax,
-//   minOrder, commissionPct, opensAt, closesAt, sortOrder, active, openNow, logo, cover, products, openOrders, orders, settings }] in the app's order
+//   minOrder, commissionPct, opensAt, closesAt, sortOrder, status, statusReason, statusAt, active, live, readiness, openNow, logo, cover, products,
+//   openOrders, orders, settings }] in the app's order
 export const listRoute = route(async () => ok(await present(await queryRows<Row>(`${SELECT} ORDER BY x.sort_order, x.name_en`))), { permission: "shop.view" });
 
 // GET /api/v1/shop/stores/:key -> the shop
@@ -107,7 +131,13 @@ const fields = {
   opensAt: time.nullable().default(null),
   closesAt: time.nullable().default(null),
   sortOrder: z.number().int().min(0).max(10_000).default(0),
-  active: z.boolean().default(true),
+};
+/** The status (PATCH only: a new shop starts in setup); `active` true/false is kept for older callers: active · suspended */
+const statusFields = {
+  status: z.enum(STORE_STATUSES).optional(),
+  /** Why (suspended or closed): shown to the shop's company */
+  statusReason: z.string().trim().max(500).optional(),
+  active: z.boolean().optional(),
 };
 const createBody = z.object({
   /** The id the app sees: lower-case letters, digits and dashes ("lulu", "al-meera") */
@@ -115,8 +145,9 @@ const createBody = z.object({
   /** The partner company that runs it */
   companyId: z.string().uuid(),
   ...fields,
+  active: z.boolean().optional(),
 });
-const patchBody = z.object({ companyId: z.string().uuid(), ...fields }).partial();
+const patchBody = z.object({ companyId: z.string().uuid(), ...fields }).partial().extend(statusFields);
 
 function check(v: { etaMin?: number | null; etaMax?: number | null; opensAt?: string | null; closesAt?: string | null }) {
   if ((v.etaMin === null) !== (v.etaMax === null)) throw new AppError("VALIDATION_ERROR", "etaMax: Give both delivery times, or neither");
@@ -133,7 +164,8 @@ async function partnerCompany(id: string) {
 }
 
 // POST /api/v1/shop/stores { key, companyId, nameEn, nameAr?, taglineEn?, taglineAr?, promoEn?, promoAr?, tagsEn?, tagsAr?, etaMin?, etaMax?, minOrder?,
-//   commissionPct? (the company's by default), opensAt?, closesAt?, sortOrder?, active? } -> 201 the shop · STORE_KEY_TAKEN · COMPANY_NOT_FOUND
+//   commissionPct? (the company's by default), opensAt?, closesAt?, sortOrder? } -> 201 the shop, in setup (make it active once it's ready)
+//   · STORE_KEY_TAKEN · COMPANY_NOT_FOUND
 export const createRoute = route(
   async ({ req, user }) => {
     const b = await parseBody(req, createBody);
@@ -142,9 +174,9 @@ export const createRoute = route(
     const company = await partnerCompany(b.companyId);
     const pct = b.commissionPct ?? Number(company.commission_pct);
     await queryOne(
-      `INSERT INTO shop_stores (key, company_id, name_en, name_ar, tagline_en, tagline_ar, promo_en, promo_ar, tags_en, tags_ar, eta_min, eta_max, min_order, commission_pct, opens_at, closes_at, sort_order, is_active)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
-      [b.key, company.id, b.nameEn, b.nameAr, b.taglineEn, b.taglineAr, b.promoEn, b.promoAr, b.tagsEn, b.tagsAr, b.etaMin, b.etaMax, b.minOrder, pct, b.opensAt, b.closesAt, b.sortOrder, b.active],
+      `INSERT INTO shop_stores (key, company_id, name_en, name_ar, tagline_en, tagline_ar, promo_en, promo_ar, tags_en, tags_ar, eta_min, eta_max, min_order, commission_pct, opens_at, closes_at, sort_order, status, status_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, 'setup', now())`,
+      [b.key, company.id, b.nameEn, b.nameAr, b.taglineEn, b.taglineAr, b.promoEn, b.promoAr, b.tagsEn, b.tagsAr, b.etaMin, b.etaMax, b.minOrder, pct, b.opensAt, b.closesAt, b.sortOrder],
     );
     await audit(req, user.id, { action: "shop_store.create", entityType: "shop_store", entityId: b.key, summary: `${b.nameEn} · run by ${company.name_en} · ${pct}% fee` });
     return created(await one(b.key));
@@ -152,8 +184,8 @@ export const createRoute = route(
   { permission: "shop.manage" },
 );
 
-// PATCH /api/v1/shop/stores/:key { any of the fields, companyId? } -> the shop · STORE_HAS_ORDERS (another company, once it has orders)
-//   · CLEANY_STORE (Cleany's shop stays Cleany's company's)
+// PATCH /api/v1/shop/stores/:key { any of the fields, companyId?, status?, statusReason? } -> the shop · STORE_HAS_ORDERS (another company, once it
+//   has orders) · CLEANY_STORE (Cleany's shop stays Cleany's company's) · STORE_NOT_READY { missing } (made active before it's ready)
 export const updateRoute = route<{ key: string }>(
   async ({ req, params, user }) => {
     const b = await parseBody(req, patchBody);
@@ -186,12 +218,23 @@ export const updateRoute = route<{ key: string }>(
       ["opens_at", b.opensAt],
       ["closes_at", b.closesAt],
       ["sort_order", b.sortOrder],
-      ["is_active", b.active],
     ];
+    const status: StoreStatus | undefined = b.status ?? (b.active === undefined ? undefined : b.active ? "active" : "suspended");
+    const moved = status !== undefined && status !== cur.status;
+    if (moved && status === "active") {
+      const ready = await storeReadiness(db, cur.key);
+      if (!ready.ready) throw new AppError("STORE_NOT_READY", `Not ready to be active: ${ready.missing.join(", ")}`, 400, { missing: ready.missing });
+    }
+    if (moved) cols.push(["status", status], ["status_at", new Date()], ["status_reason", status === "active" ? "" : (b.statusReason ?? "")]);
+    else if (b.statusReason !== undefined) cols.push(["status_reason", b.statusReason]);
     const set = cols.filter(([, v]) => v !== undefined);
-    if (set.length) await queryOne(`UPDATE shop_stores SET ${set.map(([c], i) => `${c} = $${i + 2}`).join(", ")} WHERE key = $1`, [cur.key, ...set.map(([, v]) => v)]);
+    await withTransaction(async (tx) => {
+      if (set.length) await tx.query(`UPDATE shop_stores SET ${set.map(([c], i) => `${c} = $${i + 2}`).join(", ")} WHERE key = $1`, [cur.key, ...set.map(([, v]) => v)]);
+      // Its company is told (its bell and the Team app)
+      if (moved && !cur.cleany && cur.company) await tellCompany(tx, cur.company.id, cur, status!, b.statusReason ?? "");
+    });
     const changed = [
-      b.active === undefined || b.active === cur.active ? null : b.active ? "on" : "off",
+      moved ? `${cur.status} → ${status}${b.statusReason ? ` (${b.statusReason})` : ""}` : null,
       b.commissionPct === undefined || b.commissionPct === cur.commissionPct || cur.cleany ? null : `fee ${cur.commissionPct}% → ${b.commissionPct}%`,
     ].filter(Boolean);
     await audit(req, user.id, { action: "shop_store.update", entityType: "shop_store", entityId: cur.key, summary: [b.nameEn ?? cur.nameEn, ...changed].join(" · ") });
@@ -199,6 +242,26 @@ export const updateRoute = route<{ key: string }>(
   },
   { permission: "shop.manage" },
 );
+
+/** The shop's company told its shop's new status (its bell; the Team app's push) */
+async function tellCompany(tx: Queryable, companyId: string, store: { key: string; nameEn: string; nameAr: string }, status: StoreStatus, reason: string) {
+  const name = { en: store.nameEn, ar: store.nameAr || store.nameEn };
+  const why = { en: reason ? ` ${reason}` : "", ar: reason ? ` ${reason}` : "" };
+  const text = {
+    setup: { title: { en: "Shop back in setup", ar: "المتجر قيد الإعداد" }, body: { en: `${name.en} is out of the Cleany app while it's set up.${why.en}`, ar: `${name.ar} خارج تطبيق كليني أثناء إعداده.${why.ar}` } },
+    active: { title: { en: "Your shop is live", ar: "متجرك متاح الآن" }, body: { en: `${name.en} is in the Cleany app and takes orders.`, ar: `${name.ar} متاح في تطبيق كليني ويستقبل الطلبات.` } },
+    suspended: { title: { en: "Shop suspended", ar: "تم إيقاف المتجر مؤقتًا" }, body: { en: `${name.en} is out of the Cleany app for now: no new orders, the open ones go on.${why.en}`, ar: `${name.ar} خارج تطبيق كليني مؤقتًا: لا طلبات جديدة، وتستمر الطلبات الحالية.${why.ar}` } },
+    closed: { title: { en: "Shop closed", ar: "تم إغلاق المتجر" }, body: { en: `${name.en} is closed on Cleany: no new orders, the open ones go on.${why.en}`, ar: `${name.ar} مغلق على كليني: لا طلبات جديدة، وتستمر الطلبات الحالية.${why.ar}` } },
+  }[status];
+  await tx.query(`INSERT INTO company_notices (company_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, 'shop_status', $2, $3, $4, $5, $6)`, [
+    companyId,
+    text.title.en,
+    text.title.ar,
+    text.body.en,
+    text.body.ar,
+    JSON.stringify({ store: store.key, status }),
+  ]);
+}
 
 // DELETE /api/v1/shop/stores/:key -> { ok } (gone from the app: its products off and out of the baskets; its orders kept)
 //   · STORE_BUSY (orders still under way) · CLEANY_STORE
@@ -208,7 +271,7 @@ export const removeRoute = route<{ key: string }>(
     if (cur.cleany) throw new AppError("CLEANY_STORE", "Cleany's shop can't be removed: switch it off instead");
     if (cur.openOrders > 0) throw new AppError("STORE_BUSY", "This shop has orders under way");
     await withTransaction(async (tx) => {
-      await tx.query(`UPDATE shop_stores SET deleted_at = now(), is_active = false WHERE key = $1`, [cur.key]);
+      await tx.query(`UPDATE shop_stores SET deleted_at = now(), status = 'closed', status_at = now() WHERE key = $1`, [cur.key]);
       await tx.query(`UPDATE shop_products SET is_active = false WHERE store_key = $1`, [cur.key]);
       await tx.query(`DELETE FROM shop_cart_lines l USING shop_products p WHERE p.id = l.product_id AND p.store_key = $1`, [cur.key]);
     });

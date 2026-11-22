@@ -404,6 +404,24 @@ the whole address. `isDefault: true` makes it the default (the earlier one stops
   `history[]`, `mapUrl` (also on `/track`) and each item's `category`; `GET /shop/delivery` → `visit.endAt` and
   `address`; cancelling needs no body.
 
+### 4.13 Cleany Mart: the shops, a shop's page, its branches
+
+The Shop tab is **Cleany Mart** (docs/mart/README.md): Cleany's own shop first, with the big banner, then partner
+companies' shops, each with its own categories and products. One shop per basket.
+
+- **The Mart page:** `GET /shop/mart` → `title` and `intro` (set in the dashboard, both languages), `featured` (Cleany's
+  shop as `GET /shop/stores` shows it: its `cover`, `tagline` and `promo` make the banner; null when it's off),
+  `stores` (the others, "Companies & stores"), `shopOn`. `GET /shop/stores` still lists them all, Cleany's first.
+- **Only shops in the app** are listed: active, and their company onboarded and active. A suspended or closed shop
+  disappears from the lists, its page answers `STORE_NOT_FOUND`, its products leave baskets' totals; the customer's
+  past and open orders from it still show.
+- **Delivery areas:** a shop delivers from its branches; `?area=` (the chosen address's area key) on `/shop/stores`
+  and `/shop/mart` gives each shop `deliversHere` (null without `area`): grey out the ones that don't. Checkout refuses
+  with `NOT_DELIVERED_HERE` when none of its branches covers the address's area; the order shows `branch { name }`.
+- **A shop's page:** `GET /shop?store=…`: `categories` are the shop's own, in its order, each with `subcategories`
+  (`{ id, name, products }`, only the ones with products); `&subcategory=<id>` lists that subcategory's products;
+  each product has `subcategory` (`{ id, name }` or null).
+
 ## 5. The Partner app
 
 ### 5.1 The admin: a normal service
@@ -901,6 +919,17 @@ is whole hours or days; a material's `qty` may have decimals (P25). Arabic: a te
 still owed stays in Past with its balance) and `createdAt` (P23, P20). `/services`: each service's and catalogue
 type's `icon` (P21). Documented: money in QAR and times in UTC shown in Qatar time (P21); accepting once the
 customer's days have passed (P22); `login.employeeId` on `/team` (P28).
+
+### Cleany Mart, delivery 1: branches, a shop's status and its own categories (22 November)
+
+The App API: `GET /shop/mart` (the Mart page), `?area=` and `deliversHere` on the shops, a shop's own categories in
+its order with `subcategories`, `?subcategory=`, products' `subcategory`, `NOT_DELIVERED_HERE` at checkout and the
+order's `branch` (§4.13). Only shops in the app are listed. The Companies API (the company dashboard; the Team app can
+use the same): `GET /shop/stores` (each shop's status and what it still needs), `/shop/branches`, `/shop/areas`,
+`/shop/store-categories`, `/shop/subcategories`, products' `subcategory`, shop orders' `branch` and `?branch=`;
+`GET /me` → `company.stores[].status`. A repeated accept at another time answers `ALREADY_ACCEPTED` (it used to
+answer success without changing anything). The sample shop "Sidra Mart" sells cleaning supplies only (its "Groceries"
+tag is gone) and has a main branch in Al Sadd delivering everywhere.
 
 ## 9. What comes next
 

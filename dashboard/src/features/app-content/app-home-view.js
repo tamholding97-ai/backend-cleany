@@ -26,6 +26,8 @@ const TEXTS = [
   ["brandLine", 80],
   ["welcomeTitle", 60],
   ["welcomeText", 200],
+  ["martTitle", 40],
+  ["martIntro", 160],
 ];
 
 const pick = (locale, en, ar) => (locale === "ar" ? ar || en : en);

@@ -65,6 +65,8 @@ const listQuery = z.object({
   day: z.preprocess(blank, z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()),
   /** Only this shop's orders (a company with several shops) */
   store: z.preprocess(blank, z.string().trim().toLowerCase().max(40).optional()),
+  /** Only the orders going out from this branch (Mart; its id) */
+  branch: z.preprocess(blank, z.string().uuid().optional()),
   page: z.preprocess(blank, z.coerce.number().int().min(1).default(1)),
   pageSize: z.preprocess(blank, z.coerce.number().int().min(1).max(50).default(20)),
 });
@@ -81,6 +83,8 @@ function row(r: ShopOrderRow, storeLogos: Logos) {
     ref: o.ref,
     /** The shop the items come from */
     store: { id: o.store.key, nameEn: o.store.nameEn, nameAr: o.store.nameAr, logo: storeLogos.get(o.store.uuid) ?? null },
+    /** The branch it goes out from (Mart; null: the shop has no branches) */
+    branch: o.branch,
     status: o.status,
     tab: shopOrderTab(o.status),
     // The number to call for this order: the one the customer gave for it, or their own
@@ -95,16 +99,16 @@ function row(r: ShopOrderRow, storeLogos: Logos) {
   };
 }
 
-// GET /api/v1/shop/orders?tab=new|current|past&q&day&page&pageSize -> { orders, counts: { new, current, past }, total, page, pageSize, pages }
+// GET /api/v1/shop/orders?tab=new|current|past&q&day&store&branch&page&pageSize -> { orders, counts: { new, current, past }, total, page, pageSize, pages }
 export const listRoute = route(
   async ({ req, user }) => {
     const q = parseQuery(req, listQuery);
     const like = q.q ? `%${q.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null;
-    const where = `${ORDER_COMPANY_SQL} = $3 AND ($4::text IS NULL OR o.store_key = $4)
+    const where = `${ORDER_COMPANY_SQL} = $3 AND ($4::text IS NULL OR o.store_key = $4) AND ($5::uuid IS NULL OR o.branch_id = $5)
       AND ($1::text IS NULL OR o.ref ILIKE $1 OR m.name ILIKE $1 OR m.phone ILIKE $1 OR o.contact_phone ILIKE $1) AND ($2::date IS NULL OR o.delivery_day = $2::date)`;
-    const values = [like, q.day ?? null, user.companyId, q.store ?? null];
+    const values = [like, q.day ?? null, user.companyId, q.store ?? null, q.branch ?? null];
     const [rows, counts] = await Promise.all([
-      queryRows<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE ${where} AND ${TAB_SQL[q.tab]} ORDER BY ${ORDER_SQL[q.tab]} LIMIT $5 OFFSET $6`, [...values, q.pageSize, (q.page - 1) * q.pageSize]),
+      queryRows<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE ${where} AND ${TAB_SQL[q.tab]} ORDER BY ${ORDER_SQL[q.tab]} LIMIT $6 OFFSET $7`, [...values, q.pageSize, (q.page - 1) * q.pageSize]),
       queryOne<Record<ShopOrderTab, number>>(
         `SELECT ${SHOP_ORDER_TABS.map((t) => `count(*) FILTER (WHERE ${TAB_SQL[t]})::int AS ${t}`).join(", ")}
            FROM shop_orders o JOIN shop_stores ss ON ss.key = o.store_key JOIN members m ON m.id = o.member_id WHERE ${where}`,

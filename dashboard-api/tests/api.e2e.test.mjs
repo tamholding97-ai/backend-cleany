@@ -651,6 +651,41 @@ describe("Cleany Shop: products & stock, delivery & drivers, orders", () => {
     expectError(await call("GET", `/api/v1/shop/products/${made.id}`, { token }), 400, "PRODUCT_NOT_FOUND");
   });
 
+  test("[m1] Cleany Mart: Cleany's category list, a shop's branches (the first is the main one) and its own categories with subcategories", async () => {
+    // Cleany's list: a category added, then removed while no product was ever in it
+    const cat = data(await call("POST", "/api/v1/shop/categories", { token, body: { nameEn: `E2E Floor Care ${unique()}`, nameAr: "العناية بالأرضيات", icon: "brush" } }), 201);
+    assert.match(cat.key, /^e2e_floor_care_/);
+    expectError(await call("POST", "/api/v1/shop/categories", { token, body: { key: cat.key, nameEn: "Again" } }), 400, "CATEGORY_KEY_TAKEN");
+    data(await call("DELETE", `/api/v1/shop/categories/${cat.key}`, { token }));
+    const used = data(await call("GET", "/api/v1/shop/categories", { token })).find((c) => c.products > 0);
+    expectError(await call("DELETE", `/api/v1/shop/categories/${used.key}`, { token }), 400, "CATEGORY_IN_USE");
+    // Cleany's own shop: its branches, its categories (every one of Cleany's list, as before)
+    const areas = data(await call("GET", "/api/v1/shop/areas", { token }));
+    assert.ok(areas.some((a) => a.key === "al_sadd"));
+    const b1 = data(await call("POST", "/api/v1/shop/branches", { token, body: { store: "cleany", nameEn: "E2E Branch", area: "al_sadd", phone: "4400 1234", zones: ["al_sadd", "al_waab"], opensAt: "08:00", closesAt: "20:00" } }), 201);
+    try {
+      assert.deepEqual([b1.main, b1.phone, b1.zones.map((z) => z.key), b1.area.key], [true, "+97444001234", ["al_sadd", "al_waab"], "al_sadd"]);
+      expectError(await call("POST", "/api/v1/shop/branches", { token, body: { store: "cleany", nameEn: "X", location: { lat: 48.85, lng: 2.35 } } }), 400, "VALIDATION_ERROR");
+      expectError(await call("POST", "/api/v1/shop/branches", { token, body: { store: "cleany", nameEn: "X", zones: ["nowhere"] } }), 400, "AREA_NOT_FOUND");
+      expectError(await call("POST", "/api/v1/shop/branches", { token, body: { store: "cleany", nameEn: "X", opensAt: "08:00" } }), 400, "VALIDATION_ERROR");
+      const b2 = data(await call("POST", "/api/v1/shop/branches", { token, body: { store: "cleany", nameEn: "E2E Branch 2", main: true } }), 201);
+      const both = data(await call("GET", "/api/v1/shop/branches?store=cleany", { token }));
+      assert.deepEqual(both.filter((b) => b.main).map((b) => b.id), [b2.id], "one main branch");
+      data(await call("DELETE", `/api/v1/shop/branches/${b2.id}`, { token }));
+      assert.equal(data(await call("GET", "/api/v1/shop/branches?store=cleany", { token })).find((b) => b.id === b1.id).main, true, "the next one is the main one again");
+    } finally {
+      data(await call("DELETE", `/api/v1/shop/branches/${b1.id}`, { token }));
+    }
+    const view = data(await call("GET", "/api/v1/shop/store-categories", { token }));
+    assert.equal(view.store, "cleany");
+    assert.ok(view.categories.length >= 6 && view.categories.every((c) => c.chosen));
+    const sub = data(await call("POST", "/api/v1/shop/subcategories", { token, body: { store: "cleany", category: view.categories[0].key, nameEn: "E2E Sub" } }), 201);
+    assert.equal(data(await call("PATCH", `/api/v1/shop/subcategories/${sub.id}`, { token, body: { nameEn: "E2E Sub 2" } })).nameEn, "E2E Sub 2");
+    assert.ok(data(await call("GET", "/api/v1/shop/store-categories", { token })).categories[0].subcategories.some((x) => x.id === sub.id));
+    data(await call("DELETE", `/api/v1/shop/subcategories/${sub.id}`, { token }));
+    expectError(await call("PATCH", `/api/v1/shop/subcategories/${sub.id}`, { token, body: { nameEn: "Gone" } }), 400, "SUBCATEGORY_NOT_FOUND");
+  });
+
   test("shops (C170): Cleany's first; a partner shop added for a company, its own delivery settings, a product in it, changed, removed", async () => {
     const shops = data(await call("GET", "/api/v1/shop/stores", { token }));
     assert.deepEqual([shops[0].key, shops[0].cleany, shops[0].settings], ["cleany", true, null]);
@@ -660,8 +695,14 @@ describe("Cleany Shop: products & stock, delivery & drivers, orders", () => {
     const key = `e2e-${unique()}`.toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 40);
     expectError(await call("POST", "/api/v1/shop/stores", { token, body: { key: "cleany", companyId: najma.id, nameEn: "X" } }), 400, "STORE_KEY_TAKEN");
     expectError(await call("POST", "/api/v1/shop/stores", { token, body: { key, companyId: najma.id, nameEn: "X", opensAt: "08:00" } }), 400, "VALIDATION_ERROR");
-    const made = data(await call("POST", "/api/v1/shop/stores", { token, body: { key, companyId: najma.id, nameEn: "E2E Mart", tagsEn: ["Groceries"], etaMin: 30, etaMax: 45, minOrder: 25, opensAt: "08:00", closesAt: "22:00" } }), 201);
+    const made = data(await call("POST", "/api/v1/shop/stores", { token, body: { key, companyId: najma.id, nameEn: "E2E Mart", tagsEn: ["Cleaning"], etaMin: 30, etaMax: 45, minOrder: 25, opensAt: "08:00", closesAt: "22:00" } }), 201);
     assert.deepEqual([made.key, made.company.id, made.minOrder, made.opensAt, made.products], [key, najma.id, 25, "08:00", 0]);
+    // Cleany Mart: a new shop starts in setup, out of the app, until it's ready
+    assert.deepEqual([made.status, made.live, made.active], ["setup", false, false]);
+    assert.ok(["branch", "products", "logo"].every((k) => made.readiness.missing.includes(k)));
+    const early = await call("PATCH", `/api/v1/shop/stores/${key}`, { token, body: { status: "active" } });
+    expectError(early, 400, "STORE_NOT_READY");
+    assert.ok(early.body.details.missing.includes("branch"));
     assert.equal(typeof made.commissionPct, "number");
     const settings = data(await call("GET", `/api/v1/shop/settings?store=${key}`, { token }));
     const saved = data(await call("PUT", `/api/v1/shop/settings?store=${key}`, { token, body: { ...settings.settings, fee: 7, freeOver: 80 } }));
@@ -673,7 +714,9 @@ describe("Cleany Shop: products & stock, delivery & drivers, orders", () => {
     expectError(await call("POST", "/api/v1/shop/products", { token, body: { store: key, category: cats[0].key, nameEn: "E2E", price: 8, wasPrice: 6 } }), 400, "VALIDATION_ERROR");
     assert.ok(data(await call("GET", `/api/v1/shop/products?store=${key}`, { token })).items.every((x) => x.store.key === key));
     const changed = data(await call("PATCH", `/api/v1/shop/stores/${key}`, { token, body: { active: false, commissionPct: 12 } }));
-    assert.deepEqual([changed.active, changed.commissionPct, changed.products], [false, 12, 1]);
+    assert.deepEqual([changed.active, changed.status, changed.commissionPct, changed.products], [false, "suspended", 12, 1]);
+    const closed = data(await call("PATCH", `/api/v1/shop/stores/${key}`, { token, body: { status: "closed", statusReason: "E2E" } }));
+    assert.deepEqual([closed.status, closed.statusReason, closed.live], ["closed", "E2E", false]);
     expectError(await call("DELETE", "/api/v1/shop/stores/cleany", { token }), 400, "CLEANY_STORE");
     data(await call("DELETE", `/api/v1/shop/stores/${key}`, { token }));
     expectError(await call("GET", `/api/v1/shop/stores/${key}`, { token }), 400, "STORE_NOT_FOUND");
