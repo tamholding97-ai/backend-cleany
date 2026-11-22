@@ -1,9 +1,10 @@
-import { companyFetch } from "@/lib/company-api-client";
+import { companyBlob, companyFetch } from "@/lib/company-api-client";
 
 // A partner shop's products and stock in its company dashboard → Shop (partner-api/src/modules/shop/products.ts, C170).
 // Photos come as { small, medium, large }: shown like the main dashboard's ({ urls }).
 
-const withUrls = (p) => (p ? { ...p, photo: p.photo ? { id: null, urls: p.photo } : null } : p);
+const urls = ({ id = null, small, medium, large }) => ({ id, urls: { small, medium, large } });
+const withUrls = (p) => (p ? { ...p, photo: p.photo ? urls(p.photo) : null, gallery: (p.gallery ?? []).map(urls) } : p);
 const form = (file) => {
   const body = new FormData();
   body.append("file", file);
@@ -27,6 +28,21 @@ export const companyShopService = {
   moveStock: async ({ id, ...body }) => withUrls(await companyFetch(`/api/v1/shop/products/${id}/stock`, { method: "POST", body })),
   uploadPhoto: ({ id, file }) => companyFetch(`/api/v1/shop/products/${id}/photo`, { method: "POST", body: form(file) }),
   removePhoto: (id) => companyFetch(`/api/v1/shop/products/${id}/photo`, { method: "DELETE" }),
+  // Cleany Mart step 2: up to 5 more photos, the import (a file checked first, then applied)
+  addGalleryPhoto: async ({ id, file }) => withUrls(await companyFetch(`/api/v1/shop/products/${id}/gallery`, { method: "POST", body: form(file) })),
+  removeGalleryPhoto: async ({ id, photoId }) => withUrls(await companyFetch(`/api/v1/shop/products/${id}/gallery/${photoId}`, { method: "DELETE" })),
+  importTemplate: async () => {
+    const url = URL.createObjectURL(await companyBlob("/api/v1/shop/products/import-template"));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "cleany-mart-products.csv";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  },
+  // -> { store, applied, summary: { rows, create, update, errors }, rows }
+  importProducts: ({ store, apply, file }) => companyFetch("/api/v1/shop/products/import", { method: "POST", body: form(file), query: { store, apply: String(apply) } }),
 
   // Cleany Mart: where each of its shops stands (status, what's missing), its branches, own categories and subcategories
   myStores: () => companyFetch("/api/v1/shop/stores"),

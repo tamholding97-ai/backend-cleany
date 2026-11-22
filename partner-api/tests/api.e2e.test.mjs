@@ -1210,3 +1210,206 @@ describe("[m1] Cleany Mart: a new partner shop in setup, its branches and own ca
     }
   });
 });
+
+describe("[m2] Cleany Mart: sizes and packs, more photos, each branch's stock, an import from Excel or CSV, Cleany's review", () => {
+  test("a product's details and its sizes; photos; stock kept per branch (a removed branch's goes to the main one); a file imported after its preview; Cleany approves, turns down and hides", async (t) => {
+    if (!ADMIN.password) return t.skip("set DASHBOARD_API_URL, ADMIN_EMAIL and ADMIN_PASSWORD to add the shop");
+    const admin = data(await team("POST", "/api/v1/auth/login", { body: ADMIN })).accessToken;
+    const marjanId = "5a1d0000-0000-4000-8000-000000000002";
+    const stamp = Date.now().toString(36);
+    const key = `e2e-m2-${stamp}`;
+    data(await team("POST", "/api/v1/shop/stores", { token: admin, body: { key, companyId: marjanId, nameEn: "E2E Marjan Mart" } }), 201);
+    const marjan = data(await call("POST", "/api/v1/auth/login", { body: { email: "hello@marjan.qa", password: "cleany123" } })).accessToken;
+    const product = (body, status = 201) => call("POST", "/api/v1/shop/products", { token: marjan, body: { store: key, category: "cleaning_solutions", ...body } }).then((r) => (status ? data(r, status) : r));
+    const stock = (id, body) => call("POST", `/api/v1/shop/products/${id}/stock`, { token: marjan, body });
+    const one = async (id) => data(await call("GET", `/api/v1/shop/products/${id}`, { token: marjan }));
+    try {
+      // The details: brand, unit, SKU (one per shop, any case), barcode, warnings, the safety data sheet, a limit per order
+      const small = await product({ nameEn: "E2E Floor Cleaner", sizeEn: "1 L", price: 12, stock: 6, sku: `FC1-${stamp}`, barcode: "6281000000017", brandEn: "Sparkle", brandAr: "سباركل", unit: "bottle", warningEn: "Keep away from children.", warningAr: "يحفظ بعيدًا عن الأطفال.", sdsUrl: "https://example.com/fc.pdf", maxPerOrder: 4 });
+      assert.deepEqual([small.sku, small.unit, small.brandAr, small.maxPerOrder, small.sdsUrl, small.group, small.review], [`FC1-${stamp}`, "bottle", "سباركل", 4, "https://example.com/fc.pdf", null, { status: "approved", note: null }]);
+      expectError(await product({ nameEn: "Again", price: 1, sku: `fc1-${stamp}` }, 0), 400, "SKU_TAKEN");
+      expectError(await product({ nameEn: "X", price: 1, unit: "gallon" }, 0), 400, "VALIDATION_ERROR");
+      expectError(await product({ nameEn: "X", price: 1, sdsUrl: "http://example.com/fc.pdf" }, 0), 400, "VALIDATION_ERROR");
+      // Another size of it: one group
+      const big = await product({ nameEn: "E2E Floor Cleaner", sizeEn: "5 L", price: 45, stock: 2, sku: `FC5-${stamp}`, variantOf: small.id });
+      assert.ok(big.group);
+      assert.deepEqual((await one(small.id)).variants.map((v) => [v.id, v.sizeEn, v.price]), [[big.id, "5 L", 45]]);
+      assert.equal((await one(small.id)).group, big.group);
+      // Another company's (Cleany's team looks them up: no more sign-ins for Sidra)
+      const theirs = data(await team("GET", "/api/v1/shop/products?store=sidra-mart", { token: admin })).items[0];
+      expectError(await product({ nameEn: "X", price: 1, variantOf: theirs.id }, 0), 400, "VARIANT_NOT_FOUND");
+      const alone = data(await call("PATCH", `/api/v1/shop/products/${big.id}`, { token: marjan, body: { leaveGroup: true } }));
+      assert.equal(alone.group, null);
+      assert.deepEqual([(await one(small.id)).group, (await one(small.id)).variants], [null, []], "one left alone isn't a group");
+      data(await call("PATCH", `/api/v1/shop/products/${small.id}`, { token: marjan, body: { sku: `FC1-${stamp}`, price: 12 } }), 200);
+      // More photos: up to 5, each removable
+      const photo = () => ({ file: { body: png(320, 320), type: "image/png", name: "p.png" } });
+      let p = data(await upload("POST", `/api/v1/shop/products/${small.id}/gallery`, { token: marjan, files: photo() }));
+      assert.equal(p.gallery.length, 1);
+      p = data(await call("DELETE", `/api/v1/shop/products/${small.id}/gallery/${p.gallery[0].id}`, { token: marjan }));
+      assert.equal(p.gallery.length, 0);
+      expectError(await call("DELETE", `/api/v1/shop/products/${small.id}/gallery/${randomUUID()}`, { token: marjan }), 400, "PICTURE_NOT_FOUND");
+      for (let i = 0; i < 5; i++) p = data(await upload("POST", `/api/v1/shop/products/${small.id}/gallery`, { token: marjan, files: photo() }));
+      assert.equal(p.gallery.length, 5);
+      expectError(await upload("POST", `/api/v1/shop/products/${small.id}/gallery`, { token: marjan, files: photo() }), 400, "TOO_MANY_PHOTOS");
+
+      // Each branch's stock: the first branch takes the stock there is; a delivery to the second; a removed branch's goes to the main one
+      const a = data(await call("POST", "/api/v1/shop/branches", { token: marjan, body: { store: key, nameEn: "E2E Old Airport", area: "old_airport" } }), 201);
+      const b = data(await call("POST", "/api/v1/shop/branches", { token: marjan, body: { store: key, nameEn: "E2E Al Waab", area: "al_waab" } }), 201);
+      assert.deepEqual((await one(small.id)).branches.map((x) => [x.id, x.main, x.stock]), [[a.id, true, 6], [b.id, false, 0]]);
+      p = data(await stock(small.id, { reason: "received", qty: 4, branch: b.id, note: "E2E delivery" }));
+      assert.deepEqual([p.stock, p.branches.map((x) => x.stock), p.moves[0].branch.nameEn], [10, [6, 4], "E2E Al Waab"]);
+      expectError(await stock(small.id, { reason: "damaged", qty: 5, branch: b.id }), 400, "OUT_OF_STOCK");
+      p = data(await stock(small.id, { reason: "count", qty: 2 }));
+      assert.deepEqual([p.stock, p.branches.map((x) => x.stock)], [6, [2, 4]], "no branch: the main one");
+      const [sidraBranch] = data(await team("GET", "/api/v1/shop/branches?store=sidra-mart", { token: admin }));
+      expectError(await stock(small.id, { reason: "received", qty: 1, branch: sidraBranch.id }), 400, "BRANCH_NOT_FOUND");
+      data(await call("DELETE", `/api/v1/shop/branches/${b.id}`, { token: marjan }));
+      p = await one(small.id);
+      assert.deepEqual([p.stock, p.branches.map((x) => [x.id, x.stock]), p.moves[0].reason, p.moves[0].change], [6, [[a.id, 6]], "transfer", 4]);
+
+      // An import: the template, then a file checked (nothing saved) and applied (the rows that are fine)
+      const tpl = await fetch(`${API_URL}/api/v1/shop/products/import-template`, { headers: { Authorization: `Bearer ${marjan}` } });
+      assert.match(tpl.headers.get("content-type"), /text\/csv/);
+      const raw = Buffer.from(await tpl.arrayBuffer());
+      assert.deepEqual([...raw.subarray(0, 3)], [0xef, 0xbb, 0xbf], "a byte-order mark: Excel opens it as UTF-8 (Arabic)");
+      assert.match(raw.toString("utf8"), /^\uFEFFsku,group,name_en,/);
+      const csv = [
+        "SKU,Group,Name (English),name_ar,category,size_en,unit,brand,price,stock,max_per_order,subcategory",
+        `GC1-${stamp},glass-${stamp},E2E Glass Cleaner,منظف الزجاج,Cleaning Solutions,500 ml,bottle,Shine,9.5,20,,E2E Sprays`,
+        `GC2-${stamp},glass-${stamp},E2E Glass Cleaner,منظف الزجاج,cleaning_solutions,1 L,Bottle,Shine,15,12,6,E2E Sprays`,
+        "",
+        `FC1-${stamp},,,,,,,,13,9,,`,
+        `BAD-${stamp},,E2E Bad Row,,no_such_category,,,,abc,,,`,
+      ].join("\r\n");
+      const file = (body, name = "products.csv", type = "text/csv") => ({ file: { body: Buffer.from(body), type, name } });
+      const preview = data(await upload("POST", `/api/v1/shop/products/import?store=${key}`, { token: marjan, files: file(csv) }));
+      assert.deepEqual([preview.applied, preview.summary], [false, { rows: 4, create: 2, update: 1, errors: 1 }]);
+      assert.deepEqual(preview.rows.map((r) => [r.line, r.action, r.errors.length > 0]), [[2, "create", false], [3, "create", false], [5, "update", false], [6, "create", true]], "the lines as the file numbers them (an empty one skipped)");
+      assert.ok(preview.rows[3].errors.some((e) => e.startsWith("category")) && preview.rows[3].errors.some((e) => e.startsWith("price")));
+      assert.equal(data(await call("GET", `/api/v1/shop/products?store=${key}&q=Glass`, { token: marjan })).total, 0, "a preview saves nothing");
+      const done = data(await upload("POST", `/api/v1/shop/products/import?store=${key}&apply=true`, { token: marjan, files: file(csv) }));
+      assert.deepEqual([done.applied, done.summary.create, done.summary.update], [true, 2, 1]);
+      const glass = data(await call("GET", `/api/v1/shop/products?store=${key}&q=Glass`, { token: marjan })).items;
+      assert.equal(glass.length, 2);
+      assert.equal(new Set(glass.map((g) => g.group)).size, 1, "one group: two sizes");
+      assert.ok(glass.every((g) => g.subcategory?.nameEn === "E2E Sprays" && g.brandEn === "Shine" && g.unit === "bottle"));
+      assert.equal(new Set(glass.map((g) => g.subcategory.id)).size, 1, "the new subcategory made once");
+      assert.deepEqual(glass.map((g) => [g.sizeEn, g.price, g.stock, g.maxPerOrder]).sort(), [["1 L", 15, 12, 6], ["500 ml", 9.5, 20, null]]);
+      p = await one(small.id);
+      assert.deepEqual([p.price, p.stock, p.moves[0].reason], [13, 9, "count"], "an SKU the shop has: changed, its stock counted");
+      // The same from an Excel file (shared and inline strings, numbers)
+      const book = xlsx([
+        ["sku", "name_en", "category", "price", "stock", "active"],
+        [`MOP-${stamp}`, "E2E Excel Mop", "cleaning_tools", 25, 3, "yes"],
+      ]);
+      const fromExcel = data(await upload("POST", `/api/v1/shop/products/import?store=${key}&apply=true`, { token: marjan, files: file(book, "products.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") }));
+      assert.deepEqual([fromExcel.summary, fromExcel.rows[0].line], [{ rows: 1, create: 1, update: 0, errors: 0 }, 2]);
+      const mop = data(await call("GET", `/api/v1/shop/products?store=${key}&q=MOP-${stamp}`, { token: marjan })).items;
+      assert.deepEqual(mop.map((m) => [m.nameEn, m.price, m.stock, m.category.key]), [["E2E Excel Mop", 25, 3, "cleaning_tools"]], "found by its SKU");
+      expectError(await upload("POST", `/api/v1/shop/products/import?store=${key}`, { token: marjan, files: file("colour,weight\r\nred,2") }), 400, "IMPORT_NO_HEADER");
+      expectError(await upload("POST", `/api/v1/shop/products/import?store=${key}`, { token: marjan, files: file("sku,name_en,price\r\n") }), 400, "IMPORT_EMPTY");
+      expectError(await upload("POST", `/api/v1/shop/products/import?store=sidra-mart`, { token: marjan, files: file(csv) }), 400, "STORE_NOT_FOUND");
+
+      // Cleany's review: a shop whose new products wait; turned down (the company is told why), changed, approved; any product hidden
+      data(await team("PATCH", `/api/v1/shop/stores/${key}`, { token: admin, body: { reviewProducts: true } }));
+      const waiting = await product({ nameEn: "E2E Waiting Spray", price: 7, stock: 5 });
+      assert.deepEqual(waiting.review, { status: "pending", note: null });
+      const tab = data(await call("GET", `/api/v1/shop/products?store=${key}&stock=review`, { token: marjan }));
+      assert.deepEqual([tab.items.map((x) => x.id), tab.counts.review], [[waiting.id], 1]);
+      assert.equal(tab.stores.find((s) => s.key === key).reviewProducts, true);
+      const queue = data(await team("GET", `/api/v1/shop/products?store=${key}&stock=review`, { token: admin }));
+      assert.deepEqual([queue.items.map((x) => x.id), queue.counts.review], [[waiting.id], 1]);
+      let r = data(await team("POST", `/api/v1/shop/products/${waiting.id}/moderate`, { token: admin, body: { action: "reject", note: "E2E: the photo is blurry" } }));
+      assert.deepEqual(r.review, { status: "rejected", note: "E2E: the photo is blurry" });
+      assert.deepEqual((await one(waiting.id)).review, { status: "rejected", note: "E2E: the photo is blurry" });
+      const told = data(await call("GET", "/api/v1/notices", { token: marjan })).notices.find((n) => n.kind === "shop_product_review" && n.data.productId === waiting.id);
+      assert.ok(told && told.body.includes("blurry"), "the company is told why");
+      assert.equal(data(await call("PATCH", `/api/v1/shop/products/${waiting.id}`, { token: marjan, body: { price: 6.5 } })).review.status, "pending", "changed: back to Cleany");
+      expectError(await team("POST", `/api/v1/shop/products/${small.id}/moderate`, { token: admin, body: { action: "approve" } }), 400, "NOT_PENDING");
+      r = data(await team("POST", `/api/v1/shop/products/${waiting.id}/moderate`, { token: admin, body: { action: "approve" } }));
+      assert.deepEqual(r.review, { status: "approved", note: null });
+      r = data(await team("POST", `/api/v1/shop/products/${small.id}/moderate`, { token: admin, body: { action: "hide", note: "E2E: check the label" } }));
+      assert.deepEqual(r.cleanyHidden, { hidden: true, note: "E2E: check the label" });
+      assert.deepEqual((await one(small.id)).cleanyHidden, { hidden: true, note: "E2E: check the label" });
+      assert.equal(data(await team("GET", `/api/v1/shop/products?store=${key}&stock=hidden`, { token: admin })).counts.hidden, 1);
+      assert.deepEqual(data(await call("GET", `/api/v1/shop/products?store=${key}&stock=review`, { token: marjan })).items.map((x) => x.id), [small.id], "hidden by Cleany: in the company's Review tab");
+      r = data(await team("POST", `/api/v1/shop/products/${small.id}/moderate`, { token: admin, body: { action: "show" } }));
+      assert.deepEqual(r.cleanyHidden, { hidden: false, note: null });
+    } finally {
+      data(await team("DELETE", `/api/v1/shop/stores/${key}`, { token: admin }));
+    }
+  });
+});
+
+/** CRC-32 (a zip's entries) */
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (const byte of buf) {
+    c ^= byte;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/** A .zip of these files (deflated) */
+function zip(files) {
+  const parts = [];
+  const central = [];
+  let offset = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const raw = Buffer.from(text, "utf8");
+    const body = zlib.deflateRawSync(raw);
+    const file = Buffer.from(name, "utf8");
+    const head = Buffer.alloc(30);
+    head.writeUInt32LE(0x04034b50, 0);
+    head.writeUInt16LE(20, 4);
+    head.writeUInt16LE(8, 8);
+    head.writeUInt32LE(crc32(raw), 14);
+    head.writeUInt32LE(body.length, 18);
+    head.writeUInt32LE(raw.length, 22);
+    head.writeUInt16LE(file.length, 26);
+    const entry = Buffer.alloc(46);
+    entry.writeUInt32LE(0x02014b50, 0);
+    entry.writeUInt16LE(20, 4);
+    entry.writeUInt16LE(20, 6);
+    entry.writeUInt16LE(8, 10);
+    entry.writeUInt32LE(crc32(raw), 16);
+    entry.writeUInt32LE(body.length, 20);
+    entry.writeUInt32LE(raw.length, 24);
+    entry.writeUInt16LE(file.length, 28);
+    entry.writeUInt32LE(offset, 42);
+    parts.push(head, file, body);
+    central.push(entry, file);
+    offset += head.length + file.length + body.length;
+  }
+  const dir = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(Object.keys(files).length, 8);
+  end.writeUInt16LE(Object.keys(files).length, 10);
+  end.writeUInt32LE(dir.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, dir, end]);
+}
+
+/** A small Excel file: one sheet, the texts of its first row as shared strings and the others inline, numbers as numbers */
+function xlsx(rows) {
+  const esc = (v) => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const shared = rows[0].map(String);
+  const cell = (v, r, c) => {
+    const ref = `${String.fromCharCode(65 + c)}${r + 1}`;
+    if (r === 0) return `<c r="${ref}" t="s"><v>${c}</v></c>`;
+    return typeof v === "number" ? `<c r="${ref}"><v>${v}</v></c>` : `<c r="${ref}" t="inlineStr"><is><t>${esc(v)}</t></is></c>`;
+  };
+  const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rows.map((row, r) => `<row r="${r + 1}">${row.map((v, c) => cell(v, r, c)).join("")}</row>`).join("")}</sheetData></worksheet>`;
+  const rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+  return zip({
+    "[Content_Types].xml": `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>`,
+    "_rels/.rels": `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+    "xl/workbook.xml": `<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${rel}"><sheets><sheet name="Products" sheetId="1" r:id="rId7"/></sheets></workbook>`,
+    "xl/_rels/workbook.xml.rels": `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId9" Type="${rel}/sharedStrings" Target="sharedStrings.xml"/><Relationship Id="rId7" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
+    "xl/sharedStrings.xml": `<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${shared.length}" uniqueCount="${shared.length}">${shared.map((s) => `<si><t>${esc(s)}</t></si>`).join("")}</sst>`,
+    "xl/worksheets/sheet1.xml": sheet,
+  });
+}

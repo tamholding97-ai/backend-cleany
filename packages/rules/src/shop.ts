@@ -380,3 +380,31 @@ export function qatarPhone(v: string): string | null {
 
 /** A map pin in Qatar (with a margin for the coast and the islands) */
 export const inQatar = (lat: number, lng: number) => lat >= 24.3 && lat <= 26.3 && lng >= 50.6 && lng <= 51.8;
+
+/** How a product is sold (Mart step 2) */
+export const PRODUCT_UNITS = ["piece", "bottle", "can", "bag", "box", "carton", "pack", "set", "roll", "litre", "kg", "metre"] as const;
+export type ProductUnit = (typeof PRODUCT_UNITS)[number];
+export const PRODUCT_UNIT_NAMES: Record<ProductUnit, { en: string; ar: string }> = {
+  piece: { en: "Piece", ar: "قطعة" },
+  bottle: { en: "Bottle", ar: "عبوة" },
+  can: { en: "Can", ar: "علبة معدنية" },
+  bag: { en: "Bag", ar: "كيس" },
+  box: { en: "Box", ar: "صندوق" },
+  carton: { en: "Carton", ar: "كرتونة" },
+  pack: { en: "Pack", ar: "باكيت" },
+  set: { en: "Set", ar: "طقم" },
+  roll: { en: "Roll", ar: "لفة" },
+  litre: { en: "Litre", ar: "لتر" },
+  kg: { en: "Kilogram", ar: "كيلوغرام" },
+  metre: { en: "Metre", ar: "متر" },
+};
+
+/** Cleany's review of a product: pending (a shop that reviews new products; not in the app yet) · approved · rejected */
+export const PRODUCT_REVIEW = ["pending", "approved", "rejected"] as const;
+export type ProductReview = (typeof PRODUCT_REVIEW)[number];
+
+/** A product's extra photos (besides its main one) */
+export const PRODUCT_GALLERY_MAX = 5;
+
+/** At most this many of one product in an order: the product's own limit when it has one, else the shop's */
+export const maxPerOrder = (productMax: number | null, shopMax: number) => productMax ?? shopMax;

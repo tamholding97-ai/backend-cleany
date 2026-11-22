@@ -8,7 +8,9 @@ import {
   customerCanCancel,
   deliveryDays,
   CLOSES_BEFORE_MS,
+  maxPerOrder,
   PAY_METHODS,
+  PRODUCT_UNIT_NAMES,
   paymentOnPlace,
   readShopSettings,
   shopReceiptReady,
@@ -20,11 +22,12 @@ import {
   windowLabel,
   shopStatusLabel,
   type DeliveryType,
+  type ProductUnit,
   type ShopSettings,
 } from "@cleany/rules/shop";
 import { readAppHome } from "@cleany/rules/app-home";
 import { bookingFileFor, fileResponse } from "@cleany/server/booking-files";
-import { branchFor, deliversTo, storeCategories } from "@cleany/server/mart";
+import { deliversTo, pickBranch, productShown, storeCategories } from "@cleany/server/mart";
 import { likePattern, normalizeSearch, normSql } from "@cleany/server/search-text";
 import {
   cancelShopOrder,
@@ -226,23 +229,73 @@ export interface ProductRow {
   subcategory_id: string | null;
   sub_en: string | null;
   sub_ar: string | null;
+  // Cleany Mart step 2
+  group_id: string | null;
+  brand_en: string;
+  brand_ar: string;
+  unit: ProductUnit;
+  warning_en: string;
+  warning_ar: string;
+  sds_url: string;
+  max_per_order: number | null;
+  /** For a list's order: the category's, the product's, the shop's, when it was added */
+  cat_order: number;
+  shelf_order: number;
+  store_order: number;
+  created_at: Date;
 }
 
 const PRODUCT_COLUMNS = `p.id, p.category_key, p.name_en, p.name_ar, p.size_en, p.size_ar, p.price, p.stock, p.low_stock, p.desc_en, p.desc_ar, p.how_en, p.how_ar, p.best_seller, p.used_by_team,
                          p.was_price, p.store_key, st.id AS store_id, st.name_en AS store_en, st.name_ar AS store_ar,
-                         sub.id AS subcategory_id, sub.name_en AS sub_en, sub.name_ar AS sub_ar`;
-/** The products that can be shown: on, in a category that's on, of a shop that's on */
+                         sub.id AS subcategory_id, sub.name_en AS sub_en, sub.name_ar AS sub_ar,
+                         p.group_id, p.brand_en, p.brand_ar, p.unit, p.warning_en, p.warning_ar, p.sds_url, p.max_per_order,
+                         c.sort_order AS cat_order, p.sort_order AS shelf_order, st.sort_order AS store_order, p.created_at`;
+/** The products that can be shown: on (approved, not hidden by Cleany), in a category that's on, of a shop that's on */
 export const PRODUCT_SELECT = `SELECT ${PRODUCT_COLUMNS}
                           FROM shop_products p JOIN shop_categories c ON c.key = p.category_key
                           JOIN shop_stores st ON st.key = p.store_key AND ${storeLive("st")}
                           LEFT JOIN shop_subcategories sub ON sub.id = p.subcategory_id AND sub.deleted_at IS NULL AND sub.is_active
-                         WHERE p.deleted_at IS NULL AND p.is_active AND c.is_active`;
+                         WHERE ${productShown("p")} AND c.is_active`;
+
+/**
+ * A list's products, one of each product's sizes and packs (Mart step 2): of a group's that match, the one in stock,
+ * then the first in its shop's order, then the cheapest. `sql` is PRODUCT_SELECT with its conditions; the result is
+ * `p` again, with the columns of ProductRow (sort by them: p.cat_order, p.shelf_order, p.store_order, p.price…).
+ */
+export const leadsOnly = (sql: string) =>
+  `SELECT * FROM (SELECT x.*, row_number() OVER (PARTITION BY COALESCE(x.group_id, x.id) ORDER BY (x.stock > 0) DESC, x.shelf_order, x.price, x.id) AS lead_rank FROM (${sql}) x) p WHERE p.lead_rank = 1`;
+
+/** A group's sizes and packs the app can show: how many, and the lowest price */
+async function groupSizes(groupIds: string[]) {
+  const ids = [...new Set(groupIds)];
+  if (!ids.length) return new Map<string, { n: number; low: number }>();
+  const rows = await queryRows<{ group_id: string; n: number; low: string }>(
+    `SELECT p.group_id, count(*)::int AS n, min(p.price) AS low FROM shop_products p JOIN shop_categories c ON c.key = p.category_key
+      WHERE p.group_id = ANY($1::uuid[]) AND ${productShown("p")} AND c.is_active GROUP BY p.group_id`,
+    [ids],
+  );
+  return new Map(rows.map((r) => [r.group_id, { n: r.n, low: Number(r.low) }]));
+}
+
+/** Each shop's limit of one product in an order (its settings) */
+async function shopLimits(storeKeys: string[]) {
+  const keys = [...new Set(storeKeys)];
+  const all = await Promise.all(keys.map((k) => shopSettings(db, k)));
+  return new Map(keys.map((k, i) => [k, all[i].maxPerProduct]));
+}
 
 export async function presentProducts(rows: ProductRow[], locale: Locale, full = false) {
-  const [pics, logos] = await Promise.all([picturesFor("shop_product", rows.map((r) => r.id)), storePictures(rows.map((r) => ({ id: r.store_id })))]);
+  const [pics, logos, sizes, limits] = await Promise.all([
+    picturesFor("shop_product", rows.map((r) => r.id)),
+    storePictures(rows.map((r) => ({ id: r.store_id }))),
+    groupSizes(rows.flatMap((r) => (r.group_id ? [r.group_id] : []))),
+    shopLimits(rows.map((r) => r.store_key)),
+  ]);
   return rows.map((r) => {
     const state = stockState(r.stock, r.low_stock);
     const was = r.was_price === null ? null : Number(r.was_price);
+    const group = r.group_id ? sizes.get(r.group_id) : undefined;
+    const pic = pics.get(r.id);
     return {
       id: r.id,
       category: r.category_key,
@@ -260,8 +313,29 @@ export async function presentProducts(rows: ProductRow[], locale: Locale, full =
       bestSeller: r.best_seller,
       /** "Used by our team": Cleany's teams use it on their visits */
       usedByTeam: r.used_by_team,
-      photo: pics.get(r.id)?.photo ?? null,
-      ...(full ? { description: pick(locale, r.desc_en, r.desc_ar), howToUse: pick(locale, r.how_en, r.how_ar) } : {}),
+      photo: pic?.photo ?? null,
+      /** Its brand ("Dettol"; empty: none) */
+      brand: pick(locale, r.brand_en, r.brand_ar),
+      /** How it's sold: piece, bottle, can, bag, box, carton, pack, set, roll, litre, kg, metre (`name` in the app's language) */
+      unit: { key: r.unit, name: PRODUCT_UNIT_NAMES[r.unit]?.[locale] ?? r.unit },
+      /** How many sizes and packs it comes in (1: this one only; more: GET /shop/products/:id `variants`) */
+      sizes: group?.n ?? 1,
+      /** Its sizes' lowest price ("from QAR 12"; null: one size) */
+      priceFrom: group && group.n > 1 ? group.low : null,
+      /** At most this many in one order (its own limit, or its shop's) */
+      maxPerOrder: maxPerOrder(r.max_per_order, limits.get(r.store_key) ?? 10),
+      ...(full
+        ? {
+            description: pick(locale, r.desc_en, r.desc_ar),
+            howToUse: pick(locale, r.how_en, r.how_ar),
+            /** Safety warnings to show with it (empty: none) */
+            warning: pick(locale, r.warning_en, r.warning_ar),
+            /** Its safety data sheet (a link; empty: none) */
+            sdsUrl: r.sds_url || null,
+            /** Its photo and its more photos, in order (`photo` is the first) */
+            photos: [pic?.photo, ...(pic?.gallery ?? [])].filter((x): x is NonNullable<typeof x> => Boolean(x)),
+          }
+        : {}),
     };
   });
 }
@@ -294,8 +368,9 @@ const catalogQuery = z.object({
   page: z.preprocess(blank, z.coerce.number().int().min(1).max(10_000).default(1)),
   pageSize: z.preprocess(blank, z.coerce.number().int().min(1).max(100).default(50)),
 });
+/** Over leadsOnly's `p` */
 const CATALOG_SORT = {
-  featured: "c.sort_order, p.sort_order, p.name_en",
+  featured: "p.cat_order, p.shelf_order, p.name_en",
   best_sellers: "p.best_seller DESC, (SELECT COALESCE(sum(i.qty), 0) FROM shop_order_items i JOIN shop_orders o ON o.id = i.order_id WHERE i.product_id = p.id AND o.status <> 'cancelled') DESC, p.name_en",
   price_asc: "p.price, p.name_en",
   price_desc: "p.price DESC, p.name_en",
@@ -320,8 +395,9 @@ export const catalogRoute = publicRoute(
       shopSettings(db, store.key),
       // The shop's own categories, in its order (Mart): a partner's shop shows the ones it has products in; Cleany's every one (as before)
       storeCategories(db, store.key, true),
-      queryRows<ProductRow>(`${where} ORDER BY ${CATALOG_SORT[q.sort]} LIMIT $9 OFFSET $10`, [...values, q.pageSize, (q.page - 1) * q.pageSize]),
-      queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM (${where}) x`, values),
+      // One of each product's sizes and packs (`sizes`, `priceFrom`)
+      queryRows<ProductRow>(`${leadsOnly(where)} ORDER BY ${CATALOG_SORT[q.sort]} LIMIT $9 OFFSET $10`, [...values, q.pageSize, (q.page - 1) * q.pageSize]),
+      queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM (${leadsOnly(where)}) x`, values),
       presentStores([store], locale),
     ]);
     const total = count?.n ?? 0;
@@ -365,18 +441,41 @@ async function productRow(id: string, q: Queryable = db) {
   return r;
 }
 
-// GET /api/v1/shop/products/:id (public) -> the product with its description and how to use, and `related` (You may also like)
+// GET /api/v1/shop/products/:id (public) -> the product with its description, how to use, warning, safety data sheet,
+//   photos, `variants` (its sizes and packs, this one too) and `related` (You may also like)
 export const productRoute = publicRoute<{ id: string }>(
   async ({ req, params, locale, client }) => {
     const r = await productRow(params.id);
     await noteViewed(req, client.deviceId, "product", r.id);
-    const related = await queryRows<ProductRow>(`${PRODUCT_SELECT} AND p.category_key = $1 AND p.id <> $2 AND p.store_key = $3 AND p.stock > 0 ORDER BY p.best_seller DESC, p.sort_order LIMIT 4`, [
-      r.category_key,
-      r.id,
-      r.store_key,
+    const [related, sizes] = await Promise.all([
+      queryRows<ProductRow>(
+        `${leadsOnly(`${PRODUCT_SELECT} AND p.category_key = $1 AND p.id <> $2 AND p.store_key = $3 AND p.stock > 0 AND ($4::uuid IS NULL OR p.group_id IS DISTINCT FROM $4)`)}
+         ORDER BY p.best_seller DESC, p.shelf_order LIMIT 4`,
+        [r.category_key, r.id, r.store_key, r.group_id],
+      ),
+      r.group_id ? queryRows<ProductRow>(`${PRODUCT_SELECT} AND p.group_id = $1 ORDER BY p.sort_order, p.price, p.id`, [r.group_id]) : Promise.resolve([] as ProductRow[]),
     ]);
     const [product] = await presentProducts([r], locale, true);
-    return ok({ ...product, related: await presentProducts(related, locale) });
+    return ok({
+      ...product,
+      /** Its sizes and packs in the shop's order, this one too (`current`); empty: one size. Another one: GET /shop/products/:id */
+      variants:
+        sizes.length > 1
+          ? sizes.map((v) => {
+              const state = stockState(v.stock, v.low_stock);
+              const was = v.was_price === null ? null : Number(v.was_price);
+              return {
+                id: v.id,
+                size: pick(locale, v.size_en, v.size_ar),
+                price: Number(v.price),
+                wasPrice: was !== null && was > Number(v.price) ? was : null,
+                stock: { state, left: state === "in" ? null : v.stock, count: Math.max(0, v.stock) },
+                current: v.id === r.id,
+              };
+            })
+          : [],
+      related: await presentProducts(related, locale),
+    });
   },
   { empty: null },
 );
@@ -418,14 +517,16 @@ async function joinGuestCart(memberId: string, deviceId: string) {
   const guest = await findCart({ deviceId });
   if (!guest) return;
   const guestStore = await cartStore(guest);
+  // The shop's limit of one product, or the product's own
   const max = (await shopSettings(db, guestStore ?? CLEANY_STORE)).maxPerProduct;
   await withTransaction(async (tx) => {
     const mine = await cartId({ memberId }, tx);
     const myStore = await cartStore(mine, tx);
     if (guestStore && myStore && myStore !== guestStore) await tx.query(`DELETE FROM shop_cart_lines WHERE cart_id = $1`, [mine]);
     await tx.query(
-      `INSERT INTO shop_cart_lines (cart_id, product_id, qty) SELECT $1, product_id, LEAST(qty, $3) FROM shop_cart_lines WHERE cart_id = $2
-       ON CONFLICT (cart_id, product_id) DO UPDATE SET qty = LEAST(shop_cart_lines.qty + EXCLUDED.qty, $3)`,
+      `INSERT INTO shop_cart_lines (cart_id, product_id, qty)
+       SELECT $1, l.product_id, LEAST(l.qty, COALESCE(p.max_per_order, $3)) FROM shop_cart_lines l JOIN shop_products p ON p.id = l.product_id WHERE l.cart_id = $2
+       ON CONFLICT (cart_id, product_id) DO UPDATE SET qty = LEAST(shop_cart_lines.qty + EXCLUDED.qty, (SELECT COALESCE(x.max_per_order, $3) FROM shop_products x WHERE x.id = EXCLUDED.product_id))`,
       [mine, guest, max],
     );
     await tx.query(`DELETE FROM shop_carts WHERE id = $1`, [guest]);
@@ -442,7 +543,7 @@ async function cartLines(id: string | null, q: Queryable = db, lock = false) {
        FROM shop_cart_lines l JOIN shop_products p ON p.id = l.product_id JOIN shop_categories c ON c.key = p.category_key
        JOIN shop_stores st ON st.key = p.store_key AND ${storeLive("st")}
        LEFT JOIN shop_subcategories sub ON sub.id = p.subcategory_id AND sub.deleted_at IS NULL AND sub.is_active
-      WHERE l.cart_id = $1 AND p.deleted_at IS NULL AND p.is_active AND c.is_active ORDER BY l.added_at, p.name_en ${lock ? "FOR UPDATE OF p" : ""}`,
+      WHERE l.cart_id = $1 AND ${productShown("p")} AND c.is_active ORDER BY l.added_at, p.name_en ${lock ? "FOR UPDATE OF p" : ""}`,
     [id],
     q,
   );
@@ -510,7 +611,10 @@ export const setQtyRoute = publicRoute(async (ctx) =>
     const p = await productRow(b.productId);
     if (b.store && b.store !== p.store_key) throw new AppError("PRODUCT_NOT_FOUND", "This product isn't available");
     const settings = await shopSettings(db, p.store_key);
-    if (b.qty > settings.maxPerProduct) throw new ShopError("MAX_QTY", `At most ${settings.maxPerProduct} of one product`, { max: settings.maxPerProduct });
+    // Its own limit (Mart step 2), or the shop's
+    const max = maxPerOrder(p.max_per_order, settings.maxPerProduct);
+    if (b.qty > max)
+      throw new ShopError("MAX_QTY", `At most ${max} of this product`, { max }, { text: { en: `You can order up to ${max} of this product.`, ar: `يمكنك طلب ${max} كحد أقصى من هذا المنتج.` } });
     if (b.qty > p.stock) throw new ShopError("OUT_OF_STOCK", "Not enough in stock", { left: p.stock });
     const id = await cartId(owner);
     const current = await cartStore(id);
@@ -737,6 +841,15 @@ export const placeRoute = route(async ({ req, member, locale }) =>
 
       // When and where
       const w = await windows(storeKey, tx);
+      // At most so many of one product (its own limit, or the shop's): the shop may have lowered it since
+      const over = lines.filter((l) => l.qty > maxPerOrder(l.max_per_order, w.settings.maxPerProduct));
+      if (over.length)
+        throw new ShopError(
+          "MAX_QTY",
+          "Too many of one product",
+          { items: over.map((l) => ({ id: l.id, max: maxPerOrder(l.max_per_order, w.settings.maxPerProduct) })) },
+          { text: { en: "Some products are over their limit per order: lower them in your cart.", ar: "بعض المنتجات تجاوزت الحد الأقصى للطلب: قلّل الكمية في سلتك." } },
+        );
       let day: string;
       let slot: string | null = null;
       let bookingId: string | null = null;
@@ -764,8 +877,11 @@ export const placeRoute = route(async ({ req, member, locale }) =>
         where = { address: rest, area: area.key, phone: null };
       }
 
-      // The branch it goes out from (Mart): the first whose delivery zones cover the area; a shop without branches: none
-      const branchId = await branchFor(tx, storeKey, where.area);
+      // The branch it goes out from (Mart): the first whose delivery zones cover the area and has everything in stock; a
+      // shop without branches: none (NOT_DELIVERED_HERE: no branch covers the area; OUT_OF_STOCK: none has it all)
+      const branch = await pickBranch(tx, storeKey, where.area, lines.map((l) => ({ id: l.id, qty: l.qty })));
+      if (branch.short.length) throw new ShopError("OUT_OF_STOCK", "Not enough in stock", { items: branch.short });
+      const branchId = branch.id;
 
       const totals = cartTotals(lines.map((l) => ({ price: Number(l.price), qty: l.qty })), b.delivery.type, w.settings);
       const minOrder = Number(store.min_order);
@@ -956,9 +1072,9 @@ export const buyAgainRoute = route<{ id: string }>(async ({ req, params, member,
   const added: string[] = [];
   const skipped: string[] = [];
   for (const i of o.items ?? []) {
-    const p = await queryOne<{ stock: number }>(`${PRODUCT_SELECT.replace("SELECT p.id,", "SELECT p.stock, p.id,")} AND p.id = $1`, [i.productId]);
+    const p = await queryOne<ProductRow>(`${PRODUCT_SELECT} AND p.id = $1`, [i.productId]);
     const have = (await queryOne<{ qty: number }>(`SELECT qty FROM shop_cart_lines WHERE cart_id = $1 AND product_id = $2`, [id, i.productId]))?.qty ?? 0;
-    const qty = Math.min(have + i.qty, settings.maxPerProduct, p?.stock ?? 0);
+    const qty = Math.min(have + i.qty, maxPerOrder(p?.max_per_order ?? null, settings.maxPerProduct), p?.stock ?? 0);
     if (!p || qty <= have) {
       skipped.push(i.productId);
       continue;
@@ -991,8 +1107,14 @@ export const searchRoute = publicRoute(
     const match = ["p.name_en", "p.name_ar", "p.search_words", "c.name_en", "c.name_ar"].map((c) => `${normSql(c)} LIKE $1`).join(" OR ");
     const where = `${PRODUCT_SELECT} AND ($2::text IS NULL OR p.store_key = $2) AND (${match})`;
     const [rows, count, shops] = await Promise.all([
-      queryRows<ProductRow>(`${where} ORDER BY (p.stock > 0) DESC, p.best_seller DESC, st.sort_order, p.sort_order, p.name_en LIMIT $3 OFFSET $4`, [like, store?.key ?? null, q.pageSize, (q.page - 1) * q.pageSize]),
-      queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM (${where}) x`, [like, store?.key ?? null]),
+      // One of each product's sizes and packs
+      queryRows<ProductRow>(`${leadsOnly(where)} ORDER BY (p.stock > 0) DESC, p.best_seller DESC, p.store_order, p.shelf_order, p.name_en LIMIT $3 OFFSET $4`, [
+        like,
+        store?.key ?? null,
+        q.pageSize,
+        (q.page - 1) * q.pageSize,
+      ]),
+      queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM (${leadsOnly(where)}) x`, [like, store?.key ?? null]),
       store
         ? Promise.resolve([] as StoreRow[])
         : queryRows<StoreRow>(

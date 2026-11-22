@@ -67,6 +67,8 @@ export interface StoreRow {
   status: StoreStatus;
   status_reason: string;
   status_at: Date | null;
+  /** Its new products wait for Cleany's review before they show (Mart step 2) */
+  review_products: boolean;
   /** In the app: active, and its company onboarded and active (storeLive) */
   live: boolean;
   created_at: Date;
@@ -85,7 +87,7 @@ export const storeLive = (a: string) =>
 
 export const STORE_SELECT = `SELECT s.id, s.key, s.company_id, COALESCE(s.company_id, ${CLEANY_COMPANY_SQL}) AS run_by, co.name_en AS company_en, co.name_ar AS company_ar,
          s.name_en, s.name_ar, s.tagline_en, s.tagline_ar, s.promo_en, s.promo_ar, s.tags_en, s.tags_ar, s.eta_min, s.eta_max, s.min_order, s.commission_pct,
-         to_char(s.opens_at, 'HH24:MI') AS opens_at, to_char(s.closes_at, 'HH24:MI') AS closes_at, s.settings, s.sort_order, s.status, s.status_reason, s.status_at, ${storeLive("s")} AS live, s.created_at, s.updated_at
+         to_char(s.opens_at, 'HH24:MI') AS opens_at, to_char(s.closes_at, 'HH24:MI') AS closes_at, s.settings, s.sort_order, s.status, s.status_reason, s.status_at, s.review_products, ${storeLive("s")} AS live, s.created_at, s.updated_at
     FROM shop_stores s LEFT JOIN companies co ON co.id = COALESCE(s.company_id, ${CLEANY_COMPANY_SQL})
    WHERE s.deleted_at IS NULL`;
 
@@ -139,47 +141,120 @@ export async function takenWindows(q: Queryable, from: string, to: string, store
   return new Map(rows.map((r) => [`${r.day}|${r.slot}`, Number(r.n)]));
 }
 
-/** Changes a product's stock (never below 0: OUT_OF_STOCK) and writes why; returns the new stock */
-export async function moveStock(
-  q: Queryable,
-  productId: string,
-  change: number,
-  reason: "order" | "cancel" | "count" | "received" | "damaged",
-  by: { orderId?: string | null; note?: string | null; userId?: string | null; companyUserId?: string | null } = {},
-) {
-  const { rows } = await q.query<{ stock: number }>(`UPDATE shop_products SET stock = stock + $2 WHERE id = $1 AND stock + $2 >= 0 RETURNING stock`, [productId, change]);
-  if (!rows[0]) throw new AppError("OUT_OF_STOCK", "Not enough in stock");
-  await q.query(`INSERT INTO shop_stock_moves (product_id, change, stock_after, reason, order_id, note, user_id, company_user_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, [
-    productId,
-    change,
-    rows[0].stock,
-    reason,
-    by.orderId ?? null,
-    by.note ?? null,
-    by.userId ?? null,
-    by.companyUserId ?? null,
-  ]);
-  return rows[0].stock;
+export type StockReason = "order" | "cancel" | "count" | "received" | "damaged" | "transfer" | "import";
+export interface StockBy {
+  orderId?: string | null;
+  note?: string | null;
+  userId?: string | null;
+  companyUserId?: string | null;
+  /** The branch whose stock changes (a shop with branches; none: an order's branch, else the shop's main one) */
+  branchId?: string | null;
+}
+
+/** The branch a product's stock change is in: none for a shop without branches; an order's own (if it's still there), else the main one */
+async function stockBranch(q: Queryable, productId: string, by: StockBy) {
+  if (by.branchId) return by.branchId;
+  const { rows } = await q.query<{ branch_id: string | null }>(
+    `SELECT COALESCE(
+              (SELECT o.branch_id FROM shop_orders o JOIN shop_branches ob ON ob.id = o.branch_id AND ob.deleted_at IS NULL WHERE o.id = $2),
+              (SELECT b.id FROM shop_branches b JOIN shop_products p ON p.store_key = b.store_key
+                WHERE p.id = $1 AND b.deleted_at IS NULL ORDER BY b.is_main DESC, b.is_active DESC, b.sort_order, b.name_en LIMIT 1)
+            ) AS branch_id`,
+    [productId, by.orderId ?? null],
+  );
+  return rows[0]?.branch_id ?? null;
 }
 
 /**
- * A stock change from the dashboards (count: the number on the shelf now · received: added · damaged: taken out),
- * worked out from the stock as it is under a lock, so two at once can't both count from the same number (NO_CHANGE ·
- * OUT_OF_STOCK); returns the new stock
+ * Changes a product's stock (never below 0: OUT_OF_STOCK) and writes why; returns the product's new stock. A shop with
+ * branches keeps each branch's stock (Mart step 2): the change is the branch's, and the product's stock is the total.
+ * Going down to its low-stock line (or out) tells the shop's company.
  */
-export async function adjustStock(
-  tx: Queryable,
-  productId: string,
-  reason: "count" | "received" | "damaged",
-  qty: number,
-  by: { note?: string | null; userId?: string | null; companyUserId?: string | null } = {},
-) {
-  const { rows } = await tx.query<{ stock: number }>(`SELECT stock FROM shop_products WHERE id = $1 FOR UPDATE`, [productId]);
-  const stock = rows[0]?.stock ?? 0;
+export async function moveStock(q: Queryable, productId: string, change: number, reason: StockReason, by: StockBy = {}) {
+  const branchId = await stockBranch(q, productId, by);
+  if (branchId) {
+    await q.query(`INSERT INTO shop_branch_stock (product_id, branch_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [productId, branchId]);
+    const { rows: b } = await q.query(`UPDATE shop_branch_stock SET stock = stock + $3 WHERE product_id = $1 AND branch_id = $2 AND stock + $3 >= 0 RETURNING stock`, [productId, branchId, change]);
+    if (!b[0]) throw new AppError("OUT_OF_STOCK", "Not enough in stock at this branch");
+  }
+  const { rows } = await q.query<{ stock: number; low_stock: number; name_en: string; name_ar: string; store_key: string }>(
+    `UPDATE shop_products SET stock = stock + $2 WHERE id = $1 AND stock + $2 >= 0 RETURNING stock, low_stock, name_en, name_ar, store_key`,
+    [productId, change],
+  );
+  const p = rows[0];
+  if (!p) throw new AppError("OUT_OF_STOCK", "Not enough in stock");
+  await q.query(
+    `INSERT INTO shop_stock_moves (product_id, change, stock_after, reason, order_id, note, user_id, company_user_id, branch_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    [productId, change, p.stock, reason, by.orderId ?? null, by.note ?? null, by.userId ?? null, by.companyUserId ?? null, branchId],
+  );
+  if (change < 0 && p.stock - change > p.low_stock && p.stock <= p.low_stock) await noticeLowStock(q, productId, p);
+  return p.stock;
+}
+
+/** The shop's company told a product is running low or out (its bell; Cleany's own shop: Cleany's company) */
+async function noticeLowStock(q: Queryable, productId: string, p: { stock: number; name_en: string; name_ar: string; store_key: string }) {
+  const out = p.stock === 0;
+  const name = { en: p.name_en, ar: p.name_ar || p.name_en };
+  await q.query(
+    `INSERT INTO company_notices (company_id, kind, title_en, title_ar, body_en, body_ar, data)
+     SELECT COALESCE(s.company_id, ${CLEANY_COMPANY_SQL}), 'shop_low_stock', $2, $3, $4, $5, $6 FROM shop_stores s WHERE s.key = $1`,
+    [
+      p.store_key,
+      out ? "Out of stock" : "Running low",
+      out ? "نفد المخزون" : "المخزون منخفض",
+      out ? `${name.en} is out of stock.` : `${name.en}: ${p.stock} left.`,
+      out ? `نفد ${name.ar} من المخزون.` : `${name.ar}: بقي ${p.stock}.`,
+      JSON.stringify({ productId, store: p.store_key, stock: p.stock }),
+    ],
+  );
+}
+
+/**
+ * A stock change from the dashboards (count: the number on the shelf now · received: added · damaged: taken out), at
+ * one branch (a shop with branches; none: its main one), worked out from the stock as it is under a lock, so two at
+ * once can't both count from the same number (NO_CHANGE · OUT_OF_STOCK · BRANCH_NOT_FOUND); returns the new stock
+ */
+export async function adjustStock(tx: Queryable, productId: string, reason: "count" | "received" | "damaged", qty: number, by: StockBy = {}) {
+  if (by.branchId) {
+    const { rows: ok } = await tx.query(
+      `SELECT 1 FROM shop_branches b JOIN shop_products p ON p.store_key = b.store_key WHERE p.id = $1 AND b.id = $2 AND b.deleted_at IS NULL`,
+      [productId, by.branchId],
+    );
+    if (!ok.length) throw new AppError("BRANCH_NOT_FOUND", "This branch isn't the product's shop's");
+  }
+  const branchId = await stockBranch(tx, productId, { branchId: by.branchId });
+  let stock: number;
+  if (branchId) {
+    await tx.query(`INSERT INTO shop_branch_stock (product_id, branch_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [productId, branchId]);
+    const { rows } = await tx.query<{ stock: number }>(`SELECT stock FROM shop_branch_stock WHERE product_id = $1 AND branch_id = $2 FOR UPDATE`, [productId, branchId]);
+    stock = rows[0]?.stock ?? 0;
+  } else {
+    const { rows } = await tx.query<{ stock: number }>(`SELECT stock FROM shop_products WHERE id = $1 FOR UPDATE`, [productId]);
+    stock = rows[0]?.stock ?? 0;
+  }
   const change = reason === "count" ? qty - stock : reason === "received" ? qty : -qty;
   if (change === 0) throw new AppError("NO_CHANGE", "The stock is already that");
   if (stock + change < 0) throw new AppError("OUT_OF_STOCK", `Only ${stock} in stock`);
-  return moveStock(tx, productId, change, reason, by);
+  return moveStock(tx, productId, change, reason, { ...by, branchId });
+}
+
+/** Each branch's stock of these products (a shop with branches): productId -> [{ branch, stock }] in the branches' order */
+export async function branchStocks(q: Queryable, productIds: string[]) {
+  const out = new Map<string, Array<{ id: string; nameEn: string; nameAr: string; main: boolean; active: boolean; stock: number }>>();
+  if (!productIds.length) return out;
+  const { rows } = await q.query<{ product_id: string; id: string; name_en: string; name_ar: string; is_main: boolean; is_active: boolean; stock: number }>(
+    `SELECT p.id AS product_id, b.id, b.name_en, b.name_ar, b.is_main, b.is_active, COALESCE(s.stock, 0)::int AS stock
+       FROM shop_products p JOIN shop_branches b ON b.store_key = p.store_key AND b.deleted_at IS NULL
+       LEFT JOIN shop_branch_stock s ON s.product_id = p.id AND s.branch_id = b.id
+      WHERE p.id = ANY($1::uuid[]) ORDER BY b.is_main DESC, b.sort_order, b.name_en`,
+    [productIds],
+  );
+  for (const r of rows) {
+    const list = out.get(r.product_id) ?? [];
+    list.push({ id: r.id, nameEn: r.name_en, nameAr: r.name_ar || r.name_en, main: r.is_main, active: r.is_active, stock: r.stock });
+    out.set(r.product_id, list);
+  }
+  return out;
 }
 
 export interface ShopOrderRow {

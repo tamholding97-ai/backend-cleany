@@ -20,6 +20,7 @@ import { picturesFor } from "@/modules/attachments/attachments.service";
 // and categories) -> active (in the app) once it's ready (its company onboarded and active, a branch, a product in
 // stock, a logo) -> suspended (out of the app for now: no new orders, the open ones go on) or closed; its company is
 // told. Its branches and categories: /api/v1/shop/branches, /api/v1/shop/store-categories (modules/shop/mart.ts).
+// Step 2: `reviewProducts` (a shop whose new products wait for Cleany's review: Products & stock -> To review).
 
 const notFound = () => new AppError("STORE_NOT_FOUND", "This shop doesn't exist");
 
@@ -79,6 +80,8 @@ async function present(rows: Row[]) {
       statusAt: r.status_at?.toISOString() ?? null,
       /** The status is active (kept for the dashboard's older screens) */
       active: r.status === "active",
+      /** Its new products wait for Cleany's review before they show in the app */
+      reviewProducts: r.review_products,
       /** In the customer app now: active, and its company onboarded and active */
       live: r.live,
       /** What it needs before it can be made active (company, branch, products, logo) */
@@ -131,6 +134,8 @@ const fields = {
   opensAt: time.nullable().default(null),
   closesAt: time.nullable().default(null),
   sortOrder: z.number().int().min(0).max(10_000).default(0),
+  /** Its new products wait for Cleany's review before they show */
+  reviewProducts: z.boolean().default(false),
 };
 /** The status (PATCH only: a new shop starts in setup); `active` true/false is kept for older callers: active · suspended */
 const statusFields = {
@@ -174,9 +179,9 @@ export const createRoute = route(
     const company = await partnerCompany(b.companyId);
     const pct = b.commissionPct ?? Number(company.commission_pct);
     await queryOne(
-      `INSERT INTO shop_stores (key, company_id, name_en, name_ar, tagline_en, tagline_ar, promo_en, promo_ar, tags_en, tags_ar, eta_min, eta_max, min_order, commission_pct, opens_at, closes_at, sort_order, status, status_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, 'setup', now())`,
-      [b.key, company.id, b.nameEn, b.nameAr, b.taglineEn, b.taglineAr, b.promoEn, b.promoAr, b.tagsEn, b.tagsAr, b.etaMin, b.etaMax, b.minOrder, pct, b.opensAt, b.closesAt, b.sortOrder],
+      `INSERT INTO shop_stores (key, company_id, name_en, name_ar, tagline_en, tagline_ar, promo_en, promo_ar, tags_en, tags_ar, eta_min, eta_max, min_order, commission_pct, opens_at, closes_at, sort_order, review_products, status, status_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, 'setup', now())`,
+      [b.key, company.id, b.nameEn, b.nameAr, b.taglineEn, b.taglineAr, b.promoEn, b.promoAr, b.tagsEn, b.tagsAr, b.etaMin, b.etaMax, b.minOrder, pct, b.opensAt, b.closesAt, b.sortOrder, b.reviewProducts],
     );
     await audit(req, user.id, { action: "shop_store.create", entityType: "shop_store", entityId: b.key, summary: `${b.nameEn} · run by ${company.name_en} · ${pct}% fee` });
     return created(await one(b.key));
@@ -218,6 +223,7 @@ export const updateRoute = route<{ key: string }>(
       ["opens_at", b.opensAt],
       ["closes_at", b.closesAt],
       ["sort_order", b.sortOrder],
+      ["review_products", b.reviewProducts],
     ];
     const status: StoreStatus | undefined = b.status ?? (b.active === undefined ? undefined : b.active ? "active" : "suspended");
     const moved = status !== undefined && status !== cur.status;

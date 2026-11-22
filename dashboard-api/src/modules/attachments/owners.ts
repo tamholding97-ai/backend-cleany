@@ -29,8 +29,8 @@ export const OWNERS: Record<string, OwnerRule> = {
   company_service: { table: "company_services", folder: "services", permission: "catalogue.manage", purposes: { photo: { single: true } } },
   // Customer app -> Offers & news: an offer, news item or tip's picture
   app_update: { table: "app_updates", folder: "app", permission: "appContent.manage", purposes: { photo: { single: true } } },
-  // Cleany Shop -> Products & stock: a product's picture
-  shop_product: { table: "shop_products", folder: "shop", permission: "shop.manage", purposes: { photo: { single: true } } },
+  // Cleany Shop -> Products & stock: a product's picture, and up to 5 more (Cleany Mart step 2: the app shows them after it)
+  shop_product: { table: "shop_products", folder: "shop", permission: "shop.manage", purposes: { photo: { single: true }, gallery: { max: 5 } } },
   // Website -> Website content: a partner logo shown on cleany.qa
   website_logo: { table: "website_logos", folder: "website", permission: "website.manage", purposes: { logo: { single: true } } },
   // Website -> Inquiries & leads: the company profile PDF downloaded from the website (one per language)

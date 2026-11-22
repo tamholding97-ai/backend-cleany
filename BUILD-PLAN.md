@@ -427,8 +427,12 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
    branches and delivery areas (an order goes to the branch covering the address; `NOT_DELIVERED_HERE` otherwise),
    its own categories from Cleany's list with subcategories, the Mart page (`GET /shop/mart`), Cleany's list of
    categories (add, remove), the dashboards' Shops (Status, Branches, Categories) and company Shop pages.
-2. Products: several images, sizes and packs, SKU and barcode, warnings and safety sheets, statuses and review, stock
-   per branch held for orders, low-stock notices, Excel/CSV import.
+2. **Done (22 November):** products' sizes and packs (one product in the app, a choice of sizes), up to 5 more photos,
+   SKU (one per shop), barcode, brand, unit, warnings and the safety data sheet, a limit per order, Cleany's review
+   (a shop's "review new products" switch; approve, turn down, hide, with a note its company sees), each branch's
+   stock (an order goes out from a branch that has it all, its stock taken there and put back if cancelled),
+   low-stock notices, the Excel/CSV import with a preview; the dashboards' Products & stock (Import, Review, the new
+   tabs and fields) and the shop's review switch.
 3. Company users' roles by branch, invitations, drivers.
 4. The order's finer steps, the driver's steps, the required delivery photo, failed deliveries; the company
    dashboard's Orders.

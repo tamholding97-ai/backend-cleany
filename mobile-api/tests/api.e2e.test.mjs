@@ -1067,6 +1067,97 @@ describe("[m1] Cleany Mart: the Mart page, a shop's branches and delivery areas,
   });
 });
 
+describe("[m2] Cleany Mart: a product's sizes listed once, its page, its own limit per order, Cleany's review, each branch's stock", () => {
+  const shop = (method, path, opts) => call(method, `/api/v1/shop${path}`, opts);
+  const stamp = Date.now().toString(36);
+  const name = `E2E Pine Cleaner ${stamp}`;
+  let sidra, small, big;
+
+  test("[m2a] one product in two sizes: listed once (sizes, priceFrom); its page has both, its brand, unit, warning, safety data sheet and photos", async () => {
+    sidra = await companyLogin("ops@sidra.qa");
+    const add = async (body) => data(await company("POST", "/api/v1/shop/products", { token: sidra, body: { store: "sidra-mart", category: "cleaning_solutions", nameEn: name, nameAr: "منظف الصنوبر", ...body } }), 201);
+    small = await add({ sizeEn: "1 L", sizeAr: "1 لتر", price: 12, stock: 10, sku: `PC1-${stamp}`, brandEn: "Sparkle", brandAr: "سباركل", unit: "bottle", warningEn: "Keep away from children.", warningAr: "يحفظ بعيدًا عن الأطفال.", sdsUrl: "https://example.com/pine.pdf", maxPerOrder: 3 });
+    big = await add({ sizeEn: "5 L", sizeAr: "5 لتر", price: 45, wasPrice: 50, stock: 4, sku: `PC5-${stamp}`, brandEn: "Sparkle", unit: "bottle", variantOf: small.id });
+    const cat = data(await shop("GET", `?store=sidra-mart&q=${encodeURIComponent(name)}`));
+    assert.deepEqual(cat.products.map((p) => [p.id, p.sizes, p.priceFrom, p.brand, p.unit.key, p.maxPerOrder]), [[small.id, 2, 12, "Sparkle", "bottle", 3]]);
+    assert.equal(cat.total, 1);
+    assert.deepEqual(data(await shop("GET", `?store=sidra-mart&q=${encodeURIComponent(name)}&minPrice=40`)).products.map((p) => p.id), [big.id], "the size that matches is the one listed");
+    assert.deepEqual(data(await shop("GET", `/search?q=${encodeURIComponent(name)}`)).products.map((p) => p.id), [small.id], "the shop search lists it once too");
+    assert.deepEqual(data(await call("GET", `/api/v1/search?q=${encodeURIComponent(name)}&type=products`)).items.map((p) => p.id), [small.id], "and the app's search");
+    const page = data(await shop("GET", `/products/${big.id}`, { lang: "ar" }));
+    assert.deepEqual(page.variants.map((v) => [v.id, v.size, v.price, v.wasPrice, v.current]), [[small.id, "1 لتر", 12, null, false], [big.id, "5 لتر", 45, 50, true]]);
+    assert.deepEqual([page.brand, page.unit, page.maxPerOrder], ["Sparkle", { key: "bottle", name: "عبوة" }, cat.settings.maxPerProduct], "no limit of its own: the shop's");
+    const one = data(await shop("GET", `/products/${small.id}`));
+    assert.deepEqual([one.brand, one.warning, one.sdsUrl, one.photos, one.maxPerOrder, one.sizes, one.priceFrom], ["Sparkle", "Keep away from children.", "https://example.com/pine.pdf", [], 3, 2, 12]);
+    assert.ok(!one.related.some((r) => r.id === big.id), "its own sizes aren't You may also like");
+  });
+
+  test("[m2b] its own limit per order (MAX_QTY with the limit)", async () => {
+    const res = await shop("POST", "/cart", { body: { productId: small.id, qty: 4, store: "sidra-mart" } });
+    expectError(res, 400, "MAX_QTY");
+    assert.deepEqual(res.body.data, { max: 3 });
+    assert.match(res.body.message, /up to 3/);
+  });
+
+  test("[m2c] hidden by Cleany, or waiting for its review: not in the app", { skip: !process.env.DASHBOARD_API_URL || !process.env.ADMIN_EMAIL }, async () => {
+    const adminToken = data(await admin("POST", "/api/v1/auth/login", { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).accessToken;
+    data(await admin("POST", `/api/v1/shop/products/${big.id}/moderate`, { token: adminToken, body: { action: "hide", note: "E2E: the label" } }));
+    try {
+      expectError(await shop("GET", `/products/${big.id}`), 200, "PRODUCT_NOT_FOUND");
+      assert.deepEqual(data(await shop("GET", `?store=sidra-mart&q=${encodeURIComponent(name)}`)).products.map((p) => [p.id, p.sizes, p.priceFrom]), [[small.id, 1, null]], "one size left in the app");
+      assert.deepEqual(data(await shop("GET", `/products/${small.id}`)).variants, []);
+    } finally {
+      data(await admin("POST", `/api/v1/shop/products/${big.id}/moderate`, { token: adminToken, body: { action: "show" } }));
+    }
+    data(await admin("PATCH", "/api/v1/shop/stores/sidra-mart", { token: adminToken, body: { reviewProducts: true } }));
+    let waiting;
+    try {
+      waiting = data(await company("POST", "/api/v1/shop/products", { token: sidra, body: { store: "sidra-mart", category: "cleaning_solutions", nameEn: `E2E Waiting ${stamp}`, price: 5, stock: 3 } }), 201);
+      assert.equal(waiting.review.status, "pending");
+      expectError(await shop("GET", `/products/${waiting.id}`), 200, "PRODUCT_NOT_FOUND");
+      data(await admin("POST", `/api/v1/shop/products/${waiting.id}/moderate`, { token: adminToken, body: { action: "approve" } }));
+      assert.equal(data(await shop("GET", `/products/${waiting.id}`)).id, waiting.id, "approved: in the app");
+    } finally {
+      data(await admin("PATCH", "/api/v1/shop/stores/sidra-mart", { token: adminToken, body: { reviewProducts: false } }));
+      if (waiting) data(await company("DELETE", `/api/v1/shop/products/${waiting.id}`, { token: sidra }));
+    }
+  });
+
+  test("[m2d] each branch's stock: an order goes out from a branch that has it all (none: OUT_OF_STOCK)", async (t) => {
+    const second = data(await company("POST", "/api/v1/shop/branches", { token: sidra, body: { store: "sidra-mart", nameEn: "E2E Al Waab", area: "al_waab" } }), 201);
+    try {
+      const [main] = data(await company("GET", "/api/v1/shop/branches?store=sidra-mart", { token: sidra }));
+      data(await company("POST", `/api/v1/shop/products/${small.id}/stock`, { token: sidra, body: { reason: "count", qty: 1, branch: main.id } }));
+      const p = data(await company("POST", `/api/v1/shop/products/${small.id}/stock`, { token: sidra, body: { reason: "received", qty: 5, branch: second.id } }));
+      assert.deepEqual([p.stock, p.branches.map((b) => [b.id, b.stock])], [6, [[main.id, 1], [second.id, 5]]]);
+      const open = data(await shop("GET", "/stores")).find((s) => s.id === "sidra-mart").open;
+      if (!open) return t.skip("Sidra's shop is closed now");
+      const phone = uniquePhone();
+      const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+      data(await call("POST", "/api/v1/auth/register", { body: { name: "Mart Branch Customer", phone, password: PASSWORD, acceptedLegal: legal } }));
+      const token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+      const addressId = data(await call("POST", "/api/v1/addresses", { token, body: { label: "Home", area: "al_sadd", street: "Branch St" } }), 201).id;
+      // 3 (its limit; QAR 36, over the shop's minimum of 30)
+      data(await shop("POST", "/cart", { token, body: { productId: small.id, qty: 3, store: "sidra-mart", replace: true } }));
+      const body = { delivery: { type: "standard" }, addressId, payMethod: "cash", store: "sidra-mart" };
+      const order = data(await shop("POST", "/orders", { token, body }), 201);
+      assert.deepEqual(order.branch, { name: "E2E Al Waab" }, "the main branch has 1: the next one has the 3");
+      const after = data(await company("GET", `/api/v1/shop/products/${small.id}`, { token: sidra }));
+      assert.deepEqual([after.stock, after.branches.map((b) => b.stock)], [3, [1, 2]]);
+      data(await shop("POST", `/orders/${order.id}/cancel`, { token, body: {} }));
+      assert.deepEqual(data(await company("GET", `/api/v1/shop/products/${small.id}`, { token: sidra })).branches.map((b) => b.stock), [1, 5], "cancelled: back to its branch");
+      data(await company("POST", `/api/v1/shop/products/${small.id}/stock`, { token: sidra, body: { reason: "count", qty: 2, branch: second.id } }));
+      data(await shop("POST", "/cart", { token, body: { productId: small.id, qty: 3, store: "sidra-mart" } }));
+      const short = await shop("POST", "/orders", { token, body });
+      expectError(short, 400, "OUT_OF_STOCK");
+      assert.deepEqual(short.body.data.items, [{ id: small.id, left: 1 }], "3 in stock, but no branch has all 3");
+    } finally {
+      data(await company("DELETE", `/api/v1/shop/branches/${second.id}`, { token: sidra }));
+      for (const id of [big?.id, small?.id]) if (id) data(await company("DELETE", `/api/v1/shop/products/${id}`, { token: sidra }));
+    }
+  });
+});
+
 describe("Search: everything in one box, recent and trending searches, recently viewed, companies near you", () => {
   test("search all kinds in English and Arabic (letter forms don't matter); one kind a page at a time", async () => {
     const all = data(await call("GET", "/api/v1/search?q=clean"));

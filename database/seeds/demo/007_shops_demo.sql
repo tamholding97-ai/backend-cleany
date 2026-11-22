@@ -2,7 +2,7 @@
 -- run by the sample partner Sidra (it accepts and delivers its orders in the Team app; Cleany's order fee is 10% of the
 -- products, from Sidra's wallet), with a minimum order of QAR 30, 35–50 minutes, open 07:00–23:00 and five made-up
 -- products (one on offer). Cleany Mart (step 1): it's active, sells cleaning supplies only, and delivers from its
--- main branch in Al Sadd to every area. Runs again without adding twice.
+-- main branch in Al Sadd to every area; (step 2) the products' stock is that branch's. Runs again without adding twice.
 
 INSERT INTO shop_stores (key, company_id, name_en, name_ar, tagline_en, tagline_ar, promo_en, promo_ar, tags_en, tags_ar, eta_min, eta_max, min_order, commission_pct, opens_at, closes_at, sort_order, settings, status, status_at)
 SELECT 'sidra-mart', c.id, 'Sidra Mart', 'سدرة مارت', 'Cleaning supplies, delivered fast', 'مستلزمات التنظيف بتوصيل سريع', 'Up to 20% off', 'خصم حتى 20%',
@@ -33,3 +33,10 @@ SELECT 'sidra-mart', v.* FROM (VALUES
 ) AS v(category_key, name_en, name_ar, size_en, size_ar, price, was_price, stock, desc_en, desc_ar, search_words, best_seller, sort_order)
 WHERE EXISTS (SELECT 1 FROM shop_stores s WHERE s.key = 'sidra-mart')
   AND NOT EXISTS (SELECT 1 FROM shop_products p WHERE p.name_en = v.name_en AND p.store_key = 'sidra-mart' AND p.deleted_at IS NULL);
+
+-- Cleany Mart (step 2): a shop with branches keeps each branch's stock (the product's stock is their total)
+INSERT INTO shop_branch_stock (product_id, branch_id, stock)
+SELECT p.id, b.id, p.stock
+  FROM shop_products p JOIN shop_branches b ON b.store_key = p.store_key AND b.is_main AND b.deleted_at IS NULL
+ WHERE p.store_key = 'sidra-mart' AND p.deleted_at IS NULL
+ON CONFLICT (product_id, branch_id) DO NOTHING;

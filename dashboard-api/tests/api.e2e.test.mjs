@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { before, describe, test } from "node:test";
+import { deflateSync } from "node:zlib";
 
 const API_URL = (process.env.API_URL || "http://localhost:4030").replace(/\/$/, "");
 const EMAIL = process.env.TEST_EMAIL || "owner@example.com";
@@ -686,6 +687,73 @@ describe("Cleany Shop: products & stock, delivery & drivers, orders", () => {
     expectError(await call("PATCH", `/api/v1/shop/subcategories/${sub.id}`, { token, body: { nameEn: "Gone" } }), 400, "SUBCATEGORY_NOT_FOUND");
   });
 
+  test("[m2] Cleany Mart: a product's details and sizes, up to 5 more photos, the import (template, preview, apply), hiding a product", async () => {
+    const stamp = unique();
+    const made = [];
+    const add = async (body) => {
+      const p = data(await call("POST", "/api/v1/shop/products", { token, body: { category: "cleaning_solutions", ...body } }), 201);
+      made.push(p.id);
+      return p;
+    };
+    try {
+      const small = await add({ nameEn: `E2E Degreaser ${stamp}`, sizeEn: "750 ml", price: 18, stock: 5, sku: `DG1-${stamp}`, brandEn: "Cleany", unit: "bottle", warningEn: "Wear gloves.", maxPerOrder: 3 });
+      assert.deepEqual([small.store.key, small.sku, small.unit, small.maxPerOrder, small.review.status, small.cleanyHidden.hidden, small.gallery], ["cleany", `DG1-${stamp}`, "bottle", 3, "approved", false, []]);
+      expectError(await call("POST", "/api/v1/shop/products", { token, body: { category: "cleaning_solutions", nameEn: "Again", price: 1, sku: `dg1-${stamp}` } }), 400, "SKU_TAKEN");
+      expectError(await call("POST", "/api/v1/shop/products", { token, body: { category: "cleaning_solutions", nameEn: "X", price: 1, variantOf: "00000000-0000-4000-8000-000000000000" } }), 400, "VARIANT_NOT_FOUND");
+      const big = await add({ nameEn: `E2E Degreaser ${stamp}`, sizeEn: "5 L", price: 95, stock: 2, sku: `DG5-${stamp}`, variantOf: small.id });
+      const detail = data(await call("GET", `/api/v1/shop/products/${small.id}`, { token }));
+      assert.deepEqual([detail.group, detail.variants.map((v) => v.id), detail.branches], [big.group, [big.id], []]);
+      const found = data(await call("GET", `/api/v1/shop/products?q=DG5-${stamp}`, { token }));
+      assert.deepEqual(found.items.map((x) => x.id), [big.id], "found by its SKU");
+      // Up to 5 more photos (attachments, purpose gallery)
+      const photo = async () => {
+        const form = new FormData();
+        form.set("ownerType", "shop_product");
+        form.set("ownerId", small.id);
+        form.set("purpose", "gallery");
+        form.append("file", new Blob([png(300, 300)], { type: "image/png" }), "p.png");
+        const res = await fetch(`${API_URL}/api/v1/attachments`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
+        return { status: res.status, body: await res.json() };
+      };
+      for (let i = 0; i < 5; i++) assert.equal((await photo()).status, 201);
+      expectError(await photo(), 400, "GALLERY_FULL");
+      assert.equal(data(await call("GET", `/api/v1/shop/products/${small.id}`, { token })).gallery.length, 5);
+      // The import into Cleany's shop: the template, a preview (nothing saved), then applied
+      const tpl = await call("GET", "/api/v1/shop/products/import-template", { token });
+      assert.equal(tpl.status, 200);
+      assert.match(tpl.type, /text\/csv/);
+      assert.ok(tpl.body.includes("sku,group,name_en"));
+      const csv = [`sku,name_en,category,price,stock,size_en`, `IM1-${stamp},E2E Imported ${stamp},kitchen_care,7.25,9,250 ml`, `DG1-${stamp},,,19,,`].join("\n");
+      const send = async (apply) => {
+        const form = new FormData();
+        form.append("file", new Blob([csv], { type: "text/csv" }), "p.csv");
+        const res = await fetch(`${API_URL}/api/v1/shop/products/import?store=cleany&apply=${apply}`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
+        return { status: res.status, body: await res.json() };
+      };
+      const preview = data(await send(false));
+      assert.deepEqual([preview.store, preview.applied, preview.summary], ["cleany", false, { rows: 2, create: 1, update: 1, errors: 0 }]);
+      assert.equal(data(await call("GET", `/api/v1/shop/products?q=IM1-${stamp}`, { token })).total, 0);
+      assert.equal(data(await send(true)).applied, true);
+      const imported = data(await call("GET", `/api/v1/shop/products?q=IM1-${stamp}`, { token })).items;
+      assert.deepEqual(imported.map((x) => [x.nameEn, x.price, x.stock, x.sizeEn, x.category.key]), [[`E2E Imported ${stamp}`, 7.25, 9, "250 ml", "kitchen_care"]]);
+      made.push(imported[0].id);
+      assert.equal(data(await call("GET", `/api/v1/shop/products/${small.id}`, { token })).price, 19);
+      // Hiding a product from the app (with a note), and showing it again
+      const hidden = data(await call("POST", `/api/v1/shop/products/${small.id}/moderate`, { token, body: { action: "hide", note: "E2E" } }));
+      assert.deepEqual(hidden.cleanyHidden, { hidden: true, note: "E2E" });
+      const tab = data(await call("GET", `/api/v1/shop/products?stock=hidden&q=${encodeURIComponent(`E2E Degreaser ${stamp}`)}`, { token }));
+      assert.deepEqual([tab.items.map((x) => x.id), tab.counts.hidden], [[small.id], 1]);
+      expectError(await call("POST", `/api/v1/shop/products/${small.id}/moderate`, { token, body: { action: "reject" } }), 400, "NOT_PENDING");
+      assert.equal(data(await call("POST", `/api/v1/shop/products/${small.id}/moderate`, { token, body: { action: "show" } })).cleanyHidden.hidden, false);
+      // The shop's review switch
+      const on = data(await call("PATCH", "/api/v1/shop/stores/cleany", { token, body: { reviewProducts: true } }));
+      assert.equal(on.reviewProducts, true);
+      assert.equal(data(await call("PATCH", "/api/v1/shop/stores/cleany", { token, body: { reviewProducts: false } })).reviewProducts, false);
+    } finally {
+      for (const id of made) await call("DELETE", `/api/v1/shop/products/${id}`, { token });
+    }
+  });
+
   test("shops (C170): Cleany's first; a partner shop added for a company, its own delivery settings, a product in it, changed, removed", async () => {
     const shops = data(await call("GET", "/api/v1/shop/stores", { token }));
     assert.deepEqual([shops[0].key, shops[0].cleany, shops[0].settings], ["cleany", true, null]);
@@ -885,3 +953,39 @@ describe("lists: pages, sorting and filters; search in the app", () => {
     expectError(await call("GET", "/api/v1/reports?from=2024-01-01&to=2026-01-01", { token }), 400, "PERIOD_TOO_LONG");
   });
 });
+
+/** A real PNG (a diagonal line), for the pictures */
+function png(width, height) {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (buf) => {
+    let c = 0xffffffff;
+    for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, body) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(body.length);
+    const all = Buffer.concat([Buffer.from(type, "latin1"), body]);
+    const sum = Buffer.alloc(4);
+    sum.writeUInt32BE(crc(all));
+    return Buffer.concat([len, all, sum]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const rows = [];
+  for (let y = 0; y < height; y++) {
+    const row = Buffer.alloc(1 + width * 3, 255);
+    row[0] = 0;
+    const x = Math.floor((y / height) * width);
+    row.fill(30, 1 + x * 3, 1 + Math.min(width, x + 3) * 3);
+    rows.push(row);
+  }
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(Buffer.concat(rows))), chunk("IEND", Buffer.alloc(0))]);
+}

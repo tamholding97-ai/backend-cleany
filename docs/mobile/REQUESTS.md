@@ -3,6 +3,21 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## Cleany Mart, delivery 2 (22 November)
+
+| Item | Done |
+| --- | --- |
+| Sizes and packs (1 L, 5 L…) | Lists show a product once: `sizes`, `priceFrom`; the product page's `variants` (`current: true` on this one); README §4.13 |
+| Several photos | The product page's `photos` (its photo first, then up to 5 more) |
+| Brand, unit, warnings, safety data sheet | Every product's `brand`, `unit { key, name }`; the product page's `warning`, `sdsUrl` |
+| A limit per order | Every product's `maxPerOrder`; `MAX_QTY` with `data.max` on `POST /shop/cart`, and `MAX_QTY { items }` at checkout |
+| Stock per branch | An order goes out from a branch that delivers there and has it all; `OUT_OF_STOCK { items }` otherwise |
+| Cleany's review | A product waiting for Cleany's review, or hidden by Cleany, isn't shown (`PRODUCT_NOT_FOUND`) and leaves baskets |
+| Shop owners: details, sizes, photos, branch stock, import | Companies API products' new fields, `variantOf`, `/gallery`, `branch` on stock, `/shop/products/import-template`, `/shop/products/import` |
+
+Next: roles and drivers (3); the order's new steps and the delivery photo (4); the live map and arrival time (5);
+returns and reports (6).
+
 ## Cleany Mart, delivery 1 (22 November)
 
 From the requirements "Cleany Mart" (21 November); the design and what comes next: `docs/mart/README.md`.
@@ -15,8 +30,7 @@ From the requirements "Cleany Mart" (21 November); the design and what comes nex
 | Branches and delivery areas | `?area=` → `deliversHere`; checkout `NOT_DELIVERED_HERE`; the order's `branch` |
 | Shop owners: status, branches, categories | Companies API `/shop/stores`, `/shop/branches`, `/shop/areas`, `/shop/store-categories`, `/shop/subcategories` |
 
-Next: sizes and packs, Excel import (2); roles and drivers (3); the order's new steps and the delivery photo (4); the
-live map and arrival time (5); returns and reports (6).
+Next: delivery 2 above.
 
 ## C170: several shops (22 November)
 

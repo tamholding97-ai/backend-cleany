@@ -140,6 +140,15 @@ const ERRORS: Record<string, Text> = {
   STORE_NOT_FOUND: { en: "This shop isn't one of your company's.", ar: "هذا المتجر ليس من متاجر شركتك." },
   SHOP_CATEGORY_NOT_FOUND: { en: "Not one of Cleany's shop categories.", ar: "ليست من فئات متجر كليني." },
   ALREADY_ACCEPTED: { en: "Already accepted at another time: move the booking to change it.", ar: "تم قبوله بموعد آخر: انقل الحجز لتغيير الموعد." },
+  // Cleany Mart, step 2
+  SKU_TAKEN: { en: "Another product of this shop has this SKU.", ar: "منتج آخر في هذا المتجر يحمل رمز SKU هذا." },
+  VARIANT_NOT_FOUND: { en: "Choose one of this shop's products to add a size to.", ar: "اختر منتجًا من منتجات هذا المتجر لإضافة حجم له." },
+  TOO_MANY_PHOTOS: { en: "A product has up to 5 more photos: remove one first.", ar: "للمنتج 5 صور إضافية كحد أقصى: احذف واحدة أولًا." },
+  IMPORT_EMPTY: { en: "The file has no products under its first row.", ar: "لا توجد منتجات في الملف تحت الصف الأول." },
+  IMPORT_TOO_MANY: { en: "Up to 1,000 products at once: split the file.", ar: "حتى 1,000 منتج في المرة الواحدة: قسّم الملف." },
+  IMPORT_NO_HEADER: { en: "The first row must name the columns (sku, name_en, category, price…): download the template.", ar: "يجب أن يحمل الصف الأول أسماء الأعمدة (sku وname_en وcategory وprice…): نزّل النموذج." },
+  IMPORT_FILE_INVALID: { en: "The file can't be read: save it as .xlsx or .csv.", ar: "تعذّرت قراءة الملف: احفظه بصيغة .xlsx أو .csv." },
+  IMPORT_TOO_LARGE: { en: "The file is too big. The limit is 5 MB.", ar: "الملف كبير جدًا. الحد الأقصى 5 ميغابايت." },
 };
 
 /** Why a field was refused, in Arabic (English: zod's own words) */

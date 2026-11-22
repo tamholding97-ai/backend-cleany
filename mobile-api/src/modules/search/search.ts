@@ -10,7 +10,7 @@ import { authenticate } from "@/middleware/auth.middleware";
 import { parseQuery, publicRoute, type PublicContext } from "@/middleware/route";
 import { catalogCategories } from "@/modules/catalog/catalog";
 import { companyCards } from "@/modules/companies/companies";
-import { PRODUCT_SELECT, presentProducts, type ProductRow } from "@/modules/shop/shop";
+import { leadsOnly, PRODUCT_SELECT, presentProducts, type ProductRow } from "@/modules/shop/shop";
 import { pageOf, paged } from "@/utils/paging";
 
 // Search in the customer app: one box for the service categories, the services, the partner companies and the shop's
@@ -102,7 +102,8 @@ async function findProducts(q: string, locale: Locale, sort: string) {
   const like = likePattern(q);
   const order = { price_asc: "p.price", price_desc: "p.price DESC", name: "p.name_en" }[sort] ?? `(${normSql(locale === "ar" ? "p.name_ar" : "p.name_en")} LIKE $2) DESC, p.best_seller DESC, p.name_en`;
   const rows = await queryRows<ProductRow>(
-    `${PRODUCT_SELECT} AND (${["p.name_en", "p.name_ar", "p.size_en", "p.size_ar", "p.search_words", "p.desc_en", "p.desc_ar"].map((c) => `${normSql(c)} LIKE $1`).join(" OR ")})
+    // One of each product's sizes and packs
+    `${leadsOnly(`${PRODUCT_SELECT} AND (${["p.name_en", "p.name_ar", "p.size_en", "p.size_ar", "p.search_words", "p.desc_en", "p.desc_ar"].map((c) => `${normSql(c)} LIKE $1`).join(" OR ")})`)}
       ORDER BY ${order} LIMIT 200`,
     sort in { price_asc: 1, price_desc: 1, name: 1 } ? [like] : [like, like.slice(1)],
   );

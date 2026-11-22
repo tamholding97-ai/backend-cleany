@@ -3,8 +3,9 @@
 import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
-import { AlertCircle, Boxes, FolderTree, MapPin, Package, Pencil, Plus, Star, Tags, Trash2 } from "lucide-react";
+import { AlertCircle, Boxes, FileUp, FolderTree, MapPin, Package, Pencil, Plus, ShieldCheck, Star, Tags, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { PRODUCT_UNIT_NAMES, PRODUCT_UNITS } from "@cleany/rules/shop";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,6 +28,7 @@ import { savePicture } from "@/services/attachments.service";
 import { companyShopService } from "@/services/company-shop.service";
 import { shopService } from "@/services/shop.service";
 import { BranchesDialog, StoreCategoriesDialog, StoreStatusBanner, useStoreSubcategories } from "./mart-dialogs";
+import { GalleryEditor, ImportDialog, ModerateDialog, ReviewBadges, ReviewNote, SizesPanel } from "./mart-products";
 
 // Cleany Shop -> Products & stock: the products by category, in English and Arabic, with a picture, the price, the
 // stock and its low-stock line. Stock changes (a count, a delivery, damage) are written down with a note; orders and
@@ -34,8 +36,13 @@ import { BranchesDialog, StoreCategoriesDialog, StoreStatusBanner, useStoreSubca
 // its own shops' products through the Companies API (CompanyProductsView), without the categories (Cleany's list).
 // Cleany Mart (step 1): a product can be in one of its shop's subcategories; the company dashboard also shows where
 // each of its shops stands (setup, active…) and keeps its branches and own categories (mart-dialogs.js).
+// Step 2 (mart-products.js): a product's brand, unit, SKU, barcode, warnings, safety data sheet and limit per order; its
+// sizes and packs; more photos; each branch's stock; importing a file; Cleany's review (approve, turn down, hide).
 
 const TABS = ["all", "low", "out", "inactive"];
+/** The main dashboard: a shop's new products waiting for Cleany, and the ones Cleany hid; a company: both in one tab */
+const ADMIN_TABS = [...TABS, "review", "hidden"];
+const COMPANY_TABS = [...TABS, "review"];
 const STOCK_TONE = { in: "success", low: "warning", out: "danger" };
 const pick = (locale, en, ar) => (locale === "ar" ? ar || en : en);
 
@@ -84,6 +91,8 @@ function Products({ api }) {
   const [stockFor, setStockFor] = useState(null);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [martOpen, setMartOpen] = useState(null);
+  const [moderating, setModerating] = useState(null);
+  const tabs = api.admin ? ADMIN_TABS : COMPANY_TABS;
   const query = { stock: tab, store, category, q: q.trim(), page, pageSize };
   const mine = useQuery({ queryKey: [api.key, "my-stores"], queryFn: companyShopService.myStores, enabled: !api.admin });
   const martApi = { key: api.key, ...api.service };
@@ -119,6 +128,10 @@ function Products({ api }) {
                   </Button>
                 </>
               )}
+              <Button variant="secondary" onClick={() => setMartOpen("import")}>
+                <FileUp className="size-4" aria-hidden />
+                {t("import.button")}
+              </Button>
               <Button onClick={() => setEditing("new")}>
                 <Plus className="size-4" aria-hidden />
                 {t("add")}
@@ -137,7 +150,7 @@ function Products({ api }) {
               setTab(s);
               setPage(1);
             }}
-            options={TABS.map((s) => ({ value: s, label: `${t(`tabs.${s}`)}${data?.counts?.[s] !== undefined ? ` ${data.counts[s]}` : ""}` }))}
+            options={tabs.map((s) => ({ value: s, label: `${t(`tabs.${s === "review" && !api.admin ? "reviewCompany" : s}`)}${data?.counts?.[s] !== undefined ? ` ${data.counts[s]}` : ""}` }))}
           />
           <div className="ms-auto flex flex-wrap gap-2">
             {several && (
@@ -195,12 +208,13 @@ function Products({ api }) {
                           {p.photo?.urls?.small && <img src={p.photo.urls.small} alt="" className="h-full w-full object-cover" />}
                         </div>
                         <div className="min-w-0">
-                          <p className="text-ink flex items-center gap-1.5 font-medium">
+                          <p className="text-ink flex flex-wrap items-center gap-1.5 font-medium">
                             {pick(locale, p.nameEn, p.nameAr)}
                             {p.bestSeller && <Star className="text-warning size-3.5 fill-current" aria-label={t("bestSeller")} />}
+                            <ReviewBadges p={p} />
                           </p>
                           <p className="text-muted text-[12px]">
-                            {pick(locale, p.sizeEn, p.sizeAr)}
+                            {[pick(locale, p.sizeEn, p.sizeAr), pick(locale, p.brandEn, p.brandAr), p.sku && t("skuShort", { sku: p.sku })].filter(Boolean).join(" · ")}
                             {!p.active && ` · ${t("hiddenInApp")}`}
                           </p>
                         </div>
@@ -224,6 +238,11 @@ function Products({ api }) {
                           <Boxes className="size-4" aria-hidden />
                           {t("stock")}
                         </Button>
+                        {api.admin && manage && (
+                          <Button size="sm" variant="ghost" onClick={() => setModerating(p)} aria-label={t("moderate.buttonNamed", { name: p.nameEn })} tooltip={t("moderate.button")}>
+                            <ShieldCheck className={cn("size-4", (p.review?.status === "pending" || p.cleanyHidden?.hidden) && "text-warning")} aria-hidden />
+                          </Button>
+                        )}
                         {manage && (
                           <Button size="sm" variant="ghost" onClick={() => setEditing(p)} aria-label={t("editNamed", { name: p.nameEn })}>
                             <Pencil className="size-4" aria-hidden />
@@ -239,42 +258,71 @@ function Products({ api }) {
           </>
         )}
       </Panel>
-      {editing && <ProductDialog api={api} item={editing === "new" ? null : editing} categories={cats.data ?? []} stores={stores.data ?? []} defaultStore={store} onClose={() => setEditing(null)} />}
+      {editing && (
+        <ProductDialog
+          key={editing === "new" ? "new" : editing.sizeOf ? `size-${editing.sizeOf.id}` : editing.id}
+          api={api}
+          item={editing === "new" || editing.sizeOf ? null : editing}
+          sizeOf={editing.sizeOf ?? null}
+          categories={cats.data ?? []}
+          stores={stores.data ?? []}
+          defaultStore={store}
+          onAddSize={(p) => setEditing({ sizeOf: p })}
+          onClose={() => setEditing(null)}
+        />
+      )}
       {stockFor && <StockDialog api={api} product={stockFor} manage={manage} onClose={() => setStockFor(null)} />}
       {categoriesOpen && <CategoriesDialog categories={cats.data ?? []} onClose={() => setCategoriesOpen(false)} />}
       {martOpen === "branches" && <BranchesDialog api={martApi} stores={stores.data ?? []} initialStore={store || undefined} onClose={() => setMartOpen(null)} />}
       {martOpen === "categories" && <StoreCategoriesDialog api={martApi} stores={stores.data ?? []} initialStore={store || undefined} onClose={() => setMartOpen(null)} />}
+      {martOpen === "import" && <ImportDialog api={api} stores={stores.data ?? []} initialStore={store || undefined} onClose={() => setMartOpen(null)} />}
+      {moderating && <ModerateDialog product={moderating} onClose={() => setModerating(null)} />}
     </>
   );
 }
 
-function ProductDialog({ api, item, categories, stores, defaultStore, onClose }) {
+/** A product's form: `item` to change one, `sizeOf` to add another size or pack of one (its details filled in) */
+function ProductDialog({ api, item, sizeOf, categories, stores, defaultStore, onAddSize, onClose }) {
   const t = useTranslations("shop.products");
   const tc = useTranslations("common");
   const locale = useLocale();
   const errorMessage = useErrorMessage();
   const queryClient = useQueryClient();
   const [confirm, confirmDialog] = useConfirm();
+  // A changed product's sizes, more photos and Cleany's review: from the product itself
+  const detail = useQuery({ queryKey: [api.key, "product", item?.id], queryFn: () => api.service.product(item.id), enabled: Boolean(item) });
+  const full = detail.data ?? item;
+  const from = item ?? sizeOf;
   const [v, setV] = useState(() => ({
-    store: item?.store.key ?? (defaultStore || stores[0]?.key || "cleany"),
+    store: from?.store.key ?? (defaultStore || stores[0]?.key || "cleany"),
     wasPrice: item?.wasPrice ? String(item.wasPrice) : "",
-    category: item?.category.key ?? categories[0]?.key ?? "",
-    subcategory: item?.subcategory?.id ?? "",
-    nameEn: item?.nameEn ?? "",
-    nameAr: item?.nameAr ?? "",
+    category: from?.category.key ?? categories[0]?.key ?? "",
+    subcategory: from?.subcategory?.id ?? "",
+    nameEn: from?.nameEn ?? "",
+    nameAr: from?.nameAr ?? "",
     sizeEn: item?.sizeEn ?? "",
     sizeAr: item?.sizeAr ?? "",
     price: item ? String(item.price) : "",
     stock: "0",
-    lowStock: String(item?.lowStock ?? 5),
-    descEn: item?.descEn ?? "",
-    descAr: item?.descAr ?? "",
-    howEn: item?.howEn ?? "",
-    howAr: item?.howAr ?? "",
-    searchWords: item?.searchWords ?? "",
+    lowStock: String(from?.lowStock ?? 5),
+    descEn: from?.descEn ?? "",
+    descAr: from?.descAr ?? "",
+    howEn: from?.howEn ?? "",
+    howAr: from?.howAr ?? "",
+    searchWords: from?.searchWords ?? "",
     bestSeller: item?.bestSeller ?? false,
-    usedByTeam: item?.usedByTeam ?? false,
+    usedByTeam: from?.usedByTeam ?? false,
     active: item?.active ?? true,
+    // Cleany Mart step 2
+    sku: item?.sku ?? "",
+    barcode: item?.barcode ?? "",
+    brandEn: from?.brandEn ?? "",
+    brandAr: from?.brandAr ?? "",
+    unit: from?.unit ?? "piece",
+    maxPerOrder: item?.maxPerOrder ? String(item.maxPerOrder) : "",
+    warningEn: from?.warningEn ?? "",
+    warningAr: from?.warningAr ?? "",
+    sdsUrl: from?.sdsUrl ?? "",
   }));
   const [photo, setPhoto] = useState({});
   const set = (k) => (e) => setV((x) => ({ ...x, [k]: e.target.value }));
@@ -306,8 +354,19 @@ function ProductDialog({ api, item, categories, stores, defaultStore, onClose })
         bestSeller: v.bestSeller,
         usedByTeam: v.usedByTeam,
         active: v.active,
+        sku: v.sku.trim(),
+        barcode: v.barcode.trim(),
+        brandEn: v.brandEn.trim(),
+        brandAr: v.brandAr.trim(),
+        unit: v.unit,
+        maxPerOrder: v.maxPerOrder.trim() === "" ? null : Number(v.maxPerOrder),
+        warningEn: v.warningEn.trim(),
+        warningAr: v.warningAr.trim(),
+        sdsUrl: v.sdsUrl.trim(),
       };
-      const saved = item ? await api.service.saveProduct({ id: item.id, ...body }) : await api.service.createProduct({ ...body, store: v.store, stock: Number(v.stock) || 0 });
+      const saved = item
+        ? await api.service.saveProduct({ id: item.id, ...body })
+        : await api.service.createProduct({ ...body, store: v.store, stock: Number(v.stock) || 0, ...(sizeOf ? { variantOf: sizeOf.id } : {}) });
       await api.savePhoto({ id: saved.id, current: item?.photo ?? null, choice: photo });
       return saved;
     },
@@ -315,18 +374,35 @@ function ProductDialog({ api, item, categories, stores, defaultStore, onClose })
     onError: (err) => toast.error(errorMessage(err)),
   });
   const remove = useMutation({ mutationFn: () => api.service.removeProduct(item.id), onSuccess: () => done(t("deleted")), onError: (err) => toast.error(errorMessage(err)) });
-  const ready = v.nameEn.trim() && v.category && Number(v.price) > 0 && (v.wasPrice.trim() === "" || Number(v.wasPrice) > Number(v.price));
-  const area = (k, dir) => <textarea id={`sp-${k}`} rows={3} maxLength={2000} className={cn(controlClass, "h-auto min-h-20 py-2")} value={v[k]} onChange={set(k)} dir={dir} />;
+  const limit = v.maxPerOrder.trim();
+  const ready =
+    v.nameEn.trim() &&
+    v.category &&
+    Number(v.price) > 0 &&
+    (v.wasPrice.trim() === "" || Number(v.wasPrice) > Number(v.price)) &&
+    (v.sdsUrl.trim() === "" || /^https:\/\/\S+$/i.test(v.sdsUrl.trim())) &&
+    (limit === "" || (Number.isInteger(Number(limit)) && Number(limit) >= 1 && Number(limit) <= 999)) &&
+    /^[0-9A-Za-z-]*$/.test(v.barcode.trim());
+  const area = (k, dir, max = 2000) => <textarea id={`sp-${k}`} rows={3} maxLength={max} className={cn(controlClass, "h-auto min-h-20 py-2")} value={v[k]} onChange={set(k)} dir={dir} />;
+  const unitName = (u) => PRODUCT_UNIT_NAMES[u]?.[locale === "ar" ? "ar" : "en"] ?? u;
 
   return (
-    <Dialog open onClose={onClose} title={item ? t("editTitle") : t("addTitle")} closeLabel={tc("close")} wide>
+    <Dialog
+      open
+      onClose={onClose}
+      title={item ? t("editTitle") : sizeOf ? t("addSizeTitle", { name: pick(locale, sizeOf.nameEn, sizeOf.nameAr) }) : t("addTitle")}
+      description={sizeOf ? t("sizes.hint") : undefined}
+      closeLabel={tc("close")}
+      wide
+    >
       <form noValidate className="flex flex-col gap-4" onSubmit={(e) => (e.preventDefault(), ready && save.mutate())}>
+        {item && <ReviewNote p={full} admin={api.admin} />}
         <div className="grid gap-4 md:grid-cols-[auto_minmax(0,1fr)]">
           <ImagePicker label={t("photo")} hint={t("photoHint")} current={item?.photo ?? null} value={photo} onChange={setPhoto} aspect="aspect-square" width="w-44" />
           <div className="grid gap-3">
             {stores.length > 1 && (
-              <Field label={t("shop")} htmlFor="sp-store" hint={item ? t("shopFixed") : undefined}>
-                <Select id="sp-store" value={v.store} onChange={set("store")} disabled={Boolean(item)}>
+              <Field label={t("shop")} htmlFor="sp-store" hint={item || sizeOf ? t("shopFixed") : undefined}>
+                <Select id="sp-store" value={v.store} onChange={set("store")} disabled={Boolean(item || sizeOf)}>
                   {stores.map((x) => (
                     <option key={x.key} value={x.key}>
                       {pick(locale, x.nameEn, x.nameAr)}
@@ -369,8 +445,40 @@ function ProductDialog({ api, item, categories, stores, defaultStore, onClose })
               <Field label={t("sizeAr")} htmlFor="sp-sar">
                 <Input id="sp-sar" maxLength={40} value={v.sizeAr} onChange={set("sizeAr")} dir="rtl" />
               </Field>
+              <Field label={t("brandEn")} htmlFor="sp-ben">
+                <Input id="sp-ben" maxLength={60} value={v.brandEn} onChange={set("brandEn")} dir="ltr" />
+              </Field>
+              <Field label={t("brandAr")} htmlFor="sp-bar">
+                <Input id="sp-bar" maxLength={60} value={v.brandAr} onChange={set("brandAr")} dir="rtl" />
+              </Field>
             </div>
           </div>
+        </div>
+        {item && full && (
+          <div className="grid gap-3 md:grid-cols-2">
+            <GalleryEditor api={api} product={full} />
+            <SizesPanel api={api} product={full} onAddSize={() => onAddSize(full)} />
+          </div>
+        )}
+        <div className="grid gap-3 sm:grid-cols-4">
+          <Field label={t("sku")} htmlFor="sp-sku" hint={t("skuHint")}>
+            <Input id="sp-sku" maxLength={60} value={v.sku} onChange={set("sku")} dir="ltr" />
+          </Field>
+          <Field label={t("barcode")} htmlFor="sp-barcode">
+            <Input id="sp-barcode" maxLength={40} inputMode="numeric" value={v.barcode} onChange={set("barcode")} dir="ltr" />
+          </Field>
+          <Field label={t("unit")} htmlFor="sp-unit">
+            <Select id="sp-unit" value={v.unit} onChange={set("unit")}>
+              {PRODUCT_UNITS.map((u) => (
+                <option key={u} value={u}>
+                  {unitName(u)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={t("maxPerOrder")} htmlFor="sp-max" hint={t("maxPerOrderHint")}>
+            <Input id="sp-max" type="number" min="1" max="999" step="1" inputMode="numeric" value={v.maxPerOrder} onChange={set("maxPerOrder")} />
+          </Field>
         </div>
         <div className="grid gap-3 sm:grid-cols-4">
           <Field label={t("priceQar")} htmlFor="sp-price">
@@ -401,7 +509,16 @@ function ProductDialog({ api, item, categories, stores, defaultStore, onClose })
           <Field label={t("howAr")} htmlFor="sp-howAr">
             {area("howAr", "rtl")}
           </Field>
+          <Field label={t("warningEn")} htmlFor="sp-warningEn" hint={t("warningHint")}>
+            {area("warningEn", "ltr", 1000)}
+          </Field>
+          <Field label={t("warningAr")} htmlFor="sp-warningAr">
+            {area("warningAr", "rtl", 1000)}
+          </Field>
         </div>
+        <Field label={t("sdsUrl")} htmlFor="sp-sds" hint={t("sdsHint")}>
+          <Input id="sp-sds" type="url" maxLength={500} value={v.sdsUrl} onChange={set("sdsUrl")} dir="ltr" placeholder="https://" />
+        </Field>
         <Field label={t("searchWords")} htmlFor="sp-sw" hint={t("searchWordsHint")}>
           <Input id="sp-sw" maxLength={300} value={v.searchWords} onChange={set("searchWords")} />
         </Field>
@@ -456,14 +573,17 @@ function StockDialog({ api, product, manage, onClose }) {
   const errorMessage = useErrorMessage();
   const queryClient = useQueryClient();
   const { data, isPending } = useQuery({ queryKey: [api.key, "product", product.id], queryFn: () => api.service.product(product.id) });
-  const [v, setV] = useState({ reason: "received", qty: "", note: "" });
+  const [v, setV] = useState({ reason: "received", qty: "", note: "", branch: "" });
+  // A shop with branches keeps each one's stock (the main one unless another is chosen)
+  const branches = data?.branches ?? [];
+  const branch = v.branch || branches.find((b) => b.main)?.id || "";
   const save = useMutation({
-    mutationFn: () => api.service.moveStock({ id: product.id, reason: v.reason, qty: Number(v.qty), note: v.note.trim() }),
+    mutationFn: () => api.service.moveStock({ id: product.id, reason: v.reason, qty: Number(v.qty), note: v.note.trim(), ...(branch ? { branch } : {}) }),
     onSuccess: (fresh) => {
       toast.success(t("stockSaved", { count: fresh.stock }));
       queryClient.setQueryData([api.key, "product", product.id], fresh);
       queryClient.invalidateQueries({ queryKey: [api.key, "products"] });
-      setV({ reason: v.reason, qty: "", note: "" });
+      setV({ reason: v.reason, qty: "", note: "", branch: v.branch });
     },
     onError: (err) => toast.error(errorMessage(err)),
   });
@@ -476,8 +596,29 @@ function StockDialog({ api, product, manage, onClose }) {
           {t("nowInStock")} <span className="font-semibold tabular-nums">{p.stock}</span>
           <span className="text-muted text-[13px]"> · {t("lowFrom", { count: p.lowStock })}</span>
         </p>
+        {branches.length > 1 && (
+          <ul className="flex flex-wrap gap-2" aria-label={t("branchStock")}>
+            {branches.map((b) => (
+              <li key={b.id} className={cn("bg-paper text-ink rounded-lg px-2.5 py-1 text-[13px]", !b.active && "opacity-60")}>
+                {b.main ? t("mainBranch", { name: pick(locale, b.nameEn, b.nameAr) }) : pick(locale, b.nameEn, b.nameAr)}
+                <span className="ms-1.5 font-semibold tabular-nums">{b.stock}</span>
+              </li>
+            ))}
+          </ul>
+        )}
         {manage && (
           <form noValidate className="grid gap-3 sm:grid-cols-[1fr_110px]" onSubmit={(e) => (e.preventDefault(), ready && save.mutate())}>
+            {branches.length > 1 && (
+              <Field label={t("branch")} htmlFor="st-branch" className="sm:col-span-2">
+                <Select id="st-branch" value={branch} onChange={(e) => setV((x) => ({ ...x, branch: e.target.value }))}>
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.main ? t("mainBranch", { name: pick(locale, b.nameEn, b.nameAr) }) : pick(locale, b.nameEn, b.nameAr)} · {b.stock}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
             <Field label={t("change")} htmlFor="st-reason">
               <Select id="st-reason" value={v.reason} onChange={(e) => setV((x) => ({ ...x, reason: e.target.value }))}>
                 {["received", "count", "damaged"].map((r) => (
@@ -517,6 +658,7 @@ function StockDialog({ api, product, manage, onClose }) {
                   <span className="min-w-0 flex-1">
                     <span className="text-ink">{t(`reasons.${m.reason}`)}</span>
                     {m.order && <span className="text-muted"> · {m.order.ref}</span>}
+                    {m.branch && <span className="text-muted"> · {pick(locale, m.branch.nameEn, m.branch.nameAr)}</span>}
                     {m.note && <span className="text-muted"> · {m.note}</span>}
                     <span className="text-muted block text-[12px]">
                       {format.dateTime(new Date(m.at), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false })}

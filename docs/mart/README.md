@@ -59,12 +59,26 @@ Delivery 1 (migration `034_mart_stores`):
   products are in count too (after the chosen ones); a product put in a category adds it at the end.
 - `shop_subcategories`: a shop's own subcategories under one of its categories; `shop_products.subcategory_id`.
 
+Delivery 2 (migration `035_mart_products`):
+
+- `shop_products`: `group_id` (its sizes and packs: products of one group, each with its own price, SKU, barcode and
+  stock, so baskets and orders stay per product), `sku` (one per shop, any case), `barcode`, `brand_en` / `brand_ar`,
+  `unit` (piece, bottle, can, bag, box, carton, pack, set, roll, litre, kg, metre), `warning_en` / `warning_ar`,
+  `sds_url` (the safety data sheet), `max_per_order` (none: the shop's limit), `review_status` (pending · approved ·
+  rejected, with `review_note`) and `cleany_hidden` (with `hidden_note`).
+- `shop_stores.review_products`: the shop's new products wait for Cleany's review (off: live straight away).
+- `shop_branch_stock`: each branch's stock of each product; the product's `stock` is their total. A shop's first branch
+  takes the stock there is; a removed branch's goes to the main one (a `transfer`). Stock changes say which branch
+  (`shop_stock_moves.branch_id`; new reasons `transfer` and `import`).
+- More photos: up to 5 per product after its main picture (attachments, purpose `gallery`).
+- A product the app shows: on, approved, not hidden by Cleany, in a category that's on, of a shop in the app. Its
+  status in the shop's eyes: on or off (the shop's switch, as before), waiting for Cleany, not approved, hidden by Cleany.
+- The stock is taken when an order is placed, from the branch the order goes out from, and put back there if it's
+  cancelled (so an order holds its stock until it's delivered). Crossing the low-stock line sends the shop's company a
+  `shop_low_stock` notice.
+
 Planned (each with its own migration):
 
-- Delivery 2: product images (several), sizes and packs as sibling products of a group (`group_id`, each its own price,
-  SKU, barcode and stock, so baskets and orders stay per product), brand, unit, warnings, safety data sheets, statuses
-  (draft · review · published · hidden), purchase limits, stock per branch (`shop_branch_stock`; the product's stock is
-  their total), stock held from order to delivery, low-stock notices, Excel/CSV import with a preview.
 - Delivery 3: company users' roles (owner, branch manager, products, orders, drivers, accounts) with the branches they
   cover, invitations instead of passwords the owner sets, drivers (vehicle, plate, licence, availability, branches).
 - Delivery 4: the order steps below, the driver's steps, the delivery photo (`shop_delivery_proofs`), failed deliveries.
@@ -105,13 +119,48 @@ Companies API (the shop owner, company dashboard → Shop):
 Dashboard API (Cleany): the same branch, category and subcategory calls for any shop; `PATCH /shop/stores/{key}`
 `{ status, statusReason }`; `POST /shop/categories`, `DELETE /shop/categories/{key}` (Cleany's list).
 
+## API: delivery 2 (done)
+
+App API (the customer):
+
+- Lists (`GET /shop`, `GET /shop/search`, the app's search) show a product's sizes once: `sizes` (how many; 1: this one
+  only) and `priceFrom` (the lowest; null: one size). The one listed is one that matches the filters, in stock first.
+- Every product: `brand`, `unit { key, name }`, `maxPerOrder` (its own limit, or the shop's `settings.maxPerProduct`).
+- `GET /shop/products/{id}` → also `photos` (the main one first, then up to 5 more), `warning`, `sdsUrl` and
+  `variants` (its sizes in the shop's order, this one too with `current: true`; empty: one size). `related` leaves out
+  its own sizes.
+- `POST /shop/cart` → `MAX_QTY { max }` with the product's own limit; `POST /shop/orders` → `MAX_QTY { items }` if a
+  limit was lowered since, and `OUT_OF_STOCK { items }` when there's enough in all but no branch that delivers there has
+  it all. Products waiting for Cleany or hidden by Cleany aren't shown (and leave baskets).
+
+Companies API (the shop owner):
+
+- Products take `sku`, `barcode`, `brandEn`, `brandAr`, `unit`, `warningEn`, `warningAr`, `sdsUrl`, `maxPerOrder`;
+  `variantOf` (a new size of a product) and `leaveGroup`; the opening stock and stock changes take a `branch`.
+  `GET /shop/products/{id}` has `variants` and `branches` (each branch's stock); `moves` say the branch.
+- `?stock=review`: waiting for Cleany, not approved or hidden by Cleany (with Cleany's note); a changed product that was
+  not approved goes back to Cleany.
+- `POST /shop/products/{id}/gallery`, `DELETE /shop/products/{id}/gallery/{photoId}` (up to 5).
+- `GET /shop/products/import-template` (CSV); `POST /shop/products/import?store&apply=false|true` (an .xlsx or .csv
+  file): checked first (each row: create, update or error, with notes), then applied (the rows that are fine). A row
+  with an SKU the shop has changes that product (its stock: a count); rows sharing `group` become sizes of one product;
+  a new subcategory named in the file is added. Up to 1,000 rows and 5 MB.
+
+Dashboard API (Cleany): the same for any shop, and `POST /shop/products/{id}/moderate { action: approve | reject |
+hide | show, note }` (the company is told, with the note); `?stock=review` (waiting) and `?stock=hidden`;
+`PATCH /shop/stores/{key} { reviewProducts }`; more photos with POST `/attachments` (purpose `gallery`).
+
 The details and examples: each API's Swagger (`/api/docs`).
 
 ## For the app team
 
 - The Mart page from `GET /shop/mart`; a shop's page from `GET /shop?store=…` (its categories, then subcategories,
   then products); ask `?area=` with the chosen address's area to grey out shops that don't deliver there.
-- Later: sizes and packs on the product page (delivery 2); the order's new steps and the live map (deliveries 4, 5);
+- Delivery 2: a list item with `sizes` > 1 shows "from QAR `priceFrom`" and opens the product page; the product page
+  shows a size picker from `variants` (tapping one loads its own `GET /shop/products/{id}`), the photos carousel from
+  `photos`, the brand and unit, the warning and a "Safety data sheet" link, and keeps the quantity stepper to
+  `maxPerOrder` and the stock.
+- Later: the order's new steps and the live map (deliveries 4, 5);
   in the Team app, the driver's steps, the camera-only delivery photo and the position while a delivery is out
   (background location: Google Play's declaration and prominent disclosure, Apple's "Always" reason, the Privacy policy).
 
@@ -120,7 +169,10 @@ The details and examples: each API's Swagger (`/api/docs`).
 Customer: the Mart page (banner, "Companies & stores"), a shop's page with its categories and subcategories, the
 product page with sizes and packs, the closed and empty states, the live map with the arrival time. Team app: the
 driver's steps and the camera screen. Dashboards: already in place for delivery 1 (Shops: Status, Branches,
-Categories; company Shop: status banner, Branches, Categories); more screens with each delivery.
+Categories; company Shop: status banner, Branches, Categories) and delivery 2 (Products & stock: Import, the product's
+brand, unit, SKU, barcode, warnings, safety data sheet and limit, its sizes, more photos, each branch's stock; the
+team's Review and its tabs To review and Hidden by Cleany; the shop's "review new products" switch); more screens with
+each delivery.
 
 ## Still open
 

@@ -13,6 +13,12 @@ import { AppError } from "./errors";
 
 const blank = (v: unknown) => (v === "" || v === null ? undefined : v);
 const UUID = /^[0-9a-f-]{36}$/i;
+
+/**
+ * A product the customer app can show (SQL over a shop_products row `a`): not removed, on, approved (not waiting for
+ * Cleany's review or turned down) and not hidden by Cleany (Mart step 2). Its shop and category are checked apart.
+ */
+export const productShown = (a: string) => `(${a}.deleted_at IS NULL AND ${a}.is_active AND ${a}.review_status = 'approved' AND NOT ${a}.cleany_hidden)`;
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "A time like 08:00");
 
 // ---------------------------------------------------------------- before it's active
@@ -23,7 +29,7 @@ export async function storeReadiness(q: Queryable, key: string) {
     `SELECT s.company_id IS NULL AS cleany,
             EXISTS (SELECT 1 FROM companies k WHERE k.id = s.company_id AND k.deleted_at IS NULL AND k.partner_status = 'active' AND k.account_status = 'active') AS company,
             EXISTS (SELECT 1 FROM shop_branches b WHERE b.store_key = s.key AND b.deleted_at IS NULL AND b.is_active) AS branch,
-            EXISTS (SELECT 1 FROM shop_products p WHERE p.store_key = s.key AND p.deleted_at IS NULL AND p.is_active AND p.stock > 0) AS products,
+            EXISTS (SELECT 1 FROM shop_products p WHERE p.store_key = s.key AND ${productShown("p")} AND p.stock > 0) AS products,
             EXISTS (SELECT 1 FROM attachments a WHERE a.owner_type = 'shop_store' AND a.owner_id = s.id AND a.purpose = 'logo' AND a.status = 'active') AS logo
        FROM shop_stores s WHERE s.key = $1 AND s.deleted_at IS NULL`,
     [key],
@@ -175,6 +181,13 @@ export async function createBranch(tx: Queryable, storeKey: string, body: Branch
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
     [storeKey, v.nameEn, v.nameAr, v.area, v.address, v.location?.lat ?? null, v.location?.lng ?? null, v.phone, v.zones, v.opensAt, v.closesAt, v.prepMinutes, main, v.sortOrder, v.active],
   );
+  // The shop's first branch: the products' stock is in it from now on (each branch keeps its own)
+  if (!first.length)
+    await tx.query(
+      `INSERT INTO shop_branch_stock (product_id, branch_id, stock) SELECT id, $2, stock FROM shop_products WHERE store_key = $1 AND deleted_at IS NULL
+       ON CONFLICT (product_id, branch_id) DO UPDATE SET stock = EXCLUDED.stock`,
+      [storeKey, rows[0].id],
+    );
   return rows[0].id;
 }
 
@@ -204,7 +217,10 @@ export async function updateBranch(tx: Queryable, cur: Branch, body: z.infer<typ
   );
 }
 
-/** Removes a branch (BRANCH_BUSY while it has orders under way); the shop's next branch becomes the main one */
+/**
+ * Removes a branch (BRANCH_BUSY while it has orders under way); the shop's next branch becomes the main one and gets
+ * its stock (written as a transfer); the shop's last branch: the products keep their stock as the shop's
+ */
 export async function removeBranch(tx: Queryable, cur: Branch) {
   if (cur.openOrders > 0) throw new AppError("BRANCH_BUSY", "This branch has orders under way");
   await tx.query(`SELECT pg_advisory_xact_lock(hashtext('shop_branches:' || $1))`, [cur.store]);
@@ -214,6 +230,23 @@ export async function removeBranch(tx: Queryable, cur: Branch) {
       `UPDATE shop_branches SET is_main = true WHERE id = (SELECT id FROM shop_branches b WHERE b.store_key = $1 AND b.deleted_at IS NULL ORDER BY b.is_active DESC, b.sort_order, b.name_en LIMIT 1)`,
       [cur.store],
     );
+  const { rows: next } = await tx.query<{ id: string }>(`SELECT id FROM shop_branches WHERE store_key = $1 AND deleted_at IS NULL ORDER BY is_main DESC, sort_order LIMIT 1`, [cur.store]);
+  if (next[0]) {
+    const { rows: moved } = await tx.query<{ product_id: string; stock: number }>(`SELECT product_id, stock FROM shop_branch_stock WHERE branch_id = $1 AND stock > 0`, [cur.id]);
+    for (const m of moved) {
+      await tx.query(
+        `INSERT INTO shop_branch_stock (product_id, branch_id, stock) VALUES ($1, $2, $3)
+         ON CONFLICT (product_id, branch_id) DO UPDATE SET stock = shop_branch_stock.stock + EXCLUDED.stock`,
+        [m.product_id, next[0].id, m.stock],
+      );
+      await tx.query(
+        `INSERT INTO shop_stock_moves (product_id, change, stock_after, reason, note, branch_id)
+         SELECT $1, $2, stock, 'transfer', $3, $4 FROM shop_products WHERE id = $1`,
+        [m.product_id, m.stock, `From the removed branch ${cur.nameEn}`, next[0].id],
+      );
+    }
+  }
+  await tx.query(`DELETE FROM shop_branch_stock WHERE branch_id = $1`, [cur.id]);
 }
 
 /**
@@ -226,6 +259,28 @@ export async function branchFor(q: Queryable, storeKey: string, area: string | n
   const b = rows.find((r) => r.zones.length === 0 || (area !== null && r.zones.includes(area)));
   if (!b) throw new AppError("NOT_DELIVERED_HERE", "This shop doesn't deliver to this area");
   return b.id;
+}
+
+/**
+ * The branch an order goes out from, with its stock (Mart step 2): the first branch that's on (the main one first)
+ * whose zones cover `area` and has every item in stock. `{ id: null }`: the shop has no branches. `{ short }`: branches
+ * cover the area but none has everything (what the first of them has left of each item short).
+ * NOT_DELIVERED_HERE: none covers it.
+ */
+export async function pickBranch(q: Queryable, storeKey: string, area: string | null, items: Array<{ id: string; qty: number }>) {
+  const { rows } = await q.query<{ id: string; zones: string[] }>(`SELECT b.id, b.zones FROM shop_branches b WHERE b.store_key = $1 AND b.deleted_at IS NULL AND b.is_active ORDER BY ${BRANCH_ORDER}`, [storeKey]);
+  if (!rows.length) return { id: null as string | null, short: [] as Array<{ id: string; left: number }> };
+  const covering = rows.filter((r) => r.zones.length === 0 || (area !== null && r.zones.includes(area)));
+  if (!covering.length) throw new AppError("NOT_DELIVERED_HERE", "This shop doesn't deliver to this area");
+  const { rows: stock } = await q.query<{ branch_id: string; product_id: string; stock: number }>(
+    `SELECT branch_id, product_id, stock FROM shop_branch_stock WHERE branch_id = ANY($1::uuid[]) AND product_id = ANY($2::uuid[])`,
+    [covering.map((b) => b.id), items.map((i) => i.id)],
+  );
+  const left = (branch: string, product: string) => stock.find((s) => s.branch_id === branch && s.product_id === product)?.stock ?? 0;
+  const ready = covering.find((b) => items.every((i) => left(b.id, i.id) >= i.qty));
+  if (ready) return { id: ready.id as string | null, short: [] as Array<{ id: string; left: number }> };
+  const first = covering[0].id;
+  return { id: null as string | null, short: items.filter((i) => left(first, i.id) < i.qty).map((i) => ({ id: i.id, left: left(first, i.id) })) };
 }
 
 /** Whether each shop delivers to `area` (a shop without branches does) */
@@ -271,7 +326,7 @@ interface SubcategoryRow {
 }
 
 const SUB_SELECT = `SELECT s.id, s.store_key, s.category_key, s.name_en, s.name_ar, s.sort_order, s.is_active,
-         (SELECT count(*)::int FROM shop_products p WHERE p.subcategory_id = s.id AND p.deleted_at IS NULL AND p.is_active) AS products
+         (SELECT count(DISTINCT COALESCE(p.group_id, p.id))::int FROM shop_products p WHERE p.subcategory_id = s.id AND ${productShown("p")}) AS products
     FROM shop_subcategories s WHERE s.deleted_at IS NULL`;
 
 const presentSub = (s: SubcategoryRow) => ({ id: s.id, category: s.category_key, nameEn: s.name_en, nameAr: s.name_ar || s.name_en, sortOrder: s.sort_order, active: s.is_active, products: s.products });
@@ -287,7 +342,7 @@ export async function storeCategories(q: Queryable, storeKey: string, forApp = f
     q.query<CategoryRow>(
       `SELECT c.id, c.key, c.name_en, c.name_ar, c.desc_en, c.desc_ar, c.icon, c.tint, c.sort_order AS cleany_order, c.is_active,
               sc.store_key IS NOT NULL AS chosen, COALESCE(sc.is_hidden, false) AS hidden, COALESCE(sc.sort_order, 100000 + c.sort_order) AS sort_order,
-              (SELECT count(*)::int FROM shop_products p WHERE p.store_key = $1 AND p.category_key = c.key AND p.deleted_at IS NULL AND p.is_active) AS products,
+              (SELECT count(DISTINCT COALESCE(p.group_id, p.id))::int FROM shop_products p WHERE p.store_key = $1 AND p.category_key = c.key AND ${productShown("p")}) AS products,
               (SELECT count(*)::int FROM shop_products p WHERE p.store_key = $1 AND p.category_key = c.key AND p.deleted_at IS NULL) AS all_products
          FROM shop_categories c LEFT JOIN shop_store_categories sc ON sc.category_key = c.key AND sc.store_key = $1
         WHERE sc.store_key IS NOT NULL OR EXISTS (SELECT 1 FROM shop_products p WHERE p.store_key = $1 AND p.category_key = c.key AND p.deleted_at IS NULL)
@@ -312,7 +367,7 @@ export async function storeCategories(q: Queryable, storeKey: string, forApp = f
     hidden: c.hidden,
     /** Cleany switched it off: not shown in the app */
     cleanyOff: !c.is_active,
-    /** Its products that are on; `allProducts`: with the ones switched off */
+    /** Its products in the app (on, approved, not hidden; a product's sizes once); `allProducts`: every one */
     products: c.products,
     allProducts: c.all_products,
     subcategories: subs.filter((s) => s.category_key === c.key && (!forApp || (s.is_active && s.products > 0))).map(presentSub),

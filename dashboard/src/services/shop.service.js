@@ -1,4 +1,5 @@
-import { apiBlob, apiFetch } from "@/lib/api-client";
+import { apiBlob, apiDownload, apiFetch } from "@/lib/api-client";
+import { attachmentsService } from "@/services/attachments.service";
 
 // Cleany Shop (the Dashboard API: dashboard-api/src/modules/shop): products & stock, delivery & drivers, shop orders.
 export const shopService = {
@@ -32,8 +33,20 @@ export const shopService = {
   createProduct: (body) => apiFetch("/api/v1/shop/products", { method: "POST", body }),
   saveProduct: ({ id, ...body }) => apiFetch(`/api/v1/shop/products/${id}`, { method: "PATCH", body }),
   removeProduct: (id) => apiFetch(`/api/v1/shop/products/${id}`, { method: "DELETE" }),
-  // { reason: count | received | damaged, qty, note }
+  // { reason: count | received | damaged, qty, note, branch? }
   moveStock: ({ id, ...body }) => apiFetch(`/api/v1/shop/products/${id}/stock`, { method: "POST", body }),
+  // Cleany Mart step 2: up to 5 more photos (attachments, purpose gallery), Cleany's review, the import
+  addGalleryPhoto: ({ id, file }) => attachmentsService.upload({ ownerType: "shop_product", ownerId: id, purpose: "gallery", file }),
+  removeGalleryPhoto: ({ photoId }) => attachmentsService.remove(photoId),
+  // { action: approve | reject | hide | show, note? }
+  moderate: ({ id, ...body }) => apiFetch(`/api/v1/shop/products/${id}/moderate`, { method: "POST", body }),
+  importTemplate: () => apiDownload("/api/v1/shop/products/import-template", { filename: "cleany-mart-products.csv" }),
+  // -> { store, applied, summary: { rows, create, update, errors }, rows }
+  importProducts: ({ store, apply, file }) => {
+    const body = new FormData();
+    body.append("file", file);
+    return apiFetch("/api/v1/shop/products/import", { method: "POST", body, query: { store, apply: String(apply) } });
+  },
 
   // A shop's delivery settings (store: its key; none: Cleany's)
   settings: (store) => apiFetch("/api/v1/shop/settings", { query: { store } }),

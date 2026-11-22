@@ -255,7 +255,7 @@
     "IMAGE_TOO_SMALL": "The picture is too small. Use one at least 200 × 200 pixels.",
     "FILE_TOO_LARGE": "The picture is too big. The limit is 10 MB.",
     "FILE_REQUIRED": "Choose a picture.",
-    "GALLERY_FULL": "Up to 10 pictures. Remove one first.",
+    "GALLERY_FULL": "No more pictures fit here. Remove one first.",
     "ATTACHMENT_NOT_FOUND": "This picture was already removed.",
     "ATTACHMENT_OWNER_NOT_FOUND": "What this picture is for doesn't exist anymore.",
     "FEEDBACK_NOT_FOUND": "This feedback doesn't exist anymore.",
@@ -361,7 +361,16 @@
     "CATEGORY_IN_USE": "Products are in this category: keep it (it can be hidden).",
     "CATEGORY_KEY_TAKEN": "Another category has this id.",
     "STORE_NOT_FOUND": "This shop doesn't exist.",
-    "ALREADY_ACCEPTED": "Already accepted at another time: move the booking to change it."
+    "ALREADY_ACCEPTED": "Already accepted at another time: move the booking to change it.",
+    "SKU_TAKEN": "Another product of this shop has this SKU.",
+    "VARIANT_NOT_FOUND": "Choose one of this shop's products to add a size to.",
+    "NOT_PENDING": "This product isn't waiting for a review any more.",
+    "TOO_MANY_PHOTOS": "A product has up to 5 more photos: remove one first.",
+    "IMPORT_EMPTY": "The file has no products under its first row.",
+    "IMPORT_TOO_MANY": "Up to 1,000 products at once: split the file.",
+    "IMPORT_NO_HEADER": "The first row must name the columns (sku, name_en, category, price…): download the template.",
+    "IMPORT_FILE_INVALID": "The file can't be read: save it as .xlsx or .csv.",
+    "IMPORT_TOO_LARGE": "The file is too big. The limit is 5 MB."
   },
   "users": {
     "title": "Admins",
@@ -4456,7 +4465,10 @@
         "all": "All",
         "low": "Running low",
         "out": "Out of stock",
-        "inactive": "Hidden"
+        "inactive": "Hidden",
+        "review": "To review",
+        "reviewCompany": "Cleany's review",
+        "hidden": "Hidden by Cleany"
       },
       "category": "Category",
       "allCategories": "All categories",
@@ -4509,7 +4521,9 @@
         "count": "Count (the number on the shelf)",
         "damaged": "Damaged or lost (take out)",
         "order": "Order",
-        "cancel": "Cancelled order"
+        "cancel": "Cancelled order",
+        "transfer": "Moved from a removed branch",
+        "import": "Import"
       },
       "onShelf": "On the shelf",
       "qty": "How many",
@@ -4532,7 +4546,102 @@
       "deleteCategoryText": "Remove {name} from Cleany's list? No product was ever in it.",
       "newCategory": "New category (English)",
       "newCategoryHint": "Cleaning products, tools and equipment only: every shop chooses from this list",
-      "addCategory": "Add category"
+      "addCategory": "Add category",
+      "skuShort": "SKU {sku}",
+      "brandEn": "Brand (English)",
+      "brandAr": "Brand (Arabic)",
+      "unit": "Sold as",
+      "sku": "SKU",
+      "skuHint": "One per shop; the import finds products by it.",
+      "barcode": "Barcode",
+      "maxPerOrder": "Limit per order",
+      "maxPerOrderHint": "Empty: the shop's limit.",
+      "warningEn": "Safety warnings (English)",
+      "warningAr": "Safety warnings (Arabic)",
+      "warningHint": "Shown with the product in the app (chemicals).",
+      "sdsUrl": "Safety data sheet (link)",
+      "sdsHint": "A link starting with https://",
+      "addSizeTitle": "Add a size of {name}",
+      "branch": "Branch",
+      "branchStock": "Stock by branch",
+      "mainBranch": "{name} (main)",
+      "review": {
+        "pending": "Waiting for Cleany",
+        "rejected": "Not approved",
+        "hidden": "Hidden by Cleany",
+        "status": {
+          "pending": "Waiting for review",
+          "approved": "Approved",
+          "rejected": "Not approved"
+        },
+        "pendingText": "Waiting for Cleany's review: it shows in the app once approved.",
+        "pendingAdmin": "Waiting for your review: approve it to show it in the app.",
+        "rejectedText": "Cleany didn't approve it. Change it and it goes back to Cleany.",
+        "rejectedWhy": "Cleany didn't approve it: {note}. Change it and it goes back to Cleany.",
+        "hiddenText": "Cleany hid it from the app.",
+        "hiddenWhy": "Cleany hid it from the app: {note}"
+      },
+      "moderate": {
+        "button": "Review",
+        "buttonNamed": "Review {name}",
+        "title": "Review: {name}",
+        "text": "Approve or turn down a shop's new product, or hide any product from the app. The shop's company is told, with your note.",
+        "note": "Note to the company",
+        "noteHint": "Why it's turned down or hidden (optional).",
+        "lastNote": "Last note: {note}",
+        "approve": "Approve",
+        "reject": "Turn down",
+        "hide": "Hide from the app",
+        "show": "Show in the app again",
+        "done": {
+          "approve": "Approved: it's in the app",
+          "reject": "Turned down: the company is told",
+          "hide": "Hidden from the app",
+          "show": "Back in the app"
+        }
+      },
+      "sizes": {
+        "title": "Sizes and packs",
+        "add": "Add a size",
+        "none": "One size only. Add another size or pack (1 L, 5 L…): the app shows them as one product with a choice of sizes.",
+        "hint": "Each size has its own price, SKU and stock; the app shows them as one product.",
+        "leave": "Not a size of these",
+        "leaveTitle": "Take it out of these sizes?",
+        "leaveText": "{name} becomes a product on its own in the app.",
+        "left": "It's a product on its own now"
+      },
+      "gallery": {
+        "title": "More photos",
+        "add": "Add a photo",
+        "remove": "Remove this photo",
+        "hint": "Up to {max}, shown after the main picture. Saved as you add them.",
+        "added": "Photo added",
+        "removed": "Photo removed"
+      },
+      "import": {
+        "button": "Import",
+        "title": "Import products",
+        "text": "Add or change many products at once from an Excel or CSV file: download the template, fill it in, then check the file before importing it.",
+        "template": "Download the template",
+        "file": "The file",
+        "fileHint": "Excel (.xlsx) or CSV, up to 1,000 rows and 5 MB. A row with an SKU the shop has changes that product (its stock is a count); the others are new.",
+        "check": "Check the file",
+        "apply": "{count, plural, one {Import # product} other {Import # products}}",
+        "done": "Imported: {create} new, {update} changed",
+        "rows": "{count, plural, one {# row} other {# rows}}",
+        "create": "{count} new",
+        "update": "{count} changed",
+        "errors": "{count} left out",
+        "errorsLeftOut": "Rows with problems are left out: fix them in the file and import it again.",
+        "line": "Row",
+        "action": "What happens",
+        "details": "Details",
+        "actions": {
+          "create": "New",
+          "update": "Changed",
+          "error": "Left out"
+        }
+      }
     },
     "orders": {
       "shop": "Shop",
@@ -4793,7 +4902,9 @@
       "outOfApp": "Out of the app",
       "startsInSetup": "A new shop starts in setup, out of the app: add its branches, categories, products and logo, then make it active (Status).",
       "branchesOf": "{name}: branches",
-      "categoriesOf": "{name}: categories"
+      "categoriesOf": "{name}: categories",
+      "reviewProducts": "New products wait for Cleany's review",
+      "reviewProductsHint": "The company's new products show in the app once Cleany approves them (Products & stock → To review)."
     }
   },
   "appSearch": {

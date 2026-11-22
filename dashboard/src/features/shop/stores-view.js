@@ -193,6 +193,7 @@ function StoreDialog({ item, onClose }) {
     opensAt: item?.opensAt ?? "08:00",
     closesAt: item?.closesAt ?? "22:00",
     sortOrder: String(item?.sortOrder ?? 10),
+    reviewProducts: item?.reviewProducts ?? false,
   }));
   const [logo, setLogo] = useState({});
   const [cover, setCover] = useState({});
@@ -220,6 +221,7 @@ function StoreDialog({ item, onClose }) {
         opensAt: v.allDay ? null : v.opensAt,
         closesAt: v.allDay ? null : v.closesAt,
         sortOrder: Number(v.sortOrder) || 0,
+        reviewProducts: v.reviewProducts,
         ...(cleany ? {} : { companyId: v.companyId, ...(v.commissionPct.trim() === "" ? {} : { commissionPct: Number(v.commissionPct) }) }),
       };
       const saved = item ? await shopService.saveStore({ key: item.key, ...body }) : await shopService.createStore({ key: v.key.trim().toLowerCase(), ...body });
@@ -319,6 +321,15 @@ function StoreDialog({ item, onClose }) {
             <Input id="st-sort" type="number" min="0" step="1" inputMode="numeric" value={v.sortOrder} onChange={set("sortOrder")} className="w-28" />
           </Field>
         </div>
+        {!cleany && (
+          <div className="text-ink flex items-start gap-2 text-[13px]">
+            <Switch checked={v.reviewProducts} onChange={(on) => setV((x) => ({ ...x, reviewProducts: on }))} label={tm("reviewProducts")} />
+            <span>
+              {tm("reviewProducts")}
+              <span className="text-muted block text-[12px]">{tm("reviewProductsHint")}</span>
+            </span>
+          </div>
+        )}
         {!item && <p className="text-muted text-[13px]">{tm("startsInSetup")}</p>}
         <div className="flex flex-wrap items-center justify-end gap-2">
           {item && !cleany && (

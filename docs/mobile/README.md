@@ -421,6 +421,21 @@ companies' shops, each with its own categories and products. One shop per basket
 - **A shop's page:** `GET /shop?store=…`: `categories` are the shop's own, in its order, each with `subcategories`
   (`{ id, name, products }`, only the ones with products); `&subcategory=<id>` lists that subcategory's products;
   each product has `subcategory` (`{ id, name }` or null).
+- **Sizes and packs** (delivery 2): a product that comes in several sizes (1 L, 5 L…) is listed once in `GET /shop`,
+  `GET /shop/search` and the app's search: `sizes` (how many; 1: this one only) and `priceFrom` (the lowest, "from
+  QAR 12"; null: one size). The one listed matches the filters (in stock first). On the product page,
+  `GET /shop/products/{id}` → `variants`: its sizes in the shop's order, this one too (`current: true`), each
+  `{ id, size, price, wasPrice, stock, current }`; empty: one size. Tapping another loads that one. Each size has its
+  own price, stock and basket line.
+- **A product's details** (delivery 2): every product has `brand` (empty: none), `unit` (`key`: piece · bottle · can ·
+  bag · box · carton · pack · set · roll · litre · kg · metre; `name` in the app's language) and `maxPerOrder` (its own
+  limit, or the shop's `settings.maxPerProduct`: keep the quantity stepper to it and the stock). The product page also
+  has `photos` (its photo first, then up to 5 more: a carousel), `warning` (safety warnings to show; empty: none) and
+  `sdsUrl` (a "Safety data sheet" link; null: none). `POST /shop/cart` answers `MAX_QTY` with `data.max`;
+  checkout answers `MAX_QTY { items: [{ id, max }] }` when a limit was lowered since, and `OUT_OF_STOCK { items }`
+  when the shop has enough but no branch that delivers to the address has it all.
+- **Cleany's review** (delivery 2): a product waiting for Cleany's review, or hidden by Cleany, isn't listed or shown
+  (`PRODUCT_NOT_FOUND`) and leaves baskets, like a product switched off.
 
 ## 5. The Partner app
 
@@ -930,6 +945,20 @@ use the same): `GET /shop/stores` (each shop's status and what it still needs), 
 `GET /me` → `company.stores[].status`. A repeated accept at another time answers `ALREADY_ACCEPTED` (it used to
 answer success without changing anything). The sample shop "Sidra Mart" sells cleaning supplies only (its "Groceries"
 tag is gone) and has a main branch in Al Sadd delivering everywhere.
+
+### Cleany Mart, delivery 2: sizes and packs, more photos, each branch's stock, the import, Cleany's review (22 November)
+
+The App API (§4.13): lists show a product's sizes once (`sizes`, `priceFrom`); every product has `brand`, `unit` and
+`maxPerOrder`; the product page has `variants`, `photos`, `warning` and `sdsUrl`; `MAX_QTY` uses the product's own
+limit (`data.max`), and checkout can answer `MAX_QTY { items }`; an order goes out from a branch that has it all
+(`OUT_OF_STOCK { items }` otherwise); products waiting for Cleany or hidden by Cleany aren't shown. The Companies API
+(the company dashboard; the Team app can use the same): products' `sku`, `barcode`, `brandEn` / `brandAr`, `unit`,
+`warningEn` / `warningAr`, `sdsUrl`, `maxPerOrder`, `variantOf` and `leaveGroup`; `review` and `cleanyHidden` (with
+Cleany's note) and `?stock=review`; `POST|DELETE /shop/products/{id}/gallery` (up to 5 more photos); a `branch` on the
+opening stock and stock changes, each branch's stock in `GET /shop/products/{id}` (`branches`) and the branch on
+`moves`; `GET /shop/products/import-template` and `POST /shop/products/import` (an Excel or CSV file, checked then
+applied). The company is told when Cleany approves, turns down or hides one of its products (`shop_product_review`)
+and when a product's stock gets low (`shop_low_stock`).
 
 ## 9. What comes next
 
