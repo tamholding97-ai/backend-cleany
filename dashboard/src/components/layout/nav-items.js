@@ -10,6 +10,7 @@ import {
   ChartColumn,
   ChartLine,
   ClipboardCheck,
+  FileClock,
   ClipboardList,
   FileSignature,
   FileText,
@@ -81,6 +82,8 @@ export const NAV_GROUPS = [
       { key: "applications", href: "/applications", icon: FileSignature, permission: "applications.view", badge: "applications" },
       { key: "companies", href: "/companies", icon: Building2, permission: "companies.view", badge: "companies" },
       { key: "serviceReviews", href: "/service-reviews", icon: ClipboardCheck, permission: "companies.view", badge: "serviceReviews" },
+      // Delivery 7: the companies' CR certificates and trade licences (renewals to review, expiring, expired, date missing)
+      { key: "documents", href: "/documents", icon: FileClock, permission: "companies.view", badge: "documents" },
       { key: "wallets", href: "/wallets", icon: Wallet, permission: "wallets.view", badge: "transfers" },
     ],
   },

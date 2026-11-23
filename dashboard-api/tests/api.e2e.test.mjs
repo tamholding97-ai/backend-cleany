@@ -897,20 +897,29 @@ describe("Cleany Shop: products & stock, delivery & drivers, orders", () => {
       assert.ok(events.some((e) => e.kind === "added_by_cleany"));
       // The same contact email again: another company's
       expectError(await call("POST", "/api/v1/shop/stores", { token, body: { key: `${key}x`.slice(0, 40), nameEn: "X", company } }), 400, "EMAIL_IN_USE");
-      // Its documents: a trade licence (one: a new one replaces it), removed
-      const upload = async (kind, body = "%PDF-1.4\n%%EOF\n", as = token) => {
+      // Its documents: a trade licence (one: a new one replaces it; with its last valid day, delivery 7), removed
+      const upload = async (kind, body = "%PDF-1.4\n%%EOF\n", as = token, expiresOn = "2027-06-30") => {
         const form = new FormData();
         form.set("kind", kind);
+        if (expiresOn) form.set("expiresOn", expiresOn);
         form.append("file", new Blob([body], { type: "application/pdf" }), "licence.pdf");
         const res = await fetch(`${API_URL}/api/v1/companies/${id}/documents`, { method: "POST", headers: { Authorization: `Bearer ${as}` }, body: form });
         return { status: res.status, body: await res.json() };
       };
       expectError(await upload("passport"), 400, "VALIDATION_ERROR");
       expectError(await upload("trade", "not a pdf"), 400, "FILE_NOT_ALLOWED");
-      assert.equal(data(await upload("trade"), 201).kind, "trade");
-      data(await upload("trade"), 201);
-      const docs = data(await call("GET", `/api/v1/companies/${id}`, { token })).application.documents;
-      assert.deepEqual(docs.map((d) => [d.kind, d.uploadedBy !== null]), [["trade", true]]);
+      expectError(await upload("trade", undefined, token, null), 400, "EXPIRY_REQUIRED");
+      expectError(await upload("trade", undefined, token, "1999-12-31"), 400, "EXPIRY_PAST");
+      expectError(await upload("trade", undefined, token, "2027-13-01"), 400, "EXPIRY_INVALID");
+      assert.equal(data(await upload("profile", undefined, token, null), 201).expiresOn, null, "a company profile doesn't expire");
+      const added = data(await upload("trade"), 201);
+      assert.deepEqual([added.kind, added.expiresOn], ["trade", "2027-06-30"]);
+      data(await upload("trade", undefined, token, "2027-07-31"), 201);
+      const detail = data(await call("GET", `/api/v1/companies/${id}`, { token }));
+      const docs = detail.application.documents.filter((d) => d.kind === "trade");
+      assert.deepEqual(docs.map((d) => [d.kind, d.uploadedBy !== null, d.expiresOn, d.expiry]), [["trade", true, "2027-07-31", "valid"]]);
+      const trade = detail.expiring.find((e) => e.kind === "trade");
+      assert.deepEqual([trade.current.id, trade.renewal], [docs[0].id, null]);
       data(await call("DELETE", `/api/v1/companies/${id}/documents/${docs[0].id}`, { token }));
       expectError(await call("DELETE", `/api/v1/companies/${id}/documents/${docs[0].id}`, { token }), 400, "DOCUMENT_NOT_FOUND");
       // Only the super admin by default: a role with shop.manage but not shop.add adds shops for a partner, not with a company

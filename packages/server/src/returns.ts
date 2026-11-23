@@ -29,6 +29,7 @@ import { round2 } from "@cleany/rules/money";
 import { FAIL_REASON_TEXT, type FailReason } from "@cleany/rules/shop";
 import { addJobPhotos, listBookingFiles } from "./booking-files";
 import type { Queryable } from "./db";
+import { assertLicence } from "./documents";
 import { AppError } from "./errors";
 import { CLEANY_COMPANY_SQL, moveStock, shopSettings, TX_REF } from "./shop";
 
@@ -578,11 +579,16 @@ export async function cancelReturn(tx: Queryable, id: string, memberId: string) 
 export async function assignReturn(tx: Queryable, id: string, by: { id: string }, staffId: string, scope: { companyId: string; branchIds: string[] | null }, restock?: string[]) {
   const r = await lock(tx, id, `AND ${RETURN_COMPANY_SQL} = $2 AND ($3::uuid[] IS NULL OR o.branch_id = ANY($3))`, [scope.companyId, scope.branchIds]);
   if (!shopCanCollect(r.status)) throw moved(r.status === "requested" ? "Accept the return first" : undefined);
-  const { rows } = await tx.query<{ id: string; name: string }>(`SELECT id, name FROM company_staff WHERE id = $1 AND company_id = $2 AND status = 'active'`, [staffId, scope.companyId]);
+  const { rows } = await tx.query<{ id: string; name: string; is_driver: boolean; licence_expiry: string | null }>(
+    `SELECT id, name, is_driver, to_char(licence_expiry, 'YYYY-MM-DD') AS licence_expiry FROM company_staff WHERE id = $1 AND company_id = $2 AND status = 'active'`,
+    [staffId, scope.companyId],
+  );
   const s = rows[0];
   if (!s) throw new AppError("STAFF_NOT_FOUND", "This team member doesn't exist");
   await setRestock(tx, r.id, restock);
   if (r.staff_id === s.id) return { id: r.id, ref: r.ref };
+  // Delivery 7: not a driver whose licence has expired (LICENCE_EXPIRED)
+  assertLicence(s);
   await tx.query(`UPDATE shop_returns SET staff_id = $2, assigned_at = now() WHERE id = $1`, [r.id, s.id]);
   await event(tx, r, "assigned", `${r.ref} · ${s.name}`, { type: "company", id: by.id });
   await tellStaff(tx, s.id, r, "return_assigned");

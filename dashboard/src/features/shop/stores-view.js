@@ -258,7 +258,7 @@ function StoreDialog({ item, onClose }) {
   });
   const submit = () => {
     if (newCompany) {
-      const e = companyErrors(company, tn);
+      const e = companyErrors(company, tn, files);
       setErrors(e);
       if (Object.keys(e).length) return;
     }

@@ -345,7 +345,8 @@ function OrderDialog({ id, onClose, live }) {
                       {(candidates.data?.members ?? [])
                         .filter((m) => !m.current)
                         .map((m) => (
-                          <option key={m.id} value={m.id}>
+                          // Delivery 7: a driver whose licence has expired can't be chosen (greyed out)
+                          <option key={m.id} value={m.id} disabled={m.assignable === false}>
                             {pick(locale, m.name, m.nameAr)}
                             {m.driver?.isDriver ? ` · ${t("driverTag")}` : ""}
                             {m.driver?.isDriver && !m.driver.available ? ` · ${t("notAvailable")}` : ""}

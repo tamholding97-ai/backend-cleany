@@ -448,6 +448,7 @@ export function TimelineList({ events, team = false, categoryName }) {
   const money = (v) => formatMoney(v ?? 0, locale);
   const field = (k) => (tf.has(k) ? tf(k) : k);
   const cat = (k) => categoryName?.(k) ?? k;
+  const day = (v) => format.dateTime(new Date(`${v}T12:00:00`), { dateStyle: "medium" });
 
   const detail = (e) => {
     const d = e.data ?? {};
@@ -502,7 +503,14 @@ export function TimelineList({ events, team = false, categoryName }) {
         return [d.amount !== undefined ? money(d.amount) : null, d.ref].filter(Boolean).join(" · ");
       case "document_added":
       case "document_removed":
-        return d.name ?? null;
+        return [d.name, d.expiresOn ? t("details.validUntil", { date: day(d.expiresOn) }) : null].filter(Boolean).join(" · ") || null;
+      // Delivery 7: documents that expire
+      case "document_renewal_sent":
+      case "document_renewed":
+      case "document_renewal_rejected":
+        return [d.name, d.expiresOn ? t("details.validUntil", { date: day(d.expiresOn) }) : null].filter(Boolean).join(" · ") || null;
+      case "document_date_set":
+        return [d.name, d.expiresOn ? t("details.validUntil", { date: day(d.expiresOn) }) : t("details.noDate")].filter(Boolean).join(" · ");
       case "info_replied":
         return d.documents?.length
           ? t("details.attached", { list: d.documents.map((x) => x.name).join(", ") })

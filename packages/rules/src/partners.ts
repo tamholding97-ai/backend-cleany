@@ -59,6 +59,12 @@ export const COMPANY_EVENT_KINDS = [
   "contact_email_changed",
   // Cleany Mart step 6: a shop added for the company by Cleany's team
   "shop_added",
+  // Cleany Mart delivery 7: documents that expire (@cleany/rules/documents): a renewal sent, approved or turned down; a
+  // document's date added or corrected
+  "document_renewal_sent",
+  "document_renewed",
+  "document_renewal_rejected",
+  "document_date_set",
 ] as const;
 export type CompanyEventKind = (typeof COMPANY_EVENT_KINDS)[number];
 

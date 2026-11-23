@@ -19,6 +19,7 @@ const KEYS = {
   transfers: ["company-transfers"],
   services: ["company-services"],
   wallets: ["company-wallets"],
+  documents: ["company-documents"],
 };
 
 export const useApplicationOptions = () => useQuery({ queryKey: KEYS.options, queryFn: companyPartnerService.options, staleTime: 10 * 60_000 });
@@ -28,6 +29,8 @@ export const useProfile = () => useQuery({ queryKey: KEYS.profile, queryFn: comp
 export const useCompanyTimeline = () => useQuery({ queryKey: KEYS.timeline, queryFn: companyPartnerService.timeline });
 export const useColleagues = () => useQuery({ queryKey: KEYS.users, queryFn: companyPartnerService.users });
 export const useCompanyTransfers = () => useQuery({ queryKey: KEYS.transfers, queryFn: companyPartnerService.transfers });
+/** Delivery 7: the documents in force, the CR certificate's and trade licence's dates and renewals */
+export const useCompanyDocuments = () => useQuery({ queryKey: KEYS.documents, queryFn: companyPartnerService.documents });
 export function useNotices(options = {}) {
   const locale = useLocale();
   return useQuery({ queryKey: [...KEYS.notices, locale], queryFn: companyPartnerService.notices, ...options });
@@ -48,6 +51,10 @@ function useChange(mutationFn, { put, refresh = [] } = {}) {
 
 
 export const useSignAgreement = () => useChange(companyPartnerService.sign, { put: KEYS.agreement, refresh: [KEYS.application] });
+
+// Delivery 7: the renewed CR certificate or trade licence sent, a missing date added (the answer is the documents page)
+export const useRenewDocument = () => useChange(companyPartnerService.renewDocument, { put: KEYS.documents, refresh: [KEYS.application] });
+export const useAddDocumentDate = () => useChange(companyPartnerService.addDocumentDate, { put: KEYS.documents, refresh: [KEYS.application] });
 
 export const useSaveProfile = () => useChange(companyPartnerService.saveProfile, { put: KEYS.profile });
 export const useUploadPicture = () => useChange(companyPartnerService.uploadPicture, { put: KEYS.profile });

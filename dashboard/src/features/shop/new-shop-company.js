@@ -37,12 +37,13 @@ export const SHOP_DOC_KINDS = ["cr", "trade"];
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CR = /^[0-9]{3,12}(\/[0-9]{1,4})?$/;
 
-/** What the new company still needs ({} when nothing) */
-export function companyErrors(c, t) {
+/** What the new company still needs ({} when nothing); a document chosen needs its last valid day (delivery 7) */
+export function companyErrors(c, t, files = {}) {
   const e = {};
   for (const k of ["legalName", "nameEn", "contactName", "contactPhone"]) if (!c[k].trim()) e[k] = t("required");
   if (!EMAIL.test(c.contactEmail.trim())) e.contactEmail = t("emailInvalid");
   if (c.crNumber.trim() && !CR.test(c.crNumber.trim())) e.crNumber = t("crInvalid");
+  for (const kind of SHOP_DOC_KINDS) if (files[kind] && !/^\d{4}-\d{2}-\d{2}$/.test(files[`${kind}On`] ?? "")) e[`${kind}On`] = t("documentDateRequired");
   return e;
 }
 
@@ -77,13 +78,13 @@ export function branchBody(b) {
   };
 }
 
-/** Uploads the chosen documents to the new company -> the kinds that failed, with why */
+/** Uploads the chosen documents (with their last valid day: files.crOn, files.tradeOn) to the new company -> the kinds that failed, with why */
 export async function uploadDocuments(companyId, files) {
   const failed = [];
   for (const kind of SHOP_DOC_KINDS) {
     if (!files[kind]) continue;
     try {
-      await partnersService.addDocument({ id: companyId, kind, file: files[kind] });
+      await partnersService.addDocument({ id: companyId, kind, file: files[kind], expiresOn: files[`${kind}On`] });
     } catch (error) {
       failed.push({ kind, error });
     }
@@ -140,7 +141,16 @@ export function NewCompanyFields({ value, onChange, errors, files, onFiles }) {
         <p className="text-ink text-[13px] font-medium">{t("documents")}</p>
         <div className="grid gap-3 sm:grid-cols-2">
           {SHOP_DOC_KINDS.map((kind) => (
-            <DocumentChoice key={kind} kind={kind} label={kit.docKinds?.[kind] ?? kind} file={files[kind] ?? null} onChange={(file) => onFiles({ ...files, [kind]: file })} />
+            <DocumentChoice
+              key={kind}
+              kind={kind}
+              label={kit.docKinds?.[kind] ?? kind}
+              file={files[kind] ?? null}
+              onChange={(file) => onFiles({ ...files, [kind]: file, ...(file ? {} : { [`${kind}On`]: "" }) })}
+              expiresOn={files[`${kind}On`] ?? ""}
+              onDate={(day) => onFiles({ ...files, [`${kind}On`]: day })}
+              error={errors[`${kind}On`]}
+            />
           ))}
         </div>
         <p className="text-muted text-[12px]">{t("documentsHint")}</p>
@@ -149,10 +159,11 @@ export function NewCompanyFields({ value, onChange, errors, files, onFiles }) {
   );
 }
 
-function DocumentChoice({ kind, label, file, onChange }) {
+function DocumentChoice({ kind, label, file, onChange, expiresOn, onDate, error }) {
   const t = useTranslations("shop.stores.newCompany");
   const id = `nc-doc-${kind}`;
   return (
+    <div className="flex flex-col gap-1.5">
     <div className="border-line flex min-h-11 items-center gap-2 rounded-lg border border-dashed px-3 py-2 text-[13px]">
       <FileText className="text-muted size-4 shrink-0" aria-hidden />
       <span className="min-w-0 flex-1">
@@ -179,6 +190,13 @@ function DocumentChoice({ kind, label, file, onChange }) {
           if (chosen) onChange(chosen);
         }}
       />
+    </div>
+      {/* Delivery 7: its last valid day (the reminders and Partners -> Documents follow it) */}
+      {file && (
+        <Field label={t("documentDate")} htmlFor={`${id}-on`} error={error}>
+          <Input id={`${id}-on`} type="date" min="2000-01-01" max="2100-12-31" dir="ltr" value={expiresOn} onChange={(e) => onDate(e.target.value)} aria-invalid={!!error} />
+        </Field>
+      )}
     </div>
   );
 }

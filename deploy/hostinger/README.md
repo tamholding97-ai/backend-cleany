@@ -178,6 +178,11 @@ once Cleany approves it, set `mart_annex.draft` to false in `packages/rules/src/
 for a return"; 0: none in the app). The customer's photos of a return are kept private like the delivery photos
 (`PRIVATE_UPLOADS_DIR`, folder `shop-returns`).
 
+**After Cleany Mart's delivery 7, part 2 (documents that expire):** nothing to set. The deploy runs the migration
+(`042_document_expiry`); the documents already uploaded show "Date missing" until the company or your team adds their
+last valid day (Partners → Documents). The background job `expiry-reminders` (hourly, with `JOBS=on`) sends the
+reminders for the CR certificates, trade licences and drivers' licences, in the bell and by email.
+
 Each deploy backs up the database to `~/backups` (kept 14 days) before migrating. To restore one: `pg_restore --clean -d "$DATABASE_URL" ~/backups/<file>.dump`. Copy backups off the server now and then (Hostinger's VPS backups cover the whole disk weekly).
 
 ## Database load

@@ -33,6 +33,9 @@ Workflow (EN-AR)".
 | Returns and refunds (delivery 7, done) | Within the shop's return days after delivery (7 by default; each shop sets its own, 0 to 30, 0: none in the app), the customer asks to return some or all of an order's items for a problem only: damaged, wrong item, missing or expired, with photos (none for a missing item). The shop accepts or rejects it with a reason; a customer who disagrees takes it to Cleany within 3 days, and Cleany's team decides (final). |
 | The refund (delivery 7, done) | Cash, given by the shop's driver when the items are collected (or the shop marks it refunded itself); each return keeps its refund method, so card or Cleany credit can come later. The items' price, and the delivery fee when the whole order comes back. Cleany's fee on the returned items goes back to the shop's wallet; the shop chooses which items go back in stock. |
 | A shop's documents (delivery 6, done) | Optional: the CR certificate and the municipality's trade licence (a new document kind), added with the shop or later from the company's page. |
+| Documents that expire (delivery 7, done) | The CR certificate and the trade licence carry their last valid day, entered whenever one is added (the website's application form doesn't ask it yet: there it's optional). The company is reminded 30 and 7 days before and on that day, in its bell and by email; from the next day the document shows Expired. Nothing changes in the app by itself: Cleany's team decides (it can suspend the company). One sent before the dates came in shows Date missing until the company (once) or Cleany's team adds it. |
+| Renewals (delivery 7, done) | The company sends the renewed one from Documents & agreement with its new date; the one in force stays until Cleany's team approves it (Partners → Documents, or the company's page; the team can correct the date). Rejected, the company reads why and sends it again. |
+| Drivers' licences (delivery 7, done) | A driver whose licence has expired can't be given deliveries or return pickups (greyed out in the lists, refused by the server); the company is reminded of each driver's licence 30 and 7 days before and on its last day. |
 | Products | Live straight away; Cleany can hide any product; a "review new products" switch per shop. |
 | Baskets | One shop per basket (already so since C170). |
 | Joining | The partner application that exists today for cleaning companies; a shop is added by Cleany (delivery 6). |
@@ -162,10 +165,23 @@ Delivery 7, part 1 (migration `041_mart_returns`):
   `return`; `wallet_tx.shop_return_id` (Cleany's fee given back: a `refund` of the order's fee, once per return).
 - A shop's settings: `return_days` (7 by default).
 
+Delivery 7, part 2 (migration `042_document_expiry`):
+
+- `company_documents`: a CR certificate's or trade licence's date and review, by its file (`attachment_id`):
+  `expires_on` (the last valid day), `status` approved (in force, or one a renewal replaced) · pending (a renewal
+  waiting for Cleany's team) · rejected (with `review_note`) · replaced (a renewal sent again before the review),
+  `reviewed_by`, `reviewed_at`. A document in force without a row has no date yet ("Date missing").
+- A renewal's file: `attachments` purpose `renew_cr` / `renew_trade` (one waiting at a time); approved, it becomes
+  `doc_cr` / `doc_trade` and the one before is marked removed.
+- `expiry_reminders`: the reminders sent (a document's file or a driver, `company_staff`), each stage (30, 7, 0) once a
+  date.
+- The timeline's kinds add `document_renewal_sent`, `document_renewed`, `document_renewal_rejected`,
+  `document_date_set`.
+
 Planned (each with its own migration):
 
-- Next (delivery 7, one part at a time): document expiry dates and renewals, the shop's reports (Excel and PDF), the
-  change log with before and after for the shop's side, the database's row-level security.
+- Next (delivery 7, one part at a time): the shop's reports (Excel and PDF), the change log with before and after for
+  the shop's side, the database's row-level security.
 - Then: card payments and the shops' settlements; a staging server.
 
 ## Order steps (delivery 4, done)
@@ -430,6 +446,42 @@ goes back in stock, reject with the reason, give it to a driver, mark it refunde
 decide, With the shops, Done, All: Cleany's decision); an order's returns in its dialog; the days to ask for a return
 in Delivery (both).
 
+## API: delivery 7, part 2: documents that expire (done)
+
+The rules: `@cleany/rules/documents` (which documents, their states, the reminders, the notices in English and
+Arabic); the shared steps: `@cleany/server/documents`. Migration 042: `company_documents` (a document's date and
+review, by its file: `approved` in force, `pending` a renewal waiting, `rejected` with its note, `replaced`) and
+`expiry_reminders` (each stage sent once a date). A renewal's file is `renew_cr` / `renew_trade` until it's approved,
+then the document in force (`doc_cr` / `doc_trade`). A date is the last valid day: `expiry` is `missing`, `expired`
+(the day has passed), `expiring` (within 30 days, the day itself included) or `valid`; `daysLeft` is 0 on the day.
+
+Companies API (owners and managers):
+
+- `GET /documents`: `documents` (every document in force, the CR certificate and the trade licence with `expiresOn`,
+  `expiry`, `daysLeft`) and `expiring` (`cr` and `trade`: `current`, `renewal` pending or rejected with its `note`,
+  `can { renew, addDate }`).
+- `POST /documents/renew` (multipart `kind`, `file`, `expiresOn` after today): the renewal waits for Cleany's team (one
+  sent before it is replaced). `PUT /documents/{id}/expiry { expiresOn }`: the missing date, once. Codes:
+  `EXPIRY_REQUIRED`, `EXPIRY_INVALID`, `EXPIRY_PAST`, `EXPIRY_TOO_FAR`, `EXPIRY_SET`, `APPLYING`.
+- `POST /apply/documents` takes `expiresOn` too (optional); the application's documents carry it.
+- The company's notices: `document_expiring`, `document_expired` (the date came after the day), `document_renewed`,
+  `document_rejected` (the note quoted), `driver_licence_expiring`, `driver_licence_expired` (`data.staffId`).
+- Deliveries and return pickups: `candidates` carry `assignable` (false for a driver whose licence has expired, listed
+  last); `assign` answers `LICENCE_EXPIRED` (`details.expiredOn`).
+
+Dashboard API: `GET /partners/documents` (`tab` review · expiring · expired · missing, `kind`, `q`, with `counts`;
+`companies.view`), `POST /companies/{id}/documents/{docId}/review { decision: approve | reject, note?, expiresOn? }`
+and `PUT /companies/{id}/documents/{docId}/expiry { expiresOn | null }` (applications.manage, companies.manage or
+shop.add); `POST /companies/{id}/documents` needs `expiresOn` for the CR certificate and the trade licence; a company's
+page has `expiring`; `GET /partners/counts` → `documents` (the renewals to review). The job `expiry-reminders`, every
+hour: the documents and the drivers' licences, each stage once (none while a renewal waits), in the bell and by email.
+
+The dashboards: Partners → Documents (Renewals to review, Expiring, Expired, Date missing; review, add or change a
+date) with its badge; the company page's documents with their dates and the renewal to review; Add shop with a new
+company and the company page ask the date of a CR certificate or trade licence; the company's Documents & agreement
+(each one's date, Send the renewed one, Add its date, the renewal waiting or turned down); the drivers' lists grey out
+an expired licence; the bell opens Documents & agreement (a document) or Team (a driver's licence).
+
 ## For the app team
 
 - The Mart page from `GET /shop/mart`; a shop's page from `GET /shop?store=…` (its categories, then subcategories,
@@ -466,6 +518,10 @@ in Delivery (both).
   shows `returns.label`.
 - Delivery 7, the Team app: the shop's Returns for owners and managers (accept, reject, give to a driver, refunded),
   and the driver's return pickups (`GET /staff/returns`: Done, Failed with `failReasons`).
+- Delivery 7, part 2, the Team app: in the driver lists (an order's and a return's `candidates`), a member with
+  `assignable` false shows "Licence expired" and can't be chosen (`LICENCE_EXPIRED`). For owners and managers, if the
+  app shows the company's documents: `GET /documents`, Send the renewed one (`POST /documents/renew`) and the notices
+  `document_*` and `driver_licence_*`.
 
 ## For the design team
 
@@ -484,7 +540,8 @@ member's invitation link and driver details; Shop profile and Delivery; the menu
 delivery 6 (Add shop with a new company, its documents and first branch; the company page's annex and updated
 agreement; the agreement's annex; Getting started for a shop) and delivery 7 (Shop orders → Returns on both
 dashboards, the return's dialog with the customer's photos, what goes back in stock and Cleany's decision; the days to
-ask for a return); more screens with each delivery. The customer app's return form and return screen, and the Team
+ask for a return; Partners → Documents and the company's documents with their dates and renewals); more screens with
+each delivery. The customer app's return form and return screen, and the Team
 app's returns and pickups, are the app team's. The Team app's invitation screen and the driver's Available switch are the app team's.
 
 ## Still open
@@ -493,4 +550,6 @@ The card gateway (and with it who collects the money and pays the shops), the ma
 arrival times), the SMS provider (invitations by SMS), the Cleany Mart annex's final wording (a draft until Cleany
 approves it: `packages/rules/src/partner-kit.json` → `mart_annex`, then `draft: false`; its fee clause could add that
 Cleany's fee on returned and refunded items goes back to the wallet, as delivery 7 does), which documents become required
-for shops under Qatar's rules, the commission and payout terms, and whether Cleany's own drivers deliver for shops.
+for shops under Qatar's rules (and whether an expired one should suspend a company by itself: for now Cleany's team
+decides), the website's application form asking the CR certificate's and trade licence's dates (optional there for
+now), the commission and payout terms, and whether Cleany's own drivers deliver for shops.

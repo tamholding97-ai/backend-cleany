@@ -166,7 +166,7 @@ item by item in `docs/mobile/REQUESTS.md`; the guide for the apps' developers is
 | | Overview (`/dashboard`) |
 | Operations | Bookings (`/bookings` · `bookings.view`) · Schedule (`/schedule` · `schedule.view`: every company's, to oversee) · Cancellation requests (`/cancellations` · `bookings.view`) · Support requests (`/support-requests` · `supportRequests.manage`) |
 | Customers | Customers (`/members` · `members.view`) · Reviews (`/reviews` · `reviews.manage`) · Feedback (`/feedback` · `feedback.manage`) |
-| Partners | Applications (`/applications` · `applications.view`) · Companies (`/companies` · `companies.view`) · Services to review (`/service-reviews` · `companies.view`, deciding `companies.manage`) · Wallets (`/wallets` · `wallets.view`) |
+| Partners | Applications (`/applications` · `applications.view`) · Companies (`/companies` · `companies.view`) · Services to review (`/service-reviews` · `companies.view`, deciding `companies.manage`) · Documents (`/documents` · `companies.view`, reviewing and dates `applications.manage`, `companies.manage` or `shop.add`) · Wallets (`/wallets` · `wallets.view`) |
 | Services & pricing | Categories & services (`/services` · `catalogue.view`) · Cleany's services (`/cleany-services` · `catalogue.view`) · Booking form & rates (`/booking-form` · `catalogue.view`) · Offers & discounts (`/offers` · `offers.manage`) · Areas & hours (`/areas` · `catalogue.view`); changes need `catalogue.manage` |
 | Cleany Shop | Products & stock (`/shop/products` · `shop.view`) · Shop orders (`/shop/orders` · `shopOrders.manage`) · Delivery & drivers (`/shop/delivery` · `shop.view`) |
 | Customer app | Home & pop-up (`/app-home` · `appContent.manage`) · Offers & news (`/app-news` · `appContent.manage`) · Notifications (`/notifications` · `notifications.send`) · Help & support (`/support` · `support.manage`) · Legal pages (`/legal` · `support.manage`) |
@@ -468,8 +468,14 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
    rejection can be taken to Cleany within 3 days and Cleany's team decides; the shop's driver collects the items and
    gives the money back in cash (or the shop marks it refunded), the delivery fee too when the whole order comes back;
    Cleany's fee on the returned items back to the wallet; Shop orders → Returns on both dashboards, the Team app's
-   pickups, the customer app's return. Next parts: document expiry and renewals, the shop's reports (Excel and PDF),
-   the change log, the database's row-level security.
+   pickups, the customer app's return. **Part 2 done (23 November):** documents that expire: the CR certificate and
+   the trade licence carry their last valid day (asked whenever one is added; the website's application form keeps it
+   optional), the company is reminded 30 and 7 days before and on the day (its bell and email), an expired one shows
+   Expired and Cleany's team decides (nothing changes by itself); the company sends the renewed one with its date and
+   Cleany's team approves it (it becomes the one in force) or rejects it with why (Partners → Documents: Renewals to
+   review, Expiring, Expired, Date missing; the company's page); drivers whose licence has expired can't be given
+   deliveries or return pickups, and the company is reminded of each licence the same way. Next parts: the shop's
+   reports (Excel and PDF), the change log, the database's row-level security.
 8. With the card gateway: card payments (Cleany collects and settles with each company), balances owed to shops,
    payouts; a staging server.
 

@@ -30,6 +30,7 @@ import { createBody as productCreateBody, patchBody as productPatchBody, stockBo
 import { failedBody, positionBody } from "@/modules/staff/deliveries";
 import { acceptBody as returnAcceptBody, assignBody as returnAssignBody, refundedBody as returnRefundedBody, rejectBody as returnRejectBody } from "@/modules/shop/returns";
 import { failedBody as returnFailedBody } from "@/modules/staff/returns";
+import { dateBody as documentDateBody } from "@/modules/partner/documents";
 import { availabilityBody, issueBody, joinBody, loginBody as staffLoginBody, passwordBody as staffPasswordBody, refreshBody as staffRefreshBody } from "@/modules/staff/staff";
 
 /** The bodies whose schema is the server's own rules (every limit: maxLength, minimum, maximum, patterns) */
@@ -86,6 +87,7 @@ const RULES: Record<string, ZodTypeAny> = {
   "post /api/v1/staff/availability": availabilityBody,
   "patch /api/v1/shop/stores/{key}": storeProfileBody,
   "put /api/v1/shop/settings": shopSettingsBody,
+  "put /api/v1/documents/{id}/expiry": documentDateBody,
 };
 
 type Method = "get" | "post" | "put" | "patch" | "delete";
@@ -525,12 +527,20 @@ const ROUTES: RouteDoc[] = [
     tag: "Apply",
     access: "applicant",
     status: 201,
-    summary: "Add a document (CR certificate, company profile, licence, other; all optional): PDF, JPG, PNG or WebP, 10 MB, 12 at most",
-    multipart: { kind: "cr · profile · license · other", file: "the document (its type is read from its content)" },
-    description: "While the application can be changed. The CR certificate and the company profile are one each: a new one replaces the old. Documents are private: Cleany's team opens them.",
-    example: { id: "…", kind: "cr", name: "CR 2026.pdf", mimeType: "application/pdf", sizeBytes: 182044, createdAt: "…", removable: true },
+    summary: "Add a document (CR certificate, trade licence, company profile, licence, other; all optional): PDF, JPG, PNG or WebP, 10 MB, 12 at most",
+    multipart: {
+      kind: "cr · trade · profile · license · other",
+      file: "the document (its type is read from its content)",
+      expiresOn: "the CR certificate's or trade licence's last valid day, YYYY-MM-DD, after today (optional; ignored for the others)",
+    },
+    description:
+      "While the application can be changed. The CR certificate, the trade licence and the company profile are one each: a new one replaces the old. Documents are private: Cleany's team opens them. Delivery 7: the CR certificate and the trade licence expire; without `expiresOn` their date is missing until the company (GET /documents) or Cleany's team adds it.",
+    example: { id: "…", kind: "cr", name: "CR 2026.pdf", mimeType: "application/pdf", sizeBytes: 182044, createdAt: "…", removable: true, expiresOn: "2027-03-31" },
     errors: [
       ["APPLICATION_LOCKED", "It is with Cleany's team"],
+      ["EXPIRY_INVALID", "expiresOn isn't a date (YYYY-MM-DD)"],
+      ["EXPIRY_PAST", "expiresOn is today or before"],
+      ["EXPIRY_TOO_FAR", "expiresOn is more than 10 years away"],
       ["FILE_NOT_ALLOWED", "Not a PDF or a picture"],
       ["FILE_TOO_LARGE", "Over 10 MB"],
       ["TOO_MANY_FILES", "12 documents already"],
@@ -894,6 +904,68 @@ const ROUTES: RouteDoc[] = [
     access: "signedIn",
     summary: "One of the company's private files: a document, its agreement's signature, a transfer slip (the file itself)",
     errors: [["FILE_NOT_FOUND", "No such file of this company"]],
+  },
+  // ---------------------------------------------------------------- documents that expire (delivery 7)
+  {
+    method: "get",
+    path: "/api/v1/documents",
+    tag: "Documents",
+    access: "signedIn",
+    summary: "The company's documents in force, and its CR certificate's and trade licence's dates and renewals (owners and managers)",
+    description:
+      "`documents`: every document in force (open one with GET /files/{id}); the CR certificate and the trade licence with `expiresOn` (their last valid day; null: not given yet), `expiry` (missing · expired · expiring: within 30 days, its last day included · valid) and `daysLeft` (0 on the last day; negative once it has passed). " +
+      "`expiring`: one entry each for `cr` and `trade`: `current` (the one in force, or null), `renewal` (the one sent: `pending` while Cleany's team reviews it, or `rejected` with `note` saying why; null) and `can` (`renew`: send the renewed one; `addDate`: add the missing date). " +
+      "The company is reminded 30 and 7 days before and on the last day (notices `document_expiring`, `document_expired` when the date came late; `document_renewed`, `document_rejected` after the review). An expired document changes nothing by itself: Cleany's team decides. `today`: Qatar's day.",
+    example: {
+      documents: [{ id: "…", kind: "cr", name: "CR 2026.pdf", mimeType: "application/pdf", sizeBytes: 182044, createdAt: "…", expiresOn: "2026-12-15", expiry: "expiring", daysLeft: 22 }],
+      expiring: [
+        {
+          kind: "cr",
+          current: { id: "…", name: "CR 2026.pdf", mimeType: "application/pdf", sizeBytes: 182044, createdAt: "…", expiresOn: "2026-12-15", expiry: "expiring", daysLeft: 22 },
+          renewal: { id: "…", name: "CR 2027.pdf", mimeType: "application/pdf", sizeBytes: 190210, createdAt: "…", expiresOn: "2027-12-15", status: "pending", note: null, reviewedAt: null, open: true },
+          can: { renew: true, addDate: false },
+        },
+        { kind: "trade", current: null, renewal: null, can: { renew: true, addDate: false } },
+      ],
+      today: "2026-11-23",
+    },
+  },
+  {
+    method: "post",
+    path: "/api/v1/documents/renew",
+    tag: "Documents",
+    access: "signedIn",
+    status: 201,
+    summary: "Send the renewed CR certificate or trade licence, with its new date: Cleany's team reviews it (the one in force stays until then)",
+    multipart: { kind: "cr · trade", file: "the document: PDF, JPG, PNG or WebP, 10 MB", expiresOn: "its last valid day, YYYY-MM-DD, after today" },
+    description: "A renewal sent before and still waiting is replaced. Approved, it becomes the document in force with its date (`document_renewed`); rejected, the company reads why (`document_rejected`, and `renewal.note`) and sends it again. A company without one in force sends its first one the same way.",
+    example: "the same as GET /documents",
+    errors: [
+      ["EXPIRY_REQUIRED", "No expiresOn"],
+      ["EXPIRY_INVALID", "expiresOn isn't a date (YYYY-MM-DD)"],
+      ["EXPIRY_PAST", "expiresOn is today or before"],
+      ["EXPIRY_TOO_FAR", "expiresOn is more than 10 years away"],
+      ["FILE_REQUIRED", "No file"],
+      ["FILE_NOT_ALLOWED", "Not a PDF or a picture"],
+      ["FILE_TOO_LARGE", "Over 10 MB"],
+      ["APPLYING", "Still applying: the application takes its documents"],
+    ],
+  },
+  {
+    method: "put",
+    path: "/api/v1/documents/{id}/expiry",
+    tag: "Documents",
+    access: "signedIn",
+    summary: "Add the missing date of the CR certificate or trade licence in force (once: then Cleany's team corrects it)",
+    body: { expiresOn: "2027-03-31" },
+    example: "the same as GET /documents",
+    errors: [
+      ["DOCUMENT_NOT_FOUND", "Not the company's CR certificate or trade licence in force"],
+      ["EXPIRY_SET", "It has its date already: send the renewed one"],
+      ["EXPIRY_INVALID", "Not a date (YYYY-MM-DD)"],
+      ["EXPIRY_PAST", "Today or before: send the renewed one"],
+      ["EXPIRY_TOO_FAR", "More than 10 years away"],
+    ],
   },
   // ---------------------------------------------------------------- the agreement
   {
@@ -1572,11 +1644,11 @@ const ROUTES: RouteDoc[] = [
     summary: "Who can deliver it: the company's active team members, with hints for the delivery's day and time",
     description:
       "Anyone listed can be chosen. Hints: `onShift` (works that day during the window), `jobs` (their jobs and site visits during the window), `deliveries` (the deliveries " +
-      "they already have in the window), `appLogin` (can sign in to the Team app to see the delivery), `current` (delivering it now). `employeeId`: the Team app ID (E1001; null without a login), for the search. `driver` (Mart step 5): `{ isDriver, available (its switch in the Team app), servesBranch (delivers from the order's branch), vehicle, licence (valid · expiring · expired · null) }`. The shop's drivers available for that branch come first, then its other drivers, then the ones on shift, then the least busy. " +
+      "they already have in the window), `appLogin` (can sign in to the Team app to see the delivery), `current` (delivering it now). `employeeId`: the Team app ID (E1001; null without a login), for the search. `driver` (Mart step 5): `{ isDriver, available (its switch in the Team app), servesBranch (delivers from the order's branch), vehicle, licence (valid · expiring · expired · null) }`. `assignable` (delivery 7): false for a driver whose licence has expired (choosing them answers LICENCE_EXPIRED; listed last). The shop's drivers available for that branch come first, then its other drivers, then the ones on shift, then the least busy. " +
       "`window.from` / `window.to`: when it goes out (a delivery now, Mart step 3: from now to the end of the arrival time it was given; `slot` null).",
     example: {
       window: { day: "2026-11-21", slot: "w14", label: { en: "Sat 21 Nov, 2 PM–6 PM", ar: "السبت 21 نوفمبر، 2 م–6 م" }, from: "2026-11-21T11:00:00.000Z", to: "2026-11-21T15:00:00.000Z" },
-      members: [{ id: "…", employeeId: "E1005", name: "Rashid", nameAr: "راشد", jobTitle: "Driver", phone: "+974 5550 1201", onShift: true, jobs: 0, deliveries: 2, appLogin: true, current: false, driver: { isDriver: true, available: true, servesBranch: true, vehicle: "motorbike", licence: "valid" } }],
+      members: [{ id: "…", employeeId: "E1005", name: "Rashid", nameAr: "راشد", jobTitle: "Driver", phone: "+974 5550 1201", onShift: true, jobs: 0, deliveries: 2, appLogin: true, current: false, assignable: true, driver: { isDriver: true, available: true, servesBranch: true, vehicle: "motorbike", licence: "valid" } }],
     },
     errors: [["SHOP_ORDER_NOT_FOUND", "No such order"], ["VISIT_DELIVERY", "It comes with the customer's visit: the visit's team brings it"]],
   },
@@ -1594,6 +1666,7 @@ const ROUTES: RouteDoc[] = [
       ["WRONG_STEP", "Not accepted yet, or its driver picked it up, or it's delivered or cancelled"],
       ["VISIT_DELIVERY", "It comes with the customer's visit"],
       ["STAFF_NOT_FOUND", "Not an active member of the company"],
+      ["LICENCE_EXPIRED", "A driver whose licence has expired (details.expiredOn): update it in Team, or choose another"],
     ],
   },
   {
@@ -1684,7 +1757,8 @@ const ROUTES: RouteDoc[] = [
     tag: "Shop: orders",
     access: "shop",
     summary: "Who can collect it: the company's active team, its drivers available for the order's branch first (`pickups`: the returns each is collecting now)",
-    example: { members: [{ id: "…", employeeId: "E2001", name: "Joy Mendoza", nameAr: "جوي مندوزا", phone: "+974 5512 1002", appLogin: true, current: false, pickups: 0, driver: { isDriver: true, available: true, servesBranch: true, vehicle: "car", licence: "valid" } }] },
+    description: "`assignable` (delivery 7): false for a driver whose licence has expired (LICENCE_EXPIRED; listed last).",
+    example: { members: [{ id: "…", employeeId: "E2001", name: "Joy Mendoza", nameAr: "جوي مندوزا", phone: "+974 5512 1002", appLogin: true, current: false, assignable: true, pickups: 0, driver: { isDriver: true, available: true, servesBranch: true, vehicle: "car", licence: "valid" } }] },
     errors: [["RETURN_NOT_FOUND", "No such return"]],
   },
   {
@@ -1696,7 +1770,12 @@ const ROUTES: RouteDoc[] = [
     description: "`restock` as when accepting. A pickup that failed comes back here without a driver: give it again, or mark it refunded.",
     body: { staffId: "…", restock: ["…"] },
     example: RETURN_EXAMPLE,
-    errors: [["RETURN_STEP", "Not accepted (new: accept it first; or done)"], ["STAFF_NOT_FOUND", "Not an active member of the company"], ["RETURN_NOT_FOUND", "No such return"]],
+    errors: [
+      ["RETURN_STEP", "Not accepted (new: accept it first; or done)"],
+      ["STAFF_NOT_FOUND", "Not an active member of the company"],
+      ["LICENCE_EXPIRED", "A driver whose licence has expired (details.expiredOn)"],
+      ["RETURN_NOT_FOUND", "No such return"],
+    ],
   },
   {
     method: "post",

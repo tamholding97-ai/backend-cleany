@@ -13,6 +13,7 @@ import { ok } from "@/lib/response";
 import { route } from "@/middleware/route";
 import { trimOldActivity } from "@/modules/members/activity-retention";
 import { remindUnfinishedApplications } from "@/modules/partners/reminders";
+import { sendExpiryReminders } from "@/modules/partners/expiry-reminders";
 import { pushNewNotices, retryFailedPushes } from "@/modules/notifications/notifications.service";
 import { pushTeamAppNotices } from "@/modules/notifications/partner-push";
 
@@ -96,6 +97,12 @@ export const JOBS: Job[] = [
     description: "Emails partner applications started on the website and left unsent for a day the link to finish them (once)",
     everyMinutes: 60,
     run: remindUnfinishedApplications,
+  },
+  {
+    name: "expiry-reminders",
+    description: "Reminds the companies of their CR certificates, trade licences and drivers' licences 30 and 7 days before and on the last valid day (once each; not while a renewal waits for review)",
+    everyMinutes: 60,
+    run: sendExpiryReminders,
   },
   {
     name: "activity-cleanup",

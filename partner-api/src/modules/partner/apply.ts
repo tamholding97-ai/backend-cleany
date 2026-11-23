@@ -144,8 +144,9 @@ export const saveRoute = applicantRoute(async ({ req, applicant }) => {
   return ok(await loadApplication(applicant.companyId));
 });
 
-// POST /api/v1/apply/documents (multipart: kind = cr · profile · license · other, file: PDF, JPG, PNG or WebP up to
-// 10 MB) -> 201 the document. Every document is optional.
+// POST /api/v1/apply/documents (multipart: kind = cr · trade · profile · license · other, file: PDF, JPG, PNG or WebP up
+// to 10 MB; expiresOn: the CR certificate's or trade licence's last valid day, YYYY-MM-DD, optional) -> 201 the document
+// (with expiresOn). Every document is optional · EXPIRY_INVALID · EXPIRY_PAST · EXPIRY_TOO_FAR
 export const uploadDocumentRoute = applicantRoute(async ({ req, applicant }) => {
   const form = await readForm(req);
   return created(await addDocument(applicant.companyId, applicant, form));

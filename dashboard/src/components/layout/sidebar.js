@@ -32,6 +32,8 @@ export function Sidebar({ open, collapsed, onToggleCollapse, onNavigate }) {
   badges.applications = partners?.applications ?? 0;
   badges.companies = partners?.companies ?? 0;
   badges.transfers = partners?.transfers ?? 0;
+  // Delivery 7: the renewals of CR certificates and trade licences the companies sent, to review
+  badges.documents = partners?.documents ?? 0;
   const groups = NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter((item) => (item.superAdmin ? isSuperAdmin : can(item.permission))) })).filter(
     (g) => g.items.length > 0,
   );

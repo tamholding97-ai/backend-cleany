@@ -13,7 +13,9 @@ import {
   partnerStatusInfo,
   type ApplicationFields,
 } from "@cleany/rules/partners";
-import { isUniqueViolation, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
+import { documentExpires, type ExpiringDocument } from "@cleany/rules/documents";
+import { checkExpiry, documentDates, setDocumentDate } from "@cleany/server/documents";
+import { db, isUniqueViolation, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { ok } from "@/lib/response";
 import { route } from "@/middleware/route";
@@ -117,7 +119,8 @@ export async function loadApplication(companyId: string) {
   const c = await loadCompany(companyId);
   const docs = await listDocuments(c.id);
   const editable = c.kind === "partner" && applicationEditable(c.partner_status);
-  const documents = docs.map((d) => ({ ...presentFile(d), kind: documentKind(d.purpose), removable: editable }));
+  const dates = await documentDates(db, docs.map((d) => d.id));
+  const documents = docs.map((d) => ({ ...presentFile(d), kind: documentKind(d.purpose), removable: editable, expiresOn: dates.get(d.id) ?? null }));
   const status = PARTNER_KIT.statuses[c.partner_status];
   const approved = c.kind === "partner" && canSignIn(c.partner_status);
   return {
@@ -249,12 +252,15 @@ export async function saveApplication(companyId: string, body: z.infer<typeof sa
 const kindSchema = z.enum(DOCUMENT_KINDS as [string, ...string[]]);
 
 /**
- * A document (kind: cr · profile · license · other; a PDF, JPG, PNG or WebP up to 10 MB). The CR certificate and
- * the company profile are one each (a new one replaces it); 12 at most.
+ * A document (kind: cr · trade · profile · license · other; a PDF, JPG, PNG or WebP up to 10 MB). The CR certificate,
+ * the trade licence and the company profile are one each (a new one replaces it); 12 at most. The CR certificate and
+ * the trade licence may come with expiresOn (YYYY-MM-DD, after today).
  */
 export async function addDocument(companyId: string, actor: Actor, form: FormData) {
   const kind = kindSchema.safeParse(String(form.get("kind") ?? ""));
   if (!kind.success) throw new AppError("VALIDATION_ERROR", `kind: ${DOCUMENT_KINDS.join(", ")}`);
+  // Delivery 7: the CR certificate's and the trade licence's last valid day (optional here: Cleany's team adds it otherwise)
+  const expiresOn = documentExpires(kind.data) ? checkExpiry(form.get("expiresOn"), "company", false) : null;
   const file = formFile(form, "file", DOCUMENT_LIMITS.maxMb * 1024 * 1024);
   const body = Buffer.from(await file.arrayBuffer());
   const spec = PARTNER_KIT.doc_kinds.find((d) => d.k === kind.data)!;
@@ -267,10 +273,11 @@ export async function addDocument(companyId: string, actor: Actor, form: FormDat
     if (!replacing && docs.length >= DOCUMENT_LIMITS.maxFiles) throw new AppError("TOO_MANY_FILES", `Up to ${DOCUMENT_LIMITS.maxFiles} documents: remove one first`);
     if (!spec.multiple) await removeCurrent(tx, "company", c.id, documentPurpose(kind.data));
     const saved = await savePrivateFile(tx, { name: file.name, body }, { ownerType: "company", ownerId: c.id, purpose: documentPurpose(kind.data), originalName: file.name, user: actor }, `companies/${c.id}`);
-    await addEvent(tx, actor, { companyId: c.id, kind: "document_added", data: { documentId: saved.id, kind: kind.data, name: saved.original_name } });
+    if (expiresOn) await setDocumentDate(tx, c.id, saved.id, kind.data as ExpiringDocument, expiresOn);
+    await addEvent(tx, actor, { companyId: c.id, kind: "document_added", data: { documentId: saved.id, kind: kind.data, name: saved.original_name, ...(expiresOn ? { expiresOn } : {}) } });
     return saved;
   });
-  return { ...presentFile(row), kind: kind.data, removable: true };
+  return { ...presentFile(row), kind: kind.data, removable: true, expiresOn };
 }
 
 /** Removes a document, while the application can be changed */

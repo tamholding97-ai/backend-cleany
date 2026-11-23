@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useFormatter, useLocale, useTranslations } from "next-intl";
+import { useFormatter, useTranslations } from "next-intl";
 import { AlertCircle, CircleCheck, FileSignature, Fingerprint, Hourglass, PenLine } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
@@ -12,10 +12,11 @@ import { Input } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Spinner } from "@/components/ui/spinner";
 import { StateMessage } from "@/components/ui/state-message";
-import { AgreementPdfButton, AgreementReader, Fact, FileList, pct, PrivateImage, Quote } from "@/features/partners/partners-ui";
+import { AgreementPdfButton, AgreementReader, Fact, pct, PrivateImage, Quote } from "@/features/partners/partners-ui";
 import { useCompanyErrorMessage } from "@/hooks/use-company-error-message";
 import { companyPartnerService } from "@/services/company-partner.service";
-import { useAgreement, useApplication, useApplicationOptions, useSignAgreement } from "../hooks/use-company-partner";
+import { useAgreement, useSignAgreement } from "../hooks/use-company-partner";
+import { CompanyDocumentsPanel } from "./company-documents";
 import { SignaturePad } from "./signature-pad";
 
 /** A Qatari IBAN, checked as the API checks it (QA, 2 check digits, 4 letters, 21 letters or digits, mod 97) */
@@ -58,7 +59,7 @@ export function DocumentsView() {
         ) : (
           <SignedAgreement agreement={data.agreement} history={data.history} />
         )}
-        <DocumentsPanel />
+        <CompanyDocumentsPanel />
       </div>
     </>
   );
@@ -317,23 +318,3 @@ function SignedAgreement({ agreement: g, history }) {
   );
 }
 
-/** The documents the company sent with its application (read only: it applied on the website) */
-function DocumentsPanel() {
-  const t = useTranslations("company.documents");
-  const locale = useLocale();
-  const { data: app } = useApplication();
-  const { data: options } = useApplicationOptions();
-  if (!app || !options) return null;
-  const label = (kind) => {
-    const d = options.documents.find((x) => x.kind === kind);
-    return d ? (locale === "ar" ? d.ar || d.en : d.en) : kind;
-  };
-  return (
-    <Panel>
-      <PanelHeader title={t("title")} description={t("lockedText")} />
-      <div className="p-5">
-        <FileList files={app.documents} load={companyPartnerService.file} kindLabel={(f) => label(f.kind)} empty={<p className="text-muted text-sm">{t("none")}</p>} />
-      </div>
-    </Panel>
-  );
-}

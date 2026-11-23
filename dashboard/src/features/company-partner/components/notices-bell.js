@@ -11,7 +11,9 @@ import { useNotices, useReadAllNotices } from "../hooks/use-company-partner";
 /** Where a notice takes the company (by its kind) */
 const PAGE = [
   [/^(applied|info_requested|approved|declined)$/, "/company/getting-started"],
-  [/^(agreement_|terms_changed)/, "/company/documents"],
+  [/^(agreement_|terms_changed|document_)/, "/company/documents"],
+  // Delivery 7: a driver's licence expiring or expired (Team, where its driver details are)
+  [/^driver_licence_/, "/company/team"],
   [/^(profile_|changes_)/, "/company/profile"],
   [/^(transfer_|funds_added)/, "/company/wallet"],
   [/^(service_|categories_changed)/, "/company/services"],

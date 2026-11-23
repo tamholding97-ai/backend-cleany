@@ -714,7 +714,7 @@ const ROUTES: RouteDoc[] = [
     access: "applications.view or companies.view",
     summary: "A partner company's page: where it stands, its application and documents, agreement, profile, services, wallets, logins",
     description:
-      "`stage`: the partner kit's 1–10 (0 declined) and `info` what the company reads about it. `checklist`: the activation steps. `application.gaps`: what is missing (field names, doc_cr). `agreement`: the one in progress, else the one in force (`document`: its text in both languages, as signed; `update`: an updated agreement for a company whose agreement is in force, Cleany Mart step 6). `profile.pending`: what waits on a published profile. `can`: the steps open now (the page also checks your permissions; `sendUpdate`: send an updated agreement). Cleany Mart step 6: `company.offersServices` (false: a company that only runs a shop, no services profile), `shops` (its shops on Cleany Mart, with Cleany's fee), `annex` (`inForce`: its verified agreement has the Cleany Mart annex; `needed`: it runs a shop and the annex isn't in force, so its shops can't be made active; `draft`: the annex's wording waits for Cleany's approval).",
+      "`stage`: the partner kit's 1–10 (0 declined) and `info` what the company reads about it. `checklist`: the activation steps. `application.gaps`: what is missing (field names, doc_cr). `agreement`: the one in progress, else the one in force (`document`: its text in both languages, as signed; `update`: an updated agreement for a company whose agreement is in force, Cleany Mart step 6). `profile.pending`: what waits on a published profile. `can`: the steps open now (the page also checks your permissions; `sendUpdate`: send an updated agreement). Cleany Mart step 6: `company.offersServices` (false: a company that only runs a shop, no services profile), `shops` (its shops on Cleany Mart, with Cleany's fee), `annex` (`inForce`: its verified agreement has the Cleany Mart annex; `needed`: it runs a shop and the annex isn't in force, so its shops can't be made active; `draft`: the annex's wording waits for Cleany's approval). Delivery 7: `expiring`: the CR certificate and the trade licence, each with the one in force (`expiresOn`, `expiry`: missing · expired · expiring · valid, `daysLeft`) and the renewal the company sent (`pending`: review it with POST /companies/{id}/documents/{docId}/review; `rejected` with its note); `application.documents` carry their dates too.",
     example: {
       company: { id: "…", ref: "CP-2026-0002", nameEn: "Marjan Cleaning Services", partnerStatus: "contract_submitted", accountStatus: "pending", commissionPct: 15, profileStatus: "draft", offersServices: true },
       stage: 6,
@@ -722,7 +722,22 @@ const ROUTES: RouteDoc[] = [
       annex: { inForce: false, needed: true, draft: true },
       checklist: { applied: true, documents: true, agreement: false, funded: false, activated: false, ready: false, needed: 500 },
       visible: false,
-      application: { fields: { legalName: "Marjan Cleaning Services W.L.L.", crNumber: "123456" }, documents: [{ id: "…", kind: "cr", name: "CR.pdf", mimeType: "application/pdf", sizeBytes: 182345 }], gaps: [], request: null, reply: null, declined: null },
+      expiring: [
+        {
+          kind: "cr",
+          current: { id: "…", name: "CR.pdf", mimeType: "application/pdf", sizeBytes: 182345, createdAt: "…", expiresOn: "2026-12-15", expiry: "expiring", daysLeft: 22 },
+          renewal: { id: "…", name: "CR 2027.pdf", mimeType: "application/pdf", sizeBytes: 190210, createdAt: "…", expiresOn: "2027-12-15", status: "pending", note: null, reviewedAt: null, open: true },
+        },
+        { kind: "trade", current: null, renewal: null },
+      ],
+      application: {
+        fields: { legalName: "Marjan Cleaning Services W.L.L.", crNumber: "123456" },
+        documents: [{ id: "…", kind: "cr", name: "CR.pdf", mimeType: "application/pdf", sizeBytes: 182345, expiresOn: "2026-12-15", expiry: "expiring", daysLeft: 22 }],
+        gaps: [],
+        request: null,
+        reply: null,
+        declined: null,
+      },
       agreement: { id: "…", status: "signed", update: false, terms: { commissionPct: 15, settlementDays: 14, noticeDays: 30, termMonths: 12, startDate: "2026-11-17" }, details: { signatoryName: "Mariam Al-Kuwari", iban: "QA58 DOHB …" }, signedAt: "…", signature: { id: "…" } },
       can: { verify: true, corrections: true, decline: true, activate: false, sendUpdate: false },
     },
@@ -810,10 +825,14 @@ const ROUTES: RouteDoc[] = [
     access: "applications.manage or shop.add",
     summary: "Add one of the company's documents (Cleany Mart step 6: for a company Cleany added itself, or ones sent another way)",
     description:
-      "`kind`: cr · trade (the municipality's trade licence) · profile · license · other; `file`: a PDF, JPG, PNG or WebP up to 10 MB. One CR certificate, trade licence and company profile each (a new one replaces it); 12 at most. A private file: open it with GET /api/v1/files/{id}. The timeline gets document_added.",
-    form: ["kind", "file"],
-    example: { id: "…", kind: "trade", name: "Trade-licence.pdf", mimeType: "application/pdf", sizeBytes: 182345, uploadedBy: "Cleany Admin", createdAt: "…" },
+      "`kind`: cr · trade (the municipality's trade licence) · profile · license · other; `file`: a PDF, JPG, PNG or WebP up to 10 MB. One CR certificate, trade licence and company profile each (a new one replaces it); 12 at most. A private file: open it with GET /api/v1/files/{id}. The timeline gets document_added. Delivery 7: `expiresOn` (YYYY-MM-DD, from 2000), the last valid day, is needed for the CR certificate and the trade licence (the reminders and Partners -> Documents follow it).",
+    form: ["kind", "file", "expiresOn"],
+    example: { id: "…", kind: "trade", name: "Trade-licence.pdf", mimeType: "application/pdf", sizeBytes: 182345, uploadedBy: "Cleany Admin", createdAt: "…", expiresOn: "2027-06-30" },
     errors: [
+      ["EXPIRY_REQUIRED", "A CR certificate or trade licence without expiresOn"],
+      ["EXPIRY_INVALID", "expiresOn isn't a date (YYYY-MM-DD)"],
+      ["EXPIRY_PAST", "Before 2000"],
+      ["EXPIRY_TOO_FAR", "More than 10 years away"],
       ["FILE_REQUIRED", "No file"],
       ["FILE_TOO_LARGE", "Over 10 MB"],
       ["FILE_NOT_ALLOWED", "Not a PDF or a picture"],
@@ -829,6 +848,81 @@ const ROUTES: RouteDoc[] = [
     summary: "Remove one of the company's documents (kept, marked removed; the timeline gets document_removed)",
     example: { id: "…", removed: true },
     errors: [["DOCUMENT_NOT_FOUND", "No such document"]],
+  },
+  // ---------------------------------------------------------------- documents that expire (delivery 7)
+  {
+    method: "get",
+    path: "/api/v1/partners/documents",
+    tag: "Partners",
+    access: "companies.view",
+    summary: "Partners -> Documents: the companies' CR certificates and trade licences by tab: renewals to review, expiring (within 30 days), expired, date missing",
+    query: ["tab", "kind", "q", "page", "pageSize"],
+    description:
+      "`tab`: review (the renewals the companies sent, the oldest first; the default) · expiring (the last valid day within 30 days, today included; the soonest first) · expired (the day has passed) · missing (in force, no date yet). `kind`: cr · trade. `q`: the company's name, legal name, CR number or ref. The companies that can sign in (from the approval on). " +
+      "Each item: the file (open it with GET /api/v1/files/{id}), `expiresOn`, `expiry` (missing · expired · expiring · valid), `daysLeft` (0: the last day), its company; a renewal's `current`: the one in force with its date. Review a renewal with POST /companies/{id}/documents/{docId}/review; set a date with PUT /companies/{id}/documents/{docId}/expiry. An expired document changes nothing by itself: the team decides (suspend the company: POST /companies/{id}/suspend). `counts`: each tab's.",
+    example: {
+      items: [
+        {
+          id: "…",
+          kind: "cr",
+          label: { en: "CR certificate", ar: "شهادة السجل التجاري" },
+          name: "CR 2027.pdf",
+          mimeType: "application/pdf",
+          sizeBytes: 190210,
+          createdAt: "…",
+          expiresOn: "2027-12-15",
+          expiry: "valid",
+          daysLeft: 387,
+          company: { id: "…", ref: "CP-2026-0001", nameEn: "Sidra Cleaning", nameAr: "سدرة للتنظيف", partnerStatus: "active", accountStatus: "active" },
+          current: { id: "…", expiresOn: "2026-12-15", expiry: "expiring", daysLeft: 22 },
+        },
+      ],
+      counts: { review: 1, expiring: 3, expired: 0, missing: 5 },
+      total: 1,
+      page: 1,
+      pageSize: 20,
+      today: "2026-11-23",
+    },
+  },
+  {
+    method: "post",
+    path: "/api/v1/companies/{id}/documents/{docId}/review",
+    tag: "Partners",
+    access: "applications.manage, companies.manage or shop.add",
+    summary: "Approve or reject a renewal the company sent (its CR certificate or trade licence): approved, it becomes the one in force with its date",
+    body: { decision: "approve", expiresOn: "2027-12-15" },
+    description:
+      "`decision`: approve · reject. `note`: why, for the company (needed to reject). `expiresOn` (approve): the date as the document shows it, when the company's was wrong. The company is told (`document_renewed` / `document_rejected` with the note: its bell and an email); the timeline gets document_renewed / document_renewal_rejected. Rejected, the one in force stays and the company sends it again. Answers the company's `expiring` entries (as GET /companies/{id}).",
+    example: {
+      companyId: "…",
+      expiring: [
+        { kind: "cr", current: { id: "…", name: "CR 2027.pdf", mimeType: "application/pdf", sizeBytes: 190210, createdAt: "…", expiresOn: "2027-12-15", expiry: "valid", daysLeft: 387 }, renewal: null },
+        { kind: "trade", current: null, renewal: null },
+      ],
+    },
+    errors: [
+      ["RENEWAL_NOT_FOUND", "No renewal waiting with this id (reviewed already, or sent again)"],
+      ["VALIDATION_ERROR", "Rejected without a note"],
+      ["EXPIRY_INVALID", "expiresOn isn't a date (YYYY-MM-DD)"],
+      ["EXPIRY_PAST", "Before 2000"],
+      ["EXPIRY_TOO_FAR", "More than 10 years away"],
+    ],
+  },
+  {
+    method: "put",
+    path: "/api/v1/companies/{id}/documents/{docId}/expiry",
+    tag: "Partners",
+    access: "applications.manage, companies.manage or shop.add",
+    summary: "Add or correct the last valid day of the company's CR certificate or trade licence in force (null: not known)",
+    body: { expiresOn: "2027-03-31" },
+    description: "The reminders follow the new date (each stage again). The timeline gets document_date_set.",
+    example: { id: "…", kind: "cr", expiresOn: "2027-03-31", expiry: "valid", daysLeft: 128 },
+    errors: [
+      ["DOCUMENT_NOT_FOUND", "Not this company's CR certificate or trade licence in force"],
+      ["EXPIRY_INVALID", "Not a date (YYYY-MM-DD)"],
+      ["EXPIRY_PAST", "Before 2000"],
+      ["EXPIRY_TOO_FAR", "More than 10 years away"],
+    ],
   },
   {
     method: "post",
@@ -940,7 +1034,7 @@ const ROUTES: RouteDoc[] = [
       ["NOTHING_TO_CHANGE", "These are its categories already"],
     ],
   },
-  { method: "get", path: "/api/v1/partners/counts", tag: "Partners", access: "signedIn", summary: "The menu's badges: applications waiting for the team, companies to publish or activate, transfers to check", example: { applications: 2, companies: 1, transfers: 1 } },
+  { method: "get", path: "/api/v1/partners/counts", tag: "Partners", access: "signedIn", summary: "The menu's badges: applications waiting for the team, companies to publish or activate, transfers to check, renewals to review (delivery 7)", example: { applications: 2, companies: 1, transfers: 1, documents: 1 } },
   { method: "get", path: "/api/v1/partners/settings", tag: "Partners", access: "applications.view", summary: "Who is emailed when a company applies, replies, signs or sends its profile, and the agreement's default terms", example: { notifyEmails: ["partners@cleany.qa"], defaultTerms: { commissionPct: 15, settlementDays: 14, noticeDays: 30, termMonths: 12 } } },
   { method: "put", path: "/api/v1/partners/settings", tag: "Partners", access: "applications.manage", summary: "Change the partner program's settings", body: { notifyEmails: ["partners@cleany.qa"], defaultTerms: { commissionPct: 15, settlementDays: 14, noticeDays: 30, termMonths: 12 } } },
   {

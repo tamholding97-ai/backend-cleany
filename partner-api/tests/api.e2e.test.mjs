@@ -1655,6 +1655,163 @@ describe("[m6] Cleany Mart: a shop added with a new company (only a shop), its a
   });
 });
 
+describe("[d7] documents that expire: dates, renewals Cleany reviews, the reminders (the drivers' licences too)", () => {
+  const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
+  const MARIA = "5a1d0000-0000-4000-8002-000000000001";
+  let admin = null;
+  let sidra = null;
+  const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Qatar" });
+  const plus = (n) => new Date(Date.parse(`${today()}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
+  const bell = async () => data(await call("GET", "/api/v1/notices?limit=100", { token: sidra, headers: { "X-Client": "dashboard" } })).notices;
+  const docs = async () => data(await call("GET", "/api/v1/documents", { token: sidra }));
+  const cr = async () => (await docs()).expiring.find((e) => e.kind === "cr");
+  const pdf = (name) => ({ file: { body: PDF, type: "application/pdf", name } });
+  const renew = (fields, files = pdf("CR renewed.pdf")) => upload("POST", "/api/v1/documents/renew", { token: sidra, fields, files });
+  const setDate = (docId, expiresOn) => team("PUT", `/api/v1/companies/${SIDRA}/documents/${docId}/expiry`, { token: admin, body: { expiresOn } });
+  const remind = async () => {
+    const run = data(await team("POST", "/api/v1/jobs/expiry-reminders", { token: admin }));
+    assert.equal(run.status, "succeeded", JSON.stringify(run));
+    return run.result;
+  };
+  const tab = async (name) => data(await team("GET", `/api/v1/partners/documents?tab=${name}&q=Sidra&pageSize=100`, { token: admin }));
+  before(async () => {
+    sidra = await signIn("ops@sidra.qa");
+    if (ADMIN.password) admin = (await team("POST", "/api/v1/auth/login", { body: ADMIN })).body.data?.accessToken ?? null;
+  });
+
+  test("[d7a] the CR certificate's missing date, added once; a renewal sent, turned down with why, sent again and approved with its date corrected", async (t) => {
+    if (!admin) return t.skip("set DASHBOARD_API_URL, ADMIN_EMAIL and ADMIN_PASSWORD");
+    // A known start: Sidra's CR certificate in force, without a date (sent before the dates came in)
+    let entry = await cr();
+    assert.ok(entry.current, "the sample's CR certificate");
+    data(await setDate(entry.current.id, null));
+    entry = await cr();
+    assert.deepEqual([entry.current.expiresOn, entry.current.expiry, entry.current.daysLeft, entry.can], [null, "missing", null, { renew: true, addDate: true }]);
+    const all = await docs();
+    assert.deepEqual([all.documents.find((d) => d.id === entry.current.id).expiry, all.today], ["missing", today()]);
+    assert.deepEqual(all.expiring.map((e) => e.kind), ["cr", "trade"]);
+    assert.ok(all.documents.filter((d) => !["cr", "trade"].includes(d.kind)).every((d) => d.expiry === null), "the other documents don't expire");
+
+    // The company adds it, once: after today, a real date, within 10 years
+    const put = (id, expiresOn) => call("PUT", `/api/v1/documents/${id}/expiry`, { token: sidra, body: { expiresOn } });
+    expectError(await put(entry.current.id, today()), 400, "EXPIRY_PAST");
+    expectError(await put(entry.current.id, "2027-02-30"), 400, "EXPIRY_INVALID");
+    expectError(await put(entry.current.id, plus(4000)), 400, "EXPIRY_TOO_FAR");
+    expectError(await put(randomUUID(), plus(20)), 400, "DOCUMENT_NOT_FOUND");
+    let out = data(await put(entry.current.id, plus(20)));
+    entry = out.expiring.find((e) => e.kind === "cr");
+    assert.deepEqual([entry.current.expiresOn, entry.current.expiry, entry.current.daysLeft, entry.can.addDate], [plus(20), "expiring", 20, false]);
+    expectError(await put(entry.current.id, plus(30)), 400, "EXPIRY_SET");
+    const inForce = entry.current.id;
+
+    // The renewal: a CR certificate or trade licence, with its date after today
+    expectError(await renew({ kind: "cr" }), 400, "EXPIRY_REQUIRED");
+    expectError(await renew({ kind: "cr", expiresOn: today() }), 400, "EXPIRY_PAST");
+    expectError(await renew({ kind: "profile", expiresOn: plus(365) }), 400, "VALIDATION_ERROR");
+    expectError(await renew({ kind: "cr", expiresOn: plus(365) }, { file: { body: Buffer.from("not a pdf"), type: "text/plain", name: "x.txt" } }), 400, "FILE_NOT_ALLOWED");
+    expectError(await renew({ kind: "cr", expiresOn: plus(365) }, {}), 400, "FILE_REQUIRED");
+    data(await renew({ kind: "cr", expiresOn: plus(300) }, pdf("CR first try.pdf")), 201);
+    out = data(await renew({ kind: "cr", expiresOn: plus(365) }), 201);
+    entry = out.expiring.find((e) => e.kind === "cr");
+    assert.deepEqual([entry.current.id, entry.renewal.status, entry.renewal.name, entry.renewal.expiresOn, entry.renewal.open], [inForce, "pending", "CR renewed.pdf", plus(365), true], "sent again: the one before is replaced; the one in force stays");
+    assert.ok(!out.documents.some((d) => d.id === entry.renewal.id), "a renewal isn't one of the documents in force");
+    const first = entry.renewal.id;
+    const file = await fetch(`${API_URL}/api/v1/files/${first}`, { headers: { Authorization: `Bearer ${sidra}` } });
+    assert.equal(file.status, 200);
+
+    // Cleany's team: Partners -> Documents, renewals to review (with the one in force), the menu's badge
+    let review = await tab("review");
+    const item = review.items.find((i) => i.id === first);
+    assert.deepEqual([item.kind, item.company.id, item.expiresOn, item.current.id, item.current.expiresOn, item.current.daysLeft], ["cr", SIDRA, plus(365), inForce, plus(20), 20]);
+    assert.equal(review.items.filter((i) => i.company.id === SIDRA && i.kind === "cr").length, 1, "one renewal waiting");
+    assert.ok(data(await team("GET", "/api/v1/partners/counts", { token: admin })).documents >= 1);
+    assert.ok((await tab("expiring")).items.some((i) => i.id === inForce && i.daysLeft === 20));
+    const page = data(await team("GET", `/api/v1/companies/${SIDRA}`, { token: admin }));
+    assert.deepEqual([page.expiring[0].kind, page.expiring[0].renewal.id, page.application.documents.find((d) => d.id === inForce).expiresOn], ["cr", first, plus(20)]);
+
+    // Turned down, with why: the one in force stays; the company reads why and sends it again
+    expectError(await team("POST", `/api/v1/companies/${SIDRA}/documents/${first}/review`, { token: admin, body: { decision: "reject" } }), 400, "VALIDATION_ERROR");
+    const since = mails.length;
+    data(await team("POST", `/api/v1/companies/${SIDRA}/documents/${first}/review`, { token: admin, body: { decision: "reject", note: "The file is blurred: send a clear scan" } }));
+    expectError(await team("POST", `/api/v1/companies/${SIDRA}/documents/${first}/review`, { token: admin, body: { decision: "approve" } }), 400, "RENEWAL_NOT_FOUND");
+    entry = await cr();
+    assert.deepEqual([entry.current.id, entry.renewal.id, entry.renewal.status, entry.renewal.note, entry.renewal.open], [inForce, first, "rejected", "The file is blurred: send a clear scan", false]);
+    const no = (await bell()).find((n) => n.kind === "document_rejected");
+    assert.ok(no && no.body.includes("The file is blurred"), "told, with why");
+    assert.match((await latestMailTo("ops@sidra.qa", /wasn't approved/, since)).text, /The file is blurred/);
+
+    // Sent again, approved with the date as the document shows it: it becomes the one in force
+    const second = data(await renew({ kind: "cr", expiresOn: plus(366) }, pdf("CR 2027 clear.pdf")), 201).expiring.find((e) => e.kind === "cr").renewal.id;
+    const approved = data(await team("POST", `/api/v1/companies/${SIDRA}/documents/${second}/review`, { token: admin, body: { decision: "approve", expiresOn: plus(365) } }));
+    assert.deepEqual([approved.expiring[0].current.id, approved.expiring[0].current.expiresOn, approved.expiring[0].renewal], [second, plus(365), null]);
+    entry = await cr();
+    assert.deepEqual([entry.current.id, entry.current.name, entry.current.expiry, entry.renewal, entry.can.addDate], [second, "CR 2027 clear.pdf", "valid", null, false]);
+    assert.ok((await bell()).some((n) => n.kind === "document_renewed" && n.data.documentId === second));
+    assert.equal((await (await fetch(`${API_URL}/api/v1/files/${inForce}`, { headers: { Authorization: `Bearer ${sidra}` } })).json()).code, "FILE_NOT_FOUND", "the old one is gone");
+    review = await tab("review");
+    assert.ok(!review.items.some((i) => i.id === second));
+    const events = data(await call("GET", "/api/v1/timeline", { token: sidra })).events.map((e) => e.kind);
+    for (const k of ["document_date_set", "document_renewal_sent", "document_renewal_rejected", "document_renewed"]) assert.ok(events.includes(k), k);
+  });
+
+  test("[d7b] the reminders: within 30 days, 7 days, on the day, a late one; once each, none while a renewal waits; the drivers' licences", async (t) => {
+    if (!admin) return t.skip("set DASHBOARD_API_URL, ADMIN_EMAIL and ADMIN_PASSWORD");
+    const doc = (await cr()).current;
+    const notices = async (kind) => (await bell()).filter((n) => n.kind === kind && n.data.documentId === doc.id);
+    // Within 30 days: one reminder, not twice
+    data(await setDate(doc.id, plus(25)));
+    await remind();
+    await remind();
+    let soon = await notices("document_expiring");
+    assert.deepEqual([soon.length, soon[0].data.stage, soon[0].title], [1, 30, "Your CR certificate expires in 25 days"]);
+    // 7 days: the next one; on the day
+    data(await setDate(doc.id, plus(5)));
+    await remind();
+    soon = await notices("document_expiring");
+    assert.deepEqual(soon.map((n) => [n.data.stage, n.data.expiresOn]).sort(), [[30, plus(25)], [7, plus(5)]].sort());
+    data(await setDate(doc.id, today()));
+    await remind();
+    assert.ok((await notices("document_expiring")).some((n) => n.data.stage === 0 && n.title === "Your CR certificate expires today"));
+    assert.ok((await tab("expiring")).items.some((i) => i.id === doc.id && i.daysLeft === 0), "still valid on its last day");
+    // A date that has passed: expired (the badge, the tab), one late notice
+    data(await setDate(doc.id, plus(-3)));
+    const since = mails.length;
+    await remind();
+    await remind();
+    const late = await notices("document_expired");
+    assert.deepEqual([late.length, late[0].title], [1, "Your CR certificate has expired"]);
+    assert.match((await latestMailTo("ops@sidra.qa", /has expired/, since)).text, /Documents & agreement/);
+    assert.ok((await tab("expired")).items.some((i) => i.id === doc.id && i.expiry === "expired" && i.daysLeft === -3));
+    assert.equal((await cr()).current.expiry, "expired");
+    // Nothing while a renewal waits for Cleany's team
+    const waiting = data(await renew({ kind: "cr", expiresOn: plus(365) }, pdf("CR next.pdf")), 201).expiring.find((e) => e.kind === "cr").renewal.id;
+    data(await setDate(doc.id, plus(6)));
+    await remind();
+    assert.ok(!(await notices("document_expiring")).some((n) => n.data.expiresOn === plus(6)), "the company did its part");
+    data(await team("POST", `/api/v1/companies/${SIDRA}/documents/${waiting}/review`, { token: admin, body: { decision: "reject", note: "Test: not needed" } }));
+    await remind();
+    assert.ok((await notices("document_expiring")).some((n) => n.data.expiresOn === plus(6) && n.data.stage === 7), "turned down: reminded again");
+    // Date missing: the tab (Cleany's team adds or corrects it)
+    data(await setDate(doc.id, null));
+    assert.ok((await tab("missing")).items.some((i) => i.id === doc.id));
+    expectError(await setDate(doc.id, "1999-12-31"), 400, "EXPIRY_PAST");
+    data(await setDate(doc.id, plus(365)));
+
+    // A driver's licence: the company is told 30 and 7 days before and on the day
+    const team_ = data(await call("GET", "/api/v1/team", { token: sidra })).members;
+    const before_ = team_.find((m) => m.id === MARIA).driver.licenceExpiry;
+    try {
+      data(await call("PATCH", `/api/v1/team/${MARIA}/driver`, { token: sidra, body: { licenceExpiry: plus(7) } }));
+      await remind();
+      await remind();
+      const told = (await bell()).filter((n) => n.kind === "driver_licence_expiring" && n.data.staffId === MARIA && n.data.expiresOn === plus(7));
+      assert.deepEqual([told.length, told[0].title], [1, "Maria Santos's driving licence expires in 7 days"]);
+    } finally {
+      data(await call("PATCH", `/api/v1/team/${MARIA}/driver`, { token: sidra, body: { licenceExpiry: before_ } }));
+    }
+  });
+});
+
 /** CRC-32 (a zip's entries) */
 function crc32(buf) {
   let c = 0xffffffff;

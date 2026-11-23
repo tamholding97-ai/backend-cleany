@@ -3031,6 +3031,10 @@ describe("[m7] Cleany Mart returns: asked in the app, decided by the shop or Cle
     return { status: res.status, body: await res.json() };
   };
   const feeBacks = async () => data(await company("GET", "/api/v1/wallets/history?kind=refund&pageSize=50", { token: sidra })).items.filter((t) => t.note?.includes(order.ref));
+  /** A driver's licence (delivery 7: an expired one can't be given deliveries or return pickups) */
+  const licenceOf = async (staffId) => data(await company("GET", "/api/v1/team", { token: sidra })).members.find((m) => m.id === staffId).driver.licenceExpiry;
+  const setLicence = async (staffId, day) => assert.equal(data(await company("PATCH", `/api/v1/team/${staffId}/driver`, { token: sidra, body: { licenceExpiry: day } })).driver.licenceExpiry, day);
+  const yesterday = () => new Date(Date.now() + 3 * 3600_000 - 86400_000).toISOString().slice(0, 10);
   const stockOf = async (id) => data(await company("GET", `/api/v1/shop/products/${id}`, { token: sidra })).stock;
   const r2 = (v) => Math.round((v + Number.EPSILON) * 100) / 100;
 
@@ -3063,6 +3067,19 @@ describe("[m7] Cleany Mart returns: asked in the app, decided by the shop or Cle
 
     // Sidra accepts (its fee from the wallet), gives it to Maria, who delivers it and collects the cash
     data(await company("POST", `/api/v1/shop/orders/${order.id}/accept`, { token: sidra }));
+    // Delivery 7: not while Maria's driving licence has expired (greyed out in the list, refused)
+    const licence = await licenceOf(MARIA);
+    await setLicence(MARIA, yesterday());
+    try {
+      const who = data(await company("GET", `/api/v1/shop/orders/${order.id}/candidates`, { token: sidra }));
+      const m = who.members.find((x) => x.id === MARIA);
+      assert.deepEqual([m.assignable, m.driver.licence, who.members.at(-1).assignable], [false, "expired", false], "listed last");
+      const refused = await company("POST", `/api/v1/shop/orders/${order.id}/assign`, { token: sidra, body: { staffId: MARIA } });
+      expectError(refused, 400, "LICENCE_EXPIRED");
+      assert.equal(refused.body.details.expiredOn, yesterday());
+    } finally {
+      await setLicence(MARIA, licence);
+    }
     data(await company("POST", `/api/v1/shop/orders/${order.id}/assign`, { token: sidra, body: { staffId: MARIA } }));
     maria = await staffSignIn(MARIA);
     data(await company("POST", `/api/v1/staff/deliveries/${order.id}/picked-up`, { token: maria }));
@@ -3151,7 +3168,16 @@ describe("[m7] Cleany Mart returns: asked in the app, decided by the shop or Cle
 
     // The shop gives it to Joy, putting the bottle back in stock; Joy collects it and gives the money back
     const candidates = data(await company("GET", `/api/v1/shop/returns/${asked.id}/candidates`, { token: sidra }));
-    assert.ok(candidates.members.some((m) => m.id === JOY));
+    assert.ok(candidates.members.some((m) => m.id === JOY && m.assignable));
+    // Delivery 7: not while Joy's driving licence has expired
+    const licence = await licenceOf(JOY);
+    await setLicence(JOY, yesterday());
+    try {
+      assert.equal(data(await company("GET", `/api/v1/shop/returns/${asked.id}/candidates`, { token: sidra })).members.find((m) => m.id === JOY).assignable, false);
+      expectError(await company("POST", `/api/v1/shop/returns/${asked.id}/assign`, { token: sidra, body: { staffId: JOY } }), 400, "LICENCE_EXPIRED");
+    } finally {
+      await setLicence(JOY, licence);
+    }
     seen = data(await company("POST", `/api/v1/shop/returns/${asked.id}/assign`, { token: sidra, body: { staffId: JOY, restock: [dish.id] } }));
     assert.deepEqual([seen.driver.id, seen.items[0].restock, seen.can.refund], [JOY, true, true]);
     mine = data(await shop("GET", `/returns/${asked.id}`, { token }));

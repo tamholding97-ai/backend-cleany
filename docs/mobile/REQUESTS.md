@@ -3,6 +3,21 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## Cleany Mart, delivery 7, part 2 (23 November)
+
+Documents that expire. README §5.6 (items 6, 9 and 10).
+
+| Item | Done |
+| --- | --- |
+| A driver whose licence has expired | Can't be given deliveries or return pickups: `assignable` false in `candidates` (listed last; show "Licence expired", greyed out), `LICENCE_EXPIRED` from `assign` |
+| The CR certificate and the trade licence expire | Their last valid day (`expiresOn`); `GET /documents` for owners and managers; the company is reminded 30 and 7 days before and on the day (`document_expiring`, `document_expired`) |
+| Renewals | `POST /documents/renew` with the file and its new date; Cleany's team approves it (`document_renewed`) or not (`document_rejected` with why); the one in force stays until then |
+| Drivers' licences | The company is reminded 30 and 7 days before and on the day (`driver_licence_expiring`, `driver_licence_expired`, `data.staffId`) |
+| The application | `POST /apply/documents` takes an optional `expiresOn` for the CR certificate and the trade licence |
+
+Next in delivery 7, one part at a time: the shop's reports (Excel and PDF), the change log, the database's row-level
+security; then card payments and settlements.
+
 ## Cleany Mart, delivery 7, part 1 (23 November)
 
 Returns and refunds. README §4.6 (the customer app), §5.6 (the shop), §5.7 (the driver).
@@ -15,9 +30,6 @@ Returns and refunds. README §4.6 (the customer app), §5.6 (the shop), §5.7 (t
 | The refund | Cash, given by the shop's driver when the items are collected (Team app `/staff/returns`), or the shop marks it refunded; the delivery fee too when the whole order comes back; each return keeps its method (card or credit later) |
 | The shop's side | The chosen items back in stock; Cleany's fee on the returned items back to the wallet; the order shows "Return requested", "Partly returned" or "Returned" |
 | Notices | The customer: `shop_return_accepted`, `_rejected`, `_decided`, `_failed`, `_refunded`; the shop: `shop_return_new`, `_escalated`, `_decided`, `_cancelled`, `_failed`; the driver: `return_assigned`, `return_removed`, `return_cancelled` |
-
-Next in delivery 7, one part at a time: document expiry and renewals, the shop's reports (Excel and PDF), the change
-log, the database's row-level security; then card payments and settlements.
 
 ## Cleany Mart, delivery 6 (23 November)
 

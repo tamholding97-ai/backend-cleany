@@ -25,6 +25,8 @@ import {
   useTimeline,
   useTransfers,
 } from "../hooks/use-partners";
+import { DocumentDateDialog, DOCUMENT_MANAGE, ReviewDialog } from "./partner-documents-view";
+import { EXPIRING_KINDS, ExpiryBadge, useDay } from "./document-expiry";
 import {
   AgreementPdfButton,
   AgreementReader,
@@ -234,17 +236,27 @@ export function DocumentsTab({ detail }) {
   const remove = useRemoveDocument();
   // Cleany Mart step 6: the team adds a company's documents too (a company it added itself, or ones sent another way)
   const manage = can("applications.manage") || can("shop.add");
+  // Delivery 7: the CR certificate's and the trade licence's dates, and the renewals the company sends
+  const dates = DOCUMENT_MANAGE.some((p) => can(p));
+  const [dating, setDating] = useState(null);
   const id = detail.company.id;
   return (
     <Section title={t("documentsTitle")} actions={manage && <AddDocument companyId={id} />}>
+      <Renewals detail={detail} canReview={dates} />
       <FileList
         files={detail.application.documents}
         load={partnersService.file}
         kindLabel={(f) => kit("docKinds", f.kind)}
         empty={<p className="text-muted text-sm">{t("noDocuments")}</p>}
-        extra={
-          manage
-            ? (f) => (
+        extra={(f) => (
+          <>
+            {EXPIRING_KINDS.includes(f.kind) && <ExpiryBadge doc={f} className="me-1" />}
+            {dates && EXPIRING_KINDS.includes(f.kind) && (
+              <Button variant="ghost" size="sm" onClick={() => setDating(f)}>
+                {f.expiresOn ? t("changeDate") : t("addDate")}
+              </Button>
+            )}
+            {manage && (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -269,25 +281,71 @@ export function DocumentsTab({ detail }) {
                 >
                   <Trash2 className="size-4" aria-hidden />
                 </Button>
-              )
-            : undefined
-        }
+            )}
+          </>
+        )}
       />
+      {dating && <DocumentDateDialog companyId={id} doc={dating} kindLabel={kit("docKinds", dating.kind)} onClose={() => setDating(null)} />}
       {confirmDialog}
     </Section>
   );
 }
 
-/** A document's kind, then its file: uploaded at once */
+/** Delivery 7: a renewal the company sent (to review), or the last one turned down (its note), above the documents */
+function Renewals({ detail, canReview }) {
+  const t = useTranslations("partners.page");
+  const kit = useKitLabel();
+  const day = useDay();
+  const format = useFormatter();
+  const [reviewing, setReviewing] = useState(null);
+  const shown = (detail.expiring ?? []).filter((e) => e.renewal);
+  if (!shown.length) return null;
+  return (
+    <div className="mb-4 flex flex-col gap-2">
+      {shown.map((e) => {
+        const r = e.renewal;
+        const sent = format.dateTime(new Date(r.createdAt), { dateStyle: "medium" });
+        return (
+          <div key={r.id} className={cn("flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3", r.status === "pending" ? "border-warning/40 bg-warning-soft/40" : "border-line")}>
+            <div className="min-w-0 flex-1">
+              <p className="text-ink text-sm font-medium">
+                {r.status === "pending" ? t("renewalWaiting", { kind: kit("docKinds", e.kind) }) : t("renewalRejected", { kind: kit("docKinds", e.kind) })}
+              </p>
+              <p className="text-muted text-[12.5px]">
+                {r.status === "pending" ? t("renewalSent", { date: sent, until: day(r.expiresOn) }) : t("renewalWhy", { note: r.note ?? "" })}
+              </p>
+            </div>
+            {r.status === "pending" && canReview && (
+              <Button
+                size="sm"
+                onClick={() =>
+                  setReviewing({ id: r.id, kind: e.kind, name: r.name, mimeType: r.mimeType, createdAt: r.createdAt, expiresOn: r.expiresOn, company: detail.company, current: e.current })
+                }
+              >
+                {t("reviewRenewal")}
+              </Button>
+            )}
+          </div>
+        );
+      })}
+      {reviewing && <ReviewDialog item={reviewing} onClose={() => setReviewing(null)} />}
+    </div>
+  );
+}
+
+/** A document's kind (the CR certificate and the trade licence: their last valid day too), then its file: uploaded at once */
 function AddDocument({ companyId }) {
   const t = useTranslations("partners.page");
   const kit = useKitLabel();
   const errorMessage = useErrorMessage();
   const add = useAddDocument();
   const [kind, setKind] = useState("cr");
+  const [expiresOn, setExpiresOn] = useState("");
   const kinds = ["cr", "trade", "profile", "license", "other"];
+  const dated = EXPIRING_KINDS.includes(kind);
+  const ready = !dated || /^\d{4}-\d{2}-\d{2}$/.test(expiresOn);
   return (
-    <span className="flex items-center gap-2">
+    <span className="flex flex-wrap items-center gap-2">
       <select
         aria-label={t("documentKind")}
         className={cn(controlClass, "h-8 w-auto py-0 text-[13px]")}
@@ -300,10 +358,24 @@ function AddDocument({ companyId }) {
           </option>
         ))}
       </select>
+      {dated && (
+        <input
+          type="date"
+          aria-label={t("documentExpires")}
+          title={t("documentExpires")}
+          min="2000-01-01"
+          max="2100-12-31"
+          dir="ltr"
+          className={cn(controlClass, "h-8 w-auto py-0 text-[13px]")}
+          value={expiresOn}
+          onChange={(e) => setExpiresOn(e.target.value)}
+        />
+      )}
       <label
+        title={ready ? undefined : t("documentExpiresFirst")}
         className={cn(
           "border-line text-ink hover:bg-paper inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-[13px] font-medium",
-          add.isPending && "pointer-events-none opacity-60",
+          (add.isPending || !ready) && "pointer-events-none opacity-60",
         )}
       >
         {add.isPending ? <Spinner label={t("addDocument")} /> : <Plus className="size-4" aria-hidden />}
@@ -317,9 +389,9 @@ function AddDocument({ companyId }) {
             e.target.value = "";
             if (!file) return;
             add.mutate(
-              { id: companyId, kind, file },
+              { id: companyId, kind, file, ...(dated ? { expiresOn } : {}) },
               {
-                onSuccess: () => toast.success(t("documentAdded")),
+                onSuccess: () => (toast.success(t("documentAdded")), setExpiresOn("")),
                 onError: (err) => toast.error(errorMessage(err)),
               },
             );

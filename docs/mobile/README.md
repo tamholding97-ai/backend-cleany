@@ -719,7 +719,9 @@ same page (Shop orders). Mart step 4, who does what:
    until the end of its arrival time) and `members[]`: every active team member, with hints: `onShift`, `jobs` (their
    jobs and site visits then), `deliveries` (the ones they have then already), `appLogin` (can see it in the Team app)
    and `current`; Mart step 5: `driver { isDriver, available, servesBranch, vehicle, licence }` (the shop's drivers
-   available for that branch come first). Then `POST /shop/orders/{id}/assign { staffId }` (after accepting, until the driver picks it up;
+   available for that branch come first). Delivery 7: **`assignable`** false for a driver whose licence has expired
+   (listed last: show it greyed out with "Licence expired"; choosing them answers `LICENCE_EXPIRED`, with
+   `details.expiredOn`). Then `POST /shop/orders/{id}/assign { staffId }` (after accepting, until the driver picks it up;
    choosing someone else takes it from the one before). They get `delivery_assigned`; the one before
    `delivery_removed`. An order coming with the customer's visit (`delivery.type: visit`) goes with the visit's team:
    no driver (`VISIT_DELIVERY`, and `can.assign` is false).
@@ -734,10 +736,21 @@ same page (Shop orders). Mart step 4, who does what:
    (`shop_return_new`): `POST /shop/returns/{id}/accept { restock? }` (the products that go back in stock when it's
    refunded) or `POST …/reject { reason }` (the customer reads it, and can take it to Cleany within 3 days:
    `shop_return_escalated`, then `shop_return_decided` with Cleany's decision). Accepted: give it to a driver
-   (`GET …/candidates`, `POST …/assign { staffId, restock? }`), who collects the items and gives the money back in
-   cash in the Team app, or mark it refunded yourself (`POST …/refunded { restock? }`). A pickup that failed comes
+   (`GET …/candidates`, `POST …/assign { staffId, restock? }`: `assignable` and `LICENCE_EXPIRED` as for an order),
+   who collects the items and gives the money back in cash in the Team app, or mark it refunded yourself
+   (`POST …/refunded { restock? }`). A pickup that failed comes
    back without a driver (`shop_return_failed`). Refunded, the chosen items go back in stock and Cleany's fee on them
    back to the wallet. The days to ask for a return: `returnDays` in `GET`/`PUT /shop/settings`.
+10. **Documents that expire** (delivery 7, part 2; owners and managers; in the company dashboard already, optional in
+   the app): `GET /documents` → `documents` (every document in force; the CR certificate and the trade licence with
+   `expiresOn`, their last valid day, `expiry`: missing · expired · expiring (within 30 days) · valid, and `daysLeft`)
+   and `expiring` (one entry each for `cr` and `trade`: `current`, `renewal` (`pending` while Cleany's team reviews it,
+   or `rejected` with `note`) and `can { renew, addDate }`). Send the renewed one: `POST /documents/renew` (multipart
+   `kind`, `file`, `expiresOn` after today); the one in force stays until Cleany approves it. A document without a
+   date: `PUT /documents/{id}/expiry { expiresOn }` (once). The company is reminded 30 and 7 days before and on the day:
+   `document_expiring`, `document_expired`, then `document_renewed` or `document_rejected`; its drivers' licences:
+   `driver_licence_expiring`, `driver_licence_expired` (`data.staffId`). Nothing changes in the app when one expires,
+   except that a driver with an expired licence can't be given deliveries or return pickups.
 
 ### 5.7 Cleany Mart: the driver and the visit's team (the employee)
 
@@ -1153,6 +1166,15 @@ The App API (§4.6): an order's `returns` and `can.return`, each item's `returna
 `POST /shop/orders/{id}/returns`, `GET /shop/returns`, `GET /shop/returns/{id}`, `POST …/escalate`, `POST …/cancel`,
 `GET …/files/{fileId}`; the notices `shop_return_*`. The Companies API (§5.6, §5.7): the shop's returns
 (`/shop/returns…`), the driver's pickups (`/staff/returns…`), `returnDays` in the shop's settings.
+
+### Cleany Mart, delivery 7, part 2: documents that expire (23 November)
+
+The Companies API (§5.6 items 6, 9 and 10): the driver lists (`candidates` of an order and of a return) carry
+`assignable` (false: the driver's licence has expired, listed last) and assigning such a driver answers
+`LICENCE_EXPIRED`; `GET /documents`, `POST /documents/renew`, `PUT /documents/{id}/expiry`; `POST /apply/documents`
+takes an optional `expiresOn` (the CR certificate's and the trade licence's last valid day); the notices
+`document_expiring`, `document_expired`, `document_renewed`, `document_rejected`, `driver_licence_expiring`,
+`driver_licence_expired`. Nothing changes in the customer app or the App API.
 
 ## 9. What comes next
 

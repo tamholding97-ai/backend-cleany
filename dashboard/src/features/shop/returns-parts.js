@@ -386,11 +386,13 @@ function ReturnDialog({ id, side, api, keyBase, onClose }) {
                       {(candidates.data?.members ?? [])
                         .filter((m) => !m.current)
                         .map((m) => (
-                          <option key={m.id} value={m.id}>
+                          // Delivery 7: a driver whose licence has expired can't be chosen (greyed out)
+                          <option key={m.id} value={m.id} disabled={m.assignable === false}>
                             {pick(locale, m.name, m.nameAr)}
                             {m.driver?.isDriver ? ` · ${tco("driverTag")}` : ""}
                             {m.driver?.isDriver && !m.driver.available ? ` · ${tco("notAvailable")}` : ""}
                             {m.driver?.isDriver && !m.driver.servesBranch ? ` · ${tco("otherBranch")}` : ""}
+                            {m.driver?.licence === "expired" ? ` · ${tco("licenceExpired")}` : ""}
                             {m.pickups ? ` · ${t("pickups", { count: m.pickups })}` : ""}
                             {m.appLogin ? "" : ` · ${tco("noApp")}`}
                           </option>

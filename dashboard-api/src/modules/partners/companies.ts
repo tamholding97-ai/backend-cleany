@@ -133,12 +133,15 @@ export const listRoute = route(
   { permission: "companies.view" },
 );
 
-// GET /api/v1/partners/counts -> { applications, companies, transfers }: the menu's badges (what waits for the team)
+// GET /api/v1/partners/counts -> { applications, companies, transfers, documents }: the menu's badges (what waits for the
+// team; documents: the renewals to review, delivery 7)
 export const countsRoute = route(async () => {
-  const row = await queryOne<{ applications: number; profiles: number; transfers: number }>(
+  const row = await queryOne<{ applications: number; profiles: number; transfers: number; documents: number }>(
     `SELECT (SELECT count(*)::int FROM companies WHERE kind = 'partner' AND deleted_at IS NULL AND partner_status = ANY($1::text[])) AS applications,
             (SELECT count(*)::int FROM companies WHERE kind = 'partner' AND deleted_at IS NULL AND profile_status IN ('in_review', 'changes_in_review')) AS profiles,
-            (SELECT count(*)::int FROM wallet_tx t JOIN companies c ON c.id = t.company_id WHERE t.kind = 'deposit' AND t.status = 'pending' AND c.deleted_at IS NULL) AS transfers`,
+            (SELECT count(*)::int FROM wallet_tx t JOIN companies c ON c.id = t.company_id WHERE t.kind = 'deposit' AND t.status = 'pending' AND c.deleted_at IS NULL) AS transfers,
+            (SELECT count(*)::int FROM company_documents d JOIN attachments a ON a.id = d.attachment_id AND a.status = 'active'
+               JOIN companies c ON c.id = d.company_id AND c.deleted_at IS NULL WHERE d.status = 'pending') AS documents`,
     [WAITING_FOR_CLEANY],
   );
   // Ready to activate: documents, agreement and the activation amount in place, not yet activated
@@ -148,7 +151,7 @@ export const countsRoute = route(async () => {
         AND wallet_balance >= COALESCE((SELECT (value->>'activation_amount')::numeric FROM platform_settings WHERE key = 'wallet'), 500)`,
     [COMPANY_STAGE],
   );
-  return ok({ applications: row?.applications ?? 0, companies: (row?.profiles ?? 0) + (ready?.n ?? 0), transfers: row?.transfers ?? 0 });
+  return ok({ applications: row?.applications ?? 0, companies: (row?.profiles ?? 0) + (ready?.n ?? 0), transfers: row?.transfers ?? 0, documents: row?.documents ?? 0 });
 }, {});
 
 // ---------------------------------------------------------------- the timeline and the team's notes

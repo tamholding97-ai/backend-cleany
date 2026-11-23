@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { canCollectLater, companyCanReject, nowLabel, SHOP_SLOTS, shopOrderTab, windowLabel } from "@cleany/rules/shop";
 import { licenceState } from "@cleany/rules/company-roles";
+import { licenceBlocks } from "@cleany/rules/documents";
+import { assertLicence } from "@cleany/server/documents";
 import { hoursOn, qatarDay, qatarTime } from "@cleany/rules/team";
 import { bookingFileFor, fileResponse, type BookingFile } from "@cleany/server/booking-files";
 import { liveTicket } from "@cleany/server/live";
@@ -297,8 +299,9 @@ async function deliveryOf(id: string, user: AuthUser) {
 const qatarClock = (d: Date) => new Date(d.getTime() + 3 * 3600_000).toISOString().slice(11, 16);
 
 // GET /api/v1/shop/orders/:id/candidates -> { window: { day, slot, label }, members: [{ id, name, nameAr, jobTitle, phone,
-// onShift, jobs, deliveries, appLogin, current, driver: { isDriver, available, servesBranch, vehicle, licence } }] }
-// (anyone active can be chosen; the hints say who suits: the shop's drivers first, Mart step 5)
+// onShift, jobs, deliveries, appLogin, current, assignable, driver: { isDriver, available, servesBranch, vehicle, licence } }] }
+// (anyone active can be chosen but a driver whose licence has expired: assignable false, listed last; the hints say who
+// suits: the shop's drivers first, Mart step 5)
 export const candidatesRoute = route<{ id: string }>(
   async ({ params, user }) => {
     const o = await deliveryOf(params.id, user);
@@ -345,6 +348,8 @@ export const candidatesRoute = route<{ id: string }>(
         // Can sign in to the Team app (to see the delivery there)
         appLogin: s.app,
         current: s.id === o.staff_id,
+        // Delivery 7: false for a driver whose licence has expired (LICENCE_EXPIRED: shown, greyed out)
+        assignable: !licenceBlocks(s, today),
         // Mart step 5: one of the shop's drivers, available now, delivering from the order's branch (none: every one), its licence
         driver: {
           isDriver: s.is_driver,
@@ -356,7 +361,7 @@ export const candidatesRoute = route<{ id: string }>(
       };
     });
     const suits = (m: (typeof list)[number]) => Number(m.driver.available && m.driver.servesBranch) * 2 + Number(m.driver.isDriver);
-    list.sort((a, b) => suits(b) - suits(a) || Number(b.onShift) - Number(a.onShift) || a.jobs - b.jobs || a.deliveries - b.deliveries || a.name.localeCompare(b.name));
+    list.sort((a, b) => Number(b.assignable) - Number(a.assignable) || suits(b) - suits(a) || Number(b.onShift) - Number(a.onShift) || a.jobs - b.jobs || a.deliveries - b.deliveries || a.name.localeCompare(b.name));
     return ok({ window: { day: o.day, slot: o.slot, label: o.label, from: start.toISOString(), to: end.toISOString() }, members: list });
   },
   { ...shopOnly, empty: { window: null, members: [] } },
@@ -365,7 +370,8 @@ export const candidatesRoute = route<{ id: string }>(
 export const assignBody = z.object({ staffId: z.string().uuid() });
 
 // POST /api/v1/shop/orders/:id/assign { staffId } -> the order (the team member is told in the Team app; one it was
-// taken from too) · WRONG_STEP (not accepted yet, or picked up already) · VISIT_DELIVERY · STAFF_NOT_FOUND
+// taken from too) · WRONG_STEP (not accepted yet, or picked up already) · VISIT_DELIVERY · STAFF_NOT_FOUND ·
+// LICENCE_EXPIRED (a driver whose licence has expired: details.expiredOn)
 export const assignRoute = route<{ id: string }>(async ({ req, params, user }) => {
   const b = await parseBody(req, assignBody);
   await deliveryOf(params.id, user);
@@ -378,9 +384,15 @@ export const assignRoute = route<{ id: string }>(async ({ req, params, user }) =
     if (!o) throw notFound();
     if (o.status === "placed") throw new AppError("WRONG_STEP", "Accept the order first");
     if ((o.status !== "confirmed" && o.status !== "packed") || o.picked_up_at) throw new AppError("WRONG_STEP", "Its driver has it already: the driver can't change now");
-    const s = await queryOne<{ id: string; name: string }>(`SELECT id, name FROM company_staff WHERE id = $1 AND company_id = $2 AND status = 'active'`, [b.staffId, user.companyId], tx);
+    const s = await queryOne<{ id: string; name: string; is_driver: boolean; licence_expiry: string | null }>(
+      `SELECT id, name, is_driver, to_char(licence_expiry, 'YYYY-MM-DD') AS licence_expiry FROM company_staff WHERE id = $1 AND company_id = $2 AND status = 'active'`,
+      [b.staffId, user.companyId],
+      tx,
+    );
     if (!s) throw new AppError("STAFF_NOT_FOUND", "This team member doesn't exist");
     if (o.staff_id === s.id) return;
+    // Delivery 7: not a driver whose licence has expired
+    assertLicence(s);
     await tx.query(`UPDATE shop_orders SET staff_id = $2, assigned_at = now() WHERE id = $1`, [o.id, s.id]);
     await tx.query(`INSERT INTO shop_order_events (order_id, kind, note, actor_type, actor_id) VALUES ($1, 'driver', $2, 'company_user', $3)`, [o.id, s.name, user.id]);
     await noticeShopStaff(tx, s.id, "delivery_assigned", o);

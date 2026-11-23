@@ -57,6 +57,14 @@ export const companyPartnerService = {
   uploadServicePhoto: ({ id, file }) => companyFetch(`/api/v1/services/${id}/photo`, { method: "POST", body: form({ file }) }),
   removeServicePhoto: (id) => companyFetch(`/api/v1/services/${id}/photo`, { method: "DELETE" }),
 
+  // Delivery 7: the documents in force, and the CR certificate's and trade licence's dates and renewals
+  // -> { documents, expiring: [{ kind, current, renewal, can: { renew, addDate } }], today }
+  documents: () => companyFetch("/api/v1/documents"),
+  // The renewed one, with its last valid day: { kind: cr | trade, file, expiresOn } -> the same (Cleany's team reviews it)
+  renewDocument: ({ kind, file, expiresOn }) => companyFetch("/api/v1/documents/renew", { method: "POST", body: form({ kind, expiresOn, file }) }),
+  // The missing date of the one in force (once): { id, expiresOn } -> the same
+  addDocumentDate: ({ id, expiresOn }) => companyFetch(`/api/v1/documents/${id}/expiry`, { method: "PUT", body: { expiresOn } }),
+
   // The company's private file (a document, the agreement's signature, a transfer slip) -> Blob
   file: (id) => companyBlob(`/api/v1/files/${id}`),
 };

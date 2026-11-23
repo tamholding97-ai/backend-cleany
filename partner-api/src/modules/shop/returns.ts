@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { SHOP_RETURN_TABS, shopCanCollect, shopCanDecide, shopReturnTab, type ShopReturnTab } from "@cleany/rules/returns";
 import { licenceState } from "@cleany/rules/company-roles";
+import { licenceBlocks } from "@cleany/rules/documents";
 import { qatarDay } from "@cleany/rules/team";
 import { bookingFileFor, fileResponse } from "@cleany/server/booking-files";
 import { assignReturn, presentReturn, refundReturn, RETURN_COMPANY_SQL, RETURN_SELECT, returnDetail, shopDecideReturn, type ReturnRow } from "@cleany/server/returns";
@@ -150,7 +151,7 @@ export const rejectRoute = route<{ id: string }>(async ({ req, params, user }) =
 export const assignBody = z.object({ staffId: z.string().uuid(), restock: restockField });
 
 // POST /api/v1/shop/returns/:id/assign { staffId, restock? } -> the return (the team member is told in the Team app; one
-// it was taken from too) · RETURN_STEP (not accepted) · STAFF_NOT_FOUND
+// it was taken from too) · RETURN_STEP (not accepted) · STAFF_NOT_FOUND · LICENCE_EXPIRED (a driver whose licence has expired)
 export const assignRoute = route<{ id: string }>(async ({ req, params, user }) => {
   const b = await parseBody(req, assignBody);
   await withTransaction((tx) => assignReturn(tx, params.id, { id: user.id }, b.staffId, scopeOf(user), b.restock));
@@ -168,8 +169,8 @@ export const refundedRoute = route<{ id: string }>(async ({ req, params, user })
 }, shopOnly);
 
 // GET /api/v1/shop/returns/:id/candidates -> { members: [{ id, employeeId, name, nameAr, phone, appLogin, current,
-// pickups, driver: { isDriver, available, servesBranch, vehicle, licence } }] } (who can collect it: the shop's drivers
-// available for its branch first)
+// assignable, pickups, driver: { isDriver, available, servesBranch, vehicle, licence } }] } (who can collect it: the
+// shop's drivers available for its branch first; a driver whose licence has expired can't: assignable false, last)
 export const candidatesRoute = route<{ id: string }>(
   async ({ params, user }) => {
     const r = UUID.test(params.id)
@@ -195,6 +196,8 @@ export const candidatesRoute = route<{ id: string }>(
       phone: s.phone,
       appLogin: s.app,
       current: s.id === r.staff_id,
+      /** Delivery 7: false for a driver whose licence has expired (LICENCE_EXPIRED: shown, greyed out) */
+      assignable: !licenceBlocks(s, today),
       /** The returns they're collecting now */
       pickups: s.pickups,
       driver: {
@@ -206,7 +209,7 @@ export const candidatesRoute = route<{ id: string }>(
       },
     }));
     const suits = (m: (typeof members)[number]) => Number(m.driver.available && m.driver.servesBranch) * 2 + Number(m.driver.isDriver);
-    members.sort((a, b) => suits(b) - suits(a) || a.pickups - b.pickups || a.name.localeCompare(b.name));
+    members.sort((a, b) => Number(b.assignable) - Number(a.assignable) || suits(b) - suits(a) || a.pickups - b.pickups || a.name.localeCompare(b.name));
     return ok({ members });
   },
   { ...shopOnly, empty: { members: [] } },

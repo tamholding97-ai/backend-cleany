@@ -17,6 +17,7 @@ const KEYS = {
   transfers: ["partner-transfers"],
   walletSettings: ["wallet-settings"],
   reviews: ["service-reviews"],
+  documents: ["partner-documents"],
 };
 
 export const useApplications = (query) => useQuery({ queryKey: [...KEYS.applications, query], queryFn: () => partnersService.applications(query), placeholderData: keepPreviousData });
@@ -57,13 +58,28 @@ export const useChangeEmail = () => useCompanyChange(partnersService.changeEmail
 export const useCancelEmailChange = () => useCompanyChange(partnersService.cancelEmailChange);
 export const useResendInvite = () => useCompanyChange(partnersService.resendInvite);
 
-/** Cleany Mart step 6: a document the team adds ({ id, kind, file }) or removes ({ id, documentId }); the page and its timeline refresh */
+/** Cleany Mart step 6: a document the team adds ({ id, kind, file, expiresOn }) or removes ({ id, documentId }); the page and its timeline refresh */
 function useDocumentChange(mutationFn) {
   const refresh = useRefresh();
-  return useMutation({ mutationFn, onSuccess: (_, variables) => refresh([[...KEYS.company, variables.id], [...KEYS.timeline, variables.id]]) });
+  return useMutation({ mutationFn, onSuccess: (_, variables) => refresh([[...KEYS.company, variables.id], [...KEYS.timeline, variables.id], KEYS.documents]) });
 }
 export const useAddDocument = () => useDocumentChange(partnersService.addDocument);
 export const useRemoveDocument = () => useDocumentChange(partnersService.removeDocument);
+
+/** Delivery 7, Partners -> Documents: { tab, kind, q, page, pageSize } (refreshed every few minutes) */
+export const usePartnerDocuments = (query) =>
+  useQuery({ queryKey: [...KEYS.documents, query], queryFn: () => partnersService.documents(query), placeholderData: keepPreviousData, refetchInterval: 180_000 });
+
+/** A renewal reviewed ({ companyId, docId, decision, note?, expiresOn? }) or a date set ({ companyId, docId, expiresOn }) */
+function useDocumentDate(mutationFn) {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn,
+    onSuccess: (_, v) => refresh([KEYS.documents, KEYS.counts, [...KEYS.company, v.companyId], [...KEYS.timeline, v.companyId]]),
+  });
+}
+export const useReviewDocument = () => useDocumentDate(partnersService.reviewDocument);
+export const useSetDocumentDate = () => useDocumentDate(partnersService.setDocumentDate);
 
 /** Add company: the new company's page comes back, and the lists show it */
 export function useAddCompany() {
