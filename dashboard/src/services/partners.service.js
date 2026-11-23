@@ -35,6 +35,14 @@ export const partnersService = {
   saveWalletSettings: (body) => apiFetch("/api/v1/wallets/settings", { method: "PUT", body }),
   // A company's private file (a document, its agreement's signature, a transfer slip) -> Blob
   file: (id) => apiBlob(`/api/v1/files/${id}`),
+  // Cleany Mart step 6: a document the team adds ({ id, kind: cr · trade · profile · license · other, file }) or removes
+  addDocument: ({ id, kind, file }) => {
+    const form = new FormData();
+    form.set("kind", kind);
+    form.set("file", file);
+    return apiFetch(`/api/v1/companies/${id}/documents`, { method: "POST", body: form });
+  },
+  removeDocument: ({ id, documentId }) => apiFetch(`/api/v1/companies/${id}/documents/${documentId}`, { method: "DELETE" }),
   // The signed agreement as a PDF (the current one, or `agreementId`) -> Blob
   agreementPdf: (id, agreementId) => apiBlob(`/api/v1/companies/${id}/agreement/pdf${agreementId ? `?agreementId=${agreementId}` : ""}`),
   // { email, reason? } -> the company page (the new address confirms it from an emailed link)

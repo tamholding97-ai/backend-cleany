@@ -330,6 +330,23 @@ export function AgreementText({ document, lang, className }) {
           </li>
         ))}
       </ol>
+      {document.annex && (
+        // Cleany Mart step 6: the Cleany Mart annex, for a company that runs a shop
+        <section className="border-line mt-5 border-t pt-4">
+          <h4 className="font-display text-center text-base font-bold">{say(document.annex.title)}</h4>
+          <p className="mt-2">{say(document.annex.intro)}</p>
+          <ol className="mt-3 flex flex-col gap-3">
+            {document.annex.clauses.map((c, i) => (
+              <li key={i}>
+                <p className="font-semibold">
+                  {i + 1}. {say(c.h)}
+                </p>
+                <p className="text-ink/90">{say(c.p)}</p>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
       {document.signNote && <p className="text-muted mt-4 text-[13px]">{say(document.signNote)}</p>}
     </article>
   );
@@ -406,6 +423,7 @@ const EVENT_TONE = {
   profile_published: "success",
   changes_published: "success",
   activated: "success",
+  shop_added: "success",
   deposit_confirmed: "success",
   reinstated: "success",
   declined: "danger",
@@ -433,18 +451,34 @@ export function TimelineList({ events, team = false, categoryName }) {
 
   const detail = (e) => {
     const d = e.data ?? {};
+    // Cleany Mart step 6: a step of an updated agreement (the one in force stays until it's verified)
+    const update = (line) =>
+      d.update ? [t("details.update"), line].filter(Boolean).join(" · ") : line;
     switch (e.kind) {
       case "agreement_sent":
-        return d.commissionPct !== undefined
-          ? t("details.terms", { pct: pct(d.commissionPct), days: d.settlementDays ?? 0 })
-          : null;
+        return update(
+          d.commissionPct !== undefined
+            ? t("details.terms", { pct: pct(d.commissionPct), days: d.settlementDays ?? 0 })
+            : null,
+        );
       case "agreement_verified":
-        return d.commissionPct !== undefined
-          ? t("details.terms", { pct: pct(d.commissionPct), days: d.settlementDays ?? 0 })
-          : null;
+        return update(
+          d.commissionPct !== undefined
+            ? t("details.terms", { pct: pct(d.commissionPct), days: d.settlementDays ?? 0 })
+            : null,
+        );
       case "agreement_signed":
-        return d.signatory
-          ? t(d.again ? "details.signedAgain" : "details.signedBy", { name: d.signatory })
+        return update(
+          d.signatory
+            ? t(d.again ? "details.signedAgain" : "details.signedBy", { name: d.signatory })
+            : null,
+        );
+      case "agreement_review_started":
+      case "agreement_corrections":
+        return update(null);
+      case "shop_added":
+        return d.nameEn
+          ? t("details.shop", { name: d.nameEn, pct: pct(d.commissionPct ?? 0) })
           : null;
       case "terms_changed":
         return d.before && d.after

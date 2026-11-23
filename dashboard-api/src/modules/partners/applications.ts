@@ -1,5 +1,15 @@
 import { z } from "zod";
-import { AGREEMENT_VERSION, APPLICATION_STAGE, canMove, companyNotice, WAITING_FOR_CLEANY, WAITING_FOR_COMPANY, type PartnerMove } from "@cleany/rules/partners";
+import {
+  afterAgreement,
+  AGREEMENT_VERSION,
+  agreementUpdate,
+  APPLICATION_STAGE,
+  canMove,
+  companyNotice,
+  WAITING_FOR_CLEANY,
+  WAITING_FOR_COMPANY,
+  type PartnerMove,
+} from "@cleany/rules/partners";
 import type { PartnerStatus } from "@cleany/rules/statuses";
 import { ownerSetupLink } from "@cleany/server/company-owner";
 import { agreementAttachment } from "@/lib/agreement-pdf";
@@ -128,16 +138,39 @@ export const listRoute = route(
 
 // ---------------------------------------------------------------- the team's steps
 
-/** One step: check it can be taken from where the company stands, change it, write the timeline, tell the company */
+/** The agreement steps Cleany's team takes again for a company whose agreement is already in force (an update) */
+const UPDATE_MOVES: readonly PartnerMove[] = ["sendAgreement", "startVerification", "verify", "corrections"];
+
+/**
+ * Mart step 6: a company past its agreement (its services profile next, or active) gets an updated agreement (the
+ * Cleany Mart annex for a shop added later, new terms). Its status stays; where the updated agreement stands decides
+ * the step: send (again) unless it's signed and waiting for the team; check, verify or send back a signed one.
+ */
+async function updateAllows(move: PartnerMove, companyId: string, tx: Queryable) {
+  const g = await queryOne<{ status: string; review_started_at: Date | null }>(
+    `SELECT status, review_started_at FROM company_agreements WHERE company_id = $1 AND status IN ('sent', 'signed', 'corrections')`,
+    [companyId],
+    tx,
+  );
+  if (move === "sendAgreement") return g?.status !== "signed";
+  if (move === "startVerification") return g?.status === "signed" && !g.review_started_at;
+  return g?.status === "signed";
+}
+
+/**
+ * One step: check it can be taken from where the company stands, change it, write the timeline, tell the company.
+ * `update`: an agreement step for a company whose agreement is already in force (its status stays).
+ */
 async function step(
   companyId: string,
   move: PartnerMove,
-  fn: (c: CompanyRow, tx: Queryable) => Promise<(() => Promise<unknown>) | null | void>,
+  fn: (c: CompanyRow, tx: Queryable, update: boolean) => Promise<(() => Promise<unknown>) | null | void>,
 ) {
   const email = await withTransaction(async (tx) => {
     const c = await loadCompany(companyId, tx, true);
-    if (!canMove(move, c.partner_status)) throw wrongStep();
-    return (await fn(c, tx)) ?? null;
+    const update = UPDATE_MOVES.includes(move) && agreementUpdate(c.partner_status);
+    if (update ? !(await updateAllows(move, c.id, tx)) : !canMove(move, c.partner_status)) throw wrongStep();
+    return (await fn(c, tx, update)) ?? null;
   });
   later(email);
 }
@@ -245,31 +278,42 @@ const termsBody = z.object({
 });
 
 // POST /api/v1/companies/:id/agreement { commissionPct, settlementDays, noticeDays, termMonths, startDate, message? }
-//   -> the company: the Cleany Partnership Agreement is sent with these terms (an unsigned or corrected one is replaced)
+//   -> the company: the Cleany Partnership Agreement is sent with these terms (an unsigned or corrected one is replaced).
+//   Mart step 6: to a company whose agreement is in force, an updated one (with the Cleany Mart annex when it runs a
+//   shop); its status stays and the one in force stays until the team verifies the new one (agreement_update).
 export const sendAgreementRoute = route<{ id: string }>(
   async ({ req, params, user }) => {
     const body = await parseBody(req, termsBody);
     if (Number.isNaN(Date.parse(`${body.startDate}T00:00:00Z`))) throw new AppError("VALIDATION_ERROR", "startDate: not a date");
     let label = "";
-    await step(params.id, "sendAgreement", async (c, tx) => {
+    let updated = false;
+    await step(params.id, "sendAgreement", async (c, tx, update) => {
       label = companyLabel(c);
+      updated = update;
       await tx.query(`UPDATE company_agreements SET status = 'void' WHERE company_id = $1 AND status IN ('sent', 'signed', 'corrections')`, [c.id]);
       await tx.query(
         `INSERT INTO company_agreements (company_id, version, status, commission_pct, settlement_days, notice_days, term_months, start_date, message, sent_by)
          VALUES ($1, $2, 'sent', $3, $4, $5, $6, $7, $8, $9)`,
         [c.id, AGREEMENT_VERSION, body.commissionPct, body.settlementDays, body.noticeDays, body.termMonths, body.startDate, body.message || null, user.id],
       );
-      await setStatus(tx, c.id, "contract_sent");
+      if (!update) await setStatus(tx, c.id, "contract_sent");
       await addEvent(tx, user, {
         companyId: c.id,
         kind: "agreement_sent",
         message: body.message || null,
-        data: { commissionPct: body.commissionPct, settlementDays: body.settlementDays, noticeDays: body.noticeDays, termMonths: body.termMonths, startDate: body.startDate },
+        data: {
+          commissionPct: body.commissionPct,
+          settlementDays: body.settlementDays,
+          noticeDays: body.noticeDays,
+          termMonths: body.termMonths,
+          startDate: body.startDate,
+          ...(update ? { update: true } : {}),
+        },
       });
-      return noticeCompany(tx, c.id, companyNotice("agreement_sent", { message: body.message || null }));
+      return noticeCompany(tx, c.id, companyNotice(update ? "agreement_update" : "agreement_sent", { message: body.message || null }));
     });
     await audit(req, user.id, {
-      action: "agreement.send",
+      action: updated ? "agreement.send_update" : "agreement.send",
       entityType: "company",
       entityId: params.id,
       summary: `${label}: ${body.commissionPct}% · ${body.settlementDays} days · from ${body.startDate}`,
@@ -294,12 +338,12 @@ async function signedAgreement(companyId: string, tx: Queryable) {
 export const startVerificationRoute = route<{ id: string }>(
   async ({ req, params, user }) => {
     let label = "";
-    await step(params.id, "startVerification", async (c, tx) => {
+    await step(params.id, "startVerification", async (c, tx, update) => {
       label = companyLabel(c);
       const g = await signedAgreement(c.id, tx);
       await tx.query(`UPDATE company_agreements SET review_started_at = now() WHERE id = $1`, [g.id]);
-      await setStatus(tx, c.id, "contract_review");
-      await addEvent(tx, user, { companyId: c.id, kind: "agreement_review_started" });
+      if (!update) await setStatus(tx, c.id, "contract_review");
+      await addEvent(tx, user, { companyId: c.id, kind: "agreement_review_started", ...(update ? { data: { update: true } } : {}) });
     });
     await audit(req, user.id, { action: "agreement.review", entityType: "company", entityId: params.id, summary: label });
     return answer(params.id);
@@ -313,27 +357,35 @@ const verifyBody = z.object({
 });
 
 // POST /api/v1/companies/:id/agreement/verify { checks: { details, bank, signature } } -> the company: the agreement is in force,
-//   its commission and payout days become the company's order fee and payouts
+//   its commission and payout days become the company's order fee and payouts. Its services profile comes next; a
+//   company that only runs a shop (Mart step 6) is done with its onboarding (active; Cleany activates it once its
+//   wallet is funded). An updated agreement replaces the one before (the company's status stays).
 export const verifyRoute = route<{ id: string }>(
   async ({ req, params, user }) => {
     await parseBody(req, verifyBody, { checks: "CHECKS_REQUIRED" });
     let label = "";
     let terms = { commissionPct: 0, settlementDays: 0 };
-    await step(params.id, "verify", async (c, tx) => {
+    await step(params.id, "verify", async (c, tx, update) => {
       label = companyLabel(c);
       const g = await signedAgreement(c.id, tx);
       terms = { commissionPct: Number(g.commission_pct), settlementDays: g.settlement_days };
       await tx.query(`UPDATE company_agreements SET status = 'verified', verified_by = $2, verified_at = now() WHERE id = $1`, [g.id, user.id]);
       // An agreement verified earlier no longer stands
       await tx.query(`UPDATE company_agreements SET status = 'void' WHERE company_id = $1 AND status = 'verified' AND id <> $2`, [c.id, g.id]);
-      await tx.query(`UPDATE companies SET partner_status = 'contract_verified', partner_status_at = now(), commission_pct = $2, settlement_days = $3 WHERE id = $1`, [
-        c.id,
-        g.commission_pct,
-        g.settlement_days,
-      ]);
-      await addEvent(tx, user, { companyId: c.id, kind: "agreement_verified", data: terms });
+      if (update) {
+        await tx.query(`UPDATE companies SET commission_pct = $2, settlement_days = $3 WHERE id = $1`, [c.id, g.commission_pct, g.settlement_days]);
+      } else {
+        await tx.query(`UPDATE companies SET partner_status = $4, partner_status_at = now(), commission_pct = $2, settlement_days = $3 WHERE id = $1`, [
+          c.id,
+          g.commission_pct,
+          g.settlement_days,
+          afterAgreement(c.offers_services),
+        ]);
+      }
+      await addEvent(tx, user, { companyId: c.id, kind: "agreement_verified", data: { ...terms, ...(update ? { update: true } : {}) } });
+      const kind = update ? "agreement_update_verified" : c.offers_services ? "agreement_verified" : "agreement_verified_shop";
       // Its copy, countersigned by Cleany, goes with the email
-      return noticeCompany(tx, c.id, companyNotice("agreement_verified", { commissionPct: terms.commissionPct }), { agreementId: g.id }, { attach: agreementAttachment(g.id) });
+      return noticeCompany(tx, c.id, companyNotice(kind, { commissionPct: terms.commissionPct }), { agreementId: g.id }, { attach: agreementAttachment(g.id) });
     });
     await audit(req, user.id, { action: "agreement.verify", entityType: "company", entityId: params.id, summary: `${label}: ${terms.commissionPct}% · ${terms.settlementDays} days` });
     return answer(params.id);
@@ -346,7 +398,7 @@ export const correctionsRoute = route<{ id: string }>(
   async ({ req, params, user }) => {
     const body = await parseBody(req, requestBody);
     let label = "";
-    await step(params.id, "corrections", async (c, tx) => {
+    await step(params.id, "corrections", async (c, tx, update) => {
       label = companyLabel(c);
       const g = await signedAgreement(c.id, tx);
       await tx.query(`UPDATE company_agreements SET status = 'corrections', corrections_note = $2, corrections_by = $3, corrections_at = now() WHERE id = $1`, [
@@ -354,8 +406,8 @@ export const correctionsRoute = route<{ id: string }>(
         body.message,
         user.id,
       ]);
-      await setStatus(tx, c.id, "corrections_required");
-      await addEvent(tx, user, { companyId: c.id, kind: "agreement_corrections", message: body.message });
+      if (!update) await setStatus(tx, c.id, "corrections_required");
+      await addEvent(tx, user, { companyId: c.id, kind: "agreement_corrections", message: body.message, ...(update ? { data: { update: true } } : {}) });
       return noticeCompany(tx, c.id, companyNotice("agreement_corrections", { message: body.message }));
     });
     await audit(req, user.id, { action: "agreement.corrections", entityType: "company", entityId: params.id, summary: label });

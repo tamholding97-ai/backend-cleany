@@ -441,6 +441,13 @@
       "ar": "شهادة السجل التجاري"
     },
     {
+      "k": "trade",
+      "required": false,
+      "multiple": false,
+      "en": "Trade licence (municipality)",
+      "ar": "الرخصة التجارية (البلدية)"
+    },
+    {
       "k": "profile",
       "required": false,
       "multiple": false,
@@ -506,7 +513,8 @@
         "p": {
           "en": "Cleany lists the Partner's services on the Cleany app so that customers in Qatar can discover and book them. Cleany provides the platform, the bookings, customer communication and, where applicable, payment collection. The Partner performs the services.",
           "ar": "تعرض كليني خدمات الشريك على تطبيق كليني ليتمكن العملاء في قطر من اكتشافها وحجزها. وتوفر كليني المنصة والحجوزات والتواصل مع العملاء، وتحصيل المدفوعات عند الاقتضاء، بينما يتولى الشريك تنفيذ الخدمات."
-        }
+        },
+        "services": true
       },
       {
         "h": {
@@ -516,7 +524,8 @@
         "p": {
           "en": "The Partner will provide the following services: {services}, in these areas: {areas}, as described in the partner profile approved by Cleany.",
           "ar": "يقدم الشريك الخدمات التالية: {services}، في المناطق التالية: {areas}، وفق ما ورد في ملف الشريك المعتمد من كليني."
-        }
+        },
+        "services": true
       },
       {
         "h": {
@@ -526,7 +535,8 @@
         "p": {
           "en": "The Partner will use trained and vetted staff, arrive on time, confirm or decline bookings within the response time set by Cleany, follow health and safety rules, and respect customers' property and privacy. Cleany may review service quality and customer ratings.",
           "ar": "يلتزم الشريك بالاستعانة بموظفين مدرّبين ومؤهلين، والحضور في الموعد، وتأكيد الحجوزات أو الاعتذار عنها خلال المدة التي تحددها كليني، واتباع قواعد الصحة والسلامة، واحترام ممتلكات العملاء وخصوصيتهم. ويحق لكليني مراجعة جودة الخدمة وتقييمات العملاء."
-        }
+        },
+        "services": true
       },
       {
         "h": {
@@ -536,7 +546,8 @@
         "p": {
           "en": "Customers book through the Cleany app and may reschedule within Cleany's policy. Cancellation requests are sent to the Partner, who must accept or decline them promptly in line with the cancellation policy published in the app.",
           "ar": "يحجز العملاء عبر تطبيق كليني ويمكنهم تغيير المواعيد وفق سياسة كليني. وتُرسل طلبات الإلغاء إلى الشريك الذي عليه قبولها أو رفضها دون تأخير وفق سياسة الإلغاء المنشورة في التطبيق."
-        }
+        },
+        "services": true
       },
       {
         "h": {
@@ -546,7 +557,8 @@
         "p": {
           "en": "Prices are those agreed with Cleany and shown in the app. Customers may pay online, by card or cash to the Partner's team, or by payment link. Cleany keeps a commission of {commission}% of each completed booking and settles the balance with the Partner every {payment_days} days; payments collected by the Partner on site are included in the same statement.",
           "ar": "تُعتمد الأسعار المتفق عليها مع كليني والمعروضة في التطبيق. ويمكن للعملاء الدفع إلكترونيًا أو بالبطاقة أو نقدًا لفريق الشريك أو عبر رابط دفع. وتحتفظ كليني بعمولة قدرها {commission}% من قيمة كل حجز مكتمل، وتسوّي الرصيد مع الشريك كل {payment_days} يومًا، وتُدرج المبالغ التي يحصّلها الشريك ميدانيًا في الكشف نفسه."
-        }
+        },
+        "services": true
       },
       {
         "h": {
@@ -622,6 +634,100 @@
     "sign_note": {
       "en": "Cleany Facility Services W.L.L. countersigns this agreement when it verifies it.",
       "ar": "توقّع كليني لخدمات المرافق ذ.م.م على هذه الاتفاقية عند اعتمادها."
+    },
+    "shop_purpose": {
+      "h": {
+        "en": "Purpose",
+        "ar": "الغرض"
+      },
+      "p": {
+        "en": "Cleany lists the Partner's shop on Cleany Mart, in the Cleany app, so that customers in Qatar can buy its cleaning products, tools and equipment. Cleany provides the platform, the orders and customer communication; the Partner sells and delivers the products, as set out in the Cleany Mart annex.",
+        "ar": "تعرض كليني متجر الشريك في كليني مارت ضمن تطبيق كليني، ليتمكن العملاء في قطر من شراء منتجات التنظيف وأدواته ومعداته منه. وتوفر كليني المنصة والطلبات والتواصل مع العملاء، بينما يتولى الشريك بيع المنتجات وتوصيلها وفق ما ورد في ملحق كليني مارت."
+      }
     }
+  },
+  "mart_annex": {
+    "version": 1,
+    "draft": true,
+    "title": {
+      "en": "Annex: Cleany Mart",
+      "ar": "ملحق: كليني مارت"
+    },
+    "intro": {
+      "en": "This annex forms part of the agreement and applies to the Partner's shops on Cleany Mart, with Cleany's fee for each: {shops}. Where it differs from the agreement, this annex prevails for the shops.",
+      "ar": "يُعد هذا الملحق جزءًا من الاتفاقية، ويسري على متاجر الشريك في كليني مارت، مع عمولة كليني لكلٍّ منها: {shops}. وفي حال اختلافه عن الاتفاقية، يُقدَّم هذا الملحق فيما يخص المتاجر."
+    },
+    "clauses": [
+      {
+        "h": {
+          "en": "Products",
+          "ar": "المنتجات"
+        },
+        "p": {
+          "en": "The Partner sells through Cleany Mart only cleaning products, tools and equipment that it may lawfully sell in Qatar, and keeps each product's name, photos, size, price, stock and safety information (warnings, and safety data sheets where required) accurate. Cleany may review, hide or remove any product or category, and decides how shops and products appear in the app.",
+          "ar": "لا يبيع الشريك عبر كليني مارت إلا منتجات التنظيف وأدواته ومعداته التي يجوز له بيعها قانونًا في قطر، ويحرص على دقة اسم كل منتج وصوره وحجمه وسعره ومخزونه ومعلومات السلامة الخاصة به (التحذيرات، وصحائف بيانات السلامة عند الاقتضاء). ويحق لكليني مراجعة أي منتج أو فئة أو إخفاؤهما أو إزالتهما، وهي التي تحدد طريقة ظهور المتاجر والمنتجات في التطبيق."
+        }
+      },
+      {
+        "h": {
+          "en": "Prices, offers and delivery fees",
+          "ar": "الأسعار والعروض ورسوم التوصيل"
+        },
+        "p": {
+          "en": "The Partner sets its prices, which are the prices customers pay. A price shown before an offer must be one the Partner actually charged. Its delivery fees and minimum order are those in its delivery settings, shown to customers before they order.",
+          "ar": "يحدد الشريك أسعاره، وهي الأسعار التي يدفعها العملاء. ويجب أن يكون السعر المعروض قبل العرض سعرًا طبّقه الشريك فعلًا. وتكون رسوم التوصيل والحد الأدنى للطلب هي المحددة في إعدادات التوصيل الخاصة به، وتُعرض على العملاء قبل الطلب."
+        }
+      },
+      {
+        "h": {
+          "en": "Orders and stock",
+          "ar": "الطلبات والمخزون"
+        },
+        "p": {
+          "en": "The Partner accepts or rejects each order promptly, prepares it from the branch that serves the customer's address, and keeps its stock up to date so that customers can only order what it has. A rejected order is cancelled and the customer is told why.",
+          "ar": "يقبل الشريك كل طلب أو يرفضه دون تأخير، ويجهّزه من الفرع الذي يخدم عنوان العميل، ويحدّث مخزونه باستمرار بحيث لا يطلب العملاء إلا ما هو متوفر لديه. ويُلغى الطلب المرفوض ويُبلَّغ العميل بالسبب."
+        }
+      },
+      {
+        "h": {
+          "en": "Delivery",
+          "ar": "التوصيل"
+        },
+        "p": {
+          "en": "The Partner delivers with its own drivers within the time shown to the customer, takes the delivery photo in the Cleany Team app and contacts the customer when a delivery fails. The products remain the Partner's responsibility until they are delivered. While a delivery is under way its driver shares their location through the Team app, so that the customer can follow it.",
+          "ar": "يتولى الشريك التوصيل بسائقيه خلال المدة المعروضة للعميل، ويلتقط صورة التسليم في تطبيق الفريق من كليني، ويتواصل مع العميل عند تعذّر التوصيل. وتبقى المنتجات على مسؤولية الشريك حتى تسليمها. وأثناء التوصيل يشارك السائق موقعه عبر تطبيق الفريق ليتمكن العميل من متابعته."
+        }
+      },
+      {
+        "h": {
+          "en": "Payments and Cleany's fee",
+          "ar": "المدفوعات وعمولة كليني"
+        },
+        "p": {
+          "en": "Customers pay the Partner on delivery, or online through Cleany when online payment is offered. For each order the Partner accepts, Cleany's fee is the percentage set for its shop above, of the order's products (delivery fees excluded): it is taken from the Partner's wallet when the order is accepted, and returned if the order is cancelled or rejected. Money paid online is paid to the Partner, less Cleany's fee, on the agreement's settlement days.",
+          "ar": "يدفع العملاء للشريك عند التسليم، أو إلكترونيًا عبر كليني متى توفر الدفع الإلكتروني. وعن كل طلب يقبله الشريك، تكون عمولة كليني النسبة المحددة لمتجره أعلاه من قيمة منتجات الطلب (دون رسوم التوصيل)، وتُخصم من محفظة الشريك عند قبول الطلب وتُعاد إليها إذا أُلغي الطلب أو رُفض. وتُدفع المبالغ المسددة إلكترونيًا إلى الشريك بعد خصم عمولة كليني في أيام التسوية المحددة في الاتفاقية."
+        }
+      },
+      {
+        "h": {
+          "en": "Returns and complaints",
+          "ar": "الإرجاع والشكاوى"
+        },
+        "p": {
+          "en": "The Partner handles returns, exchanges and refunds in line with Qatar's consumer protection law and the return policy shown in the app, and answers the customer complaints Cleany passes on within two working days.",
+          "ar": "يتولى الشريك الإرجاع والاستبدال والاسترداد وفقًا لقانون حماية المستهلك في قطر وسياسة الإرجاع المعروضة في التطبيق، ويرد على شكاوى العملاء التي تحيلها إليه كليني خلال يومي عمل."
+        }
+      },
+      {
+        "h": {
+          "en": "Suspension",
+          "ar": "الإيقاف"
+        },
+        "p": {
+          "en": "Cleany may suspend a shop or hide its products when it breaks this annex or the law, or puts customers' safety at risk, and tells the Partner why. The shop's open orders are then completed or cancelled as Cleany directs.",
+          "ar": "يحق لكليني إيقاف المتجر أو إخفاء منتجاته إذا خالف هذا الملحق أو القانون أو عرّض سلامة العملاء للخطر، مع إبلاغ الشريك بالسبب. وتُستكمل عندئذٍ الطلبات المفتوحة للمتجر أو تُلغى وفق توجيهات كليني."
+        }
+      }
+    ]
   }
 }

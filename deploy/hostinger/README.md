@@ -168,6 +168,11 @@ su - cleany && cd ~/cleany && bash deploy/hostinger/deploy.sh main
 migration (`039_mart_roles_drivers`); the invitation links use the Companies API's `DASHBOARD_URL`, already set
 (`https://admin.cleany.qa`).
 
+**After Cleany Mart's delivery 6 (shops added with a new company, the Cleany Mart annex):** nothing to set. The deploy
+runs the migration (`040_mart_shop_companies`), which gives the super admin the new permission "Add shops with a new
+company" (`shop.add`); give it to another role on the Permissions page if needed. The annex's wording is a draft:
+once Cleany approves it, set `mart_annex.draft` to false in `packages/rules/src/partner-kit.json` and deploy.
+
 Each deploy backs up the database to `~/backups` (kept 14 days) before migrating. To restore one: `pg_restore --clean -d "$DATABASE_URL" ~/backups/<file>.dump`. Copy backups off the server now and then (Hostinger's VPS backups cover the whole disk weekly).
 
 ## Database load

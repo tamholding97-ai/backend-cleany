@@ -56,8 +56,16 @@ export function CompanyAppShell({ children }) {
 function RoleGate({ children }) {
   const t = useTranslations("company.forbidden");
   const locale = useLocale();
-  const { allows, user } = useCompanyAuth();
+  const { allows, user, company } = useCompanyAuth();
   const route = findCompanyRoute(usePathname());
+  // Mart step 6: a company that only runs a shop has no bookings, services or profile
+  if (route?.services && company?.offersServices === false) {
+    return (
+      <Panel>
+        <StateMessage icon={Lock} title={t("shopOnlyTitle")} description={t("shopOnly")} />
+      </Panel>
+    );
+  }
   if (!route?.area || allows(route.area)) return children;
   return (
     <Panel>

@@ -113,6 +113,9 @@ function Loaded({ detail, listHref, listLabel }) {
     services: detail.services.offered,
     logins: detail.logins.length,
   };
+  // Cleany Mart step 6: a company that only runs a shop has no services profile
+  const shopOnly = c.offersServices === false;
+  const tabs = shopOnly ? TABS.filter((k) => k !== "profile" && k !== "services") : TABS;
 
   return (
     <>
@@ -152,6 +155,7 @@ function Loaded({ detail, listHref, listLabel }) {
             <Badge tone={PARTNER_TONE[c.partnerStatus]} dot>
               {ts(c.partnerStatus)}
             </Badge>
+            {shopOnly && <Badge tone="neutral">{t("shopOnly")}</Badge>}
             {(c.accountStatus !== "pending" ||
               ["contract_verified", "profile_creation", "profile_review", "active"].includes(
                 c.partnerStatus,
@@ -180,7 +184,7 @@ function Loaded({ detail, listHref, listLabel }) {
             aria-label={t("tabs")}
             className="scrollbar-none mb-5 flex gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--color-line)]"
           >
-            {TABS.map((k) => (
+            {tabs.map((k) => (
               <button
                 key={k}
                 type="button"

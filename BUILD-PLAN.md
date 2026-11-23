@@ -455,7 +455,13 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
    link or code the company sends by WhatsApp or SMS; the member chooses their own password; the join page), drivers
    (vehicle, plate, licence and expiry, branches, available now, first in the driver choice), companies changing
    their shop's profile, logo, cover and delivery settings, live at once.
-6. The shop's version of the sign-up form.
+6. **Done (23 November):** shops added by Cleany instead of a sign-up form: Shops → Add shop for a partner company or
+   with a new company that only runs a shop (approved at once, its owner's welcome email; only the super admin by
+   default: `shop.add`), its first branch and optional documents (the CR certificate and the new trade licence); a
+   shop-only company's onboarding without services or profile (the agreement, the wallet, Cleany's activation); the
+   Cleany Mart annex in the agreement of every company that runs a shop (a draft until Cleany approves the wording),
+   an updated agreement for a company whose agreement is in force (the one in force stays until the new one is
+   verified), and a shop can't be made active before its company's annex is in force.
 7. Returns and refunds, the change log, document expiry, the shop's reports (Excel and PDF), the database's row-level
    security.
 8. With the card gateway: card payments (Cleany collects and settles with each company), balances owed to shops,

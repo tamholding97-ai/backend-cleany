@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
+  afterAgreement,
   agreementDocument,
+  agreementUpdate,
   applicationGaps,
   canMove,
   canSignIn,
@@ -14,6 +16,7 @@ import {
   isQatarIban,
   isSwift,
   normalizeIban,
+  partnerStatusInfo,
   pendingProfile,
   profileGaps,
   teamNotice,
@@ -178,6 +181,41 @@ describe("the agreement", () => {
     assert.match(all, /التنظيف السكني، التنظيف التجاري/);
     assert.match(all, /12\.5%/);
     assert.match(all, /starts on 17 November 2026 for 12 months/);
+  });
+
+  test("Mart step 6: a company that only runs a shop has no services' clauses; a shop adds the Cleany Mart annex", () => {
+    const shops = [{ name: { en: "Lulu Clean", ar: "لولو كلين" }, commissionPct: 12 }, { name: { en: "Lulu Pro", ar: "" }, commissionPct: 9.5 }];
+    const shopOnly = agreementDocument({ terms, party, services: null, areas: [], date: "2026-11-23", shops });
+    const heads = shopOnly.clauses.map((c) => c.h.en);
+    assert.equal(heads[0], "Purpose");
+    assert.match(shopOnly.clauses[0].p.en, /lists the Partner's shop on Cleany Mart/);
+    for (const h of ["Services and areas", "Service standards", "Bookings, rescheduling and cancellations", "Prices and payments"]) assert.ok(!heads.includes(h), h);
+    assert.ok(heads.includes("Governing law") && heads.includes("Term and termination"));
+    assert.ok(!("services" in shopOnly.clauses[1]), "the kit's flag stays out of the document");
+    assert.equal(shopOnly.annex?.title.en, "Annex: Cleany Mart");
+    assert.equal(shopOnly.annex?.draft, true, "its wording waits for Cleany");
+    assert.match(shopOnly.annex!.intro.en, /Lulu Clean \(12%\), Lulu Pro \(9\.5%\)/);
+    assert.match(shopOnly.annex!.intro.ar, /لولو كلين \(12%\)، Lulu Pro \(9\.5%\)/);
+    assert.doesNotMatch(JSON.stringify(shopOnly), /\{[a-z_]+\}/, "every placeholder is filled");
+    // A cleaning company with a shop: every clause, and the annex
+    const both = agreementDocument({ terms, party, services, areas, date: "2026-11-23", shops });
+    assert.equal(both.clauses.length, shopOnly.clauses.length + 4);
+    assert.ok(both.annex);
+    // Without a shop: no annex at all (the documents signed before stay the same)
+    assert.equal("annex" in agreementDocument({ terms, party, services, areas, date: "2026-11-23" }), false);
+  });
+
+  test("Mart step 6: an updated agreement past the onboarding; a shop-only company is done once its agreement is verified", () => {
+    assert.deepEqual(["submitted", "contract_sent", "contract_verified", "profile_review", "active", "declined"].map((s) => agreementUpdate(s as never)), [false, false, true, true, true, false]);
+    assert.equal(afterAgreement(true), "contract_verified");
+    assert.equal(afterAgreement(false), "active");
+    assert.match(companyNotice("agreement_update").body.en, /the one in force stays until Cleany verifies the new one/);
+    assert.match(companyNotice("shop_added", { company: { en: "Lulu Clean", ar: "لولو كلين" } }).body.ar, /لولو كلين/);
+    assert.ok(COMPANY_EVENT_KINDS.includes("shop_added"));
+    // What it reads about where it stands: a shop-only company has no profile to publish
+    assert.match(partnerStatusInfo("active", false)!.en, /Your shop shows in the Cleany app/);
+    assert.equal(partnerStatusInfo("active")!.en, partnerStatusInfo("active", true)!.en);
+    assert.match(partnerStatusInfo("active")!.en, /book your services/);
   });
 
   test("details not given yet show as a dotted line", () => {

@@ -1,11 +1,23 @@
 import { SERVICE_JOINS, SERVICE_SHOWS, SERVICE_WAITING } from "@cleany/rules/catalog";
 import { PARTNER_KIT } from "@cleany/rules/kits";
 import { toNumber } from "@cleany/rules/money";
-import { agreementDocument, applicationGaps, canMove, documentKind, formatIban, profileGaps, type AgreementDocument, type ProfileFields } from "@cleany/rules/partners";
+import {
+  agreementDocument,
+  agreementUpdate,
+  applicationGaps,
+  canMove,
+  documentKind,
+  formatIban,
+  partnerStatusInfo,
+  profileGaps,
+  type AgreementDocument,
+  type ProfileFields,
+} from "@cleany/rules/partners";
 import { activationChecklist, isVisible } from "@cleany/rules/statuses";
-import { queryOne, queryRows, type Queryable } from "@/lib/db";
+import { agreementParts } from "@cleany/server/agreement-parts";
+import { db, queryOne, queryRows, type Queryable } from "@/lib/db";
 import { mediaUrl } from "@/lib/storage";
-import { areaNames, bilingual, categoryNames, loadCompany, type CompanyRow } from "./common";
+import { areaNames, categoryNames, loadCompany, type CompanyRow } from "./common";
 
 // A partner company as Cleany's team sees it (Partners -> Applications and Companies share the page): where it
 // stands, its application and documents, its agreement, its profile with what waits for review, its services,
@@ -31,8 +43,8 @@ interface FileRow {
 
 const FILE_SELECT = `
   SELECT a.id, a.owner_type, a.owner_id, a.purpose, a.original_name, a.mime_type, a.size_bytes, a.width, a.height, a.storage, a.storage_key,
-         a.variants, a.company_user_id, u.name AS uploaded_by_name, a.created_at
-    FROM attachments a LEFT JOIN company_users u ON u.id = a.company_user_id`;
+         a.variants, a.company_user_id, COALESCE(u.name, tu.name) AS uploaded_by_name, a.created_at
+    FROM attachments a LEFT JOIN company_users u ON u.id = a.company_user_id LEFT JOIN users tu ON tu.id = a.created_by`;
 
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 
@@ -137,7 +149,7 @@ const termsOf = (g: AgreementRow) => ({
 /** Everything the company page shows */
 export async function loadDetail(companyId: string) {
   const c = await loadCompany(companyId);
-  const [docs, pics, agreements, services, wallets, logins, settings, categories, areas, requests] = await Promise.all([
+  const [docs, pics, agreements, services, wallets, logins, settings, categories, areas, requests, parts, shops] = await Promise.all([
     queryRows<FileRow>(`${FILE_SELECT} WHERE a.owner_type = 'company' AND a.owner_id = $1 AND a.status = 'active' AND a.purpose LIKE 'doc\\_%' ORDER BY a.created_at`, [c.id]),
     companyPictures(c.id),
     queryRows<AgreementRow>(`${AGREEMENT_SELECT} WHERE g.company_id = $1 ORDER BY g.sent_at DESC`, [c.id]),
@@ -162,6 +174,11 @@ export async function loadDetail(companyId: string) {
     queryRows<{ kind: string; message: string | null; created_at: Date }>(
       `SELECT DISTINCT ON (kind) kind, message, created_at FROM company_events
         WHERE company_id = $1 AND kind IN ('info_requested', 'info_replied', 'declined') ORDER BY kind, created_at DESC`,
+      [c.id],
+    ),
+    agreementParts(db, c.id),
+    queryRows<{ key: string; name_en: string; name_ar: string; status: string; commission_pct: string }>(
+      `SELECT key, name_en, name_ar, status, commission_pct FROM shop_stores WHERE company_id = $1 AND deleted_at IS NULL ORDER BY sort_order, name_en`,
       [c.id],
     ),
   ]);
@@ -208,6 +225,8 @@ export async function loadDetail(companyId: string) {
 
   // The agreement in progress, else the one in force
   const current = agreements.find((g) => ["sent", "signed", "corrections"].includes(g.status)) ?? agreements.find((g) => g.status === "verified") ?? null;
+  const inForce = agreements.find((g) => g.status === "verified") ?? null;
+  const annexInForce = Boolean(inForce?.document?.annex);
   const signature = current
     ? await queryOne<FileRow>(`${FILE_SELECT} WHERE a.owner_type = 'company_agreement' AND a.owner_id = $1 AND a.purpose = 'signature' AND a.status = 'active'`, [current.id])
     : null;
@@ -217,11 +236,14 @@ export async function loadDetail(companyId: string) {
       ? agreementDocument({
           terms: termsOf(current),
           party: { legalName: current.legal_name ?? c.legal_name, crNumber: current.cr_number ?? c.cr_number ?? "", address: current.address ?? c.address },
-          services: categories.map(bilingual),
-          areas: areas.map(bilingual),
+          services: parts.services,
+          areas: parts.areas,
+          // Mart step 6: what the company would sign now (the annex is only ever in a signed copy)
+          shops: current.status === "verified" ? [] : parts.shops,
           date: (current.signed_at ?? new Date()).toLocaleDateString("en-CA", { timeZone: "Asia/Qatar" }),
         })
       : null);
+  const update = agreementUpdate(c.partner_status);
 
   const published = c.profile_status === "published" || c.profile_status === "changes_in_review";
   const pendingFields = Object.keys(c.profile_changes ?? {});
@@ -233,6 +255,7 @@ export async function loadDetail(companyId: string) {
   };
   const kitStatus = PARTNER_KIT.statuses[c.partner_status];
   const s = c.partner_status;
+  const signed = current?.status === "signed";
 
   return {
     company: {
@@ -259,10 +282,19 @@ export async function loadDetail(companyId: string) {
       submittedAt: iso(c.submitted_at),
       logo: presentPicture(pics.logo)?.small ?? null,
       color: c.color,
+      /** Cleaning services (Mart step 6: false for a company that only runs a shop: no services profile) */
+      offersServices: c.offers_services,
     },
     /** The partner kit's stage (1–10, 0 when declined) and what the company reads about it */
     stage: kitStatus?.stage ?? 0,
-    info: kitStatus ? { en: kitStatus.info_en, ar: kitStatus.info_ar } : null,
+    info: partnerStatusInfo(s, c.offers_services),
+    /** Its shops on Cleany Mart (Mart step 6) */
+    shops: shops.map((x) => ({ key: x.key, nameEn: x.name_en, nameAr: x.name_ar, status: x.status, commissionPct: Number(x.commission_pct) })),
+    /**
+     * The Cleany Mart annex: in force (its verified agreement has it), needed (it runs a shop and it isn't: its shops
+     * can't be made active before), draft (its wording waits for Cleany's approval)
+     */
+    annex: { inForce: annexInForce, needed: shops.some((x) => x.status !== "closed") && !annexInForce, draft: Boolean(PARTNER_KIT.mart_annex.draft) },
     checklist,
     /** Customers can find it in the app now */
     visible: isVisible({ partnerStatus: s, accountStatus: c.account_status, liveServices }),
@@ -308,6 +340,8 @@ export async function loadDetail(companyId: string) {
           corrections: current.corrections_note ? { note: current.corrections_note, at: iso(current.corrections_at) } : null,
           verifiedAt: iso(current.verified_at),
           verifiedBy: current.verified_by_name,
+          /** An updated agreement for a company whose agreement is in force (Mart step 6: the one in force stays until this one is verified) */
+          update: update && current.status !== "verified",
         }
       : null,
     agreementHistory: agreements
@@ -377,9 +411,11 @@ export async function loadDetail(companyId: string) {
       approve: canMove("approve", s),
       decline: canMove("decline", s),
       sendAgreement: canMove("sendAgreement", s),
-      startVerification: canMove("startVerification", s) && current?.status === "signed",
-      verify: canMove("verify", s) && current?.status === "signed",
-      corrections: canMove("corrections", s) && current?.status === "signed",
+      startVerification: (canMove("startVerification", s) || (update && !current?.review_started_at)) && signed,
+      verify: (canMove("verify", s) || update) && signed,
+      corrections: (canMove("corrections", s) || update) && signed,
+      /** Mart step 6: send an updated agreement (the Cleany Mart annex, new terms) to a company whose agreement is in force */
+      sendUpdate: update && !signed,
       publishProfile: c.profile_status === "in_review",
       returnProfile: c.profile_status === "in_review",
       publishChanges: c.profile_status === "changes_in_review",

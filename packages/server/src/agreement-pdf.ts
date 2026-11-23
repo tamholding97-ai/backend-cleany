@@ -27,7 +27,15 @@ export interface AgreementPdfData {
   ref: string;
   status: "sent" | "signed" | "corrections" | "verified" | "void";
   version: number;
-  document: { title: B; parties: B; clauses: Array<{ h: B; p: B }>; signNote?: B | null; cleany?: B | null };
+  document: {
+    title: B;
+    parties: B;
+    clauses: Array<{ h: B; p: B }>;
+    signNote?: B | null;
+    cleany?: B | null;
+    /** Cleany Mart step 6: the Cleany Mart annex (a company that runs a shop) */
+    annex?: { title: B; intro: B; clauses: Array<{ h: B; p: B }> } | null;
+  };
   terms: { commissionPct: number; settlementDays: number; noticeDays: number; termMonths: number; startDate: string };
   details: {
     signatoryName: string;
@@ -79,6 +87,15 @@ export function agreementHtml(a: AgreementPdfData) {
       <ol class="clauses">
         ${a.document.clauses.map((c) => `<li><h3>${e(c.h[lang])}</h3><p>${e(c.p[lang])}</p></li>`).join("")}
       </ol>
+      ${
+        a.document.annex
+          ? `<h2 class="annex">${e(a.document.annex.title[lang])}</h2>
+      <p class="parties">${e(a.document.annex.intro[lang])}</p>
+      <ol class="clauses">
+        ${a.document.annex.clauses.map((c) => `<li><h3>${e(c.h[lang])}</h3><p>${e(c.p[lang])}</p></li>`).join("")}
+      </ol>`
+          : ""
+      }
       ${a.document.signNote ? `<p class="note">${e(a.document.signNote[lang])}</p>` : ""}
     </section>`;
   const row = (en: string, ar: string, value: string, ltr = false) =>
@@ -118,6 +135,7 @@ export function agreementHtml(a: AgreementPdfData) {
   .text { page-break-before: always; font-size: 9.2pt; line-height: 1.42; }
   .text[dir="rtl"] { line-height: 1.55; }
   .parties { margin: 0 0 10px; }
+  .annex { margin-top: 14px; }
   .clauses { margin: 0; padding-inline-start: 20px; }
   .clauses li { margin: 0 0 5px; page-break-inside: avoid; }
   .clauses p { margin: 0; }

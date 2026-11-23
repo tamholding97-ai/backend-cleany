@@ -157,6 +157,10 @@ some) and **`user.can`**: what the role opens (`bookings`, `team`, `teamEdit`, `
 sections; a call the role doesn't make answers `NOT_ALLOWED` (a GET with 200, like every GET failure). The Swagger
 lists each call's roles.
 
+**A company that only runs a shop** (Cleany Mart step 6, added by Cleany with its shop): `GET /me` →
+`company.offersServices` false and `user.can.bookings` false. It has no bookings, schedule, hours, services, profile or
+reviews: show its shop orders and deliveries only.
+
 ### 3.3 Partner app: the employee (Companies API, `/staff`)
 
 **Employees sign in with their employee ID, not an email** (decided 14 November; built 12 November):
@@ -1099,6 +1103,13 @@ kept to its branches; the Team app's invitation (`GET|POST /staff/auth/join`), t
 (`GET /staff/me` → `driver`) and Available switch (`POST /staff/availability`), the candidates' `driver` hints. For the
 company dashboard: `POST|DELETE /team/{id}/invite`, `PATCH /team/{id}/driver`, the shop's profile, logo, cover and
 delivery settings (`/shop/stores/{key}`, `/shop/settings`). The sample Sidra Mart's Maria and Joy are drivers.
+
+### Cleany Mart, delivery 6: shops added by Cleany, the Cleany Mart annex (23 November)
+
+The Companies API (§3.2): `GET /me` → `company.offersServices` (false: a company that only runs a shop, no bookings);
+`GET /agreement` → `agreement.update` (an updated agreement, the one in force staying until Cleany verifies it) and
+`document.annex` (the Cleany Mart annex, for a company that runs a shop); `POST /agreement/sign` signs either. Nothing
+changes in the customer app or the App API.
 
 ## 9. What comes next
 

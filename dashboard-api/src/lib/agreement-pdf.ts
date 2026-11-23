@@ -1,20 +1,22 @@
 import { agreementPdf, findBrowser, PdfUnavailableError, type AgreementTextFallback } from "@cleany/server/agreement-pdf";
 import type { MailAttachment } from "@cleany/server/mailer";
 import { agreementDocument } from "@cleany/rules/partners";
+import { agreementParts } from "@cleany/server/agreement-parts";
 import { env } from "@/config/env";
-import { db, queryOne } from "@/lib/db";
+import { db } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { getPrivate, putPrivate } from "@/lib/storage";
-import { areaNames, bilingual, categoryNames } from "@/modules/partners/common";
 
 // The signed agreement's PDF (packages/server/src/agreement-pdf.ts), with this API's database, private files and
 // browser (PDF_BROWSER, or one found on this computer). The Companies API keeps the same copies.
 
-/** The text from the company's categories and areas, for an agreement kept without it (sample data) */
+/**
+ * The text from the company's services and areas, for an agreement kept without it (sample data). No Cleany Mart
+ * annex: the annex is only ever in a copy signed online (Mart step 6).
+ */
 const textFallback: AgreementTextFallback = async (a) => {
-  const c = await queryOne<{ categories: string[]; areas: string[] }>(`SELECT categories, areas FROM companies WHERE id = $1`, [a.companyId]);
-  const [services, areas] = await Promise.all([categoryNames(c?.categories ?? []), areaNames(c?.areas ?? [])]);
-  return agreementDocument({ terms: a.terms, party: a.party, services: services.map(bilingual), areas: areas.map(bilingual), date: a.date });
+  const { services, areas } = await agreementParts(db, a.companyId);
+  return agreementDocument({ terms: a.terms, party: a.party, services, areas, date: a.date });
 };
 
 /** The PDF, or AGREEMENT_NOT_SIGNED / PDF_UNAVAILABLE */

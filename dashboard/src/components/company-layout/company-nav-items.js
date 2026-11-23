@@ -7,6 +7,8 @@ import { CalendarDays, Clock, ChartColumn, ClipboardList, FileText, KeyRound, La
 // `partnerOnly` -> not for Cleany's own company (it uses this dashboard for its team, hours, schedule and orders;
 //   its services, prices and profile are kept in the main dashboard, and it has no wallet or agreement)
 // `shopOnly` -> only a partner that runs a shop on Cleany (C170: its products and stock; Cleany's shop is kept in the main dashboard)
+// `services` -> a company with cleaning services (Mart step 6: not one that only runs a shop: no bookings, schedule,
+//   hours, services, profile or reviews)
 // `area` -> what the login's role must open (Mart step 5: GET /me → user.can; a list: any of them). A page whose area
 //   the role doesn't open shows why not (company-app-shell.js); its calls answer NOT_ALLOWED.
 // Pages not built yet show "Coming soon" until their section is built.
@@ -21,21 +23,21 @@ export const COMPANY_NAV_GROUPS = [
   {
     group: "work",
     items: [
-      { key: "orders", href: "/company/orders", icon: ClipboardList, area: "bookings" },
+      { key: "orders", href: "/company/orders", icon: ClipboardList, area: "bookings", services: true },
       // Cleany Mart step 4: its shop's orders (accept, ready for pickup, the driver), for a company that runs a shop
       { key: "shopOrders", href: "/company/shop-orders", icon: ShoppingBag, shopOnly: true, area: "shopOrders" },
-      { key: "schedule", href: "/company/schedule", icon: CalendarDays, area: "bookings" },
+      { key: "schedule", href: "/company/schedule", icon: CalendarDays, area: "bookings", services: true },
       { key: "team", href: "/company/team", icon: UsersRound, area: "team" },
-      { key: "hours", href: "/company/hours", icon: Clock, area: "bookings" },
+      { key: "hours", href: "/company/hours", icon: Clock, area: "bookings", services: true },
     ],
   },
   {
     group: "company",
     items: [
-      { key: "services", href: "/company/services", icon: Sparkles, partnerOnly: true, area: "company" },
+      { key: "services", href: "/company/services", icon: Sparkles, partnerOnly: true, area: "company", services: true },
       { key: "shop", href: "/company/shop", icon: Package, partnerOnly: true, shopOnly: true, area: ["catalogue", "stock", "shopSettings"] },
-      { key: "profile", href: "/company/profile", icon: Store, partnerOnly: true, area: "company" },
-      { key: "reviews", href: "/company/reviews", icon: Star, area: "bookings" },
+      { key: "profile", href: "/company/profile", icon: Store, partnerOnly: true, area: "company", services: true },
+      { key: "reviews", href: "/company/reviews", icon: Star, area: "bookings", services: true },
     ],
   },
   {

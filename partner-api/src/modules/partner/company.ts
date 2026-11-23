@@ -36,6 +36,8 @@ export interface CompanyRow {
   emergency: string | null;
   partner_status: PartnerStatus;
   partner_status_at: Date | null;
+  /** Cleaning services (Mart step 6: false for a company that only runs a shop) */
+  offers_services: boolean;
   account_status: AccountStatus;
   activated_at: Date | null;
   commission_pct: string;
@@ -55,7 +57,7 @@ export interface CompanyRow {
 
 const COLUMNS = `id, kind, ref, legal_name, name_en, name_ar, tagline_en, tagline_ar, about_en, about_ar, cr_number, company_type, address, city,
   website, color, contact_name, contact_title, contact_phone, contact_email, contact_qid, categories, services_other, areas, employees, hours, emergency,
-  partner_status, partner_status_at, account_status, activated_at, commission_pct, settlement_days, profile_status, profile_changes,
+  partner_status, partner_status_at, offers_services, account_status, activated_at, commission_pct, settlement_days, profile_status, profile_changes,
   profile_note, profile_sent_at, profile_reviewed_at, published_at, applied_at, submitted_at, consent_at, wallet_balance, lang`;
 
 /** The company (locked for the rest of the transaction with `lock`) */

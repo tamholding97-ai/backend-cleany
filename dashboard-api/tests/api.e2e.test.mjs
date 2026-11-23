@@ -853,6 +853,61 @@ describe("Cleany Shop: products & stock, delivery & drivers, orders", () => {
     expectError(await call("GET", `/api/v1/shop/stores/${key}`, { token }), 400, "STORE_NOT_FOUND");
   });
 
+  test("[m6] Cleany Mart: Add shop with a new company (shop.add), its first branch and documents; told, not ready before the annex", async () => {
+    const stamp = unique().toLowerCase().replace(/[^a-z0-9]/g, "");
+    const key = `e2e-m6-${stamp}`.slice(0, 40);
+    const company = { legalName: "E2E Shop Trading W.L.L.", nameEn: "E2E Shop Trading", contactName: "Omar Test", contactPhone: "+974 5512 0042", contactEmail: `m6.${stamp}@example.com`, city: "doha" };
+    // The company, or a new one: one of them
+    expectError(await call("POST", "/api/v1/shop/stores", { token, body: { key, nameEn: "X" } }), 400, "VALIDATION_ERROR");
+    expectError(await call("POST", "/api/v1/shop/stores", { token, body: { key, nameEn: "X", company, branch: { nameEn: "Main", area: "atlantis" } } }), 400, "AREA_NOT_FOUND");
+    assert.equal((await call("GET", `/api/v1/shop/stores/${key}`, { token })).body.code, "STORE_NOT_FOUND", "nothing kept from the refused one");
+    const made = data(await call("POST", "/api/v1/shop/stores", { token, body: { key, nameEn: "E2E Shop", commissionPct: 11, company, branch: { nameEn: "Main branch", area: "old_airport", phone: "+974 4455 0042" } } }), 201);
+    const id = made.company.id;
+    try {
+      assert.deepEqual([made.status, made.commissionPct, made.company.nameEn], ["setup", 11, "E2E Shop Trading"]);
+      assert.ok(!made.readiness.missing.includes("branch"), "its first branch came with it");
+      assert.ok(["company", "annex"].every((k) => made.readiness.missing.includes(k)));
+      const page = data(await call("GET", `/api/v1/companies/${id}`, { token }));
+      assert.deepEqual(
+        [page.company.partnerStatus, page.company.offersServices, page.shops.map((s) => s.key), page.annex.needed, page.can.sendAgreement, page.can.sendUpdate],
+        ["approved", false, [key], true, true, false],
+      );
+      assert.equal(page.logins[0]?.role, "owner", "its contact person is its owner");
+      const events = data(await call("GET", `/api/v1/companies/${id}/timeline`, { token })).events;
+      assert.ok(events.some((e) => e.kind === "shop_added" && e.data.store === key));
+      assert.ok(events.some((e) => e.kind === "added_by_cleany"));
+      // The same contact email again: another company's
+      expectError(await call("POST", "/api/v1/shop/stores", { token, body: { key: `${key}x`.slice(0, 40), nameEn: "X", company } }), 400, "EMAIL_IN_USE");
+      // Its documents: a trade licence (one: a new one replaces it), removed
+      const upload = async (kind, body = "%PDF-1.4\n%%EOF\n", as = token) => {
+        const form = new FormData();
+        form.set("kind", kind);
+        form.append("file", new Blob([body], { type: "application/pdf" }), "licence.pdf");
+        const res = await fetch(`${API_URL}/api/v1/companies/${id}/documents`, { method: "POST", headers: { Authorization: `Bearer ${as}` }, body: form });
+        return { status: res.status, body: await res.json() };
+      };
+      expectError(await upload("passport"), 400, "VALIDATION_ERROR");
+      expectError(await upload("trade", "not a pdf"), 400, "FILE_NOT_ALLOWED");
+      assert.equal(data(await upload("trade"), 201).kind, "trade");
+      data(await upload("trade"), 201);
+      const docs = data(await call("GET", `/api/v1/companies/${id}`, { token })).application.documents;
+      assert.deepEqual(docs.map((d) => [d.kind, d.uploadedBy !== null]), [["trade", true]]);
+      data(await call("DELETE", `/api/v1/companies/${id}/documents/${docs[0].id}`, { token }));
+      expectError(await call("DELETE", `/api/v1/companies/${id}/documents/${docs[0].id}`, { token }), 400, "DOCUMENT_NOT_FOUND");
+      // Only the super admin by default: a role with shop.manage but not shop.add adds shops for a partner, not with a company
+      const role = data(await call("POST", "/api/v1/roles", { token, body: { nameEn: `Shop team ${stamp}`, nameAr: "فريق المتجر" } }), 201);
+      const perms = data(await call("GET", "/api/v1/permissions", { token }));
+      data(await call("PUT", "/api/v1/permissions", { token, body: { matrix: { ...perms.matrix, [role.id]: ["shop.view", "shop.manage"] } } }));
+      const email = `shopteam.${stamp}@example.com`;
+      data(await call("POST", "/api/v1/users/add", { token, body: { name: "Shop Team", email, roleId: role.id, password: "Shop-Team-123!" } }), 201);
+      const theirs = (await login(email, "Shop-Team-123!")).accessToken;
+      expectError(await call("POST", "/api/v1/shop/stores", { token: theirs, body: { key: `${key}y`.slice(0, 40), nameEn: "X", company: { ...company, contactEmail: `other.${stamp}@example.com` } } }), 400, "PERMISSION_DENIED");
+      expectError(await upload("cr", undefined, theirs), 400, "PERMISSION_DENIED");
+    } finally {
+      data(await call("DELETE", `/api/v1/shop/stores/${key}`, { token }));
+    }
+  });
+
   test("delivery settings saved and back; the next 7 days' windows; a driver added, edited, removed", async () => {
     const before = data(await call("GET", "/api/v1/shop/settings", { token }));
     assert.equal(before.days.length, 7);

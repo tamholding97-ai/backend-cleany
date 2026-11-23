@@ -5,6 +5,7 @@ import { z } from "zod";
 import { pdfHeaders } from "@cleany/server/agreement-pdf";
 import {
   agreementDocument,
+  agreementUpdate,
   canMove,
   companyNotice,
   formatIban,
@@ -16,15 +17,16 @@ import {
 } from "@cleany/rules/partners";
 import { PARTNER_KIT } from "@cleany/rules/kits";
 import { toNumber } from "@cleany/rules/money";
+import { agreementParts } from "@cleany/server/agreement-parts";
 import { agreementAttachment, signedAgreementPdf } from "@/lib/agreement-pdf";
-import { queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
+import { db, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { ok } from "@/lib/response";
 import { parseBody, route } from "@/middleware/route";
 import type { AuthUser } from "@/modules/auth/auth.types";
 import { toIso } from "@/utils/validation";
 import { addEvent } from "./events";
-import { areaNames, assertPartner, bilingual, categoryNames, loadCompany, wrongStep, type CompanyRow } from "./company";
+import { assertPartner, loadCompany, wrongStep, type CompanyRow } from "./company";
 import { ATTACHMENT_COLUMNS, savePrivateFile, type AttachmentRow } from "./files";
 import { emailTeam, later, noticeCompany } from "./notify";
 
@@ -86,15 +88,20 @@ const companyAddress = (c: CompanyRow) => {
   return [c.address.trim(), city && city.k !== "other" ? city.en : ""].filter(Boolean).join(", ");
 };
 
-/** The agreement's text for this company: as it was signed, or (before that) with today's details */
+/**
+ * The agreement's text for this company: as it was signed, or (before that) with today's details. Mart step 6: its
+ * services (none for a company that only runs a shop) and, when it runs a shop, the Cleany Mart annex (only ever in
+ * what it signs: a copy kept without its text has none).
+ */
 async function documentFor(g: AgreementRow, c: CompanyRow, q?: Queryable) {
   if (g.document) return g.document;
-  const [services, areas] = await Promise.all([categoryNames(c.categories, q), areaNames(c.areas, q)]);
+  const parts = await agreementParts(q ?? db, c.id);
   return agreementDocument({
     terms: termsOf(g),
     party: { legalName: g.legal_name ?? c.legal_name, crNumber: g.cr_number ?? c.cr_number ?? "", address: g.address ?? companyAddress(c) },
-    services: services.map(bilingual),
-    areas: areas.map(bilingual),
+    services: parts.services,
+    areas: parts.areas,
+    shops: g.status === "verified" ? [] : parts.shops,
     date: g.signed_at ? g.signed_at.toLocaleDateString("en-CA", { timeZone: "Asia/Qatar" }) : qatarToday(),
   });
 }
@@ -113,6 +120,7 @@ async function loadAgreement(user: AuthUser) {
   // The one in progress, else the one in force, else the latest
   const current = rows.find((r) => ["sent", "signed", "corrections"].includes(r.status)) ?? rows.find((r) => r.status === "verified") ?? null;
   const signature = current ? await signatureOf(current.id) : null;
+  const update = agreementUpdate(c.partner_status);
   return {
     partnerStatus: c.partner_status,
     agreement: current
@@ -144,7 +152,9 @@ async function loadAgreement(user: AuthUser) {
           corrections: current.status === "corrections" ? { note: current.corrections_note, at: toIso(current.corrections_at) } : null,
           /** The signature's picture (GET /api/v1/files/:id) */
           signature: signature ? { id: signature.id } : null,
-          canSign: (current.status === "sent" || current.status === "corrections") && canMove("sign", c.partner_status),
+          canSign: (current.status === "sent" || current.status === "corrections") && (canMove("sign", c.partner_status) || update),
+          /** Mart step 6: an updated agreement (the Cleany Mart annex, new terms); the one in force stays until Cleany verifies this one */
+          update: update && current.status !== "verified",
         }
       : null,
     /** Earlier agreements (replaced, or no longer in force) */
@@ -190,7 +200,8 @@ async function readSignature(dataUrl: string) {
 }
 
 // POST /api/v1/agreement/sign { signatoryName, signatoryTitle, legalName, crNumber, address, bankName, accountName, iban, swift?,
-//   signature (PNG data URL), accept: true } -> the agreement (signed: Cleany's team verifies it)
+//   signature (PNG data URL), accept: true } -> the agreement (signed: Cleany's team verifies it). Mart step 6: an updated
+//   agreement is signed the same way; the company's status stays and the one in force stays until Cleany verifies it.
 export const signRoute = route(async ({ req, user, ip, userAgent }) => {
   const body = await parseBody(req, signBody, { iban: "IBAN_INVALID", crNumber: "CR_INVALID", accept: "CONSENT_REQUIRED" });
   const iban = normalizeIban(body.iban);
@@ -204,15 +215,17 @@ export const signRoute = route(async ({ req, user, ip, userAgent }) => {
     assertPartner(c);
     const g = await queryOne<AgreementRow>(`${AGREEMENT_SELECT} WHERE g.company_id = $1 AND g.status IN ('sent', 'corrections') FOR UPDATE OF g`, [c.id], tx);
     if (!g) throw new AppError("AGREEMENT_NOT_FOUND", "There's no agreement to sign");
-    if (!canMove("sign", c.partner_status)) throw wrongStep();
+    const update = agreementUpdate(c.partner_status);
+    if (!canMove("sign", c.partner_status) && !update) throw wrongStep();
 
     const day = qatarToday();
-    const [services, areas] = await Promise.all([categoryNames(c.categories, tx), areaNames(c.areas, tx)]);
+    const parts = await agreementParts(tx, c.id);
     const document = agreementDocument({
       terms: termsOf(g),
       party: { legalName: body.legalName, crNumber: body.crNumber, address: body.address },
-      services: services.map(bilingual),
-      areas: areas.map(bilingual),
+      services: parts.services,
+      areas: parts.areas,
+      shops: parts.shops,
       date: day,
     });
     const details = {
@@ -242,8 +255,12 @@ export const signRoute = route(async ({ req, user, ip, userAgent }) => {
       [g.id, details.signatoryName, details.signatoryTitle, details.legalName, details.crNumber, details.address, details.bankName, details.accountName,
         details.iban, details.swift, JSON.stringify(document), hash, user.id, ip, userAgent?.slice(0, 500) ?? null],
     );
-    await tx.query(`UPDATE companies SET partner_status = 'contract_submitted', partner_status_at = now() WHERE id = $1`, [c.id]);
-    await addEvent(tx, user, { companyId: c.id, kind: "agreement_signed", data: { agreementId: g.id, signatory: details.signatoryName, again: g.status === "corrections" } });
+    if (!update) await tx.query(`UPDATE companies SET partner_status = 'contract_submitted', partner_status_at = now() WHERE id = $1`, [c.id]);
+    await addEvent(tx, user, {
+      companyId: c.id,
+      kind: "agreement_signed",
+      data: { agreementId: g.id, signatory: details.signatoryName, again: g.status === "corrections", ...(update ? { update: true } : {}) },
+    });
     // The company's copy of what it signed goes with its email
     const email = await noticeCompany(tx, c.id, companyNotice("agreement_signed"), { agreementId: g.id }, agreementAttachment(g.id));
     return { c, email };

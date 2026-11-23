@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { boundsOf, inBoundary, readBoundary, type AreaBoundary } from "@cleany/rules/areas";
 import { CLEANY_STORE, distanceKm, inQatar, qatarPhone, storeHours, type StoreReadyCheck } from "@cleany/rules/shop";
+import { annexInForce } from "./agreement-parts";
 import type { Queryable } from "./db";
 import { AppError } from "./errors";
 
@@ -27,20 +28,21 @@ const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "A time like 08:00");
 
 /** What the shop has (true), lacks (false) or doesn't need (null: Cleany's own shop needs no company, branch or logo) */
 export async function storeReadiness(q: Queryable, key: string) {
-  const { rows } = await q.query<{ cleany: boolean; company: boolean; branch: boolean; products: boolean; logo: boolean }>(
+  const { rows } = await q.query<{ cleany: boolean; company: boolean; branch: boolean; products: boolean; logo: boolean; annex: boolean }>(
     `SELECT s.company_id IS NULL AS cleany,
             EXISTS (SELECT 1 FROM companies k WHERE k.id = s.company_id AND k.deleted_at IS NULL AND k.partner_status = 'active' AND k.account_status = 'active') AS company,
             EXISTS (SELECT 1 FROM shop_branches b WHERE b.store_key = s.key AND b.deleted_at IS NULL AND b.is_active) AS branch,
             EXISTS (SELECT 1 FROM shop_products p WHERE p.store_key = s.key AND ${productShown("p")} AND p.stock > 0) AS products,
-            EXISTS (SELECT 1 FROM attachments a WHERE a.owner_type = 'shop_store' AND a.owner_id = s.id AND a.purpose = 'logo' AND a.status = 'active') AS logo
+            EXISTS (SELECT 1 FROM attachments a WHERE a.owner_type = 'shop_store' AND a.owner_id = s.id AND a.purpose = 'logo' AND a.status = 'active') AS logo,
+            ${annexInForce("s")} AS annex
        FROM shop_stores s WHERE s.key = $1 AND s.deleted_at IS NULL`,
     [key],
   );
   const r = rows[0];
   if (!r) throw new AppError("STORE_NOT_FOUND", "This shop doesn't exist");
   const checks: Record<StoreReadyCheck, boolean | null> = r.cleany
-    ? { company: null, branch: null, products: r.products, logo: null }
-    : { company: r.company, branch: r.branch, products: r.products, logo: r.logo };
+    ? { company: null, branch: null, products: r.products, logo: null, annex: null }
+    : { company: r.company, branch: r.branch, products: r.products, logo: r.logo, annex: r.annex };
   const missing = (Object.keys(checks) as StoreReadyCheck[]).filter((k) => checks[k] === false);
   return { ready: missing.length === 0, missing, checks };
 }

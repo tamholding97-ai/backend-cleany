@@ -34,6 +34,7 @@ interface AccountRow {
   commission_pct: string;
   settlement_days: number;
   profile_status: string;
+  offers_services: boolean;
   wallet_balance: string;
   company_created_at: Date;
   activation_amount: number | null;
@@ -54,7 +55,7 @@ export async function loadAccount(userId: string, { walletNotices = false }: { w
     `SELECT u.id AS user_id, u.email, u.name, u.name_ar AS user_name_ar, u.phone, u.role, u.branch_ids, u.lang AS user_lang,
             c.id AS company_id, c.kind, c.ref, c.legal_name, c.name_en, c.name_ar, c.partner_status, c.partner_status_at,
             c.account_status, c.activated_at, c.suspended_at, c.suspend_reason, c.commission_pct, c.settlement_days,
-            c.profile_status, c.wallet_balance, c.created_at AS company_created_at,
+            c.profile_status, c.offers_services, c.wallet_balance, c.created_at AS company_created_at,
             (SELECT (value->>'activation_amount')::numeric FROM platform_settings WHERE key = 'wallet') AS activation_amount,
             (SELECT count(*) FROM company_notices n WHERE n.company_id = c.id AND n.read_at IS NULL AND n.kind <> ALL($2::text[])) AS unread,
             (SELECT count(*) FROM wallet_tx t WHERE t.company_id = c.id AND t.kind = 'deposit' AND t.status = 'pending') AS pending_deposits,
@@ -89,7 +90,7 @@ export async function loadAccount(userId: string, { walletNotices = false }: { w
       /** The branches the login covers (empty: every branch) */
       branches: branches.map((b) => ({ id: b.id, store: b.store_key, nameEn: b.name_en, nameAr: b.name_ar || b.name_en })),
       /** What the role may use, area by area (show only these menus): @cleany/rules/company-roles */
-      can: roleAreas(r.role),
+      can: { ...roleAreas(r.role), ...(r.offers_services ? {} : { bookings: false }) },
       lang: r.user_lang,
     },
     company: {
@@ -112,6 +113,8 @@ export async function loadAccount(userId: string, { walletNotices = false }: { w
       commissionPct: toNumber(r.commission_pct),
       settlementDays: r.settlement_days,
       profileStatus: r.profile_status,
+      /** Cleaning services (Mart step 6: false for a company that only runs a shop: no services, profile, bookings or schedule) */
+      offersServices: r.offers_services,
       balance,
       createdAt: toIso(r.company_created_at),
     },
@@ -122,8 +125,10 @@ export async function loadAccount(userId: string, { walletNotices = false }: { w
       balance,
       activationAmount,
     }),
-    /** Customers can find the company in the app: at least one of its services shows */
-    visible: r.kind === "cleany" || isVisible({ partnerStatus: r.partner_status, accountStatus: r.account_status, liveServices: r.live_services }),
+    /** Customers can find the company in the app: at least one of its services shows (a company that only runs a shop: one of its shops is live) */
+    visible:
+      r.kind === "cleany" ||
+      (r.offers_services ? isVisible({ partnerStatus: r.partner_status, accountStatus: r.account_status, liveServices: r.live_services }) : stores.some((x) => x.live)),
     /** Services customers can book now, and categories whose wallet holds money */
     liveServices: r.live_services,
     openCategories: r.kind === "cleany" ? null : r.open_categories,

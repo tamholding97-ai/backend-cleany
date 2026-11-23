@@ -59,6 +59,8 @@ export function useCompanyActions(detail) {
     if (open.approve) add("approve", () => setDialog({ kind: "message", key: "approve", step: "approve", optional: true }), { primary: c.partnerStatus !== "submitted" });
     if (open.requestInfo) add("requestInfo", () => setDialog({ kind: "message", key: "requestInfo", step: "request-info" }));
     if (open.sendAgreement) add(detail.agreement && detail.agreement.status !== "verified" ? "sendAgain" : "sendAgreement", () => setDialog({ kind: "agreement" }), { primary: c.partnerStatus === "approved" });
+    // Cleany Mart step 6: an updated agreement (the Cleany Mart annex for a shop added later, new terms) for a company whose agreement is in force
+    if (open.sendUpdate) add(detail.agreement?.update ? "sendUpdateAgain" : "sendUpdate", () => setDialog({ kind: "agreement", update: true }), { primary: Boolean(detail.annex?.needed) && !detail.agreement?.update });
     if (open.startVerification) add("startVerification", () => run("agreement/review", {}, "startVerification").catch(() => {}));
     if (open.verify) add("verify", () => setDialog({ kind: "verify" }), { primary: true });
     if (open.corrections) add("corrections", () => setDialog({ kind: "message", key: "corrections", step: "agreement/corrections" }));
@@ -80,7 +82,7 @@ export function useCompanyActions(detail) {
     <>
       {confirmDialog}
       {dialog?.kind === "message" && <MessageDialog spec={dialog} company={c} onClose={() => setDialog(null)} run={run} />}
-      {dialog?.kind === "agreement" && <SendAgreementDialog detail={detail} onClose={() => setDialog(null)} run={run} />}
+      {dialog?.kind === "agreement" && <SendAgreementDialog detail={detail} update={Boolean(dialog.update)} onClose={() => setDialog(null)} run={run} />}
       {dialog?.kind === "verify" && <VerifyDialog detail={detail} onClose={() => setDialog(null)} run={run} />}
       {dialog?.kind === "terms" && <TermsDialog detail={detail} onClose={() => setDialog(null)} />}
       {dialog?.kind === "categories" && <CategoriesDialog detail={detail} onClose={() => setDialog(null)} />}
@@ -157,13 +159,20 @@ function MessageDialog({ spec, company, onClose, run }) {
   );
 }
 
-/** Send the Cleany Partnership Agreement with this company's terms (the defaults, or the current agreement's) */
-function SendAgreementDialog({ detail, onClose, run }) {
+/**
+ * Send the Cleany Partnership Agreement with this company's terms (the defaults, or the current agreement's). `update`
+ * (Mart step 6): an updated one for a company whose agreement is in force, its terms to start with (with the Cleany
+ * Mart annex when it runs a shop).
+ */
+function SendAgreementDialog({ detail, update, onClose, run }) {
   const t = useTranslations("partners.actions.agreement");
   const tc = useTranslations("common");
+  const locale = useLocale();
   const { data: settings } = usePartnerSettings();
   const current = detail.agreement?.status !== "verified" ? detail.agreement?.terms : null;
-  const base = current ?? settings?.defaultTerms ?? { commissionPct: 15, settlementDays: 14, noticeDays: 30, termMonths: 12 };
+  const base = current ?? (update ? detail.agreement?.terms : null) ?? settings?.defaultTerms ?? { commissionPct: 15, settlementDays: 14, noticeDays: 30, termMonths: 12 };
+  const shops = (detail.shops ?? []).filter((s) => s.status !== "closed");
+  const shopNames = shops.map((s) => `${pickName(locale, s.nameEn, s.nameAr)} (${s.commissionPct}%)`).join(locale === "ar" ? "، " : ", ");
   const [v, setV] = useState(null);
   const values = v ?? {
     commissionPct: String(base.commissionPct),
@@ -191,15 +200,22 @@ function SendAgreementDialog({ detail, onClose, run }) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(body.startDate)) return setError(t("badDate"));
     setSaving(true);
     try {
-      await run("agreement", body, "sendAgreement");
+      await run("agreement", body, update ? "sendUpdate" : "sendAgreement");
       onClose();
     } catch {
       setSaving(false);
     }
   };
   return (
-    <Dialog open onClose={onClose} title={t("title")} description={t(current ? "replaceText" : "text")} closeLabel={tc("close")} wide>
+    <Dialog open onClose={onClose} title={t(update ? "updateTitle" : "title")} description={t(update ? "updateText" : current ? "replaceText" : "text")} closeLabel={tc("close")} wide>
       <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+        {shops.length > 0 && (
+          <div className="bg-brand-soft text-brand-strong rounded-lg px-3 py-2 text-[13px]">
+            <p>{t("withAnnex", { shops: shopNames })}</p>
+            {detail.annex?.draft && <p className="text-warning mt-1 font-medium">{t("annexDraft")}</p>}
+          </div>
+        )}
+        {detail.company.offersServices === false && <p className="text-muted text-[13px]">{t("shopOnly")}</p>}
         <div className="grid gap-4 sm:grid-cols-3">
           <Field label={t("commission")} htmlFor="ag-pct" hint={t("commissionHint")}>
             <Input id="ag-pct" inputMode="decimal" dir="ltr" value={values.commissionPct} onChange={set("commissionPct")} />

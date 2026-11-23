@@ -10,6 +10,7 @@ import {
   DOCUMENT_LIMITS,
   documentKind,
   documentPurpose,
+  partnerStatusInfo,
   type ApplicationFields,
 } from "@cleany/rules/partners";
 import { isUniqueViolation, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
@@ -125,7 +126,7 @@ export async function loadApplication(companyId: string) {
     statusAt: toIso(c.partner_status_at),
     /** The partner kit's stage (1–10; 0 when declined) and what it means for the company */
     stage: status?.stage ?? 0,
-    info: status ? { en: status.info_en, ar: status.info_ar } : null,
+    info: partnerStatusInfo(c.partner_status, c.offers_services),
     /** The company can change it (before sending it, when asked for information, or to apply again) */
     editable,
     /** It can be sent now (all that's missing is in `gaps`) */

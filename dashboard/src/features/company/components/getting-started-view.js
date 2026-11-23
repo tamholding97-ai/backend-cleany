@@ -34,7 +34,7 @@ export function GettingStartedView() {
 
   return (
     <>
-      <PageHeader title={t("title")} description={t("description")} />
+      <PageHeader title={t("title")} description={t(company.offersServices === false ? "descriptionShop" : "description")} />
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-5">
           {isPending || !application ? (
@@ -106,6 +106,8 @@ function NowPanel({ application: a, account }) {
   const { checklist } = account;
   const info = a.info ? (locale === "ar" ? a.info.ar : a.info.en) : t("draftInfo");
   const isOwner = account.user.role === "owner";
+  // Mart step 6: a company that only runs a shop: after its agreement, its wallet and its shop
+  const shopOnly = account.company.offersServices === false;
 
   let body = null;
   if (s === "contract_sent" || s === "corrections_required")
@@ -141,6 +143,19 @@ function NowPanel({ application: a, account }) {
         </Link>
       </div>
     );
+  else if (s === "active" && shopOnly)
+    body = (
+      <div className="flex flex-wrap gap-2">
+        {!checklist.activated && !checklist.funded && (
+          <Link href="/company/wallet" className={primaryLink}>
+            {t("addFunds", { amount: formatMoney(checklist.needed, locale) })}
+          </Link>
+        )}
+        <Link href="/company/shop" className={checklist.funded || checklist.activated ? primaryLink : secondaryLink}>
+          {t("readyShop")}
+        </Link>
+      </div>
+    );
   else if (s === "active" && !checklist.activated && !checklist.funded)
     body = (
       <div>
@@ -157,7 +172,7 @@ function NowPanel({ application: a, account }) {
       <div className="mt-3 max-w-xl">
         <StageBar stage={a.stage} declined={s === "declined"} />
       </div>
-      <p className="mt-3 max-w-2xl text-[14.5px] leading-7">{s === "active" && !checklist.activated ? t("waitingActivation") : info}</p>
+      <p className="mt-3 max-w-2xl text-[14.5px] leading-7">{s === "active" && !checklist.activated && !shopOnly ? t("waitingActivation") : info}</p>
       {body && <div className="mt-4 flex flex-col gap-3">{body}</div>}
     </Panel>
   );
@@ -169,14 +184,24 @@ function Steps({ account }) {
   const locale = useLocale();
   const { checklist, company } = account;
   const amount = formatMoney(checklist.activationAmount, locale);
-  const steps = [
-    { key: "applied", done: checklist.applied, href: "/company/getting-started/application" },
-    { key: "documents", done: checklist.documents },
-    { key: "agreement", done: checklist.agreement, href: "/company/documents" },
-    { key: "funded", done: checklist.funded, href: "/company/wallet" },
-    { key: "profile", done: company.partnerStatus === "active", href: "/company/profile" },
-    { key: "activated", done: checklist.activated },
-  ];
+  // Mart step 6: a company that only runs a shop has no profile: Cleany activates it, then its shop goes live once ready
+  const shopOnly = company.offersServices === false;
+  const steps = shopOnly
+    ? [
+        { key: "documents", done: checklist.documents },
+        { key: "agreement", done: checklist.agreement, href: "/company/documents" },
+        { key: "funded", done: checklist.funded, href: "/company/wallet" },
+        { key: "activated", done: checklist.activated },
+        { key: "shopLive", done: (company.stores ?? []).some((x) => x.active), href: "/company/shop" },
+      ]
+    : [
+        { key: "applied", done: checklist.applied, href: "/company/getting-started/application" },
+        { key: "documents", done: checklist.documents },
+        { key: "agreement", done: checklist.agreement, href: "/company/documents" },
+        { key: "funded", done: checklist.funded, href: "/company/wallet" },
+        { key: "profile", done: company.partnerStatus === "active", href: "/company/profile" },
+        { key: "activated", done: checklist.activated },
+      ];
   const next = steps.findIndex((s) => !s.done);
   return (
     <ol className="flex flex-col">
@@ -199,7 +224,7 @@ function Steps({ account }) {
             </span>
             <div className="min-w-0 pt-1">
               <p className={cn("text-[14.5px] font-semibold", state === "later" && "text-muted")}>{t(`${step.key}.title`, values)}</p>
-              <p className="text-muted mt-0.5 text-[13.5px]">{t(`${step.key}.${state === "done" ? "done" : "todo"}`, values)}</p>
+              <p className="text-muted mt-0.5 text-[13.5px]">{t(`${step.key}.${state === "done" ? "done" : shopOnly && step.key === "funded" ? "todoShop" : "todo"}`, values)}</p>
               {state === "next" && step.href && (
                 <Link href={step.href} className="text-brand mt-1 inline-flex items-center gap-1 text-[13px] font-semibold hover:underline">
                   {t(`${step.key}.go`)}

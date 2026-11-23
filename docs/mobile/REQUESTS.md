@@ -3,6 +3,19 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## Cleany Mart, delivery 6 (23 November)
+
+Shops added by Cleany, with a new company when needed, and the Cleany Mart annex. README §3.2.
+
+| Item | Done |
+| --- | --- |
+| A shop's sign-up | No form: Cleany's super admin adds the shop, with a new company that only runs it (its owner gets the welcome email); company dashboard and Team app as for any company |
+| A company that only runs a shop | `GET /me` → `company.offersServices` false, `user.can.bookings` false (no bookings, schedule, services or profile) |
+| The Cleany Mart annex (fee on product sales, delivery and the photo, returns, product rules) | In the agreement signed online (`GET /agreement` → `document.annex`); a company adding a shop later signs an updated agreement (`agreement.update`); a shop can't go live before |
+| The trade licence | A document kind (`trade`), optional, like the CR certificate |
+
+Next: returns and reports; then card payments and settlements.
+
 ## Cleany Mart, delivery 5 (23 November)
 
 Who does what in a shop's company, the Team app's invitation, drivers, and the shop's own profile. README §3.2, §3.3,
@@ -15,8 +28,6 @@ Who does what in a shop's company, the Team app's invitation, drivers, and the s
 | Invitations instead of a password the company sets | `POST /team/{id}/invite` → a link and code to send by WhatsApp or SMS; `GET|POST /staff/auth/join` (the member's own password, signed in); `INVITE_INVALID` |
 | Drivers: vehicle, plate, licence, branches, available | `PATCH /team/{id}/driver`; each member's `driver`; `GET /staff/me` → `driver`; `POST /staff/availability`; the candidates' `driver` hints (drivers first) |
 | The shop's profile and delivery settings (live at once) | `GET|PATCH /shop/stores/{key}`, `POST|DELETE …/logo`, `…/cover`; `GET|PUT /shop/settings` (company dashboard → Shop) |
-
-Next: the shop's sign-up form (delivery 6); then returns and reports; then card payments and settlements.
 
 ## Cleany Mart, delivery 4 (23 November)
 

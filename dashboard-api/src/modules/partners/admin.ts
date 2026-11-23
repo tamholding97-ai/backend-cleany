@@ -4,7 +4,7 @@ import { z } from "zod";
 import { pdfHeaders } from "@cleany/server/agreement-pdf";
 import { ownerSetupLink } from "@cleany/server/company-owner";
 import { PARTNER_KIT } from "@cleany/rules/kits";
-import { applicationGaps, companyNotice } from "@cleany/rules/partners";
+import { applicationGaps, companyNotice, CR_NUMBER } from "@cleany/rules/partners";
 import { signedAgreementPdf } from "@/lib/agreement-pdf";
 import { audit } from "@/lib/audit";
 import { isUniqueViolation, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
@@ -54,7 +54,7 @@ const email = z.string().trim().toLowerCase().max(200).email("Enter a valid emai
 const changeBody = z.object({ email, reason: z.string().trim().max(500).optional() });
 
 /** No other company has this address (as its contact, or one of its logins) */
-async function assertEmailFree(q: Queryable, address: string, companyId: string | null) {
+export async function assertEmailFree(q: Queryable, address: string, companyId: string | null) {
   const taken = await queryOne(
     `SELECT 1 FROM companies WHERE lower(contact_email) = $1 AND ($2::uuid IS NULL OR id <> $2) AND deleted_at IS NULL
      UNION ALL
@@ -170,7 +170,7 @@ async function assertKnown(table: "service_categories" | "service_areas", keys: 
 }
 
 /** A new partner company's row (its reference, and the default terms) */
-async function insertCompany(q: Queryable, values: Record<string, unknown>) {
+export async function insertCompany(q: Queryable, values: Record<string, unknown>) {
   const fees = await queryOne<{ value: { default_commission_pct?: number; default_settlement_days?: number } }>(`SELECT value FROM platform_settings WHERE key = 'fees'`, [], q);
   const cols = Object.keys(values);
   const row = await queryOne<{ id: string }>(
@@ -315,3 +315,76 @@ export const resendInviteRoute = route<{ id: string }>(
   },
   { permission: "companies.add" },
 );
+
+// ---------------------------------------------------------------- Cleany Mart step 6: a company that only runs a shop
+
+/** A new company added with its shop (Cleany Shop -> Shops -> Add shop): its details and its owner (the contact person) */
+export const shopCompanyBody = z.object({
+  legalName: text(160).min(2, "Write the company's legal name"),
+  nameEn: text(120).min(1, "Write the company's name"),
+  nameAr: text(120).default(""),
+  crNumber: text(40)
+    .default("")
+    .refine((v) => v === "" || CR_NUMBER.test(v), "Invalid CR number"),
+  address: text(300).default(""),
+  city: z.union([z.literal(""), z.enum(kitKeys(PARTNER_KIT.cities))]).default(""),
+  contactName: text(100).min(2, "Write the contact person's name"),
+  contactTitle: text(80).default(""),
+  contactPhone: text(30)
+    .transform(normalizePhone)
+    .refine((v) => v === "" || /^\+?\d{7,15}$/.test(v), "Invalid phone number"),
+  /** The owner's login: the welcome email goes here, with the link to set the password */
+  contactEmail: email,
+  lang,
+  /** A note in the welcome email */
+  message,
+});
+
+/**
+ * A company that only runs a shop, added by Cleany's super admin with its shop: approved without an application (it
+ * offers no cleaning services: no services profile, an agreement without the services' clauses). Its owner (the
+ * contact person) gets the welcome email to set the password once the transaction is done (`welcome`). EMAIL_IN_USE ·
+ * CR_TAKEN, from the caller's unique violations (see addCompanyRoute).
+ */
+export async function createShopCompany(tx: Queryable, user: Parameters<typeof addEvent>[1], body: z.infer<typeof shopCompanyBody>) {
+  await assertEmailFree(tx, body.contactEmail, null);
+  const id = await insertCompany(tx, {
+    legal_name: body.legalName,
+    name_en: body.nameEn,
+    name_ar: body.nameAr,
+    cr_number: body.crNumber || null,
+    address: body.address,
+    city: body.city,
+    contact_name: body.contactName,
+    contact_title: body.contactTitle,
+    contact_phone: body.contactPhone,
+    contact_email: body.contactEmail,
+    lang: body.lang,
+    partner_status: "approved",
+    offers_services: false,
+  });
+  await tx.query(`UPDATE companies SET partner_status_at = now(), applied_at = now(), submitted_at = now() WHERE id = $1`, [id]);
+  await addEvent(tx, user, { companyId: id, kind: "added_by_cleany", data: { shop: true } });
+  await addEvent(tx, user, { companyId: id, kind: "approved", message: body.message || null });
+  const n = companyNotice("approved", { message: body.message || null });
+  const withMessage = (l: "en" | "ar") => (n.message ? `${n.body[l]}\n\n${n.message}` : n.body[l]);
+  await tx.query(`INSERT INTO company_notices (company_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, 'approved', $2, $3, $4, $5, '{}')`, [
+    id,
+    n.title.en,
+    n.title.ar,
+    withMessage("en"),
+    withMessage("ar"),
+  ]);
+  const owner = await ownerSetupLink(tx, id);
+  return { id, welcome: owner ? () => emailWelcome(owner, body.message || null) : null };
+}
+
+/** The unique violations of adding a company: its CR number or its email taken */
+export function companyTaken(error: unknown): never {
+  if (isUniqueViolation(error)) {
+    const detail = String((error as { constraint?: string }).constraint ?? "");
+    if (detail.includes("cr")) throw new AppError("CR_TAKEN", "A company with this CR number is already on Cleany");
+    throw new AppError("EMAIL_IN_USE", "This email is already used by another company on Cleany");
+  }
+  throw error;
+}

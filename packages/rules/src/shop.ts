@@ -583,10 +583,11 @@ export const STORE_STATUSES = ["setup", "active", "suspended", "closed"] as cons
 export type StoreStatus = (typeof STORE_STATUSES)[number];
 
 /**
- * What a shop needs before Cleany can make it active: its company onboarded and active, a branch, a product in stock
- * and a logo (Cleany's own shop: a product in stock)
+ * What a shop needs before Cleany can make it active: its company onboarded and active, a branch, a product in stock,
+ * a logo and (Mart step 6) its company's agreement in force with the Cleany Mart annex (Cleany's own shop: a product
+ * in stock)
  */
-export const STORE_READY_CHECKS = ["company", "branch", "products", "logo"] as const;
+export const STORE_READY_CHECKS = ["company", "branch", "products", "logo", "annex"] as const;
 export type StoreReadyCheck = (typeof STORE_READY_CHECKS)[number];
 
 /** A Qatar phone number (+974 and 8 digits, spaces and dashes allowed) as "+97444001234", or null when it isn't one */

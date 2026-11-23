@@ -140,8 +140,8 @@ function SignAgreement({ agreement: g }) {
     <>
       <Panel>
         <PanelHeader
-          title={t("readyTitle")}
-          description={t(g.status === "corrections" ? "correctionsText" : "readyText")}
+          title={t(g.update ? "updateTitle" : "readyTitle")}
+          description={t(g.status === "corrections" ? "correctionsText" : g.update ? "updateText" : "readyText")}
           actions={
             <Badge tone="warning" dot>
               {t(`status.${g.status}`)}
@@ -239,7 +239,7 @@ function SignedAgreement({ agreement: g, history }) {
       <Panel>
         <PanelHeader
           title={t(verified ? "inForceTitle" : "checkingTitle")}
-          description={verified ? t("inForceText", { when: date(g.verifiedAt) }) : t("checkingText", { when: date(g.signedAt) })}
+          description={verified ? t("inForceText", { when: date(g.verifiedAt) }) : t(g.update ? "checkingUpdateText" : "checkingText", { when: date(g.signedAt) })}
           actions={
             <Badge tone={verified ? "success" : "brand"} dot>
               {t(`status.${g.status}`)}

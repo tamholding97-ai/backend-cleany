@@ -117,10 +117,13 @@ export function CompanyAuthProvider({ children }) {
   // catalogue, stock, shopSettings, walletView, money, reports, company, logins); `area`: one of them, or a list (any)
   const areas = account?.user?.can;
   const allows = useCallback((area) => !area || !areas || [].concat(area).some((a) => areas[a]), [areas]);
-  // ownerOnly: the owner only; partnerOnly: not Cleany's own company; shopOnly: a partner with a shop; area: the role's (company-nav-items.js)
+  // Mart step 6: a company that only runs a shop (no cleaning services)
+  const noServices = account?.company?.offersServices === false;
+  // ownerOnly: the owner only; partnerOnly: not Cleany's own company; shopOnly: a partner with a shop; services: one with cleaning
+  // services; area: the role's (company-nav-items.js)
   const can = useCallback(
-    (rule) => (!rule?.ownerOnly || isOwner) && !(rule?.partnerOnly && cleany) && !(rule?.shopOnly && !shop) && allows(rule?.area),
-    [isOwner, cleany, shop, allows],
+    (rule) => (!rule?.ownerOnly || isOwner) && !(rule?.partnerOnly && cleany) && !(rule?.shopOnly && !shop) && !(rule?.services && noServices) && allows(rule?.area),
+    [isOwner, cleany, shop, noServices, allows],
   );
 
   const value = useMemo(

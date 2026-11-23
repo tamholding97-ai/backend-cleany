@@ -1639,7 +1639,9 @@
       "description": "Ask your company's owner.",
       "ownerOnly": "Ask your company's owner: only the owner manages the logins.",
       "roleTitle": "Your role doesn't open this page",
-      "role": "You sign in as {role}. Ask your company's owner if you need this page."
+      "role": "You sign in as {role}. Ask your company's owner if you need this page.",
+      "shopOnlyTitle": "Not for a shop",
+      "shopOnly": "Your company runs a shop on Cleany Mart: bookings, services and the company profile are for cleaning companies."
     },
     "errors": {
       "UNKNOWN_ERROR": "Something went wrong. Try again in a moment.",
@@ -1793,6 +1795,7 @@
       "short": "What's left before customers can book you.",
       "open": "See the steps",
       "description": "Apply, sign the agreement, add funds and build your profile: then Cleany activates your company and customers can book you.",
+      "descriptionShop": "Sign the agreement, add the activation amount and get your shop ready: then Cleany activates your company and your shop goes live.",
       "steps": "Your steps",
       "yourCompany": "Your company",
       "ref": "Reference",
@@ -1819,6 +1822,7 @@
       "addFundsEarly": "Add the activation amount now ({amount})",
       "addServices": "Add your services",
       "completeProfile": "Complete your profile",
+      "readyShop": "Get your shop ready",
       "viewApplication": "See what you sent",
       "waitingActivation": "Your profile is published. Cleany activates your account once the activation amount is in your wallet.",
       "helpTitle": "Questions?",
@@ -1855,6 +1859,7 @@
         "funded": {
           "title": "{amount} in your wallet",
           "todo": "Add {needed} by bank transfer, then move money to your categories' wallets so you can add your services.",
+          "todoShop": "Add {needed} by bank transfer: Cleany's fee on your shop's orders is taken from your wallet.",
           "done": "The activation amount is in your wallet.",
           "go": "Add funds"
         },
@@ -1868,6 +1873,12 @@
           "title": "Activated by Cleany",
           "todo": "A person at Cleany activates your company when everything is in place.",
           "done": "Your company is active."
+        },
+        "shopLive": {
+          "title": "Your shop live in the app",
+          "todo": "Add a branch, products in stock and your logo; Cleany makes your shop live once it's ready.",
+          "done": "Your shop is live in the Cleany app.",
+          "go": "Open your shop"
         }
       }
     },
@@ -2105,6 +2116,8 @@
       "signedToast": "Signed. Cleany's team verifies your agreement.",
       "readyTitle": "Your agreement is ready to sign",
       "readyText": "Read it, fill in your details and sign it below.",
+      "updateTitle": "An updated agreement to sign",
+      "updateText": "Read it, check your details and sign it below. Your agreement in force stays until Cleany verifies this one.",
       "correctionsText": "Cleany asked for a correction: update your details and sign again.",
       "status": {
         "sent": "Ready to sign",
@@ -2134,6 +2147,7 @@
       "checkingTitle": "Cleany is checking your agreement",
       "inForceText": "Verified {when}.",
       "checkingText": "You signed it {when}. We'll email you once it's verified.",
+      "checkingUpdateText": "You signed it {when}. Your agreement before stays in force until Cleany verifies this one; we'll email you.",
       "signedOn": "Signed {when}",
       "keptAsSigned": "The agreement is kept exactly as it was signed, with a fingerprint of the text, your details and your signature.",
       "history": "Earlier agreements",
@@ -3028,12 +3042,22 @@
       "companySection": "The company",
       "contactSection": "Contact person",
       "servicesSection": "Services",
+      "shopsSection": "Its shop on Cleany Mart",
+      "shopsLabel": "Shops and Cleany's fee",
       "changeCategories": "Change categories",
       "operationsSection": "Operations",
       "sentOn": "Sent",
       "notSet": "Not set",
       "documentsTitle": "Documents",
       "noDocuments": "No document yet.",
+      "documentKind": "Document type",
+      "addDocument": "Add a document",
+      "documentAdded": "Document added",
+      "removeDocument": "Remove {name}",
+      "removeDocumentTitle": "Remove this document?",
+      "removeDocumentText": "{name} is removed from the company's documents (its timeline keeps a note).",
+      "removeDocumentButton": "Remove",
+      "documentRemoved": "Document removed",
       "servicesTitle": "{offered, plural, =0 {No service yet} one {# service} other {# services}} · {live} live",
       "toReview": "{count, plural, one {# to review} other {# to review}}",
       "noServices": "The company hasn't added a service yet.",
@@ -3071,7 +3095,8 @@
       "notePlaceholder": "Only Cleany's team sees notes.",
       "noteHint": "The company never sees notes.",
       "addNote": "Add note",
-      "historyTitle": "History"
+      "historyTitle": "History",
+      "shopOnly": "Shop only"
     },
     "agreement": {
       "none": "No agreement yet",
@@ -3094,6 +3119,12 @@
       "days": "{count, plural, one {# day} other {# days}}",
       "months": "{count, plural, one {# month} other {# months}}",
       "nowTerms": "Its terms now: {pct}, paid out after {days} days (changed since it was signed).",
+      "updateInProgress": "An updated agreement: the one in force stays until you verify this one.",
+      "annexInForce": "The Cleany Mart annex is in force for: {shops}.",
+      "annexNeeded": "{shops}: can't be made active until the company signs the Cleany Mart annex. Send it an updated agreement.",
+      "annexPending": "{shops}: the Cleany Mart annex is in this agreement. The shop can be made active once it's signed and verified.",
+      "annexNeededFirst": "{shops}: can't be made active until the company signs its agreement with the Cleany Mart annex.",
+      "annexDraft": "The Cleany Mart annex's wording is a draft until Cleany approves it.",
       "sent": "Sent {when}",
       "messageSent": "Our message with it",
       "correctionsAsked": "Corrections asked",
@@ -3140,6 +3171,8 @@
       "requestInfo": "Ask for information",
       "sendAgreement": "Send the agreement",
       "sendAgain": "Send a new agreement",
+      "sendUpdate": "Send an updated agreement",
+      "sendUpdateAgain": "Send the updated agreement again",
       "startVerification": "Start checking",
       "verify": "Verify the agreement",
       "corrections": "Ask for corrections",
@@ -3156,6 +3189,7 @@
         "approve": "Approved. The company is told.",
         "requestInfo": "Sent. The company replies from its dashboard.",
         "sendAgreement": "The agreement is sent.",
+        "sendUpdate": "The updated agreement is sent.",
         "startVerification": "Checking the agreement.",
         "verify": "Verified: the company's terms are in force.",
         "corrections": "Sent. The company corrects and signs again.",
@@ -3250,6 +3284,11 @@
       },
       "agreement": {
         "title": "Send the agreement",
+        "updateTitle": "Send an updated agreement",
+        "updateText": "The company signs it online like the first one; the agreement in force stays until you verify the new one. The terms start as the current ones.",
+        "withAnnex": "With the Cleany Mart annex for: {shops}",
+        "annexDraft": "The annex's wording is a draft: have it approved before you send it.",
+        "shopOnly": "This company only runs a shop: the agreement names its shop instead of cleaning services.",
         "text": "The Cleany Partnership Agreement with this company's terms. The company reads it, fills in its details and signs it online.",
         "replaceText": "A new agreement replaces the one waiting for its signature.",
         "commission": "Order fee (%)",
@@ -3516,6 +3555,7 @@
     },
     "docKinds": {
       "cr": "CR certificate",
+      "trade": "Trade licence (municipality)",
       "profile": "Company profile",
       "license": "Licence or certificate",
       "other": "Other document"
@@ -3607,7 +3647,8 @@
       "added_by_cleany": "Added by Cleany",
       "email_change_requested": "Contact email change asked",
       "email_change_cancelled": "Contact email change cancelled",
-      "contact_email_changed": "Contact email changed"
+      "contact_email_changed": "Contact email changed",
+      "shop_added": "Shop added on Cleany Mart"
     },
     "details": {
       "terms": "{pct} · payout after {days} days",
@@ -3620,7 +3661,9 @@
       "invited": "{email} as {role}",
       "activeAgain": "Active again",
       "backToPending": "Back to waiting for activation",
-      "emailChange": "{from} → {to}"
+      "emailChange": "{from} → {to}",
+      "update": "Updated agreement",
+      "shop": "{name} · {pct} fee"
     },
     "roles": {
       "owner": "owner",
@@ -4485,6 +4528,39 @@
       "cleanyRunBy": "Cleany's shop is always run by Cleany's own company.",
       "companyLocked": "This shop has orders, so its company can't change.",
       "chooseCompany": "Choose a company",
+      "newCompany": {
+        "option": "+ A new company (added with this shop)",
+        "title": "The new company",
+        "hint": "It only runs this shop: no cleaning services. Its contact person becomes its owner and gets the welcome email to set a password; the company then signs the agreement with the Cleany Mart annex and adds the activation amount to its wallet.",
+        "optional": "Optional",
+        "choose": "Choose",
+        "ownerHint": "The company's owner on Cleany",
+        "emailHint": "The welcome email goes here",
+        "lang": "Language of its emails",
+        "langHint": "The welcome email and the notices",
+        "message": "A note with the welcome email",
+        "messageHint": "Optional",
+        "documents": "Documents (optional)",
+        "documentsHint": "A PDF or a picture, up to 10 MB each. Add more from the company's page later.",
+        "noFile": "No file chosen",
+        "removeFile": "Remove {name}",
+        "required": "Required",
+        "emailInvalid": "Enter a valid email",
+        "crInvalid": "Check the CR number",
+        "added": "Shop and company added: the owner got the welcome email",
+        "documentsFailed": "The shop was added, but a document didn't upload ({message}). Add it from the company's page."
+      },
+      "firstBranch": {
+        "title": "Its first branch (optional)",
+        "hint": "Where it delivers from. Its map pin, delivery zones and hours, and more branches: in Branches.",
+        "nameEn": "Branch name (English)",
+        "nameAr": "Branch name (Arabic)",
+        "namePlaceholder": "Main branch",
+        "area": "Area",
+        "chooseArea": "Choose the area",
+        "phone": "Phone",
+        "address": "Address"
+      },
       "hours": "Ordering hours",
       "allDay": "Open all day",
       "opensAt": "Opens",
@@ -4964,7 +5040,8 @@
         "company": "Company onboarded and active",
         "branch": "A branch",
         "products": "A product in stock",
-        "logo": "The shop's logo"
+        "logo": "The shop's logo",
+        "annex": "The Cleany Mart annex signed"
       },
       "readyTitle": "Before it can be active",
       "statusTitle": "{name}: status",

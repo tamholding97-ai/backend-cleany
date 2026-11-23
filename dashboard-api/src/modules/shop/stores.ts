@@ -1,13 +1,17 @@
 import { z } from "zod";
 import { CLEANY_STORE, readShopSettings, STORE_KEY, STORE_STATUSES, storeHours, type StoreStatus } from "@cleany/rules/shop";
-import { storeReadiness } from "@cleany/server/mart";
+import { companyNotice } from "@cleany/rules/partners";
+import { branchCreateBody, createBranch, storeReadiness } from "@cleany/server/mart";
 import { checkStoreTimes, STORE_PROFILE_FIELDS } from "@cleany/server/shop-profile";
 import { shopOpen, STORE_SELECT, type StoreRow } from "@cleany/server/shop";
 import { audit } from "@/lib/audit";
-import { db, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
+import { db, isUniqueViolation, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { created, ok } from "@/lib/response";
+import { requirePermission } from "@/middleware/auth.middleware";
 import { parseBody, route } from "@/middleware/route";
+import { companyTaken, createShopCompany, shopCompanyBody } from "@/modules/partners/admin";
+import { addEvent, later, noticeCompany } from "@/modules/partners/common";
 import { picturesFor } from "@/modules/attachments/attachments.service";
 
 // Cleany Shop -> Shops (shop.view; changes shop.manage), C170: the shops in the customer app's Shop tab, in the order
@@ -88,7 +92,7 @@ async function present(rows: Row[]) {
       bigBrand: r.big_brand,
       /** In the customer app now: active, and its company onboarded and active */
       live: r.live,
-      /** What it needs before it can be made active (company, branch, products, logo) */
+      /** What it needs before it can be made active (company, branch, products, logo, annex: its company's Cleany Mart annex in force) */
       readiness: ready[i],
       /** Taking orders now (the Shop switch, the shop in the app, its hours) */
       openNow: hours.open,
@@ -135,41 +139,81 @@ const statusFields = {
   statusReason: z.string().trim().max(500).optional(),
   active: z.boolean().optional(),
 };
-const createBody = z.object({
-  /** The id the app sees: lower-case letters, digits and dashes ("lulu", "al-meera") */
-  key: z.string().trim().toLowerCase().regex(STORE_KEY, "Lower-case letters, digits and dashes, starting with a letter"),
-  /** The partner company that runs it */
-  companyId: z.string().uuid(),
-  ...fields,
-  active: z.boolean().optional(),
-});
+const createBody = z
+  .object({
+    /** The id the app sees: lower-case letters, digits and dashes ("lulu", "al-meera") */
+    key: z.string().trim().toLowerCase().regex(STORE_KEY, "Lower-case letters, digits and dashes, starting with a letter"),
+    /** The partner company that runs it */
+    companyId: z.string().uuid().optional(),
+    /** Mart step 6 (shop.add): a new company that only runs this shop, added with it (approved; its owner invited) */
+    company: shopCompanyBody.optional(),
+    /** Its first branch (where it delivers from) */
+    branch: branchCreateBody.omit({ store: true }).optional(),
+    ...fields,
+    active: z.boolean().optional(),
+  })
+  .refine((b) => Boolean(b.companyId) !== Boolean(b.company), { message: "companyId: Choose the company, or add a new one", path: ["companyId"] });
 const patchBody = z.object({ companyId: z.string().uuid(), ...fields }).partial().extend(statusFields);
 
 const check = checkStoreTimes;
 
 /** A partner company that can run a shop (COMPANY_NOT_FOUND otherwise); its commission is the shop's first one */
-async function partnerCompany(id: string) {
-  const c = await queryOne<{ id: string; name_en: string; commission_pct: string }>(`SELECT id, name_en, commission_pct FROM companies WHERE id = $1 AND kind = 'partner' AND deleted_at IS NULL`, [id]);
+async function partnerCompany(id: string, q?: Queryable) {
+  const c = await queryOne<{ id: string; name_en: string; commission_pct: string }>(
+    `SELECT id, name_en, commission_pct FROM companies WHERE id = $1 AND kind = 'partner' AND deleted_at IS NULL`,
+    [id],
+    q,
+  );
   if (!c) throw new AppError("COMPANY_NOT_FOUND", "Choose a partner company");
   return c;
 }
 
-// POST /api/v1/shop/stores { key, companyId, nameEn, nameAr?, taglineEn?, taglineAr?, promoEn?, promoAr?, tagsEn?, tagsAr?, etaMin?, etaMax?, minOrder?,
-//   commissionPct? (the company's by default), opensAt?, closesAt?, sortOrder? } -> 201 the shop, in setup (make it active once it's ready)
-//   · STORE_KEY_TAKEN · COMPANY_NOT_FOUND
+// POST /api/v1/shop/stores { key, companyId | company, branch?, nameEn, nameAr?, taglineEn?, taglineAr?, promoEn?, promoAr?, tagsEn?, tagsAr?, etaMin?,
+//   etaMax?, minOrder?, commissionPct? (the company's by default), opensAt?, closesAt?, sortOrder? } -> 201 the shop, in setup (make it active once
+//   it's ready). Mart step 6: `company` (shop.add) adds a new company that only runs this shop, approved, its owner invited by email; `branch`
+//   its first branch. The company is told (shop_added). · STORE_KEY_TAKEN · COMPANY_NOT_FOUND · EMAIL_IN_USE · CR_TAKEN · AREA_NOT_FOUND
 export const createRoute = route(
   async ({ req, user }) => {
     const b = await parseBody(req, createBody);
     check(b);
+    if (b.company) requirePermission(user, "shop.add");
     if (b.key === CLEANY_STORE || (await queryOne(`SELECT 1 FROM shop_stores WHERE key = $1`, [b.key]))) throw new AppError("STORE_KEY_TAKEN", "Another shop has this id");
-    const company = await partnerCompany(b.companyId);
-    const pct = b.commissionPct ?? Number(company.commission_pct);
-    await queryOne(
-      `INSERT INTO shop_stores (key, company_id, name_en, name_ar, tagline_en, tagline_ar, promo_en, promo_ar, tags_en, tags_ar, eta_min, eta_max, min_order, commission_pct, opens_at, closes_at, sort_order, review_products, big_brand, status, status_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, 'setup', now())`,
-      [b.key, company.id, b.nameEn, b.nameAr, b.taglineEn, b.taglineAr, b.promoEn, b.promoAr, b.tagsEn, b.tagsAr, b.etaMin, b.etaMax, b.minOrder, pct, b.opensAt, b.closesAt, b.sortOrder, b.reviewProducts, b.bigBrand],
-    );
-    await audit(req, user.id, { action: "shop_store.create", entityType: "shop_store", entityId: b.key, summary: `${b.nameEn} · run by ${company.name_en} · ${pct}% fee` });
+    let company: { id: string; name_en: string; commission_pct: string } | undefined;
+    let pct = 0;
+    let after: Array<(() => Promise<unknown>) | null | undefined> = [];
+    try {
+      after = await withTransaction(async (tx) => {
+        let welcome: (() => Promise<unknown>) | null = null;
+        if (b.company) {
+          const made = await createShopCompany(tx, user, b.company);
+          welcome = made.welcome;
+          company = await partnerCompany(made.id, tx);
+        } else company = await partnerCompany(b.companyId!, tx);
+        pct = b.commissionPct ?? Number(company.commission_pct);
+        await tx.query(
+          `INSERT INTO shop_stores (key, company_id, name_en, name_ar, tagline_en, tagline_ar, promo_en, promo_ar, tags_en, tags_ar, eta_min, eta_max, min_order, commission_pct, opens_at, closes_at, sort_order, review_products, big_brand, status, status_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, 'setup', now())`,
+          [b.key, company.id, b.nameEn, b.nameAr, b.taglineEn, b.taglineAr, b.promoEn, b.promoAr, b.tagsEn, b.tagsAr, b.etaMin, b.etaMax, b.minOrder, pct, b.opensAt, b.closesAt, b.sortOrder, b.reviewProducts, b.bigBrand],
+        );
+        if (b.branch) await createBranch(tx, b.key, b.branch);
+        await addEvent(tx, user, { companyId: company.id, kind: "shop_added", data: { store: b.key, nameEn: b.nameEn, commissionPct: pct } });
+        // A new company's owner gets the welcome email: the shop is in its bell only
+        const told = await noticeCompany(tx, company.id, companyNotice("shop_added", { company: { en: b.nameEn, ar: b.nameAr || b.nameEn } }), { store: b.key }, { email: !b.company });
+        return [welcome, told];
+      });
+    } catch (error) {
+      if (isUniqueViolation(error) && String((error as { constraint?: string }).constraint ?? "").includes("shop_stores")) {
+        throw new AppError("STORE_KEY_TAKEN", "Another shop has this id");
+      }
+      companyTaken(error);
+    }
+    later(...after);
+    await audit(req, user.id, {
+      action: b.company ? "shop_store.create_with_company" : "shop_store.create",
+      entityType: "shop_store",
+      entityId: b.key,
+      summary: `${b.nameEn} · run by ${company!.name_en}${b.company ? " (new company)" : ""} · ${pct}% fee`,
+    });
     return created(await one(b.key));
   },
   { permission: "shop.manage" },

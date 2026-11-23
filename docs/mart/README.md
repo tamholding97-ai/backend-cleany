@@ -28,10 +28,12 @@ Workflow (EN-AR)".
 | Who does what (delivery 5, done) | A shop's company logins have one of six roles: owner (everything), manager (everything but the wallet's money and the logins), branch manager (the shop orders, stock and drivers of its branches), products (products, categories, stock), orders (the shop orders and their drivers: every branch or some) and accounts (the wallet and reports). The Companies API checks the role on every call (`NOT_ALLOWED`); a login kept to some branches sees and hears those branches' orders only. |
 | Inviting team members (delivery 5, done) | The company makes an invitation link (or its code) and sends it from its own phone (WhatsApp, SMS); the member chooses their own password with it (7 days, once), then signs in to the Team app. The company can still set a password itself. |
 | A shop's profile (delivery 5, done) | Its company changes what the app shows of its shop (names, lines, offer, tags, delivery time, smallest order, hours, logo, cover) and its delivery settings, live at once. Cleany's team keeps its fee, its place in the list, the review of its products, big brand and its status. |
-| The shop's sign-up form | Delivery 6: the partner application with a shop's own questions. |
+| Adding a shop (delivery 6, done) | No sign-up form: Cleany's super admin adds a shop (Cleany Shop → Shops → Add shop), for a partner company or with a new company that only runs a shop (no cleaning services). The new company is approved at once and its contact person, its owner, gets the welcome email to set a password; it signs the agreement with the Cleany Mart annex, adds the activation amount to its wallet and gets its shop ready; Cleany then activates it. Only the super admin by default (the permission "Add shops with a new company", `shop.add`, can be given to other roles). |
+| The Cleany Mart annex (delivery 6, done) | Part of the Cleany Partnership Agreement of every company that runs a shop, in English and Arabic, signed online with it: Cleany's fee on product sales, delivery and the delivery photo, returns and complaints, the product rules, suspension. Its wording is a draft until Cleany approves it. A cleaning partner that adds a shop later (like Sidra) signs an updated agreement with it; a shop can't be made active before its company's annex is in force. |
+| A shop's documents (delivery 6, done) | Optional: the CR certificate and the municipality's trade licence (a new document kind), added with the shop or later from the company's page. |
 | Products | Live straight away; Cleany can hide any product; a "review new products" switch per shop. |
 | Baskets | One shop per basket (already so since C170). |
-| Joining | The partner application that exists today (Cleany can also add a shop for a company itself). |
+| Joining | The partner application that exists today for cleaning companies; a shop is added by Cleany (delivery 6). |
 | Later | A staging server, and the database's own row-level security, in the plan's later deliveries. |
 
 The section's name, "Cleany Mart", is a text in the dashboard (Customer app → Home & pop-up → texts), not code.
@@ -54,7 +56,9 @@ or `closed` (for good). Cleany sets it (PATCH `/shop/stores/{key}` `{ status, st
 A shop is **in the app** (`live`) while it's active and its company is onboarded and active (`partner_status` and
 `account_status` both `active`; Cleany's own shop: while it's active). So a suspended company's shops leave the app by
 themselves. **Active** is refused (`STORE_NOT_READY`, `details.missing`) until the shop has: its company onboarded and
-active, a branch that's on, a product on and in stock, and a logo (Cleany's own shop: a product in stock).
+active, a branch that's on, a product on and in stock, a logo, and (delivery 6) its company's Cleany Mart annex in
+force (`annex`: its verified agreement has the annex). Cleany's own shop: a product in stock. A shop already active
+stays so.
 
 ## The data
 
@@ -123,10 +127,25 @@ Delivery 5 (migration `039_mart_roles_drivers`):
   `driver_branch_ids` (none: every branch), `available`, `available_at`.
 - The trigger `shop_orders_live` adds the order's branch (the live service's `branch:<id>` rooms).
 
+Delivery 6 (migration `040_mart_shop_companies`):
+
+- `companies.offers_services` (true by default): false for a company that only runs a shop. Its onboarding skips the
+  services profile: once its agreement is verified, its `partner_status` is `active` (the activation still waits for
+  the activation amount and Cleany's Activate), and its company dashboard has no bookings, schedule, hours, services,
+  profile or reviews.
+- A new document kind, `doc_trade` (the trade licence; one at a time, like the CR certificate).
+- The permission `shop.add` ("Add shops with a new company"): the super admin's (the migration gives it), not the
+  admin's.
+- The agreement's `document.annex` (`{ title, intro, clauses }`, in both languages): the Cleany Mart annex, in what a
+  company that runs a shop signs. The partner kit's `mart_annex` holds its text (`draft`: true until Cleany approves
+  the wording) and `contract.shop_purpose` the purpose clause of a company that only runs a shop (the clauses about
+  services are marked `services` and left out for it).
+- The timeline's kinds add `shop_added`; the company's notices `shop_added`, `agreement_update`,
+  `agreement_update_verified` and `agreement_verified_shop`.
+
 Planned (each with its own migration):
 
-- Next (delivery 6): the shop's version of the sign-up form.
-- Then: returns (`shop_returns`, `shop_return_items`), the change log with before and after for the shop's side,
+- Next: returns (`shop_returns`, `shop_return_items`), the change log with before and after for the shop's side,
   document expiry dates and renewals, the shop's reports (Excel and PDF), the database's row-level security.
 - Then: card payments and the shops' settlements; a staging server.
 
@@ -312,6 +331,41 @@ invitation link with WhatsApp and the code; the driver's details), Shop (Shop pr
 Delivery), the menu by role (a page the role doesn't open says so), and the invitation's page
 (`/<lang>/company/join?code=…`).
 
+## API: delivery 6 (done)
+
+Dashboard API, Cleany's team:
+
+- `POST /shop/stores { key, companyId | company, branch?, …the shop }`: `company` (the permission `shop.add`) adds a new
+  company that only runs this shop, with the shop: `{ legalName, nameEn, nameAr?, crNumber?, city?, address?,
+  contactName, contactTitle?, contactPhone, contactEmail, lang, message? }`. It's approved, its contact person is its
+  owner (the welcome email with the link to set a password), and it's told in its bell (`shop_added`, also for a
+  partner company). `branch`: the shop's first branch (the fields of `POST /shop/branches` without `store`).
+  `EMAIL_IN_USE`, `CR_TAKEN`, `AREA_NOT_FOUND`, `PERMISSION_DENIED`. Each shop's `readiness.checks.annex`.
+- `POST /companies/{id}/documents` (multipart `kind`: cr · trade · profile · license · other, `file`) and
+  `DELETE /companies/{id}/documents/{docId}`: the team adds and removes a company's documents (`applications.manage`
+  or `shop.add`).
+- `GET /companies/{id}`: `company.offersServices`, `shops`, `annex { inForce, needed, draft }`, `agreement.update`,
+  `can.sendUpdate`.
+- The agreement for a company past its onboarding: `POST /companies/{id}/agreement` sends an updated one (the annex
+  for a shop added later, or new terms) when `can.sendUpdate`; the company's status stays and the agreement in force
+  stays until the team verifies the new one (`/agreement/review`, `/verify`, `/corrections` work the same).
+  `/agreement/verify` of a company that only runs a shop ends its onboarding (`active`).
+
+Companies API:
+
+- `GET /me` → `company.offersServices` (false: only a shop; `user.can.bookings` false; `visible` once one of its shops
+  is live).
+- `GET /agreement` → `agreement.update` and `document.annex`; `POST /agreement/sign` signs an updated agreement the
+  same way (its status stays).
+- `GET /application` → `info`: what a company that only runs a shop reads once its agreement is verified.
+
+The main dashboard: Shops → Add shop with "A new company" (its details, the CR certificate and the trade licence, the
+first branch), the company's page (a "Shop only" badge, no Profile or Services tabs, the annex in force or needed,
+"Send an updated agreement", the draft's warning, adding and removing documents), the agreement's text with the annex,
+the timeline's shop added and updated agreement. The company dashboard: the menu and pages without the services for a
+shop-only company, Getting started (the agreement, the wallet, Cleany's activation, the shop live), and the updated
+agreement to sign.
+
 ## For the app team
 
 - The Mart page from `GET /shop/mart`; a shop's page from `GET /shop?store=…` (its categories, then subcategories,
@@ -339,6 +393,8 @@ Delivery), the menu by role (a page the role doesn't open says so), and the invi
   `POST /staff/auth/join`, which signs them in); for a driver (`GET /staff/me` → `driver`), an Available switch
   (`POST /staff/availability`). The company's logins: show only the sections `GET /me` → `user.can` opens; a branch
   manager's shop orders are its branches' (the API keeps to them).
+- Delivery 6, the Team app: a company that only runs a shop (`GET /me` → `company.offersServices` false) has no
+  bookings: show its shop orders and deliveries only.
 
 ## For the design team
 
@@ -353,11 +409,13 @@ with photos, order, on/off and Cleany's hide; a branch's delivery radius; the bi
 and delivering now in Delivery & drivers) and delivery 4 (the company's Shop orders: New, Preparing, Ready for pickup,
 On the way, Done; accept, reject, ready, the driver; the timeline, a failed delivery, the delivery photo's place and
 where the driver is, live; the team's Shop orders with the same) and delivery 5 (Users with six roles and branches; a
-member's invitation link and driver details; Shop profile and Delivery; the menu by role; the invitation page); more
-screens with each delivery. The Team app's invitation screen and the driver's Available switch are the app team's.
+member's invitation link and driver details; Shop profile and Delivery; the menu by role; the invitation page) and
+delivery 6 (Add shop with a new company, its documents and first branch; the company page's annex and updated
+agreement; the agreement's annex; Getting started for a shop); more screens with each delivery. The Team app's invitation screen and the driver's Available switch are the app team's.
 
 ## Still open
 
 The card gateway (and with it who collects the money and pays the shops), the maps provider (routes, traffic,
-arrival times), the SMS provider (invitations by SMS), the documents each kind of shop must give under Qatar's rules,
-the commission and payout terms, and whether Cleany's own drivers deliver for shops.
+arrival times), the SMS provider (invitations by SMS), the Cleany Mart annex's final wording (a draft until Cleany
+approves it: `packages/rules/src/partner-kit.json` → `mart_annex`, then `draft: false`), which documents become required
+for shops under Qatar's rules, the commission and payout terms, and whether Cleany's own drivers deliver for shops.

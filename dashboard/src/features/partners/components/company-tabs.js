@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
-import { AlertTriangle, ArrowRight, Fingerprint, Pencil } from "lucide-react";
+import { AlertTriangle, ArrowRight, Fingerprint, Pencil, Plus, Store, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,7 +17,14 @@ import { Link } from "@/i18n/navigation";
 import { cn } from "@/lib/cn";
 import { formatMoney } from "@/lib/money";
 import { partnersService } from "@/services/partners.service";
-import { useAddNote, useTimeline, useTransfers } from "../hooks/use-partners";
+import { useConfirm } from "@/components/ui/confirm";
+import {
+  useAddDocument,
+  useAddNote,
+  useRemoveDocument,
+  useTimeline,
+  useTransfers,
+} from "../hooks/use-partners";
 import {
   AgreementPdfButton,
   AgreementReader,
@@ -65,6 +72,8 @@ export function ApplicationTab({ detail, actions }) {
   const date = (v) =>
     v ? format.dateTime(new Date(v), { dateStyle: "medium", timeStyle: "short" }) : null;
   const s = detail.company.partnerStatus;
+  // Cleany Mart step 6: a company that only runs a shop has no services, areas or hours: its shops instead
+  const shopOnly = detail.company.offersServices === false;
 
   return (
     <div className="flex flex-col gap-5">
@@ -151,6 +160,19 @@ export function ApplicationTab({ detail, actions }) {
         </dl>
       </Section>
 
+      {shopOnly && (
+        <Section title={t("shopsSection")}>
+          <dl className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
+            <Fact label={t("shopsLabel")}>
+              {(detail.shops ?? [])
+                .map((x) => `${pickName(locale, x.nameEn, x.nameAr)} · ${pct(x.commissionPct)}`)
+                .join(locale === "ar" ? "، " : ", ") || null}
+            </Fact>
+            <Fact label={t("sentOn")}>{date(detail.company.submittedAt)}</Fact>
+          </dl>
+        </Section>
+      )}
+      {!shopOnly && (
       <Section
         title={t("servicesSection")}
         actions={
@@ -175,7 +197,9 @@ export function ApplicationTab({ detail, actions }) {
           </Fact>
         </dl>
       </Section>
+      )}
 
+      {!shopOnly && (
       <Section title={t("operationsSection")}>
         <dl className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
           <Fact label={tf("areas")} className="sm:col-span-2">
@@ -194,6 +218,7 @@ export function ApplicationTab({ detail, actions }) {
           </Fact>
         </dl>
       </Section>
+      )}
     </div>
   );
 }
@@ -203,15 +228,105 @@ export function ApplicationTab({ detail, actions }) {
 export function DocumentsTab({ detail }) {
   const t = useTranslations("partners.page");
   const kit = useKitLabel();
+  const { can } = useAuth();
+  const errorMessage = useErrorMessage();
+  const [confirm, confirmDialog] = useConfirm();
+  const remove = useRemoveDocument();
+  // Cleany Mart step 6: the team adds a company's documents too (a company it added itself, or ones sent another way)
+  const manage = can("applications.manage") || can("shop.add");
+  const id = detail.company.id;
   return (
-    <Section title={t("documentsTitle")}>
+    <Section title={t("documentsTitle")} actions={manage && <AddDocument companyId={id} />}>
       <FileList
         files={detail.application.documents}
         load={partnersService.file}
         kindLabel={(f) => kit("docKinds", f.kind)}
         empty={<p className="text-muted text-sm">{t("noDocuments")}</p>}
+        extra={
+          manage
+            ? (f) => (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={t("removeDocument", { name: f.name })}
+                  title={t("removeDocument", { name: f.name })}
+                  disabled={remove.isPending}
+                  onClick={async () => {
+                    const ok = await confirm({
+                      title: t("removeDocumentTitle"),
+                      description: t("removeDocumentText", { name: f.name }),
+                      confirmLabel: t("removeDocumentButton"),
+                    });
+                    if (!ok) return;
+                    remove.mutate(
+                      { id, documentId: f.id },
+                      {
+                        onSuccess: () => toast.success(t("documentRemoved")),
+                        onError: (err) => toast.error(errorMessage(err)),
+                      },
+                    );
+                  }}
+                >
+                  <Trash2 className="size-4" aria-hidden />
+                </Button>
+              )
+            : undefined
+        }
       />
+      {confirmDialog}
     </Section>
+  );
+}
+
+/** A document's kind, then its file: uploaded at once */
+function AddDocument({ companyId }) {
+  const t = useTranslations("partners.page");
+  const kit = useKitLabel();
+  const errorMessage = useErrorMessage();
+  const add = useAddDocument();
+  const [kind, setKind] = useState("cr");
+  const kinds = ["cr", "trade", "profile", "license", "other"];
+  return (
+    <span className="flex items-center gap-2">
+      <select
+        aria-label={t("documentKind")}
+        className={cn(controlClass, "h-8 w-auto py-0 text-[13px]")}
+        value={kind}
+        onChange={(e) => setKind(e.target.value)}
+      >
+        {kinds.map((k) => (
+          <option key={k} value={k}>
+            {kit("docKinds", k)}
+          </option>
+        ))}
+      </select>
+      <label
+        className={cn(
+          "border-line text-ink hover:bg-paper inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-[13px] font-medium",
+          add.isPending && "pointer-events-none opacity-60",
+        )}
+      >
+        {add.isPending ? <Spinner label={t("addDocument")} /> : <Plus className="size-4" aria-hidden />}
+        {t("addDocument")}
+        <input
+          type="file"
+          accept="application/pdf,image/jpeg,image/png,image/webp"
+          className="sr-only"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (!file) return;
+            add.mutate(
+              { id: companyId, kind, file },
+              {
+                onSuccess: () => toast.success(t("documentAdded")),
+                onError: (err) => toast.error(errorMessage(err)),
+              },
+            );
+          }}
+        />
+      </label>
+    </span>
   );
 }
 
@@ -224,6 +339,56 @@ const AGREEMENT_TONE = {
   verified: "success",
   void: "neutral",
 };
+
+/** The agreement's steps, shown with it */
+const AGREEMENT_STEPS = ["startVerification", "verify", "corrections", "sendAgain", "sendUpdate"];
+
+/**
+ * Cleany Mart step 6: an updated agreement in progress (the one in force stays until it's verified), and the Cleany
+ * Mart annex for a company that runs a shop: in force, or needed before its shops can be made active (a draft's
+ * wording waits for Cleany's approval).
+ */
+function AnnexNote({ detail }) {
+  const ta = useTranslations("partners.agreement");
+  const locale = useLocale();
+  const g = detail.agreement;
+  const shops = (detail.shops ?? []).filter((s) => s.status !== "closed");
+  const names = shops.map((s) => pickName(locale, s.nameEn, s.nameAr)).join(locale === "ar" ? "، " : ", ");
+  // The agreement waiting for its signature or Cleany's check already has the annex
+  const pending = g && g.status !== "verified" && Boolean(g.document?.annex);
+  const lines = [];
+  if (g?.update) lines.push({ tone: "brand", text: ta("updateInProgress") });
+  if (shops.length && detail.annex?.inForce) lines.push({ tone: "success", text: ta("annexInForce", { shops: names }) });
+  if (shops.length && detail.annex?.needed)
+    lines.push({
+      tone: pending ? "brand" : "warning",
+      text: ta(pending ? "annexPending" : detail.can?.sendUpdate ? "annexNeeded" : "annexNeededFirst", { shops: names }),
+    });
+  if (shops.length && detail.annex?.draft && !detail.annex?.inForce) lines.push({ tone: "warning", text: ta("annexDraft") });
+  if (!lines.length) return null;
+  return (
+    <ul className="mt-4 flex flex-col gap-2">
+      {lines.map((l) => (
+        <li
+          key={l.text}
+          className={cn(
+            "flex items-start gap-2 rounded-lg px-3 py-2 text-[13px]",
+            l.tone === "warning" && "bg-warning-soft text-warning",
+            l.tone === "success" && "bg-success-soft text-success",
+            l.tone === "brand" && "bg-brand-soft text-brand-strong",
+          )}
+        >
+          {l.tone === "warning" ? (
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+          ) : (
+            <Store className="mt-0.5 size-4 shrink-0" aria-hidden />
+          )}
+          <span>{l.text}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export function AgreementTab({ detail, actions }) {
   const t = useTranslations("partners.page");
@@ -309,14 +474,11 @@ export function AgreementTab({ detail, actions }) {
             </Quote>
           </div>
         )}
-        {actions.actions.some((x) =>
-          ["startVerification", "verify", "corrections", "sendAgain"].includes(x.key),
-        ) && (
+        <AnnexNote detail={detail} />
+        {actions.actions.some((x) => AGREEMENT_STEPS.includes(x.key)) && (
           <div className="mt-4 flex flex-wrap gap-2">
             {actions.actions
-              .filter((x) =>
-                ["startVerification", "verify", "corrections", "sendAgain"].includes(x.key),
-              )
+              .filter((x) => AGREEMENT_STEPS.includes(x.key))
               .map((x) => (
                 <Button
                   key={x.key}

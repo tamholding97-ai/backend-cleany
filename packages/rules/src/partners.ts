@@ -57,6 +57,8 @@ export const COMPANY_EVENT_KINDS = [
   "email_change_requested",
   "email_change_cancelled",
   "contact_email_changed",
+  // Cleany Mart step 6: a shop added for the company by Cleany's team
+  "shop_added",
 ] as const;
 export type CompanyEventKind = (typeof COMPANY_EVENT_KINDS)[number];
 
@@ -281,6 +283,15 @@ export interface AgreementParty {
   address: string;
 }
 
+export interface AgreementAnnex {
+  version: number;
+  /** Its wording waits for Cleany's approval (the dashboard says so to Cleany's team) */
+  draft: boolean;
+  title: Bilingual;
+  intro: Bilingual;
+  clauses: Array<{ h: Bilingual; p: Bilingual }>;
+}
+
 export interface AgreementDocument {
   version: number;
   title: Bilingual;
@@ -289,6 +300,14 @@ export interface AgreementDocument {
   signNote: Bilingual;
   /** Cleany Facility Services W.L.L.'s name and address */
   cleany: Bilingual;
+  /** Cleany Mart step 6: the Cleany Mart annex, for a company that runs a shop (absent: none) */
+  annex?: AgreementAnnex | null;
+}
+
+/** A shop in the Cleany Mart annex: its name and Cleany's fee on its products */
+export interface AgreementShop {
+  name: Bilingual;
+  commissionPct: number;
 }
 
 /** The default terms (the `fees` setting, from the partner kit's terms_default) */
@@ -313,8 +332,17 @@ const pct = (value: number) => new Intl.NumberFormat("en-US", { maximumFractionD
 /**
  * The Cleany Partnership Agreement (the partner kit's contract) with the company's values filled in, in English and
  * Arabic. `date` is the day it is signed (or, before that, today). Missing details show as a dotted line.
+ * Cleany Mart step 6: `services` null for a company that only runs a shop (the services' clauses are left out and the
+ * shop's purpose comes first); `shops` (its shops, with Cleany's fee for each) adds the Cleany Mart annex.
  */
-export function agreementDocument(input: { terms: AgreementTerms; party: AgreementParty; services: Bilingual[]; areas: Bilingual[]; date: string }): AgreementDocument {
+export function agreementDocument(input: {
+  terms: AgreementTerms;
+  party: AgreementParty;
+  services: Bilingual[] | null;
+  areas: Bilingual[];
+  date: string;
+  shops?: AgreementShop[] | null;
+}): AgreementDocument {
   const k = PARTNER_KIT.contract;
   const blank = "…………";
   const values = (lang: Lang): Record<string, string> => ({
@@ -323,7 +351,8 @@ export function agreementDocument(input: { terms: AgreementTerms; party: Agreeme
     company: input.party.legalName.trim() || blank,
     cr: input.party.crNumber.trim() || blank,
     address: input.party.address.trim() || blank,
-    services: list(input.services, lang) || blank,
+    services: list(input.services ?? [], lang) || blank,
+    shops: (input.shops ?? []).map((s) => `${lang === "ar" ? s.name.ar || s.name.en : s.name.en} (${pct(s.commissionPct)}%)`).join(lang === "ar" ? "، " : ", ") || blank,
     areas: list(input.areas, lang) || blank,
     commission: pct(input.terms.commissionPct),
     payment_days: String(input.terms.settlementDays),
@@ -334,7 +363,13 @@ export function agreementDocument(input: { terms: AgreementTerms; party: Agreeme
   const en = values("en");
   const ar = values("ar");
   const both = (b: { en: string; ar: string }) => ({ en: fill(b.en, en), ar: fill(b.ar, ar) });
-  const clauses = k.clauses as Array<{ h: Bilingual; p: Bilingual }>;
+  const all = k.clauses as Array<{ h: Bilingual; p: Bilingual; services?: boolean }>;
+  // A company that only runs a shop: no services' clauses, the shop's purpose first
+  const clauses = input.services === null ? [k.shop_purpose, ...all.filter((c) => !c.services)] : all;
+  const m = PARTNER_KIT.mart_annex;
+  const annex: AgreementAnnex | null = input.shops?.length
+    ? { version: m.version, draft: m.draft, title: { ...m.title }, intro: both(m.intro), clauses: m.clauses.map((c) => ({ h: { ...c.h }, p: both(c.p) })) }
+    : null;
   return {
     version: k.version,
     title: { ...k.title },
@@ -342,7 +377,33 @@ export function agreementDocument(input: { terms: AgreementTerms; party: Agreeme
     clauses: clauses.map((c) => ({ h: { ...c.h }, p: both(c.p) })),
     signNote: { ...(k.sign_note as Bilingual) },
     cleany: { ...PARTNER_KIT.cleany_party },
+    ...(annex ? { annex } : {}),
   };
+}
+
+/**
+ * Cleany Mart step 6: past its onboarding, a company can be sent an updated agreement (new terms, the Cleany Mart
+ * annex once it runs a shop): it keeps working under the one in force until the new one is verified, and its status
+ * doesn't move while it signs and Cleany checks it.
+ */
+export const AGREEMENT_UPDATE_FROM: readonly PartnerStatus[] = ["contract_verified", "profile_creation", "profile_review", "active"];
+export const agreementUpdate = (s: PartnerStatus) => AGREEMENT_UPDATE_FROM.includes(s);
+/** Where a company's onboarding goes once its agreement is verified: its services profile next, or (only a shop) done */
+export const afterAgreement = (offersServices: boolean): PartnerStatus => (offersServices ? "contract_verified" : "active");
+
+/**
+ * What the company reads about where it stands (the partner kit's statuses). A company that only runs a shop (Mart
+ * step 6) has no services profile: once its agreement is verified, its shop comes next.
+ */
+export function partnerStatusInfo(status: PartnerStatus, offersServices = true): Bilingual | null {
+  if (!offersServices && status === "active") {
+    return {
+      en: "Your agreement is verified. Your shop shows in the Cleany app once it's ready (a branch, products in stock and its logo) and Cleany has activated your company.",
+      ar: "تم التحقق من اتفاقيتك. يظهر متجرك في تطبيق كليني عندما يصبح جاهزًا (فرع ومنتجات متوفرة وشعاره) وبعد أن تفعّل كليني شركتك.",
+    };
+  }
+  const s = PARTNER_KIT.statuses[status];
+  return s ? { en: s.info_en, ar: s.info_ar } : null;
 }
 
 export const AGREEMENT_VERSION = PARTNER_KIT.contract.version;
@@ -536,6 +597,48 @@ export function companyNotice(kind: string, v: NoticeValues = {}): CompanyNotice
         },
         message,
         link: DOCUMENTS,
+      };
+    case "agreement_update":
+      return {
+        kind,
+        title: { en: "An updated agreement to sign", ar: "اتفاقية محدّثة بانتظار توقيعك" },
+        body: {
+          en: "Cleany sent you an updated Cleany Partnership Agreement. Read it and sign it online, from Documents & agreement; the one in force stays until Cleany verifies the new one.",
+          ar: "أرسلت لك كليني نسخة محدّثة من اتفاقية شراكة كليني. اقرأها ووقّعها إلكترونيًا من صفحة المستندات والاتفاقية، وتبقى الاتفاقية السارية معمولًا بها حتى تتحقق كليني من الجديدة.",
+        },
+        message,
+        link: DOCUMENTS,
+      };
+    case "agreement_update_verified":
+      return {
+        kind,
+        title: { en: "Your updated agreement is in force", ar: "اتفاقيتك المحدّثة سارية الآن" },
+        body: {
+          en: "Cleany verified your updated agreement: it replaces the one before. Your copy, countersigned by Cleany, is in Documents & agreement.",
+          ar: "تحققت كليني من اتفاقيتك المحدّثة، وهي تحل محل السابقة. نسختك الموقّعة من كليني متاحة في صفحة المستندات والاتفاقية.",
+        },
+        link: DOCUMENTS,
+      };
+    case "agreement_verified_shop":
+      return {
+        kind,
+        title: { en: "Your agreement is verified", ar: "تم التحقق من اتفاقيتك" },
+        body: {
+          en: "Welcome on board! For each order you accept, Cleany's fee for your shop is taken from your wallet. Your copy, countersigned by Cleany, is in Documents & agreement. Next: add the activation amount to your wallet and get your shop ready (a branch, products in stock and its logo); Cleany then activates you.",
+          ar: "أهلًا بك شريكًا في كليني! عن كل طلب تقبله تُخصم عمولة كليني الخاصة بمتجرك من محفظتك. نسختك الموقّعة من كليني متاحة في صفحة المستندات والاتفاقية. الخطوة التالية: أضف مبلغ التفعيل إلى محفظتك وجهّز متجرك (فرع ومنتجات متوفرة وشعاره)، ثم تفعّل كليني حسابك.",
+        },
+        link: GETTING_STARTED,
+      };
+    case "shop_added":
+      return {
+        kind,
+        title: { en: "Your shop is on Cleany Mart", ar: "متجرك على كليني مارت" },
+        body: {
+          en: `Cleany added your shop${v.company ? ` ${v.company.en}` : ""} to Cleany Mart. Add its branches, products and logo from Shop; Cleany makes it live once it's ready.`,
+          ar: `أضافت كليني متجرك${v.company ? ` ${v.company.ar || v.company.en}` : ""} إلى كليني مارت. أضف فروعه ومنتجاته وشعاره من صفحة المتجر، وتنشره كليني عند اكتماله.`,
+        },
+        message,
+        link: { path: "/company/shop", label: { en: "Open your shop", ar: "فتح المتجر" } },
       };
     case "agreement_verified":
       return {

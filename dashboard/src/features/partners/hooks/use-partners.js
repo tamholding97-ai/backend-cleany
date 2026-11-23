@@ -57,6 +57,14 @@ export const useChangeEmail = () => useCompanyChange(partnersService.changeEmail
 export const useCancelEmailChange = () => useCompanyChange(partnersService.cancelEmailChange);
 export const useResendInvite = () => useCompanyChange(partnersService.resendInvite);
 
+/** Cleany Mart step 6: a document the team adds ({ id, kind, file }) or removes ({ id, documentId }); the page and its timeline refresh */
+function useDocumentChange(mutationFn) {
+  const refresh = useRefresh();
+  return useMutation({ mutationFn, onSuccess: (_, variables) => refresh([[...KEYS.company, variables.id], [...KEYS.timeline, variables.id]]) });
+}
+export const useAddDocument = () => useDocumentChange(partnersService.addDocument);
+export const useRemoveDocument = () => useDocumentChange(partnersService.removeDocument);
+
 /** Add company: the new company's page comes back, and the lists show it */
 export function useAddCompany() {
   const queryClient = useQueryClient();

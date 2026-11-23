@@ -32,6 +32,8 @@ INSERT INTO cleany_permissions VALUES
   ('shop.view',              'shop',      'View the shop',                                             'عرض المتجر',                                                 450),
   ('shop.manage',            'shop',      'Manage products, stock and delivery',                       'إدارة المنتجات والمخزون والتوصيل',                           460),
   ('shopOrders.manage',      'shop',      'Handle shop orders',                                        'متابعة طلبات المتجر',                                        470),
+  -- Cleany Mart step 6: adding a shop with a new company (it skips the application): the Super Admin only at first
+  ('shop.add',               'shop',      'Add shops with a new company',                              'إضافة متاجر مع شركة جديدة',                                  480),
   -- Customer app
   ('appContent.manage',      'content',   'Edit the app''s Home, pop-up, offers and news',             'تعديل الرئيسية في التطبيق والنافذة المنبثقة والعروض والأخبار', 500),
   -- Website
@@ -50,6 +52,7 @@ WITH added AS (
 )
 INSERT INTO role_permissions (role_id, permission_key)
 SELECT r.id, a.key FROM added a JOIN roles r ON r.key IN ('super_admin', 'admin')
+ WHERE NOT (a.key = 'shop.add' AND r.key = 'admin')
 ON CONFLICT DO NOTHING;
 
 -- Existing ones: names and order refreshed

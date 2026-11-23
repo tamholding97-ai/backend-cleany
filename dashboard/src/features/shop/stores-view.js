@@ -26,6 +26,7 @@ import { savePicture } from "@/services/attachments.service";
 import { shopService } from "@/services/shop.service";
 import { CategoriesDialog } from "./mart-categories";
 import { BranchesDialog, STATUS_TONE, StoreStatusDialog } from "./mart-dialogs";
+import { branchBody, companyBody, companyErrors, EMPTY_BRANCH, EMPTY_COMPANY, FirstBranchFields, NEW_COMPANY, NewCompanyFields, uploadDocuments } from "./new-shop-company";
 
 // Cleany Shop -> Shops (C170): the shops in the app's Shop tab, in the order shown. Cleany's own shop and partner
 // shops such as Lulu, each run by one partner company: it accepts the shop's orders and delivers them with its own
@@ -33,6 +34,7 @@ import { BranchesDialog, STATUS_TONE, StoreStatusDialog } from "./mart-dialogs";
 // Cleany Mart (step 1): each shop's status is Cleany's to set (setup -> active once it's ready -> suspended or closed,
 // with a reason its company sees), and its branches (mart-dialogs.js) and own categories (mart-categories.js: step 3,
 // each shop's own; Cleany's team can hide a partner shop's category from the app) are kept here too.
+// Mart step 6: Add shop can add its company too (the super admin: shop.add; new-shop-company.js), and its first branch.
 
 /** The Dashboard API's Mart calls, for the shared dialogs */
 const martApi = { key: "shop", ...shopService };
@@ -174,6 +176,8 @@ function StoreDialog({ item, onClose }) {
   const errorMessage = useErrorMessage();
   const queryClient = useQueryClient();
   const [confirm, confirmDialog] = useConfirm();
+  const { can } = useAuth();
+  const tn = useTranslations("shop.stores.newCompany");
   const cleany = item?.cleany ?? false;
   const companies = useQuery({ queryKey: ["shop", "store-companies"], queryFn: shopService.storeCompanies, enabled: !cleany });
   const [v, setV] = useState(() => ({
@@ -200,6 +204,12 @@ function StoreDialog({ item, onClose }) {
   }));
   const [logo, setLogo] = useState({});
   const [cover, setCover] = useState({});
+  const [company, setCompany] = useState(EMPTY_COMPANY);
+  const [files, setFiles] = useState({});
+  const [branch, setBranch] = useState(EMPTY_BRANCH);
+  const [errors, setErrors] = useState({});
+  const mayAddCompany = !item && can("shop.add");
+  const newCompany = !item && !cleany && v.companyId === NEW_COMPANY;
   const set = (k) => (e) => setV((x) => ({ ...x, [k]: e.target.value }));
   const done = (message) => {
     toast.success(message);
@@ -226,23 +236,41 @@ function StoreDialog({ item, onClose }) {
         sortOrder: Number(v.sortOrder) || 0,
         reviewProducts: v.reviewProducts,
         bigBrand: v.bigBrand,
-        ...(cleany ? {} : { companyId: v.companyId, ...(v.commissionPct.trim() === "" ? {} : { commissionPct: Number(v.commissionPct) }) }),
+        ...(cleany
+          ? {}
+          : { ...(newCompany ? { company: companyBody(company) } : { companyId: v.companyId }), ...(v.commissionPct.trim() === "" ? {} : { commissionPct: Number(v.commissionPct) }) }),
       };
-      const saved = item ? await shopService.saveStore({ key: item.key, ...body }) : await shopService.createStore({ key: v.key.trim().toLowerCase(), ...body });
+      const first = item || cleany ? undefined : branchBody(branch);
+      const saved = item
+        ? await shopService.saveStore({ key: item.key, ...body })
+        : await shopService.createStore({ key: v.key.trim().toLowerCase(), ...body, ...(first ? { branch: first } : {}) });
       await savePicture({ ownerType: "shop_store", ownerId: saved.uuid, purpose: "logo", current: item?.logo ?? null, choice: logo });
       await savePicture({ ownerType: "shop_store", ownerId: saved.uuid, purpose: "cover", current: item?.cover ?? null, choice: cover });
-      return saved;
+      // The new company's documents, once it exists (the shop stays added when one fails: add it from the company's page)
+      const failed = newCompany && saved.company ? await uploadDocuments(saved.company.id, files) : [];
+      return { saved, failed };
     },
-    onSuccess: () => done(t(item ? "saved" : "added")),
+    onSuccess: ({ failed }) => {
+      if (failed.length) toast.error(tn("documentsFailed", { message: errorMessage(failed[0].error) }));
+      done(newCompany ? tn("added") : t(item ? "saved" : "added"));
+    },
     onError: (err) => toast.error(errorMessage(err)),
   });
+  const submit = () => {
+    if (newCompany) {
+      const e = companyErrors(company, tn);
+      setErrors(e);
+      if (Object.keys(e).length) return;
+    }
+    save.mutate();
+  };
   const remove = useMutation({ mutationFn: () => shopService.removeStore(item.key), onSuccess: () => done(t("deleted")), onError: (err) => toast.error(errorMessage(err)) });
   const ready = v.nameEn.trim() && (cleany || v.companyId) && (item || /^[a-z][a-z0-9-]{1,39}$/.test(v.key.trim().toLowerCase()));
   const companyLocked = Boolean(item && item.orders > 0);
 
   return (
     <Dialog open onClose={onClose} title={item ? t("editTitle") : t("addTitle")} closeLabel={tc("close")} wide>
-      <form noValidate className="flex flex-col gap-4" onSubmit={(e) => (e.preventDefault(), ready && save.mutate())}>
+      <form noValidate className="flex flex-col gap-4" onSubmit={(e) => (e.preventDefault(), ready && submit())}>
         <div className="grid gap-4 md:grid-cols-[auto_minmax(0,1fr)]">
           <ImagePicker label={t("logo")} hint={t("logoHint")} current={item?.logo ?? null} value={logo} onChange={setLogo} aspect="aspect-square" width="w-32" />
           <ImagePicker label={t("cover")} hint={t("coverHint")} current={item?.cover ?? null} value={cover} onChange={setCover} aspect="aspect-[3/1]" width="w-full" />
@@ -257,6 +285,7 @@ function StoreDialog({ item, onClose }) {
             ) : (
               <Select id="st-co" value={v.companyId} onChange={set("companyId")} disabled={companyLocked}>
                 <option value="">{t("chooseCompany")}</option>
+                {mayAddCompany && <option value={NEW_COMPANY}>{tn("option")}</option>}
                 {(companies.data ?? []).map((c) => (
                   <option key={c.id} value={c.id}>
                     {pick(locale, c.nameEn, c.nameAr)}
@@ -290,6 +319,7 @@ function StoreDialog({ item, onClose }) {
             <Input id="st-par" maxLength={40} value={v.promoAr} onChange={set("promoAr")} dir="rtl" />
           </Field>
         </div>
+        {newCompany && <NewCompanyFields value={company} onChange={setCompany} errors={errors} files={files} onFiles={setFiles} />}
         <div className="grid gap-3 sm:grid-cols-4">
           <Field label={t("etaMin")} htmlFor="st-emin" hint={t("etaHint")}>
             <Input id="st-emin" type="number" min="0" max="1440" inputMode="numeric" value={v.etaMin} onChange={set("etaMin")} />
@@ -343,6 +373,7 @@ function StoreDialog({ item, onClose }) {
             </span>
           </div>
         )}
+        {!item && !cleany && <FirstBranchFields value={branch} onChange={setBranch} />}
         {!item && <p className="text-muted text-[13px]">{tm("startsInSetup")}</p>}
         <div className="flex flex-wrap items-center justify-end gap-2">
           {item && !cleany && (

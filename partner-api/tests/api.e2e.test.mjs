@@ -479,7 +479,7 @@ describe("the partner program, from the website's application to an active partn
     assert.equal(o.categories.length, 11);
     assert.ok(o.categories.some((c) => c.key === "residential_cleaning" && c.nameAr));
     assert.ok(o.areas.some((a) => a.key === "lusail"));
-    assert.deepEqual(o.documents.map((d) => d.kind), ["cr", "profile", "license", "other"]);
+    assert.deepEqual(o.documents.map((d) => d.kind), ["cr", "trade", "profile", "license", "other"], "the trade licence too (Mart step 6)");
     assert.equal(o.documents.some((d) => d.required), false, "every document is optional");
     assert.equal(o.upload.maxMb, 10);
   });
@@ -1227,10 +1227,10 @@ describe("[m1] Cleany Mart: a new partner shop in setup, its branches and own ca
       // A count from the stock as it is now
       assert.equal(data(await call("POST", `/api/v1/shop/products/${mop.id}/stock`, { token: marjan, body: { reason: "count", qty: 7 } })).stock, 7);
       expectError(await call("POST", `/api/v1/shop/products/${mop.id}/stock`, { token: marjan, body: { reason: "count", qty: 7 } }), 400, "NO_CHANGE");
-      // Cleany can't make it active yet (Marjan isn't onboarded, no logo); suspending it tells the company why
+      // Cleany can't make it active yet (Marjan isn't onboarded, no logo, the Cleany Mart annex not signed); suspending it tells the company why
       const early = await team("PATCH", `/api/v1/shop/stores/${key}`, { token: admin, body: { status: "active" } });
       expectError(early, 400, "STORE_NOT_READY");
-      assert.deepEqual(early.body.details.missing.sort(), ["company", "logo"]);
+      assert.deepEqual(early.body.details.missing.sort(), ["annex", "company", "logo"]);
       data(await team("PATCH", `/api/v1/shop/stores/${key}`, { token: admin, body: { status: "suspended", statusReason: "E2E: waiting for the contract" } }));
       const after = data(await call("GET", "/api/v1/shop/stores", { token: marjan })).find((s) => s.key === key);
       assert.deepEqual([after.status, after.statusReason], ["suspended", "E2E: waiting for the contract"]);
@@ -1539,6 +1539,115 @@ describe("[m5] Cleany Mart: who does what (roles, by branch), the Team app's inv
     } finally {
       data(await call("PATCH", "/api/v1/shop/stores/sidra-mart", { token: owner, body: { promoEn: before.promoEn, promoAr: before.promoAr, tagsEn: before.tagsEn, minOrder: before.minOrder } }));
     }
+  });
+});
+
+describe("[m6] Cleany Mart: a shop added with a new company (only a shop), its agreement with the annex; a cleaning partner's updated agreement", () => {
+  let admin = null;
+  const asTeam = async (method, path, body) => data(await team(method, path, { token: admin, body }));
+  before(async () => {
+    if (!ADMIN.password) return;
+    admin = (await team("POST", "/api/v1/auth/login", { body: ADMIN })).body.data?.accessToken ?? null;
+  });
+  const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Qatar" });
+  const bell = async (token) => data(await call("GET", "/api/v1/notices", { token, headers: { "X-Client": "dashboard" } })).notices;
+  const signBody = (who, legalName) => ({
+    signatoryName: who,
+    signatoryTitle: "Owner",
+    legalName,
+    crNumber: "154321",
+    address: "Old Airport Road, Building 2, Doha",
+    bankName: "Qatar National Bank",
+    accountName: legalName,
+    iban: "QA78 QNBA 0000 0000 0123 4567 8901 2",
+    swift: "QNBAQAQA",
+    signature: `data:image/png;base64,${png(320, 120).toString("base64")}`,
+    accept: true,
+  });
+  const checks = { checks: { details: true, bank: true, signature: true } };
+
+  test("the super admin adds a shop with its company: the owner's welcome, an agreement with the annex and no services, verified: done", async (t) => {
+    if (!admin) return t.skip("set DASHBOARD_API_URL, ADMIN_EMAIL and ADMIN_PASSWORD to add the shop");
+    const stamp = Date.now().toString(36);
+    const key = `e2e-m6-${stamp}`;
+    const email = `m6.${stamp}@example.com`;
+    const since = mails.length;
+    const made = data(
+      await team("POST", "/api/v1/shop/stores", {
+        token: admin,
+        body: {
+          key,
+          nameEn: "E2E Corner Shop",
+          nameAr: "متجر الزاوية",
+          commissionPct: 9,
+          company: { legalName: "E2E Corner Trading W.L.L.", nameEn: "E2E Corner Trading", contactName: "Omar Test", contactPhone: "+974 5512 3456", contactEmail: email, lang: "en", message: "Glad to have your shop." },
+          branch: { nameEn: "Main branch", area: "old_airport", phone: "+974 4455 0000" },
+        },
+      }),
+      201,
+    );
+    const companyId = made.company.id;
+    try {
+      assert.deepEqual([made.status, made.commissionPct], ["setup", 9]);
+      assert.ok(made.readiness.missing.includes("annex") && !made.readiness.missing.includes("branch"), "its first branch came with it; the annex is to sign");
+      // The owner's welcome email: its first login
+      const mail = await latestMailTo(email, /accept-invite\?token=/, since);
+      assert.match(mail.text, /Glad to have your shop\./);
+      const owner = data(await call("POST", "/api/v1/auth/accept-invite", { body: { token: tokenIn(mail), name: "Omar Test", password: "shine2026" } })).accessToken;
+      let me = data(await call("GET", "/api/v1/me", { token: owner }));
+      assert.deepEqual([me.company.offersServices, me.company.partnerStatus, me.company.shop, me.user.can.bookings, me.user.can.catalogue], [false, "approved", true, false, true]);
+      const kinds = (await bell(owner)).map((n) => n.kind);
+      assert.ok(kinds.includes("shop_added") && kinds.includes("approved"), kinds.join());
+      // Its agreement: its shop's purpose instead of the services, and the Cleany Mart annex with Cleany's fee
+      await asTeam("POST", `/api/v1/companies/${companyId}/agreement`, { commissionPct: 9, settlementDays: 7, noticeDays: 30, termMonths: 12, startDate: today() });
+      const view = data(await call("GET", "/api/v1/agreement", { token: owner })).agreement;
+      assert.deepEqual([view.status, view.update, view.canSign], ["sent", false, true]);
+      assert.match(view.document.clauses[0].p.en, /Cleany Mart/);
+      assert.ok(!view.document.clauses.some((c) => c.h.en === "Services and areas"), "no cleaning services");
+      assert.match(view.document.annex.intro.en, /E2E Corner Shop \(9%\)/);
+      const signed = data(await call("POST", "/api/v1/agreement/sign", { token: owner, body: signBody("Omar Test", "E2E Corner Trading W.L.L.") }));
+      assert.deepEqual([signed.partnerStatus, signed.agreement.status, Boolean(signed.agreement.document.annex)], ["contract_submitted", "signed", true]);
+      // Verified: only a shop, so no profile to build
+      const verified = await asTeam("POST", `/api/v1/companies/${companyId}/agreement/verify`, checks);
+      assert.deepEqual([verified.company.partnerStatus, verified.annex.inForce, verified.annex.needed, verified.company.commissionPct], ["active", true, false, 9]);
+      assert.equal((await bell(owner))[0].kind, "agreement_verified_shop");
+      me = data(await call("GET", "/api/v1/me", { token: owner }));
+      assert.deepEqual([me.checklist.agreement, me.checklist.activated, me.visible], [true, false, false]);
+      assert.match(data(await call("GET", "/api/v1/application", { token: owner })).info.en, /Your shop shows in the Cleany app/);
+      const shop = data(await team("GET", `/api/v1/shop/stores/${key}`, { token: admin }));
+      assert.deepEqual([shop.readiness.checks.annex, shop.readiness.checks.company], [true, false], "the annex is in force; Cleany activates the company next");
+    } finally {
+      data(await team("DELETE", `/api/v1/shop/stores/${key}`, { token: admin }));
+    }
+  });
+
+  test("a cleaning partner that runs a shop (Sidra) signs an updated agreement with the annex: its status stays, the one in force stays until verified", async (t) => {
+    if (!admin) return t.skip("set DASHBOARD_API_URL, ADMIN_EMAIL and ADMIN_PASSWORD to send the agreement");
+    const sidraId = "5a1d0000-0000-4000-8000-000000000001";
+    const owner = await signIn("ops@sidra.qa");
+    const before = await asTeam("GET", `/api/v1/companies/${sidraId}`);
+    assert.deepEqual([before.annex.needed, before.annex.inForce, before.can.sendUpdate, before.can.sendAgreement], [true, false, true, false]);
+    const status = before.company.partnerStatus;
+    const terms = { commissionPct: before.company.commissionPct, settlementDays: before.company.settlementDays, noticeDays: 30, termMonths: 12, startDate: today() };
+    const sent = await asTeam("POST", `/api/v1/companies/${sidraId}/agreement`, terms);
+    assert.deepEqual([sent.company.partnerStatus, sent.agreement.status, sent.agreement.update], [status, "sent", true]);
+    assert.equal((await bell(owner))[0].kind, "agreement_update");
+    const view = data(await call("GET", "/api/v1/agreement", { token: owner }));
+    assert.deepEqual([view.partnerStatus, view.agreement.status, view.agreement.update, view.agreement.canSign], [status, "sent", true, true]);
+    assert.match(view.agreement.document.annex.intro.en, /Sidra Mart/);
+    assert.ok(view.agreement.document.clauses.some((c) => c.h.en === "Services and areas"), "a cleaning partner keeps its services");
+    assert.ok(view.history.some((h) => h.status === "verified"), "the one in force is still there");
+    const signed = data(await call("POST", "/api/v1/agreement/sign", { token: owner, body: signBody("Hamad Al Kuwari", "Sidra Cleaning Services W.L.L.") }));
+    assert.deepEqual([signed.partnerStatus, signed.agreement.status, signed.agreement.update], [status, "signed", true]);
+    const waiting = await asTeam("GET", `/api/v1/companies/${sidraId}`);
+    assert.deepEqual([waiting.can.verify, waiting.can.corrections, waiting.can.sendUpdate, waiting.annex.inForce], [true, true, false, false]);
+    expectError(await team("POST", `/api/v1/companies/${sidraId}/agreement`, { token: admin, body: terms }), 400, "WRONG_STEP");
+    const verified = await asTeam("POST", `/api/v1/companies/${sidraId}/agreement/verify`, checks);
+    assert.deepEqual([verified.company.partnerStatus, verified.agreement.status, verified.annex.inForce, verified.annex.needed], [status, "verified", true, false]);
+    assert.ok(!verified.agreementHistory.some((h) => h.status === "verified"), "the one before no longer stands");
+    assert.equal((await bell(owner))[0].kind, "agreement_update_verified");
+    const shop = data(await team("GET", "/api/v1/shop/stores/sidra-mart", { token: admin }));
+    assert.equal(shop.readiness.checks.annex, true);
   });
 });
 

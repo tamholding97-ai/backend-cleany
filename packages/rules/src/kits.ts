@@ -105,7 +105,9 @@ export interface PartnerKit {
   terms_default: { commission_pct: number; payment_days: number; notice_days: number; term_months: number };
   team: { email: string; phone: string };
   cleany_party: Bilingual;
-  contract: { version: number; title: Bilingual; parties: Bilingual; clauses: unknown[]; sign_note: unknown };
+  contract: { version: number; title: Bilingual; parties: Bilingual; clauses: unknown[]; sign_note: unknown; shop_purpose: { h: Bilingual; p: Bilingual } };
+  /** Cleany Mart step 6: the annex a company that runs a shop signs with its agreement (`draft`: its wording waits for Cleany's approval) */
+  mart_annex: { version: number; draft: boolean; title: Bilingual; intro: Bilingual; clauses: Array<{ h: Bilingual; p: Bilingual }> };
 }
 
 export const BOOKING_KIT = bookingKitJson as unknown as BookingKit;

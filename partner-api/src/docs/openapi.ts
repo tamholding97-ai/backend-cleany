@@ -243,6 +243,7 @@ const ME_EXAMPLE = {
     commissionPct: 15,
     settlementDays: 14,
     profileStatus: "published",
+    offersServices: true,
     balance: 814.42,
   },
   checklist: { applied: true, documents: true, agreement: true, funded: true, activated: true, suspended: false, declined: false, ready: false, balance: 814.42, activationAmount: 500, needed: 0 },
@@ -631,7 +632,7 @@ const ROUTES: RouteDoc[] = [
     access: "signedIn",
     summary: "The login, its company, the activation checklist and whether customers can see it",
     description:
-      "`checklist`: applied · documents (approved) · agreement (verified) · funded (the activation amount in the wallet) · activated (by Cleany); `ready` when only Cleany's Activate is left; `needed` is what's missing in the wallet. `visible`: published, active and a balance above zero. `company.shop`: true for a company that runs a shop on Cleany (Cleany's own company; a partner shop's, C170): its /shop/orders and the deliveries; false otherwise (those answer `NO_SHOP`). `company.stores`: its shops `{ id, nameEn, nameAr, active }`.",
+      "`checklist`: applied · documents (approved) · agreement (verified) · funded (the activation amount in the wallet) · activated (by Cleany); `ready` when only Cleany's Activate is left; `needed` is what's missing in the wallet. `visible`: published, active and a balance above zero. `company.shop`: true for a company that runs a shop on Cleany (Cleany's own company; a partner shop's, C170): its /shop/orders and the deliveries; false otherwise (those answer `NO_SHOP`). `company.stores`: its shops `{ id, nameEn, nameAr, active }`. `company.offersServices` (Cleany Mart step 6): false for a company that only runs a shop: no bookings, schedule, hours, services, profile or reviews (`user.can.bookings` false), `visible` once one of its shops is live.",
     example: ME_EXAMPLE,
   },
   {
@@ -857,7 +858,8 @@ const ROUTES: RouteDoc[] = [
     tag: "Agreement",
     access: "signedIn",
     summary: "The Cleany Partnership Agreement: its terms, the text in English and Arabic with the company's values, and its status",
-    description: "`agreement` is null until Cleany sends it. `status`: sent (to sign) · signed (Cleany checks it) · corrections (sign again: see `corrections.note`) · verified (in force). Before signing, `details` hold the application's values to check.",
+    description:
+      "`agreement` is null until Cleany sends it. `status`: sent (to sign) · signed (Cleany checks it) · corrections (sign again: see `corrections.note`) · verified (in force). Before signing, `details` hold the application's values to check. Cleany Mart step 6: a company that runs a shop signs the Cleany Mart annex with it (`document.annex`: its title, intro and clauses; its shops and Cleany's fee on each); one that only runs a shop has its shop's purpose instead of the services clauses. `update`: an updated agreement for a company whose agreement is in force (the annex for a shop added later, new terms): it's signed the same way, and the one in force (in `history` once replaced) stays until Cleany verifies the new one.",
     example: {
       partnerStatus: "contract_sent",
       agreement: {
@@ -866,8 +868,15 @@ const ROUTES: RouteDoc[] = [
         terms: { commissionPct: 15, settlementDays: 14, noticeDays: 30, termMonths: 12, startDate: "2026-11-17" },
         message: "Welcome to Cleany!",
         details: { signatoryName: "Sara Al Mannai", signatoryTitle: "Owner", legalName: "Marjan Cleaning Services W.L.L.", crNumber: "187654", address: "Old Airport Road, Doha", bankName: "", accountName: "", iban: "", swift: "" },
-        document: { version: 1, title: { en: "Cleany Partnership Agreement", ar: "اتفاقية شراكة كليني" }, parties: { en: "This agreement is made on…", ar: "…" }, clauses: [{ h: { en: "Purpose", ar: "الغرض" }, p: { en: "…", ar: "…" } }] },
+        document: {
+          version: 1,
+          title: { en: "Cleany Partnership Agreement", ar: "اتفاقية شراكة كليني" },
+          parties: { en: "This agreement is made on…", ar: "…" },
+          clauses: [{ h: { en: "Purpose", ar: "الغرض" }, p: { en: "…", ar: "…" } }],
+          annex: { title: { en: "Annex: Cleany Mart", ar: "ملحق: كليني مارت" }, intro: { en: "This annex covers the Partner's shop on Cleany Mart: Marjan Mart (12%).", ar: "…" }, clauses: [{ h: { en: "Products", ar: "المنتجات" }, p: { en: "…", ar: "…" } }] },
+        },
         canSign: true,
+        update: false,
       },
       history: [],
     },
@@ -903,7 +912,8 @@ const ROUTES: RouteDoc[] = [
       signature: "data:image/png;base64,iVBORw0KGgo…",
       accept: true,
     },
-    description: "What was signed is kept as it was, with a SHA-256 of the text, the details and the signature, who signed, when and from where. Cleany's team then verifies it or asks for corrections.",
+    description:
+      "What was signed is kept as it was, with a SHA-256 of the text, the details and the signature, who signed, when and from where. Cleany's team then verifies it or asks for corrections. An updated agreement (Cleany Mart step 6: `update`) is signed the same way; the company's status stays and the agreement in force stays until Cleany verifies it.",
     example: "the same as GET /agreement, status signed",
     errors: [
       ["IBAN_INVALID", "Not a Qatari IBAN (29 characters, QA…, a correct checksum)"],
