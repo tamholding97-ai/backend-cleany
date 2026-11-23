@@ -306,6 +306,8 @@ interface ImportContext {
   /** A shop that reviews new products: the ones created wait for Cleany */
   reviewNew: boolean;
   by: { userId?: string | null; companyUserId?: string | null };
+  /** Applied: each product made or changed (the change log), with the stock counted for it */
+  touched?: Array<{ id: string; created: boolean; stock: number | null }>;
 }
 export interface ImportRow {
   line: number;
@@ -524,6 +526,7 @@ export async function importProducts(tx: Queryable, file: Buffer, ctx: ImportCon
       groups.set(v.group, g);
       await tx.query(`UPDATE shop_products SET group_id = $2 WHERE id = ANY($1::uuid[])`, [[id, g], g]);
     }
+    ctx.touched?.push({ id, created: !v.existingId, stock: v.stock });
   }
   return { applied: true, summary, rows: report };
 }

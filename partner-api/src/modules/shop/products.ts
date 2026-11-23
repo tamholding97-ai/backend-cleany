@@ -16,8 +16,10 @@ import {
   siblingsOf,
   type MartProductRow,
 } from "@cleany/server/mart-products";
+import { productSnapshots } from "@cleany/server/change-log";
 import { adjustStock, branchStocks } from "@cleany/server/shop";
 import { env } from "@/config/env";
+import { logged, snap } from "@/lib/change-log";
 import { db, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { created, ok } from "@/lib/response";
@@ -323,6 +325,7 @@ export const createRoute = route(async ({ req, user }) => {
     if (b.stock > 0) await adjustStock(tx, row!.id, "received", b.stock, { note: "Opening stock", companyUserId: user.id, branchId: b.branch ?? null });
     return row!.id;
   });
+  await logged(req, user, { action: "shop_product.create", entityType: "shop_product", entityId: id, after: await snap("shop_product", id), facts: { stock: b.stock || null } });
   return created(await full(user, id));
 }, shopOnly);
 
@@ -331,6 +334,7 @@ export const createRoute = route(async ({ req, user }) => {
 export const updateRoute = route<{ id: string }>(async ({ req, params, user }) => {
   const b = await parseBody(req, patchBody);
   const cur = await one(user, params.id);
+  const before = await snap("shop_product", cur.id);
   await checkSku(db, cur.store.key, b.sku, cur.id);
   if (b.category !== undefined) await checkCategory(db, cur.store.key, b.category);
   const category = b.category ?? cur.category.key;
@@ -365,16 +369,26 @@ export const updateRoute = route<{ id: string }>(async ({ req, params, user }) =
     if (set.length) await tx.query(`UPDATE shop_products SET ${set.map(([c], i) => `${c} = $${i + 2}`).join(", ")} WHERE id = $1`, [cur.id, ...set.map(([, v]) => v)]);
     if (b.leaveGroup) await leaveGroup(tx, cur.id);
   });
+  await logged(req, user, {
+    action: "shop_product.update",
+    entityType: "shop_product",
+    entityId: cur.id,
+    before,
+    after: await snap("shop_product", cur.id),
+    facts: b.leaveGroup ? { sizes: { en: "No longer a size of the others", ar: "لم يعد من أحجام المنتج الأخرى" } } : undefined,
+  });
   return ok(await full(user, cur.id));
 }, shopOnly);
 
 // DELETE /api/v1/shop/products/:id -> { ok } (gone from the app and the baskets; kept on the orders that have it)
-export const removeRoute = route<{ id: string }>(async ({ params, user }) => {
+export const removeRoute = route<{ id: string }>(async ({ req, params, user }) => {
   const cur = await one(user, params.id);
+  const before = await snap("shop_product", cur.id);
   await withTransaction(async (tx) => {
     await tx.query(`UPDATE shop_products SET deleted_at = now(), is_active = false WHERE id = $1`, [cur.id]);
     await tx.query(`DELETE FROM shop_cart_lines WHERE product_id = $1`, [cur.id]);
   });
+  await logged(req, user, { action: "shop_product.delete", entityType: "shop_product", entityId: cur.id, before });
   return ok({ ok: true });
 }, shopOnly);
 
@@ -397,7 +411,17 @@ export const stockRoute = route<{ id: string }>(async ({ req, params, user }) =>
   }
   const cur = await one(user, params.id);
   await withTransaction((tx) => adjustStock(tx, cur.id, b.reason, b.qty, { note: b.note || null, companyUserId: user.id, branchId: b.branch ?? null }));
-  return ok(await full(user, cur.id));
+  const after = await full(user, cur.id);
+  const branch = b.branch ? after.branches.find((x) => x.id === b.branch) : null;
+  await logged(req, user, {
+    action: "shop_product.stock",
+    entityType: "shop_product",
+    entityId: cur.id,
+    subject: await snap("shop_product", cur.id),
+    changes: { stock: [cur.stock, after.stock] },
+    facts: { reason: b.reason, qty: b.qty, note: b.note || null, branch: branch ? { en: branch.nameEn, ar: branch.nameAr } : null },
+  });
+  return ok(after);
 }, shopOnly);
 
 // POST /api/v1/shop/products/:id/gallery (multipart: file; JPG, PNG or WebP) -> the product (one more photo, up to 5) · TOO_MANY_PHOTOS
@@ -408,14 +432,16 @@ export const addGalleryRoute = route<{ id: string }>(async ({ req, params, user 
   const file = formFile(form);
   const body = Buffer.from(await file.arrayBuffer());
   await withTransaction((tx) => savePicture(tx, body, { ownerType: "shop_product", ownerId: cur.id, purpose: "gallery", originalName: file.name, user }, "shop"));
+  await logged(req, user, { action: "shop_product.gallery_add", entityType: "shop_product", entityId: cur.id, subject: await snap("shop_product", cur.id), facts: { file: file.name } });
   return ok(await full(user, cur.id));
 }, shopOnly);
 
 // DELETE /api/v1/shop/products/:id/gallery/:photoId -> the product · PICTURE_NOT_FOUND
-export const removeGalleryRoute = route<{ id: string; photoId: string }>(async ({ params, user }) => {
+export const removeGalleryRoute = route<{ id: string; photoId: string }>(async ({ req, params, user }) => {
   const cur = await one(user, params.id);
   if (!cur.gallery.some((g) => g.id === params.photoId)) throw new AppError("PICTURE_NOT_FOUND", "There's no such photo");
   await queryOne(`UPDATE attachments SET status = 'removed', removed_at = now() WHERE id = $1 AND owner_id = $2 AND purpose = 'gallery'`, [params.photoId, cur.id]);
+  await logged(req, user, { action: "shop_product.gallery_remove", entityType: "shop_product", entityId: cur.id, subject: await snap("shop_product", cur.id) });
   return ok(await full(user, cur.id));
 }, shopOnly);
 
@@ -448,7 +474,30 @@ export const importRoute = route(async ({ req, user }) => {
   const file = formFile(form);
   const body = Buffer.from(await file.arrayBuffer());
   const ctx = { storeKey: store.key, reviewNew: store.review_products, by: { companyUserId: user.id } };
-  const result = q.apply === "true" ? await withTransaction((tx) => importProducts(tx, body, ctx, true)) : await importProducts(db, body, ctx, false);
+  if (q.apply !== "true") return ok({ store: store.key, ...(await importProducts(db, body, ctx, false)) });
+  // The change log: each product made or changed, against how it was (the ones it can change have an SKU)
+  const before = await productSnapshots(db, (await queryRows<{ id: string }>(`SELECT id FROM shop_products WHERE store_key = $1 AND sku <> '' AND deleted_at IS NULL`, [store.key])).map((r) => r.id));
+  const touched: Array<{ id: string; created: boolean; stock: number | null }> = [];
+  const result = await withTransaction((tx) => importProducts(tx, body, { ...ctx, touched }, true));
+  const after = await productSnapshots(db, touched.map((t) => t.id));
+  for (const t of touched) {
+    await logged(req, user, {
+      action: t.created ? "shop_product.create" : "shop_product.update",
+      entityType: "shop_product",
+      entityId: t.id,
+      before: t.created ? null : (before.get(t.id) ?? null),
+      after: after.get(t.id) ?? null,
+      facts: { stock: t.stock },
+    });
+  }
+  const s = result.summary;
+  await logged(req, user, {
+    action: "shop_product.import",
+    entityType: "shop_store",
+    entityId: store.key,
+    subject: await snap("shop_store", store.key),
+    facts: { file: file.name, rows: { en: `${s.create} new, ${s.update} changed, ${s.errors} left out`, ar: `${s.create} جديد، ${s.update} معدّل، ${s.errors} مستبعد` } },
+  });
   return ok({ store: store.key, ...result });
 }, shopOnly);
 
@@ -462,13 +511,15 @@ export const uploadPhotoRoute = route<{ id: string }>(async ({ req, params, user
     await removeCurrent(tx, "shop_product", cur.id, "photo");
     await savePicture(tx, body, { ownerType: "shop_product", ownerId: cur.id, purpose: "photo", originalName: file.name, user }, "shop");
   });
+  await logged(req, user, { action: "shop_product.photo", entityType: "shop_product", entityId: cur.id, subject: await snap("shop_product", cur.id), facts: { file: file.name } });
   return ok(await one(user, cur.id));
 }, shopOnly);
 
 // DELETE /api/v1/shop/products/:id/photo -> the product
-export const removePhotoRoute = route<{ id: string }>(async ({ params, user }) => {
+export const removePhotoRoute = route<{ id: string }>(async ({ req, params, user }) => {
   const cur = await one(user, params.id);
   if (!cur.photo) throw new AppError("PICTURE_NOT_FOUND", "There's no photo to remove");
   await removeCurrent(db, "shop_product", cur.id, "photo");
+  await logged(req, user, { action: "shop_product.photo_remove", entityType: "shop_product", entityId: cur.id, subject: await snap("shop_product", cur.id) });
   return ok(await one(user, cur.id));
 }, shopOnly);

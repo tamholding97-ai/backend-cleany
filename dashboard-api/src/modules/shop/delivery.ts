@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { CLEANY_STORE } from "@cleany/rules/shop";
-import { loadShopSettings, saveShopSettings, settingsSummary, shopSettingsBody } from "@cleany/server/shop-profile";
-import { audit } from "@/lib/audit";
+import { loadShopSettings, saveShopSettings, shopSettingsBody } from "@cleany/server/shop-profile";
+import { audit, snap } from "@/lib/audit";
 import { db, queryOne, queryRows } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { created, ok } from "@/lib/response";
@@ -37,13 +37,9 @@ export const saveSettingsRoute = route(
     const { store } = parseQuery(req, storeQuery);
     await checkStore(store);
     const b = await parseBody(req, shopSettingsBody);
-    const s = await saveShopSettings(db, store, b, user.id);
-    await audit(req, user.id, {
-      action: "shop_settings.update",
-      entityType: store === CLEANY_STORE ? "settings" : "shop_store",
-      entityId: store === CLEANY_STORE ? null : store,
-      summary: `${store === CLEANY_STORE ? "" : `${store}: `}${settingsSummary(s)}`,
-    });
+    const before = await snap("shop_settings", store);
+    await saveShopSettings(db, store, b, user.id);
+    await audit(req, user.id, { action: "shop_settings.update", entityType: "shop_store", entityId: store, before, after: await snap("shop_settings", store) });
     return ok(await loadSettings(store));
   },
   { permission: "shop.manage" },

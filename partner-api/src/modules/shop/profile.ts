@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { storeByKey } from "@cleany/server/shop";
 import { checkStoreChange, loadShopSettings, saveShopSettings, shopSettingsBody, storeProfileBody, storeProfileColumns } from "@cleany/server/shop-profile";
+import { logged, snap } from "@/lib/change-log";
 import { db, withTransaction } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { ok } from "@/lib/response";
@@ -74,7 +75,9 @@ export const updateProfileRoute = route<{ key: string }>(async ({ req, params, u
   const cur = await profile(s.key);
   checkStoreChange(cur, b);
   const set = storeProfileColumns(b);
+  const before = await snap("shop_store", s.key);
   await db.query(`UPDATE shop_stores SET ${set.map(([c], i) => `${c} = $${i + 2}`).join(", ")} WHERE key = $1`, [s.key, ...set.map(([, v]) => v)]);
+  await logged(req, user, { action: "shop_store.update", entityType: "shop_store", entityId: s.key, before, after: await snap("shop_store", s.key) });
   return ok(await profile(s.key));
 }, shopOnly);
 
@@ -88,12 +91,14 @@ const picture = (purpose: "logo" | "cover") => ({
       await removeCurrent(tx, "shop_store", s!.id, purpose);
       await savePicture(tx, body, { ownerType: "shop_store", ownerId: s!.id, purpose, originalName: file.name, user }, "shop");
     });
+    await logged(req, user, { action: `shop_store.${purpose}`, entityType: "shop_store", entityId: s!.key, subject: await snap("shop_store", s!.key), facts: { file: file.name } });
     return ok(await profile(s!.key));
   }, shopOnly),
-  remove: route<{ key: string }>(async ({ params, user }) => {
+  remove: route<{ key: string }>(async ({ req, params, user }) => {
     const s = await storeByKey(db, (await myStore(user, params.key.toLowerCase())).key);
     const { rowCount } = await removeCurrent(db, "shop_store", s!.id, purpose);
     if (!rowCount) throw new AppError("PICTURE_NOT_FOUND", "There's no picture to remove");
+    await logged(req, user, { action: `shop_store.${purpose}_remove`, entityType: "shop_store", entityId: s!.key, subject: await snap("shop_store", s!.key) });
     return ok(await profile(s!.key));
   }, shopOnly),
 });
@@ -115,6 +120,8 @@ export const settingsRoute = route(async ({ req, user }) => {
 export const saveSettingsRoute = route(async ({ req, user }) => {
   const s = await myShop(user, parseQuery(req, storeQuery).store);
   const b = await parseBody(req, shopSettingsBody);
+  const before = await snap("shop_settings", s.key);
   await saveShopSettings(db, s.key, b);
+  await logged(req, user, { action: "shop_settings.update", entityType: "shop_store", entityId: s.key, before, after: await snap("shop_settings", s.key) });
   return ok(await loadShopSettings(db, s.key));
 }, shopOnly);

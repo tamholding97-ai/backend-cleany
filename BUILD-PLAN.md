@@ -174,7 +174,7 @@ item by item in `docs/mobile/REQUESTS.md`; the guide for the apps' developers is
 | Reports | Reports (`/reports` · `reports.view`) |
 | Admin | Admins · Roles · Permissions (the base's) |
 | Super admin | App versions · Maintenance · Background jobs (the base's) |
-| System | Settings · Audit log · Error logs (the base's) |
+| System | Settings · Audit log (Cleany's team's changes and the companies' change logs: by who, company, action, dates) · Error logs (the base's) |
 
 Roles: **Super Admin** (everything), **Admin** (everything but the Super admin section), **Operations**
 (bookings, schedule, Cleany team, support requests, reviews, shop orders), **Sales** (bookings, customers,
@@ -196,6 +196,7 @@ ticked on the Permissions page; the defaults are in `database/seeds/004_cleany_p
 | Wallet: balance, add funds by bank transfer with the slip, order fees, order payments and payouts, refunds, history by month, receipts | Owner (money actions), Manager (view) |
 | Reviews · Reports | Owner, Manager |
 | Account: users and invitations (owner only), documents and agreement, language, password | Owner, Manager |
+| Change log (`/company/change-log`): who changed what (products, prices, stock, categories, branches, the shop's profile and delivery, logins, the team), each field before → after, Cleany's changes to the shops as "Cleany"; also on the company's page for Cleany's team | Owner, Manager |
 
 The same pages, in the Team app's own layout, use the same Companies API endpoints.
 
@@ -481,7 +482,12 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
    offer from now on), returns, net sales, delivery fees, collected and owed, Cleany's fees, what the shop keeps, each
    one saying how it's counted (a sale on the day it's delivered, a refund on the day it's paid); by day or month,
    payments, products, categories, branches, drivers, low stock, every order; Excel (everything) and PDF (the summary)
-   in English or Arabic. Next parts: the change log, the database's row-level security.
+   in English or Arabic. **Part 4 done (23 November):** the change log: every change a shop company's logins make
+   (products, prices and offers, stock with its reason, categories, branches, the shop's profile and delivery
+   settings, logins and roles, team members, Team app sign-ins and invitations, drivers), who, when, which shop, each
+   field before → after, never passwords or codes, kept for good; Cleany's team's changes to a shop in the same log, as
+   "Cleany" for the company; Change log for the owner and managers, the company page's Change log and System → Audit
+   log's Who and Company filters for Cleany's team. Next part: the database's row-level security.
 8. With the card gateway: card payments (Cleany collects and settles with each company), balances owed to shops,
    payouts; a staging server.
 

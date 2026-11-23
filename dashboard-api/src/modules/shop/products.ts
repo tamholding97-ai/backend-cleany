@@ -16,7 +16,8 @@ import {
   type MartProductRow,
 } from "@cleany/server/mart-products";
 import { adjustStock, branchStocks, CLEANY_COMPANY_SQL } from "@cleany/server/shop";
-import { audit } from "@/lib/audit";
+import { productSnapshots } from "@cleany/server/change-log";
+import { audit, snap } from "@/lib/audit";
 import { db, queryOne, queryRows, withTransaction } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { created, ok } from "@/lib/response";
@@ -269,7 +270,7 @@ export const createRoute = route(
       if (b.stock > 0) await adjustStock(tx, row!.id, "received", b.stock, { note: "Opening stock", userId: user.id, branchId: b.branch ?? null });
       return row!.id;
     });
-    await audit(req, user.id, { action: "shop_product.create", entityType: "shop_product", entityId: id, summary: `${b.nameEn} · QAR ${b.price} · ${b.stock} in stock` });
+    await audit(req, user.id, { action: "shop_product.create", entityType: "shop_product", entityId: id, after: await snap("shop_product", id), facts: { stock: b.stock || null } });
     return created(await full(id));
   },
   { permission: "shop.manage" },
@@ -280,6 +281,7 @@ export const updateRoute = route<{ id: string }>(
   async ({ req, params, user }) => {
     const b = await parseBody(req, patchBody);
     const cur = await one(params.id);
+    const before = await snap("shop_product", cur.id);
     await checkSku(db, cur.store.key, b.sku, cur.id);
     if (b.category !== undefined) await checkCategory(db, cur.store.key, b.category);
     const category = b.category ?? cur.category.key;
@@ -313,8 +315,14 @@ export const updateRoute = route<{ id: string }>(
       if (set.length) await tx.query(`UPDATE shop_products SET ${set.map(([c], i) => `${c} = $${i + 2}`).join(", ")} WHERE id = $1`, [cur.id, ...set.map(([, v]) => v)]);
       if (b.leaveGroup) await leaveGroup(tx, cur.id);
     });
-    const changed = [b.price !== undefined && b.price !== cur.price ? `price ${cur.price} → ${b.price}` : null, b.active === undefined || b.active === cur.active ? null : b.active ? "on" : "off"].filter(Boolean);
-    await audit(req, user.id, { action: "shop_product.update", entityType: "shop_product", entityId: cur.id, summary: [b.nameEn ?? cur.nameEn, ...changed].join(" · ") });
+    await audit(req, user.id, {
+      action: "shop_product.update",
+      entityType: "shop_product",
+      entityId: cur.id,
+      before,
+      after: await snap("shop_product", cur.id),
+      facts: b.leaveGroup ? { sizes: { en: "No longer a size of the others", ar: "لم يعد من أحجام المنتج الأخرى" } } : undefined,
+    });
     return ok(await full(cur.id));
   },
   { permission: "shop.manage" },
@@ -324,11 +332,12 @@ export const updateRoute = route<{ id: string }>(
 export const removeRoute = route<{ id: string }>(
   async ({ req, params, user }) => {
     const cur = await one(params.id);
+    const before = await snap("shop_product", cur.id);
     await withTransaction(async (tx) => {
       await tx.query(`UPDATE shop_products SET deleted_at = now(), is_active = false WHERE id = $1`, [cur.id]);
       await tx.query(`DELETE FROM shop_cart_lines WHERE product_id = $1`, [cur.id]);
     });
-    await audit(req, user.id, { action: "shop_product.delete", entityType: "shop_product", entityId: cur.id, summary: cur.nameEn });
+    await audit(req, user.id, { action: "shop_product.delete", entityType: "shop_product", entityId: cur.id, before });
     return ok({ ok: true });
   },
   { permission: "shop.manage" },
@@ -349,9 +358,18 @@ export const stockRoute = route<{ id: string }>(
     const b = await parseBody(req, stockBody);
     const cur = await one(params.id);
     // Worked out from the stock under a lock (two counts at once can't both start from the same number)
-    const after = await withTransaction((tx) => adjustStock(tx, cur.id, b.reason, b.qty, { note: b.note || null, userId: user.id, branchId: b.branch ?? null }));
-    await audit(req, user.id, { action: "shop_product.stock", entityType: "shop_product", entityId: cur.id, summary: `${cur.nameEn}: ${b.reason} ${b.qty} → ${after}` });
-    return ok(await full(cur.id));
+    await withTransaction((tx) => adjustStock(tx, cur.id, b.reason, b.qty, { note: b.note || null, userId: user.id, branchId: b.branch ?? null }));
+    const now = await full(cur.id);
+    const branch = b.branch ? now.branches.find((x) => x.id === b.branch) : null;
+    await audit(req, user.id, {
+      action: "shop_product.stock",
+      entityType: "shop_product",
+      entityId: cur.id,
+      subject: await snap("shop_product", cur.id),
+      changes: { stock: [cur.stock, now.stock] },
+      facts: { reason: b.reason, qty: b.qty, note: b.note || null, branch: branch ? { en: branch.nameEn, ar: branch.nameAr } : null },
+    });
+    return ok(now);
   },
   { permission: "shop.manage" },
 );
@@ -378,6 +396,7 @@ export const moderateRoute = route<{ id: string }>(
       show: ["cleany_hidden", "hidden_note", false, ""],
     };
     const [col, noteCol, value, note] = set[b.action];
+    const before = await snap("shop_product", cur.id);
     const text = {
       approve: { en: ["Product approved", `${cur.nameEn} is in the Cleany app.`], ar: ["تمت الموافقة على المنتج", `${cur.nameAr || cur.nameEn} متاح في تطبيق كليني.`] },
       reject: { en: ["Product not approved", `${cur.nameEn}: ${b.note || "change it and it goes back to Cleany's review."}`], ar: ["لم تتم الموافقة على المنتج", `${cur.nameAr || cur.nameEn}: ${b.note || "عدّله ليعود إلى مراجعة كليني."}`] },
@@ -393,7 +412,7 @@ export const moderateRoute = route<{ id: string }>(
         [cur.store.key, text.en[0], text.ar[0], text.en[1], text.ar[1], JSON.stringify({ productId: cur.id, action: b.action })],
       );
     });
-    await audit(req, user.id, { action: `shop_product.${b.action}`, entityType: "shop_product", entityId: cur.id, summary: [cur.nameEn, b.note].filter(Boolean).join(" · ") });
+    await audit(req, user.id, { action: `shop_product.${b.action}`, entityType: "shop_product", entityId: cur.id, before, after: await snap("shop_product", cur.id) });
     return ok(await full(cur.id));
   },
   { permission: "shop.manage" },
@@ -420,8 +439,30 @@ export const importRoute = route(
     if (!(file instanceof File)) throw new AppError("VALIDATION_ERROR", "file: Choose an .xlsx or .csv file");
     const body = Buffer.from(await file.arrayBuffer());
     const ctx = { storeKey: q.store, reviewNew: false, by: { userId: user.id } };
-    const result = q.apply === "true" ? await withTransaction((tx) => importProducts(tx, body, ctx, true)) : await importProducts(db, body, ctx, false);
-    if (result.applied) await audit(req, user.id, { action: "shop_product.import", entityType: "shop_store", entityId: q.store, summary: `${result.summary.create} new · ${result.summary.update} changed · ${result.summary.errors} left out` });
+    if (q.apply !== "true") return ok({ store: q.store, ...(await importProducts(db, body, ctx, false)) });
+    // The change log: each product made or changed, against how it was (the ones it can change have an SKU)
+    const before = await productSnapshots(db, (await queryRows<{ id: string }>(`SELECT id FROM shop_products WHERE store_key = $1 AND sku <> '' AND deleted_at IS NULL`, [q.store])).map((r) => r.id));
+    const touched: Array<{ id: string; created: boolean; stock: number | null }> = [];
+    const result = await withTransaction((tx) => importProducts(tx, body, { ...ctx, touched }, true));
+    const after = await productSnapshots(db, touched.map((t) => t.id));
+    for (const t of touched) {
+      await audit(req, user.id, {
+        action: t.created ? "shop_product.create" : "shop_product.update",
+        entityType: "shop_product",
+        entityId: t.id,
+        before: t.created ? null : (before.get(t.id) ?? null),
+        after: after.get(t.id) ?? null,
+        facts: { stock: t.stock },
+      });
+    }
+    const n = result.summary;
+    await audit(req, user.id, {
+      action: "shop_product.import",
+      entityType: "shop_store",
+      entityId: q.store,
+      subject: await snap("shop_store", q.store),
+      facts: { file: file.name, rows: { en: `${n.create} new, ${n.update} changed, ${n.errors} left out`, ar: `${n.create} جديد، ${n.update} معدّل، ${n.errors} مستبعد` } },
+    });
     return ok({ store: q.store, ...result });
   },
   { permission: "shop.manage" },

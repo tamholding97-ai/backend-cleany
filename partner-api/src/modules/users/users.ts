@@ -4,6 +4,7 @@ import { COMPANY_ROLES, type CompanyRole } from "@cleany/rules/statuses";
 import { CLEANY_COMPANY_SQL, companyStores } from "@cleany/server/shop";
 import { bilingualMail } from "@cleany/server/mail-layout";
 import { APP_NAME } from "@/config/brand";
+import { logged, snap } from "@/lib/change-log";
 import { env } from "@/config/env";
 import { db, isUniqueViolation, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
 import { AppError } from "@/lib/errors";
@@ -152,6 +153,7 @@ export const inviteRoute = route(
       throw error;
     }
     const extra = await sendInvite(user, invitee);
+    await logged(req, user, { action: "company_user.invite", entityType: "company_user", entityId: invitee.id, after: await snap("company_user", invitee.id) });
     return created({ user: present(invitee, user), ...extra });
   },
   { ownerOnly: true },
@@ -178,10 +180,11 @@ async function assertAnotherOwner(user: AuthUser, exceptId: string, q: Queryable
 
 // POST /api/v1/users/:id/resend (the owner) -> { user, devLink? }: a new invitation link (the earlier one stops working)
 export const resendRoute = route<{ id: string }>(
-  async ({ params, user }) => {
+  async ({ req, params, user }) => {
     const row = await findColleague(user, params.id);
     if (row.status !== "invited") throw new AppError("NOT_INVITED", "This colleague has already accepted the invitation");
     const extra = await sendInvite(user, row);
+    await logged(req, user, { action: "company_user.resend", entityType: "company_user", entityId: row.id, subject: await snap("company_user", row.id) });
     return ok({ user: present(row, user), ...extra });
   },
   { ownerOnly: true },
@@ -197,6 +200,7 @@ const updateBody = z
 export const updateRoute = route<{ id: string }>(
   async ({ req, params, user }) => {
     const body = await parseBody(req, updateBody);
+    const before = await snap("company_user", params.id);
     const row = await withTransaction(async (tx) => {
       const u = await findColleague(user, params.id, tx, true);
       if (body.status && u.status === "invited") throw new AppError("NOT_ACCEPTED", "This colleague hasn't accepted the invitation yet");
@@ -213,6 +217,7 @@ export const updateRoute = route<{ id: string }>(
       if (body.status === "suspended") await revokeAllSessions(u.id, "account_blocked", null, tx);
       return (await queryOne<UserRow>(`${USER_SELECT} WHERE u.id = $1`, [u.id], tx))!;
     });
+    await logged(req, user, { action: "company_user.update", entityType: "company_user", entityId: row.id, before, after: await snap("company_user", row.id) });
     return ok({ user: present(row, user) });
   },
   { ownerOnly: true },
@@ -220,7 +225,8 @@ export const updateRoute = route<{ id: string }>(
 
 // DELETE /api/v1/users/:id (the owner) -> { id }: the login is removed (an invitation is withdrawn) and signed out
 export const removeRoute = route<{ id: string }>(
-  async ({ params, user }) => {
+  async ({ req, params, user }) => {
+    const before = await snap("company_user", params.id);
     await withTransaction(async (tx) => {
       const u = await findColleague(user, params.id, tx, true);
       if (u.role === "owner" && u.status === "active") await assertAnotherOwner(user, u.id, tx);
@@ -228,6 +234,7 @@ export const removeRoute = route<{ id: string }>(
       await tx.query(`UPDATE company_user_tokens SET superseded_at = now() WHERE company_user_id = $1 AND used_at IS NULL AND superseded_at IS NULL`, [u.id]);
       await revokeAllSessions(u.id, "account_blocked", null, tx);
     });
+    await logged(req, user, { action: "company_user.remove", entityType: "company_user", entityId: params.id, before });
     return ok({ id: params.id });
   },
   { ownerOnly: true },

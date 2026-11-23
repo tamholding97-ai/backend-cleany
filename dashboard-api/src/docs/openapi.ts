@@ -743,6 +743,7 @@ const ROUTES: RouteDoc[] = [
     },
     errors: [["COMPANY_NOT_FOUND", "No such partner company"]],
   },
+  {"method":"get","path":"/api/v1/companies/{id}/change-log","tag":"Partners","access":"companies.view","summary":"A company's change log (Mart delivery 7): who changed what, with before and after","description":"Every entry about the company, newest first: its own logins' and team members' changes on its shop side (products, prices, stock, categories, branches, the shop's profile and delivery settings, logins and roles, team members and drivers) and Cleany's team's changes to it (with the team member's name), each field before and after. The same items and filters as the Companies API's GET /change-log (the company reads Cleany's team's changes to its shops as \"Cleany\"; here `by.name` is the team member). `area`, `by` (a login's or team member's id, or `cleany`), `store`, `q`, `from`, `to`, `page`, `pageSize`.","query":["q","area","by","store","from","to","page","pageSize"],"example":{"items":[{"id":"1042","at":"2026-11-23T13:05:00.000Z","area":"products","action":"shop_product.update","actionText":{"en":"Changed a product","ar":"عدّل منتجًا"},"entity":{"type":"shop_product","id":"…","name":"Dishwashing Liquid, Lemon · 1.5 L"},"store":{"key":"sidra-mart","nameEn":"Sidra Mart","nameAr":"سدرة مارت"},"by":{"type":"company_user","id":"…","name":"Hamad Al Kuwari","label":null},"changes":[{"field":"price","label":{"en":"Price","ar":"السعر"},"kind":"money","before":11,"after":9.5},{"field":"wasPrice","label":{"en":"Price before the offer","ar":"السعر قبل العرض"},"kind":"money","before":null,"after":11}]},{"id":"1041","at":"2026-11-23T12:40:00.000Z","area":"stock","action":"shop_product.stock","actionText":{"en":"Changed the stock","ar":"عدّل المخزون"},"entity":{"type":"shop_product","id":"…","name":"Floor Cleaner, Pine · 2 L"},"store":{"key":"sidra-mart","nameEn":"Sidra Mart","nameAr":"سدرة مارت"},"by":{"type":"company_user","id":"…","name":"Hamad Al Kuwari","label":null},"changes":[{"field":"stock","label":{"en":"Stock","ar":"المخزون"},"kind":"number","before":24,"after":22},{"field":"reason","label":{"en":"Reason","ar":"السبب"},"kind":"reason","before":null,"after":"damaged"},{"field":"qty","label":{"en":"Quantity","ar":"الكمية"},"kind":"fact","before":null,"after":2}]},{"id":"1037","at":"2026-11-22T09:12:00.000Z","area":"shop","action":"shop_store.update","actionText":{"en":"Changed the shop","ar":"عدّل المتجر"},"entity":{"type":"shop_store","id":"sidra-mart","name":"Sidra Mart"},"store":{"key":"sidra-mart","nameEn":"Sidra Mart","nameAr":"سدرة مارت"},"by":{"type":"cleany","id":"…","name":"Ayoub B.","label":null},"changes":[{"field":"commissionPct","label":{"en":"Cleany's fee","ar":"رسوم كليني"},"kind":"pct","before":12,"after":10}]}],"total":3,"page":1,"pageSize":30,"pages":1,"people":[{"type":"company_user","id":"…","name":"Hamad Al Kuwari"},{"type":"cleany","id":null,"name":null}]},"errors":[["COMPANY_NOT_FOUND","No such company"]]},
   { method: "get", path: "/api/v1/companies/{id}/timeline", tag: "Partners", access: "applications.view or companies.view", summary: "The company's timeline, newest first, the team's own notes included (`internal`)", example: { events: [{ id: "…", kind: "applied", actor: { type: "company_user", name: "Mariam Al-Kuwari" }, message: null, data: {}, internal: false, createdAt: "…" }] } },
   { method: "post", path: "/api/v1/companies/{id}/notes", tag: "Partners", access: "applications.manage or companies.manage", summary: "A note in the timeline for Cleany's team only", body: { text: "Called the owner: the CR renewal is on its way." }, example: { ok: true } },
   {
@@ -1383,6 +1384,8 @@ const ROUTES: RouteDoc[] = [
     tag: "System",
     access: "auditLog.view",
     summary: "Who changed what, newest first",
+    description:
+      "Cleany's team's changes, and (delivery 7, the change log) the companies' own: `actor` team · companies, `companyId` (the entries about one company: its shops, logins and team, and the team's changes to it). Each item's `actor { type: user · company_user · staff · system, id, name }`, `company` and `store`; `changes`: { field: [before, after] }.",
     csv: true,
     query: [
       ...PAGE,
@@ -1391,6 +1394,8 @@ const ROUTES: RouteDoc[] = [
       "userId",
       "entityType",
       "entityId",
+      "actor",
+      "companyId",
       "dateFrom",
       "dateTo",
     ],
@@ -1400,7 +1405,8 @@ const ROUTES: RouteDoc[] = [
     path: "/api/v1/audit-log/actions",
     tag: "System",
     access: "auditLog.view",
-    summary: "The actions recorded so far (for the filter)",
+    summary: "The actions recorded so far, and the companies entries are about (for the filters)",
+    description: "`{ items: ['shop_product.update', …], companies: [{ id, nameEn, nameAr }] }`: delivery 7's Company filter lists the companies with entries (Cleany's own among them, for its shop).",
   },
   {
     method: "get",

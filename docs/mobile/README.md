@@ -761,6 +761,14 @@ same page (Shop orders). Mart step 4, who does what:
    period: `GET /shop/reports/orders?…&status&page&pageSize`. The files: `GET /shop/reports/file?format=xlsx|pdf&lang`
    (Excel: everything; PDF: the summary; open or share them). A sale counts on the day it's delivered, a refund on the
    day it's paid.
+12. **Change log** (delivery 7, part 4; owners and managers; in the company dashboard already, optional in the app):
+   `GET /change-log?q&area&by&store&from&to&page&pageSize` → `items` (newest first: `at`, `area`, `action`,
+   `actionText { en, ar }`, `entity { type, id, name }`, `store`, `by { type, id, name, label }`, `changes [{ field,
+   label { en, ar }, kind, before, after }]`), `total`, `pages`, `people` (who appears: the filter's choices). `area`:
+   products · stock · categories · branches · shop · logins · team; `by`: a person's id, or `cleany`. Cleany's team's
+   changes to the shops show as `by.label` "Cleany" (no name). A value's `kind` says how to read it (money, number,
+   on/off, yes/no, a role, names…); `before` is null for something added and for what's said once (a stock change's
+   reason). Never passwords or codes.
 
 ### 5.7 Cleany Mart: the driver and the visit's team (the employee)
 
@@ -1191,6 +1199,12 @@ takes an optional `expiresOn` (the CR certificate's and the trade licence's last
 The Companies API (§5.6 item 11): `GET /shop/reports`, `GET /shop/reports/orders`, `GET /shop/reports/file` for
 owners, managers and accounts (the numbers, every order, the Excel and PDF). Orders now keep each item's price before
 an offer (the reports' discounts); nothing else changes in the customer app or the App API.
+
+### Cleany Mart, delivery 7, part 4: the change log (23 November)
+
+The Companies API (§5.6 item 12): `GET /change-log` for owners and managers (who changed what, each field before and
+after; Cleany's team's changes as "Cleany"). The Companies API's changes are recorded as they're made; their answers
+don't change. Nothing changes in the customer app or the App API.
 
 ## 9. What comes next
 

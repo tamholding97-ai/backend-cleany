@@ -22,6 +22,7 @@ import {
 import { loadWorkHours, saveWorkHours, workHoursBody } from "@cleany/server/work-hours";
 import { INVITE_DAYS } from "@cleany/rules/company-roles";
 import { env } from "@/config/env";
+import { logged, snap } from "@/lib/change-log";
 import { db, queryOne, withTransaction } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { created, ok } from "@/lib/response";
@@ -38,17 +39,27 @@ export const listRoute = route(async ({ req, user }) => ok(await listTeam(db, us
 // POST /api/v1/team { name, nameAr?, phone?, jobTitle?, skills?, shift: { days, from, to }, daysOff?, status?, notes? } -> 201 the member
 export const createRoute = route(async ({ req, user }) => {
   const body = await parseBody(req, memberCreateBody);
-  return created(await createMember(db, user.companyId, body));
+  const member = await createMember(db, user.companyId, body);
+  await logged(req, user, { action: "staff.create", entityType: "staff", entityId: member.id, after: await snap("staff", member.id) });
+  return created(member);
 });
 
 // PATCH /api/v1/team/:id { any of the fields } -> the member
 export const updateRoute = route<{ id: string }>(async ({ req, params, user }) => {
   const body = await parseBody(req, memberUpdateBody);
-  return ok(await updateMember(db, user.companyId, params.id, body));
+  const before = await snap("staff", params.id);
+  const member = await updateMember(db, user.companyId, params.id, body);
+  await logged(req, user, { action: "staff.update", entityType: "staff", entityId: member.id, before, after: await snap("staff", member.id) });
+  return ok(member);
 });
 
 // DELETE /api/v1/team/:id -> { ok } (MEMBER_HAS_JOBS while they have work to come)
-export const removeRoute = route<{ id: string }>(async ({ params, user }) => ok(await removeMember(db, user.companyId, params.id)));
+export const removeRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const before = await snap("staff", params.id);
+  const out = await removeMember(db, user.companyId, params.id);
+  await logged(req, user, { action: "staff.remove", entityType: "staff", entityId: params.id, before });
+  return ok(out);
+});
 
 // GET /api/v1/schedule?from=YYYY-MM-DD&days=7 -> { from, days, today, members: [{ …, days: [{ day, shift, items }] }] }
 export const scheduleRoute = route(async ({ req, user }) => ok(await teamSchedule(db, user.companyId, parseQuery(req, scheduleQuery))));
@@ -90,11 +101,20 @@ export const saveWorkHoursRoute = route(async ({ req, user }) => {
 export const loginOnRoute = route<{ id: string }>(async ({ req, params, user }) => {
   const text = await req.text();
   const body = staffLoginBody.parse(text ? JSON.parse(text) : {});
-  return ok(await withTransaction((q) => setStaffLogin(q, user.companyId, params.id, body)));
+  const before = await snap("staff", params.id);
+  const out = await withTransaction((q) => setStaffLogin(q, user.companyId, params.id, body));
+  // Never the password: only that a new one was set
+  await logged(req, user, { action: "staff.login_on", entityType: "staff", entityId: params.id, before, after: await snap("staff", params.id), facts: { newPassword: true } });
+  return ok(out);
 });
 
 // DELETE /api/v1/team/:id/login -> { employeeId, enabled: false } (turned off; the member's sign-ins end)
-export const loginOffRoute = route<{ id: string }>(async ({ params, user }) => ok(await disableStaffLogin(db, user.companyId, params.id)));
+export const loginOffRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const before = await snap("staff", params.id);
+  const out = await disableStaffLogin(db, user.companyId, params.id);
+  await logged(req, user, { action: "staff.login_off", entityType: "staff", entityId: params.id, before, after: await snap("staff", params.id) });
+  return ok(out);
+});
 
 // ---------------------------------------------------------------- Mart step 5: an invitation to the Team app, a driver's details
 
@@ -102,8 +122,10 @@ export const loginOffRoute = route<{ id: string }>(async ({ params, user }) => o
 // code) for the company to send the member by WhatsApp or SMS; with it the member chooses their own password (7 days,
 // once) and signs in to the Team app. A new one ends the last; setting a password here or turning the sign-in off too.
 // · STAFF_NOT_FOUND · STAFF_INACTIVE
-export const inviteRoute = route<{ id: string }>(async ({ params, user }) => {
+export const inviteRoute = route<{ id: string }>(async ({ req, params, user }) => {
   const i = await withTransaction((q) => createStaffInvite(q, user.companyId, params.id, user.id));
+  // Never the code: only that one was sent
+  await logged(req, user, { action: "staff.invite", entityType: "staff", entityId: params.id, subject: await snap("staff", params.id) });
   const c = await queryOne<{ en: string; ar: string }>(
     `SELECT COALESCE(NULLIF(name_en, ''), legal_name) AS en, COALESCE(NULLIF(name_ar, ''), NULLIF(name_en, ''), legal_name) AS ar FROM companies WHERE id = $1`,
     [user.companyId],
@@ -124,12 +146,19 @@ export const inviteRoute = route<{ id: string }>(async ({ params, user }) => {
 });
 
 // DELETE /api/v1/team/:id/invite -> { ok, cancelled } (the link stops working) · STAFF_NOT_FOUND
-export const cancelInviteRoute = route<{ id: string }>(async ({ params, user }) => ok(await cancelStaffInvite(db, user.companyId, params.id)));
+export const cancelInviteRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const out = await cancelStaffInvite(db, user.companyId, params.id);
+  if (out.cancelled) await logged(req, user, { action: "staff.invite_cancel", entityType: "staff", entityId: params.id, subject: await snap("staff", params.id) });
+  return ok(out);
+});
 
 // PATCH /api/v1/team/:id/driver { isDriver?, vehicle?, plate?, licenceNo?, licenceExpiry?, branches?, available? } -> the member
 // (its `driver`) · BRANCH_NOT_FOUND · a branch manager: its own drivers' vehicle, plate, licence and availability only
 // (NOT_ALLOWED for isDriver and branches · BRANCH_NOT_YOURS)
 export const driverRoute = route<{ id: string }>(async ({ req, params, user }) => {
   const body = await parseBody(req, driverBody);
-  return ok(await withTransaction((q) => updateDriver(q, user.companyId, params.id, body, user.branchIds.length ? user.branchIds : null)));
+  const before = await snap("staff", params.id);
+  const member = await withTransaction((q) => updateDriver(q, user.companyId, params.id, body, user.branchIds.length ? user.branchIds : null));
+  await logged(req, user, { action: "staff.driver", entityType: "staff", entityId: params.id, before, after: await snap("staff", params.id) });
+  return ok(member);
 });

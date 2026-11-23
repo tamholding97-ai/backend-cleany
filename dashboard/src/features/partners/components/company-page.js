@@ -14,6 +14,7 @@ import { Panel } from "@/components/ui/panel";
 import { Spinner } from "@/components/ui/spinner";
 import { StateMessage } from "@/components/ui/state-message";
 import { useAuth } from "@/features/auth/auth-provider";
+import { ChangeLogTab } from "@/features/change-log/change-log-view";
 import { useErrorMessage } from "@/hooks/use-error-message";
 import { useRouter } from "@/i18n/navigation";
 import { cn } from "@/lib/cn";
@@ -40,6 +41,7 @@ const TABS = [
   "services",
   "wallet",
   "logins",
+  "changeLog",
   "timeline",
 ];
 
@@ -214,6 +216,7 @@ function Loaded({ detail, listHref, listLabel }) {
           {tab === "services" && <ServicesTab detail={detail} />}
           {tab === "wallet" && <WalletTab detail={detail} />}
           {tab === "logins" && <LoginsTab detail={detail} />}
+          {tab === "changeLog" && <ChangeLogTab detail={detail} />}
           {tab === "timeline" && <TimelineTab detail={detail} />}
         </div>
 

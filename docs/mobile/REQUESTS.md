@@ -3,6 +3,19 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## Cleany Mart, delivery 7, part 4 (23 November)
+
+The change log. README §5.6 (item 12).
+
+| Item | Done |
+| --- | --- |
+| Who changed what in the company | `GET /change-log` for owners and managers: products, prices and stock (with the reason), categories, branches, the shop's profile and delivery, logins and roles, the team, Team app sign-ins and invitations, drivers; newest first |
+| Before and after | Each entry's `changes`: each field's name in English and Arabic, its value before and after; never passwords or codes |
+| Cleany's changes | Cleany's team's changes to the company's shops are in it too, as "Cleany" |
+| Filters | `q`, `area`, `by` (a person, or `cleany`), `store`, `from`, `to`, a page at a time; `people` lists who appears |
+
+Next in delivery 7: the database's row-level security; then card payments and settlements.
+
 ## Cleany Mart, delivery 7, part 3 (23 November)
 
 The shop's reports. README §5.6 (item 11).
@@ -13,9 +26,6 @@ The shop's reports. README §5.6 (item 11).
 | No vague numbers | Each number's meaning in `definitions` (English and Arabic): a sale on the day it's delivered, a refund on the day it's paid, discounts from the price before an offer, Cleany's fees less the ones given back, what the shop keeps |
 | Every order | `GET /shop/reports/orders` with its money (products, discount, delivery fee, total, Cleany's fee, refunded), by status, a page at a time |
 | Excel and PDF | `GET /shop/reports/file?format=xlsx|pdf&lang`: Excel with everything, the PDF's summary; Arabic reads right to left |
-
-Next in delivery 7, one part at a time: the change log, the database's row-level security; then card payments and
-settlements.
 
 ## Cleany Mart, delivery 7, part 2 (23 November)
 

@@ -37,6 +37,7 @@ Workflow (EN-AR)".
 | Renewals (delivery 7, done) | The company sends the renewed one from Documents & agreement with its new date; the one in force stays until Cleany's team approves it (Partners → Documents, or the company's page; the team can correct the date). Rejected, the company reads why and sends it again. |
 | Drivers' licences (delivery 7, done) | A driver whose licence has expired can't be given deliveries or return pickups (greyed out in the lists, refused by the server); the company is reminded of each driver's licence 30 and 7 days before and on its last day. |
 | The shop's reports (delivery 7, done) | A page for the shop's company (Shop reports: its owner, managers and accounts) and for Cleany's team (Cleany Shop → Shop reports: every shop or one, with a row per shop). A period (today to this year, or chosen dates) against the one before; filters: the shop, branch, payment method, driver. An order counts as a sale on the day it's delivered, a refund comes off on the day it's paid; orders placed count by the day they were placed, with their status today. Orders keep each item's price before an offer from 23 November 2026, so the discounts show from then. Every number says how it's counted, on the page and in the files. Downloads: Excel (everything: every order, products, branches, drivers, returns, low stock) and PDF (the summary), in the dashboard's language. |
+| The change log (delivery 7, done) | Every change a shop company's logins make is recorded: products (added, changed, removed, photos, imports), prices and offers, stock (each change with its reason), categories and subcategories, branches, the shop's profile and delivery settings, logins and roles, team members, Team app sign-ins and invitations, drivers. Each entry says who, when, which shop, what, and each field before → after; never passwords or codes; kept for good, never edited. Cleany's team's changes to a shop go in the same log, and the company reads them as "Cleany". The owner and managers read it (Change log); Cleany's team on the company's page (Change log) and in System → Audit log (by who and by company). Order and return steps keep their own timelines. |
 | Products | Live straight away; Cleany can hide any product; a "review new products" switch per shop. |
 | Baskets | One shop per basket (already so since C170). |
 | Joining | The partner application that exists today for cleaning companies; a shop is added by Cleany (delivery 6). |
@@ -186,10 +187,16 @@ Delivery 7, part 3 (migration `043_shop_reports`):
   discounts.
 - Indexes for the reports: the shops' orders by the day they were delivered, the returns by the day they were refunded.
 
+Delivery 7, part 4 (migration `044_change_log`):
+
+- `audit_log` says who did it and what it's about: `actor_type` (user: Cleany's team · company_user: a company login ·
+  staff: a team member, from the Team app · system), `company_user_id`, `staff_id`, `actor_name` (the name then),
+  `company_id` (the company it's about) and `store_key` (the shop), with an index by company and time. The entries
+  already there get their company and shop where they name a company or a shop (Cleany's own shop: Cleany's company).
+
 Planned (each with its own migration):
 
-- Next (delivery 7, one part at a time): the change log with before and after for the shop's side, the database's
-  row-level security.
+- Next (delivery 7): the database's row-level security.
 - Then: card payments and the shops' settlements; a staging server.
 
 ## Order steps (delivery 4, done)
@@ -536,6 +543,35 @@ numbers with their change (each one's meaning on hover), orders and sales by day
 returns and fees, categories, products (best sellers, fewest sold, most returned), the shops (Cleany's team), branches,
 drivers, low stock, every order a page at a time, how each number is counted, and the Excel and PDF buttons.
 
+## API: delivery 7, part 4: the change log (done)
+
+Writing: `@cleany/server/change-log`: `snapshot` (a product, category, subcategory, branch, shop, its delivery
+settings, a login or a team member as people read them: names, not ids), `diffSnapshots` (the fields that differ;
+something added: the fields it has), `logChange` (writes an entry; never throws; an edit that changed nothing isn't
+written) and `changeOwner` (the company and shop a team's entry is about). The Companies API writes its logins'
+changes: products (added, changed, removed, photos, imports: an entry per product and one for the file), stock (the
+change, its reason, quantity, note and branch), categories, subcategories, branches, the shop's profile and delivery
+settings, logins, team members, Team app sign-ins and invitations, drivers. The Dashboard API's audit log writes Cleany's
+team's, the same way for the shop side. Never a password, token or code: a sign-in turned on says only that a new
+password was set. The words: `@cleany/rules/change-log` (the areas, each action's and field's name in English and
+Arabic, how a value reads: money, roles, units, reasons…).
+
+Companies API (owners and managers: the `company` area): `GET /change-log?q&area&by&store&from&to&page&pageSize` →
+`{ items, total, page, pageSize, pages, people }`, newest first. An item: `{ id, at, area, action, actionText,
+entity { type, id, name }, store, by { type, id, name, label }, changes: [{ field, label, kind, before, after }] }`.
+`area`: products · stock · categories · branches · shop · logins · team. `by` (the filter): a login's or team member's
+id, or `cleany`; `people`: who appears in the log (the filter's choices). The company sees its own logins' and team
+members' entries and Cleany's team's changes to its shops (`by.type` cleany, `label` "Cleany", no name; a search finds
+them by "Cleany", never by the person's name).
+
+Dashboard API (`companies.view`): `GET /companies/{id}/change-log` (the same, with the team member's name).
+`GET /audit-log` adds `actor` (team · companies) and `companyId`, and each row's `actor`, `company` and `store`;
+`GET /audit-log/actions` adds `companies` (the Company filter's choices).
+
+The dashboards: Change log (a company's owner and managers: search; area, who, from and to; a day at a time, each field
+before → after), Partners → a company → Change log, and System → Audit log's Who and Company filters (the companies'
+entries with their company).
+
 ## For the app team
 
 - The Mart page from `GET /shop/mart`; a shop's page from `GET /shop?store=…` (its categories, then subcategories,
@@ -579,6 +615,9 @@ drivers, low stock, every order a page at a time, how each number is counted, an
 - Delivery 7, part 3, the Team app (optional): the shop's reports for owners, managers and accounts from
   `GET /shop/reports` (the numbers with `now` and `before`, each one's meaning in `definitions`) and the files from
   `GET /shop/reports/file` (open or share the Excel or PDF).
+- Delivery 7, part 4, the Team app (optional): the change log for owners and managers from `GET /change-log` (each
+  entry's `actionText`, `by` and `changes` with each field's `label`, `before` and `after`; Cleany's team reads as
+  "Cleany"). A member's own switch in the Team app (a driver's Available) isn't in it.
 
 ## For the design team
 
@@ -597,8 +636,9 @@ member's invitation link and driver details; Shop profile and Delivery; the menu
 delivery 6 (Add shop with a new company, its documents and first branch; the company page's annex and updated
 agreement; the agreement's annex; Getting started for a shop) and delivery 7 (Shop orders → Returns on both
 dashboards, the return's dialog with the customer's photos, what goes back in stock and Cleany's decision; the days to
-ask for a return; Partners → Documents and the company's documents with their dates and renewals); more screens with
-each delivery. The customer app's return form and return screen, and the Team
+ask for a return; Partners → Documents and the company's documents with their dates and renewals; Shop reports on both
+dashboards; the company's Change log, the company page's Change log and the audit log's Who and Company filters); more
+screens with each delivery. The customer app's return form and return screen, and the Team
 app's returns and pickups, are the app team's. The Team app's invitation screen and the driver's Available switch are the app team's.
 
 ## Still open

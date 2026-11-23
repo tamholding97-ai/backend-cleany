@@ -4,7 +4,7 @@ import { companyNotice } from "@cleany/rules/partners";
 import { branchCreateBody, createBranch, storeReadiness } from "@cleany/server/mart";
 import { checkStoreTimes, STORE_PROFILE_FIELDS } from "@cleany/server/shop-profile";
 import { shopOpen, STORE_SELECT, type StoreRow } from "@cleany/server/shop";
-import { audit } from "@/lib/audit";
+import { audit, snap } from "@/lib/audit";
 import { db, isUniqueViolation, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { created, ok } from "@/lib/response";
@@ -225,6 +225,7 @@ export const updateRoute = route<{ key: string }>(
   async ({ req, params, user }) => {
     const b = await parseBody(req, patchBody);
     const cur = await one(params.key);
+    const before = await snap("shop_store", cur.key);
     check({
       etaMin: b.etaMin === undefined ? cur.etaMin : b.etaMin,
       etaMax: b.etaMax === undefined ? cur.etaMax : b.etaMax,
@@ -270,11 +271,7 @@ export const updateRoute = route<{ key: string }>(
       // Its company is told (its bell and the Team app)
       if (moved && !cur.cleany && cur.company) await tellCompany(tx, cur.company.id, cur, status!, b.statusReason ?? "");
     });
-    const changed = [
-      moved ? `${cur.status} → ${status}${b.statusReason ? ` (${b.statusReason})` : ""}` : null,
-      b.commissionPct === undefined || b.commissionPct === cur.commissionPct || cur.cleany ? null : `fee ${cur.commissionPct}% → ${b.commissionPct}%`,
-    ].filter(Boolean);
-    await audit(req, user.id, { action: "shop_store.update", entityType: "shop_store", entityId: cur.key, summary: [b.nameEn ?? cur.nameEn, ...changed].join(" · ") });
+    await audit(req, user.id, { action: "shop_store.update", entityType: "shop_store", entityId: cur.key, before, after: await snap("shop_store", cur.key) });
     return ok(await one(cur.key));
   },
   { permission: "shop.manage" },
@@ -312,7 +309,7 @@ export const removeRoute = route<{ key: string }>(
       await tx.query(`UPDATE shop_products SET is_active = false WHERE store_key = $1`, [cur.key]);
       await tx.query(`DELETE FROM shop_cart_lines l USING shop_products p WHERE p.id = l.product_id AND p.store_key = $1`, [cur.key]);
     });
-    await audit(req, user.id, { action: "shop_store.delete", entityType: "shop_store", entityId: cur.key, summary: cur.nameEn });
+    await audit(req, user.id, { action: "shop_store.delete", entityType: "shop_store", entityId: cur.key, subject: await snap("shop_store", cur.key) });
     return ok({ ok: true });
   },
   { permission: "shop.manage" },

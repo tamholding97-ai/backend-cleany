@@ -188,6 +188,12 @@ reminders for the CR certificates, trade licences and drivers' licences, in the 
 that day. The PDF downloads are printed by the same browser as the agreements' PDFs (Chromium, or `PDF_BROWSER`);
 without one, the Excel still downloads and the PDF button says it can't be made right now.
 
+**After Cleany Mart's delivery 7, part 4 (the change log):** nothing to set. The deploy runs the migration
+(`044_change_log`): the audit log says who made each change (your team, a company's login, a team member) and the
+company and shop it's about; the entries already there get their company where they name one. The companies' changes
+are recorded from then on. The log is kept for good: on a busy shop it grows by a few thousand rows a month, which
+PostgreSQL handles easily (the backups grow with it).
+
 Each deploy backs up the database to `~/backups` (kept 14 days) before migrating. To restore one: `pg_restore --clean -d "$DATABASE_URL" ~/backups/<file>.dump`. Copy backups off the server now and then (Hostinger's VPS backups cover the whole disk weekly).
 
 ## Database load

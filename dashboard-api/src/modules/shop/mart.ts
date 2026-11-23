@@ -26,7 +26,7 @@ import {
   updateSubcategory,
 } from "@cleany/server/mart";
 import { CLEANY_COMPANY_SQL, storeByKey } from "@cleany/server/shop";
-import { audit } from "@/lib/audit";
+import { audit, snap } from "@/lib/audit";
 import { db, withTransaction } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { created, ok } from "@/lib/response";
@@ -64,7 +64,7 @@ export const createBranchRoute = route(
     const b = await parseBody(req, branchCreateBody);
     const store = await theStore(b.store);
     const id = await withTransaction((tx) => createBranch(tx, store.key, b));
-    await audit(req, user.id, { action: "shop_branch.create", entityType: "shop_branch", entityId: id, summary: `${store.name_en} · ${b.nameEn}` });
+    await audit(req, user.id, { action: "shop_branch.create", entityType: "shop_branch", entityId: id, after: await snap("shop_branch", id) });
     return created(await branchById(db, id));
   },
   { permission: "shop.manage" },
@@ -75,11 +75,10 @@ export const updateBranchRoute = route<{ id: string }>(
   async ({ req, params, user }) => {
     const b = await parseBody(req, branchPatchBody);
     const cur = await branchById(db, params.id);
+    const before = await snap("shop_branch", cur.id);
     await withTransaction((tx) => updateBranch(tx, cur, b));
-    const after = await branchById(db, cur.id);
-    const changed = [cur.active === after.active ? null : after.active ? "on" : "off", cur.main === after.main ? null : after.main ? "main" : null].filter(Boolean);
-    await audit(req, user.id, { action: "shop_branch.update", entityType: "shop_branch", entityId: cur.id, summary: [`${cur.store} · ${after.nameEn}`, ...changed].join(" · ") });
-    return ok(after);
+    await audit(req, user.id, { action: "shop_branch.update", entityType: "shop_branch", entityId: cur.id, before, after: await snap("shop_branch", cur.id) });
+    return ok(await branchById(db, cur.id));
   },
   { permission: "shop.manage" },
 );
@@ -88,8 +87,9 @@ export const updateBranchRoute = route<{ id: string }>(
 export const removeBranchRoute = route<{ id: string }>(
   async ({ req, params, user }) => {
     const cur = await branchById(db, params.id);
+    const before = await snap("shop_branch", cur.id);
     await withTransaction((tx) => removeBranch(tx, cur));
-    await audit(req, user.id, { action: "shop_branch.delete", entityType: "shop_branch", entityId: cur.id, summary: `${cur.store} · ${cur.nameEn}` });
+    await audit(req, user.id, { action: "shop_branch.delete", entityType: "shop_branch", entityId: cur.id, before });
     return ok({ ok: true });
   },
   { permission: "shop.manage" },
@@ -119,7 +119,7 @@ export const createCategoryRoute = route(
     const store = await theStore(b.store ?? CLEANY_STORE);
     const id = await withTransaction((tx) => createCategory(tx, store.key, b));
     const c = await oneCategory(id);
-    await audit(req, user.id, { action: "shop_category.create", entityType: "shop_category", entityId: c.id, summary: `${store.name_en} · ${c.key} · ${c.nameEn}` });
+    await audit(req, user.id, { action: "shop_category.create", entityType: "shop_category", entityId: c.id, after: await snap("shop_category", c.id) });
     return created(c);
   },
   { permission: "shop.manage" },
@@ -131,8 +131,9 @@ export const updateCategoryRoute = route<{ key: string }>(
   async ({ req, params, user }) => {
     const b = await parseBody(req, categoryPatchBody);
     const cur = await theCategory(params.key);
+    const before = await snap("shop_category", cur.id);
     await updateCategory(db, cur.id, b);
-    await audit(req, user.id, { action: "shop_category.update", entityType: "shop_category", entityId: cur.id, summary: `${cur.store} · ${cur.key}${b.active === undefined ? "" : b.active ? " on" : " off"}` });
+    await audit(req, user.id, { action: "shop_category.update", entityType: "shop_category", entityId: cur.id, before, after: await snap("shop_category", cur.id) });
     return ok(await oneCategory(cur.id));
   },
   { permission: "shop.manage" },
@@ -143,8 +144,9 @@ export const updateCategoryRoute = route<{ key: string }>(
 export const removeCategoryRoute = route<{ key: string }>(
   async ({ req, params, user }) => {
     const cur = await theCategory(params.key);
+    const before = await snap("shop_category", cur.id);
     await withTransaction((tx) => removeCategory(tx, cur));
-    await audit(req, user.id, { action: "shop_category.delete", entityType: "shop_category", entityId: cur.id, summary: `${cur.store} · ${cur.key} · ${cur.nameEn}` });
+    await audit(req, user.id, { action: "shop_category.delete", entityType: "shop_category", entityId: cur.id, before });
     return ok({ ok: true });
   },
   { permission: "shop.manage" },
@@ -156,7 +158,7 @@ export const orderCategoriesRoute = route(
     const b = await parseBody(req, categoryOrderBody);
     const store = await theStore(b.store ?? CLEANY_STORE);
     await withTransaction((tx) => orderCategories(tx, store.key, b.ids));
-    await audit(req, user.id, { action: "shop_category.order", entityType: "shop_store", entityId: store.key, summary: store.name_en });
+    await audit(req, user.id, { action: "shop_category.order", entityType: "shop_store", entityId: store.key, subject: await snap("shop_store", store.key) });
     return ok(await withPhotos(await storeCategories(db, store.key)));
   },
   { permission: "shop.manage" },
@@ -175,6 +177,7 @@ export const moderateCategoryRoute = route<{ key: string }>(
   async ({ req, params, user }) => {
     const b = await parseBody(req, moderateBody);
     const cur = await theCategory(params.key);
+    const before = await snap("shop_category", cur.id);
     const hide = b.action === "hide";
     const text = hide
       ? { en: ["Category hidden by Cleany", `${cur.nameEn} and its products are out of the Cleany app.${b.note ? ` ${b.note}` : ""}`], ar: ["أخفت كليني الفئة", `${cur.nameAr || cur.nameEn} ومنتجاتها خارج تطبيق كليني.${b.note ? ` ${b.note}` : ""}`] }
@@ -188,7 +191,7 @@ export const moderateCategoryRoute = route<{ key: string }>(
         [cur.store, text.en[0], text.ar[0], text.en[1], text.ar[1], JSON.stringify({ categoryId: cur.id, store: cur.store, action: b.action })],
       );
     });
-    await audit(req, user.id, { action: `shop_category.${b.action}`, entityType: "shop_category", entityId: cur.id, summary: [`${cur.store} · ${cur.nameEn}`, b.note].filter(Boolean).join(" · ") });
+    await audit(req, user.id, { action: `shop_category.${b.action}`, entityType: "shop_category", entityId: cur.id, before, after: await snap("shop_category", cur.id) });
     return ok(await oneCategory(cur.id));
   },
   { permission: "shop.manage" },
@@ -201,7 +204,7 @@ export const createSubcategoryRoute = route(
     const b = await parseBody(req, subcategoryCreateBody);
     const store = await theStore(b.store);
     const id = await withTransaction((tx) => createSubcategory(tx, { ...b, store: store.key }));
-    await audit(req, user.id, { action: "shop_subcategory.create", entityType: "shop_subcategory", entityId: id, summary: `${store.name_en} · ${b.category} · ${b.nameEn}` });
+    await audit(req, user.id, { action: "shop_subcategory.create", entityType: "shop_subcategory", entityId: id, after: await snap("shop_subcategory", id) });
     return created(await subcategoryById(db, id));
   },
   { permission: "shop.manage" },
@@ -209,10 +212,12 @@ export const createSubcategoryRoute = route(
 
 // PATCH /api/v1/shop/subcategories/:id { nameEn?, nameAr?, sortOrder?, active? } -> the subcategory · SUBCATEGORY_NOT_FOUND
 export const updateSubcategoryRoute = route<{ id: string }>(
-  async ({ req, params }) => {
+  async ({ req, params, user }) => {
     const b = await parseBody(req, subcategoryPatchBody);
     const cur = await subcategoryById(db, params.id);
+    const before = await snap("shop_subcategory", cur.id);
     await updateSubcategory(db, cur.id, b);
+    await audit(req, user.id, { action: "shop_subcategory.update", entityType: "shop_subcategory", entityId: cur.id, before, after: await snap("shop_subcategory", cur.id) });
     return ok(await subcategoryById(db, cur.id));
   },
   { permission: "shop.manage" },
@@ -222,8 +227,9 @@ export const updateSubcategoryRoute = route<{ id: string }>(
 export const removeSubcategoryRoute = route<{ id: string }>(
   async ({ req, params, user }) => {
     const cur = await subcategoryById(db, params.id);
+    const before = await snap("shop_subcategory", cur.id);
     await withTransaction((tx) => removeSubcategory(tx, cur.id));
-    await audit(req, user.id, { action: "shop_subcategory.delete", entityType: "shop_subcategory", entityId: cur.id, summary: `${cur.store} · ${cur.nameEn}` });
+    await audit(req, user.id, { action: "shop_subcategory.delete", entityType: "shop_subcategory", entityId: cur.id, before });
     return ok({ ok: true });
   },
   { permission: "shop.manage" },

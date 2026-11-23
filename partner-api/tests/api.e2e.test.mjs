@@ -1430,6 +1430,8 @@ describe("[m5] Cleany Mart: who does what (roles, by branch), the Team app's inv
     assert.ok(data(await call("GET", "/api/v1/shop/reports", { token: accounts.token })).cards);
     expectError(await call("GET", "/api/v1/shop/reports", { token: products.token }), 200, "NOT_ALLOWED");
     expectError(await call("GET", "/api/v1/shop/reports/orders", { token: bm.token }), 200, "NOT_ALLOWED");
+    // Delivery 7: the change log is the owner's and the managers' (not a role's)
+    for (const role of [accounts, products, bm]) expectError(await call("GET", "/api/v1/change-log", { token: role.token }), 200, "NOT_ALLOWED");
     // Delivery 7: the returns go with the shop's orders (a branch manager: its branches' only)
     assert.ok(data(await call("GET", "/api/v1/shop/returns?tab=done", { token: bm.token })).returns.every((r) => r.branch?.id === other.id));
     expectError(await call("GET", "/api/v1/shop/returns", { token: products.token }), 200, "NOT_ALLOWED");
@@ -1918,6 +1920,112 @@ describe("[d73] the shop's reports: the numbers and how they add up, the filters
     if (pdf.type.includes("json")) assert.equal(JSON.parse(pdf.body.toString()).code, "PDF_UNAVAILABLE");
     else assert.deepEqual([pdf.type, pdf.body.subarray(0, 5).toString()], ["application/pdf", "%PDF-"]);
     expectError(await call("GET", `/api/v1/shop/reports/file?format=docx&${query}`, { token: owner }), 200, "VALIDATION_ERROR");
+  });
+});
+
+describe("[d74] the change log: who changed what, each field before and after, never a password or a code; Cleany's team as Cleany", () => {
+  // Sidra (ops@sidra.qa its owner, desk@sidra.qa a manager): a product and a team member made here, so the entries are known
+  const stamp = randomUUID().slice(0, 6);
+  const name = `E2E Log ${stamp}`;
+  const person = `E2E Log Staff ${stamp}`;
+  let owner, manager, me, main, product, member;
+  const log = (query = {}, token = owner) => call("GET", `/api/v1/change-log?${new URLSearchParams({ q: name, ...query })}`, { token });
+  const field = (entry, key) => entry.changes.find((c) => c.field === key);
+  before(async () => {
+    owner = await signIn("ops@sidra.qa");
+    manager = await signIn("desk@sidra.qa");
+    me = data(await call("GET", "/api/v1/me", { token: owner }));
+    [main] = data(await call("GET", "/api/v1/shop/branches?store=sidra-mart", { token: owner }));
+    const [category] = data(await call("GET", "/api/v1/shop/categories?store=sidra-mart", { token: owner }));
+    product = data(await call("POST", "/api/v1/shop/products", { token: owner, body: { store: "sidra-mart", category: category.key, nameEn: name, price: 20 } }), 201);
+  });
+  after(async () => {
+    if (product) await call("DELETE", `/api/v1/shop/products/${product.id}`, { token: owner });
+    if (member) await call("DELETE", `/api/v1/team/${member.id}`, { token: owner });
+  });
+
+  test("a login's changes: what it added, each field it changed, the stock with its reason; by area, person and day, a page at a time", async () => {
+    data(await call("PATCH", `/api/v1/shop/products/${product.id}`, { token: owner, body: { price: 22.5 } }));
+    data(await call("POST", `/api/v1/shop/products/${product.id}/stock`, { token: owner, body: { reason: "received", qty: 3, branch: main.id, note: "E2E log" } }));
+    // An edit that changes nothing isn't written
+    data(await call("PATCH", `/api/v1/shop/products/${product.id}`, { token: owner, body: { price: 22.5 } }));
+    const all = data(await log());
+    assert.deepEqual(all.items.map((e) => e.action), ["shop_product.stock", "shop_product.update", "shop_product.create"]);
+    assert.deepEqual([all.total, all.page, all.pages], [3, 1, 1]);
+    for (const e of all.items) {
+      assert.deepEqual([e.by.type, e.by.id, e.by.name, e.by.label], ["company_user", me.user.id, me.user.name, null]);
+      assert.deepEqual([e.entity.type, e.entity.id, e.entity.name, e.store.key], ["shop_product", product.id, name, "sidra-mart"]);
+      assert.ok(e.actionText.en && e.actionText.ar && e.store.nameEn);
+    }
+    const [stock, update, create] = all.items;
+    assert.deepEqual([create.area, field(create, "nameEn").before, field(create, "nameEn").after, field(create, "price").after], ["products", null, name, 20]);
+    const price = field(update, "price");
+    assert.deepEqual([price.before, price.after, price.kind, price.label.en, price.label.ar], [20, 22.5, "money", "Price", "السعر"]);
+    assert.equal(stock.area, "stock");
+    assert.deepEqual([field(stock, "stock").before, field(stock, "stock").after], [0, 3]);
+    assert.deepEqual([field(stock, "reason").after, field(stock, "qty").after, field(stock, "note").after, field(stock, "branch").after.en], ["received", 3, "E2E log", main.nameEn]);
+    // Who appears (the filter's choices)
+    assert.ok(all.people.some((p) => p.type === "company_user" && p.id === me.user.id && p.name === me.user.name));
+    // The filters
+    assert.deepEqual(data(await log({ area: "stock" })).items.map((e) => e.action), ["shop_product.stock"]);
+    assert.deepEqual(data(await log({ area: "products" })).items.map((e) => e.action), ["shop_product.update", "shop_product.create"]);
+    assert.equal(data(await log({ area: "team" })).total, 0);
+    assert.equal(data(await log({ by: me.user.id })).total, 3);
+    assert.equal(data(await log({ by: "cleany" })).total, 0);
+    const today = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+    assert.equal(data(await log({ from: today, to: today })).total, 3);
+    assert.equal(data(await log({ to: "2026-01-01" })).total, 0);
+    const paged = data(await log({ pageSize: 2, page: 2 }));
+    assert.deepEqual([paged.items.map((e) => e.action), paged.pages], [["shop_product.create"], 2]);
+    expectError(await log({ area: "money" }), 200, "VALIDATION_ERROR");
+    // A manager reads it too
+    assert.equal(data(await log({}, manager)).total, 3);
+  });
+
+  test("the team and the Team app: a sign-in turned on says a new password was set, never the password; an invitation, never its code", async () => {
+    member = data(await call("POST", "/api/v1/team", { token: owner, body: { name: person, skills: ["res_regular"], shift: { days: ["sun"], from: "08:00", to: "16:00" } } }), 201);
+    const password = `Log-${stamp}-pass77`;
+    data(await call("POST", `/api/v1/team/${member.id}/login`, { token: owner, body: { password } }));
+    const invite = data(await call("POST", `/api/v1/team/${member.id}/invite`, { token: owner }));
+    const entries = data(await log({ q: person, area: "team" }));
+    assert.deepEqual(entries.items.map((e) => e.action), ["staff.invite", "staff.login_on", "staff.create"]);
+    const on = entries.items[1];
+    assert.deepEqual([field(on, "teamApp").before, field(on, "teamApp").after, field(on, "newPassword").after], [false, true, true]);
+    assert.equal(field(entries.items[2], "name").after, person);
+    const text = JSON.stringify(entries);
+    assert.ok(!text.includes(password), "never the password");
+    assert.ok(!text.includes(invite.code), "never the invitation's code");
+  });
+
+  test("Cleany's team's change to the shop: the company reads Cleany, the team the person; System -> Audit log by who and by company", async (t) => {
+    if (!ADMIN.password) return t.skip("set DASHBOARD_API_URL, ADMIN_EMAIL and ADMIN_PASSWORD");
+    const admin = data(await team("POST", "/api/v1/auth/login", { body: ADMIN })).accessToken;
+    data(await team("PATCH", `/api/v1/shop/products/${product.id}`, { token: admin, body: { price: 24 } }));
+    // The same price again: nothing written
+    data(await team("PATCH", `/api/v1/shop/products/${product.id}`, { token: admin, body: { price: 24 } }));
+    const ours = data(await log({ by: "cleany" }));
+    assert.equal(ours.total, 1);
+    const [entry] = ours.items;
+    assert.deepEqual([entry.action, entry.by.type, entry.by.id, entry.by.name, entry.by.label], ["shop_product.update", "cleany", null, null, { en: "Cleany", ar: "كليني" }]);
+    assert.deepEqual([field(entry, "price").before, field(entry, "price").after], [22.5, 24]);
+    assert.ok(data(await log()).people.some((p) => p.type === "cleany" && p.id === null && p.name === null));
+    // The team: the company's page -> Change log, with the person's name
+    const theirs = data(await team("GET", `/api/v1/companies/${me.company.id}/change-log?${new URLSearchParams({ q: name })}`, { token: admin }));
+    assert.equal(theirs.total, data(await log()).total);
+    assert.deepEqual([theirs.items[0].by.type, theirs.items[0].by.label], ["cleany", null]);
+    assert.ok(theirs.items[0].by.id && theirs.items[0].by.name);
+    // The company can't find the team's entries by the person's name; "Cleany" finds them
+    assert.equal(data(await log({ q: theirs.items[0].by.name, by: "cleany" })).total, 0);
+    assert.ok(data(await log({ q: "cleany", by: "cleany" })).items.some((e) => e.id === entry.id));
+    expectError(await team("GET", `/api/v1/companies/${randomUUID()}/change-log`, { token: admin }), 400, "COMPANY_NOT_FOUND");
+    // System -> Audit log: the companies' logins' entries and the team's, each with the company
+    const audit = (query) => team("GET", `/api/v1/audit-log?${new URLSearchParams({ search: name, companyId: me.company.id, ...query })}`, { token: admin });
+    const companies = data(await audit({ actor: "companies" }));
+    assert.equal(companies.total, 3);
+    assert.ok(companies.items.every((r) => r.actor.type === "company_user" && r.actor.name === me.user.name && r.company.id === me.company.id && r.by === null));
+    const byTeam = data(await audit({ actor: "team" }));
+    assert.deepEqual(byTeam.items.map((r) => [r.action, r.actor.type, r.actor.id === r.by.id, r.store]), [["shop_product.update", "user", true, "sidra-mart"]]);
+    assert.ok(data(await team("GET", "/api/v1/audit-log/actions", { token: admin })).companies.some((c) => c.id === me.company.id && c.nameEn));
   });
 });
 

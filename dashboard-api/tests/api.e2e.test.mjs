@@ -1124,6 +1124,41 @@ describe("lists: pages, sorting and filters; search in the app", () => {
   });
 });
 
+describe("[d74] the change log: the team's changes to a shop, with its company; a company's page -> Change log; Audit log by who and company", () => {
+  test("[d74] each change with its fields before and after, the company and shop it's about, the filters", async () => {
+    const cats = data(await call("GET", "/api/v1/shop/categories", { token }));
+    const name = `E2E Log ${unique()}`;
+    const q = encodeURIComponent(name);
+    const made = data(await call("POST", "/api/v1/shop/products", { token, body: { category: cats[0].key, nameEn: name, price: 10, stock: 2 } }), 201);
+    data(await call("PATCH", `/api/v1/shop/products/${made.id}`, { token, body: { price: 12 } }));
+    // The same price again: nothing changed, nothing written
+    data(await call("PATCH", `/api/v1/shop/products/${made.id}`, { token, body: { price: 12 } }));
+    data(await call("POST", `/api/v1/shop/products/${made.id}/stock`, { token, body: { reason: "damaged", qty: 1 } }));
+    data(await call("DELETE", `/api/v1/shop/products/${made.id}`, { token }));
+    // System -> Audit log: the team's entries, each with the company and shop it's about
+    const rows = data(await call("GET", `/api/v1/audit-log?actor=team&search=${q}`, { token }));
+    assert.deepEqual(rows.items.map((r) => r.action), ["shop_product.delete", "shop_product.stock", "shop_product.update", "shop_product.create"]);
+    const company = rows.items[0].company;
+    assert.ok(company?.id && company.nameEn);
+    for (const r of rows.items) assert.deepEqual([r.actor.type, r.actor.id, r.company?.id, r.store], ["user", r.by.id, company.id, "cleany"]);
+    assert.deepEqual(rows.items[2].changes.price, [10, 12]);
+    assert.deepEqual([rows.items[1].changes.stock, rows.items[1].changes.reason], [[2, 1], [null, "damaged"]]);
+    assert.equal(data(await call("GET", `/api/v1/audit-log?actor=companies&search=${q}`, { token })).total, 0);
+    assert.equal(data(await call("GET", `/api/v1/audit-log?companyId=${company.id}&search=${q}`, { token })).total, 4);
+    assert.ok(data(await call("GET", "/api/v1/audit-log/actions", { token })).companies.some((c) => c.id === company.id && c.nameEn));
+    // The company's page -> Change log: the same entries, with the person's name
+    const log = data(await call("GET", `/api/v1/companies/${company.id}/change-log?q=${q}`, { token }));
+    assert.deepEqual(log.items.map((e) => e.action), rows.items.map((r) => r.action));
+    assert.deepEqual([log.items[0].by.type, log.items[0].by.id, log.items[0].by.name, log.items[0].by.label], ["cleany", rows.items[0].by.id, rows.items[0].by.name, null]);
+    const update = log.items.find((e) => e.action === "shop_product.update");
+    assert.deepEqual(update.changes.map((c) => [c.field, c.before, c.after, c.kind, c.label.en]), [["price", 10, 12, "money", "Price"]]);
+    assert.ok(log.people.some((p) => p.type === "cleany" && p.id === null));
+    assert.deepEqual(data(await call("GET", `/api/v1/companies/${company.id}/change-log?q=${q}&area=stock`, { token })).items.map((e) => e.action), ["shop_product.stock"]);
+    expectError(await call("GET", `/api/v1/companies/${company.id}/change-log?area=money`, { token }), 400, "VALIDATION_ERROR");
+    expectError(await call("GET", "/api/v1/companies/00000000-0000-4000-8000-000000000000/change-log", { token }), 400, "COMPANY_NOT_FOUND");
+  });
+});
+
 /** A real PNG (a diagonal line), for the pictures */
 function png(width, height) {
   const crcTable = Array.from({ length: 256 }, (_, n) => {
