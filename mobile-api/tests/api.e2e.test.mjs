@@ -852,7 +852,9 @@ describe("Cleany Shop: the catalogue, a guest's cart joining the customer's, che
     const day = times.days.find((d) => d.slots.some((s) => s.open));
     const slot = day.slots.find((s) => s.open).id;
     const body = { delivery: { type: "window", day: day.day, slot }, addressId: address.id, payMethod: "cash", expectTotal: 46 };
-    expectError(await shop("POST", "/orders", { token, body: { ...body, payMethod: "online" } }), 400, "ONLINE_PAYMENT_OFF");
+    // Online only with the card gateway (Mart delivery 8: on test servers, PAYMENTS=test; [m10])
+    if (!data(await call("GET", "/api/v1/app/config")).values.shopPaymentMethods.find((m) => m.key === "online").available)
+      expectError(await shop("POST", "/orders", { token, body: { ...body, payMethod: "online" } }), 400, "ONLINE_PAYMENT_OFF");
     expectError(await shop("POST", "/orders", { token, body: { ...body, payMethod: "card_on_delivery" } }), 400, "CARD_PAYMENT_OFF");
     expectError(await shop("POST", "/orders", { token, body: { ...body, addressId: undefined } }), 400, "ADDRESS_REQUIRED");
     const closed = times.days[0].slots.find((s) => !s.open);
@@ -3450,5 +3452,173 @@ describe("[m9] Cleany Mart's Buy X, get Y free: the badge, the basket's free uni
     assert.deepEqual([rest.refund.items, rest.refund.deliveryFee], [r2(paid - share), order.fee], "the rest of what was paid, and the delivery fee: the whole order is back");
     mine = data(await shop("GET", `/orders/${order.id}`, { token }));
     assert.equal(mine.items[0].returnable, 0);
+  });
+});
+
+describe("[m10] Cleany Mart's card payments: paid on the payment page at checkout, the shop seeing it once paid, refunds to the card, unpaid orders cancelled after 15 minutes", { skip: !DASHBOARD_API_URL || !process.env.ADMIN_EMAIL }, () => {
+  const MARIA = "5a1d0000-0000-4000-8002-000000000001";
+  const shop = (method, path, opts) => call(method, `/api/v1/shop${path}`, opts);
+  const BACK = "cleany://shop/orders";
+  let on = false;
+  let token, sidra, adminToken, dish, qty, addressId;
+  const stockOf = async (id) => data(await company("GET", `/api/v1/shop/products/${id}`, { token: sidra })).stock;
+  const kinds = async () => data(await call("GET", "/api/v1/notifications", { token })).items.map((n) => n.kind);
+  const mine = async (id) => data(await shop("GET", `/orders/${id}`, { token }));
+  const theirs = (id) => company("GET", `/api/v1/shop/orders/${id}`, { token: sidra });
+  /** The stand-in's page (PAYMENTS=test): what it shows, and its buttons (Pay · Fail · Let the 15 minutes pass) */
+  const page = async (url) => {
+    const res = await fetch(url);
+    return { status: res.status, html: await res.text() };
+  };
+  const press = async (url, outcome) => {
+    const res = await fetch(url, { method: "POST", body: new URLSearchParams({ outcome }) });
+    return { status: res.status, html: await res.text() };
+  };
+  /** An order of the dish, to pay by card online */
+  const place = async () => {
+    data(await shop("POST", "/cart", { token, body: { productId: dish.id, qty, store: "sidra-mart", replace: true } }));
+    const day = data(await shop("GET", "/delivery?store=sidra-mart", { token })).days.find((d) => d.slots.some((s) => s.open));
+    const body = { delivery: { type: "window", day: day.day, slot: day.slots.find((s) => s.open).id }, addressId, payMethod: "online", store: "sidra-mart", returnUrl: BACK };
+    return data(await shop("POST", "/orders", { token, body }), 201);
+  };
+  /** The job that cancels orders not paid in time, run now by Super Admin (once more if its schedule has it) */
+  const unpaidJob = async () => {
+    const run = () => admin("POST", "/api/v1/jobs/shop-unpaid-orders", { token: adminToken });
+    let res = await run();
+    if (res.body.code === "JOB_RUNNING") res = await new Promise((r) => setTimeout(r, 1500)).then(run);
+    return data(res);
+  };
+
+  after(async () => {
+    if (sidra) await company("PATCH", "/api/v1/shop/stores/sidra-mart", { token: sidra, body: { opensAt: "07:00", closesAt: "23:00" } });
+  });
+
+  test("[m10a] waiting for its payment: stock held, unseen by the shop and Cleany's team; failed, paid on a new page; the shop's new order; cancelled, refunded to the card", async (t) => {
+    on = data(await call("GET", "/api/v1/app/config")).values.shopPaymentMethods.find((m) => m.key === "online").available;
+    if (!on) return t.skip("online payment is off on the App API (test servers: PAYMENTS=test)");
+    sidra = await companyLogin("ops@sidra.qa");
+    adminToken = data(await admin("POST", "/api/v1/auth/login", { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).accessToken;
+    data(await company("PATCH", "/api/v1/shop/stores/sidra-mart", { token: sidra, body: { opensAt: null, closesAt: null } }));
+    dish = data(await shop("GET", "?store=sidra-mart")).products.find((p) => p.name === "Dishwashing Liquid, Lemon");
+    // Enough for Sidra Mart's smallest order (QAR 30)
+    qty = Math.ceil(30 / dish.price);
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Card Customer", phone, password: PASSWORD, acceptedLegal: legal } }));
+    token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    addressId = data(await call("POST", "/api/v1/addresses", { token, body: { label: "Home", area: "al_sadd", street: "Card St" } }), 201).id;
+
+    const stock = await stockOf(dish.id);
+    const placedAt = Date.now();
+    let order = await place();
+    assert.deepEqual([order.status, order.payment.method, order.payment.status, order.can.pay, order.payment.refundedToCard, order.payment.txn], ["placed", "online", "pending", true, 0, null]);
+    assert.ok(Math.abs(new Date(order.payment.payBy).getTime() - placedAt - 15 * 60_000) < 60_000, "15 minutes to pay");
+    assert.match(order.payment.url, /\/api\/v1\/shop\/payments\/test\/[0-9a-f-]{36}\?back=cleany/);
+    assert.ok(data(await shop("GET", "/orders?active=true", { token })).items.some((o) => o.id === order.id && o.can.pay));
+    assert.equal(await stockOf(dish.id), stock - qty, "its stock held");
+    assert.ok(!(await kinds()).includes("shop_placed"), "Order placed once it's paid");
+    // Neither the shop nor Cleany's team sees it until it's paid
+    assert.deepEqual(data(await company("GET", `/api/v1/shop/orders?tab=new&q=${order.ref}`, { token: sidra })).orders, []);
+    expectError(await theirs(order.id), 200, "SHOP_ORDER_NOT_FOUND");
+    expectError(await admin("GET", `/api/v1/shop/orders/${order.id}`, { token: adminToken }), 400, "SHOP_ORDER_NOT_FOUND");
+    assert.deepEqual(data(await admin("GET", `/api/v1/shop/orders?tab=all&q=${order.ref}`, { token: adminToken })).items, []);
+
+    // The stand-in's page: a test, the amount; a changed link refused
+    const first = order.payment.url;
+    const shown = await page(first);
+    assert.equal(shown.status, 200);
+    assert.match(shown.html, /TEST PAYMENT: no money is taken/);
+    assert.ok(shown.html.includes(`QAR ${order.total.toFixed(2)}`));
+    assert.equal((await page(first.replace(/sig=[^&]+/, "sig=changed"))).status, 404);
+    // Failed: still waiting; paid again from the order, on a new page
+    assert.match((await press(first, "failed")).html, /The payment failed/);
+    order = await mine(order.id);
+    assert.deepEqual([order.payment.status, order.payment.url, order.can.pay], ["pending", null, true]);
+    const again = data(await shop("POST", `/orders/${order.id}/pay`, { token, body: { returnUrl: BACK } }));
+    assert.deepEqual([again.amount, again.payBy], [order.total, order.payment.payBy]);
+    assert.notEqual(again.url, first);
+    assert.equal((await mine(order.id)).payment.url, again.url);
+    assert.match((await press(again.url, "paid")).html, /<strong>Paid\.<\/strong>/);
+    order = await mine(order.id);
+    assert.deepEqual([order.status, order.payment.status, order.can.pay, order.payment.url], ["placed", "paid", false, null]);
+    assert.ok(order.payment.paidAt && /^test-/.test(order.payment.txn));
+    assert.ok((await kinds()).includes("shop_placed"));
+    expectError(await shop("POST", `/orders/${order.id}/pay`, { token, body: {} }), 400, "NOT_PENDING");
+    // The same result again changes nothing
+    await press(again.url, "paid");
+    assert.equal((await mine(order.id)).payment.refundedToCard, 0);
+
+    // The shop sees it now, paid by card (the driver collects nothing)
+    assert.ok(data(await company("GET", `/api/v1/shop/orders?tab=new&q=${order.ref}`, { token: sidra })).orders.some((o) => o.id === order.id));
+    const seen = data(await theirs(order.id));
+    assert.deepEqual([seen.payment.method, seen.payment.status, seen.card.provider, seen.card.ref, seen.card.amount, seen.card.refunded, seen.card.refunds], ["online", "paid", "test", order.payment.txn, order.total, 0, []]);
+    // The customer cancels it: the whole amount back to the card, the stock back
+    const cancelled = data(await shop("POST", `/orders/${order.id}/cancel`, { token, body: {} }));
+    assert.deepEqual([cancelled.status, cancelled.payment.status, cancelled.payment.refundedToCard], ["cancelled", "refunded", order.total]);
+    assert.equal(await stockOf(dish.id), stock);
+    const card = data(await theirs(order.id)).card;
+    assert.deepEqual([card.refunded, card.refunds.map((r) => [r.reason, r.status, r.amount, Boolean(r.ref)])], [order.total, [["cancelled", "done", order.total, true]]]);
+  });
+
+  test("[m10b] not paid in 15 minutes: cancelled by the job, the stock back, the customer told why; paid too late: straight back to the card", async (t) => {
+    if (!on) return t.skip("online payment is off on the App API");
+    const stock = await stockOf(dish.id);
+    let order = await place();
+    const url = order.payment.url;
+    assert.match((await press(url, "expire")).html, /Time's up \(test\)/);
+    expectError(await shop("POST", `/orders/${order.id}/pay`, { token, body: {} }), 400, "PAY_EXPIRED");
+    assert.equal((await unpaidJob()).status, "succeeded");
+    order = await mine(order.id);
+    assert.deepEqual([order.status, order.payment.status, order.can.pay, order.payment.url, order.payment.refundedToCard], ["cancelled", "void", false, null, 0]);
+    assert.equal(await stockOf(dish.id), stock, "its stock back");
+    const told = data(await call("GET", "/api/v1/notifications", { token })).items.find((n) => n.kind === "shop_cancelled" && n.body.includes(order.ref));
+    assert.ok(told && told.body.includes("wasn't paid within 15 minutes"), told?.body);
+    expectError(await shop("POST", `/orders/${order.id}/pay`, { token, body: {} }), 400, "PAY_EXPIRED");
+    // Its page paid anyway (the gateway's page was still open): the money goes straight back
+    assert.match((await press(url, "paid")).html, /Paid, too late/);
+    order = await mine(order.id);
+    assert.deepEqual([order.payment.status, order.payment.refundedToCard, /^test-/.test(order.payment.txn)], ["void", order.total, true]);
+    // The shop never saw it
+    expectError(await theirs(order.id), 200, "SHOP_ORDER_NOT_FOUND");
+  });
+
+  test("[m10c] paid twice (an older page too): the second payment back; delivered, a return refunded to the card; another order rejected by the shop, refunded", async (t) => {
+    if (!on) return t.skip("online payment is off on the App API");
+    let order = await place();
+    const older = order.payment.url;
+    const newer = data(await shop("POST", `/orders/${order.id}/pay`, { token, body: {} })).url;
+    assert.match((await press(newer, "paid")).html, /<strong>Paid\.<\/strong>/);
+    assert.match((await press(older, "paid")).html, /This order was paid already/);
+    order = await mine(order.id);
+    assert.deepEqual([order.payment.status, order.payment.refundedToCard], ["paid", 0], "the order's money stays paid");
+    let card = data(await theirs(order.id)).card;
+    assert.deepEqual([card.refunded, card.refunds.map((r) => [r.reason, r.status, r.amount])], [0, [["duplicate", "done", order.total]]]);
+
+    // Sidra delivers it: nothing to collect
+    data(await company("POST", `/api/v1/shop/orders/${order.id}/accept`, { token: sidra }));
+    data(await company("POST", `/api/v1/shop/orders/${order.id}/assign`, { token: sidra, body: { staffId: MARIA } }));
+    const login = data(await company("POST", `/api/v1/team/${MARIA}/login`, { token: sidra, body: { password: "sidra123" } }));
+    const maria = data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: login.employeeId, password: "sidra123" } })).accessToken;
+    data(await company("POST", `/api/v1/staff/deliveries/${order.id}/picked-up`, { token: maria }));
+    const form = new FormData();
+    form.append("photos", new Blob([png(640, 480)], { type: "image/png" }), "door.png");
+    const res = await fetch(`${PARTNER_API_URL}/api/v1/staff/deliveries/${order.id}/delivered`, { method: "POST", headers: { Authorization: `Bearer ${maria}` }, body: form });
+    assert.equal(data({ status: res.status, body: await res.json() }).status, "delivered");
+    assert.equal((await mine(order.id)).payment.status, "paid");
+    // A return: refunded to the card once the shop gives the money back
+    const ret = data(await shop("POST", `/orders/${order.id}/returns`, { token, body: { reason: "missing", items: [{ productId: dish.id, qty: 1 }] } }), 201);
+    assert.deepEqual([ret.refund.method, ret.refund.total], ["card", dish.price]);
+    data(await company("POST", `/api/v1/shop/returns/${ret.id}/accept`, { token: sidra, body: { restock: [] } }));
+    assert.equal(data(await company("POST", `/api/v1/shop/returns/${ret.id}/refunded`, { token: sidra, body: {} })).status, "refunded");
+    assert.equal((await mine(order.id)).payment.refundedToCard, dish.price);
+    card = data(await theirs(order.id)).card;
+    assert.deepEqual(card.refunds.map((r) => [r.reason, r.status, r.amount, r.returnId]), [["duplicate", "done", order.total, null], ["return", "done", dish.price, ret.id]]);
+
+    // Another one, paid; the shop rejects it: the whole amount back to the card
+    const other = await place();
+    await press(other.payment.url, "paid");
+    const rejected = data(await company("POST", `/api/v1/shop/orders/${other.id}/reject`, { token: sidra, body: { reason: "Out of stock" } }));
+    assert.deepEqual([rejected.status, rejected.payment.status], ["cancelled", "refunded"]);
+    assert.equal((await mine(other.id)).payment.refundedToCard, other.total);
   });
 });

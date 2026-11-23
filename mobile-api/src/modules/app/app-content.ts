@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
+import { payments } from "@/lib/payments";
 import { POPUP_AHEAD, POPUP_EVERY, POPUP_MAX, POPUP_WHEN, POPUP_WHO, readAppHome } from "@cleany/rules/app-home";
 import { readBooking } from "@cleany/rules/settings";
 import { appValues } from "@cleany/rules/values";
@@ -46,7 +47,8 @@ export const configRoute = publicRoute(async ({ locale }) => {
       frequencies: v.frequencies.map(name),
       addressKinds: v.addressKinds.map(name),
       paymentMethods: v.paymentMethods.map(name),
-      shopPaymentMethods: v.shopPaymentMethods.map(name),
+      // Mart delivery 8: online (by card) is available when card payments are on (the stand-in on test servers)
+      shopPaymentMethods: v.shopPaymentMethods.map((m) => name(m.key === "online" ? { ...m, available: Boolean(payments()) } : m)),
       cancelReasons: v.cancelReasons.map(name),
       declineReasons: v.declineReasons.map(name),
       reviewTags: v.reviewTags.map(name),

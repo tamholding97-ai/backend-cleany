@@ -1,6 +1,7 @@
 import pg from "pg";
 import { lowBalanceNotices } from "@cleany/server/wallet-history";
 import { followVisits } from "@cleany/server/shop";
+import { cancelUnpaid, runRefunds } from "@cleany/server/payments";
 import { trimSearchHistory } from "@/modules/app-content/search-settings";
 import { trimVisits } from "@/modules/website/website-leads";
 import { expireQuotes, lapseCancellations, remindVisits } from "@cleany/server/orders";
@@ -8,6 +9,7 @@ import { env } from "@/config/env";
 import { SUPER_ADMIN_ROLE } from "@/config/constants";
 import { audit } from "@/lib/audit";
 import { db, queryOne, queryRows, withTransaction } from "@/lib/db";
+import { payments } from "@/lib/payments";
 import { AppError, Errors } from "@/lib/errors";
 import { ok } from "@/lib/response";
 import { route } from "@/middleware/route";
@@ -49,6 +51,13 @@ export const JOBS: Job[] = [
     description: "Cleany Shop orders coming with a visit: a rescheduled visit takes its order along; a cancelled one sends it in the next day's first delivery time (free) and tells the customer",
     everyMinutes: 15,
     run: () => withTransaction((tx) => followVisits(tx)),
+  },
+  {
+    name: "shop-unpaid-orders",
+    description:
+      "Cleany Mart's card payments: cancels the orders not paid within 15 minutes (their stock back, the customer told; their shop never saw them) and sends the refunds to the card still waiting",
+    everyMinutes: 1,
+    run: async () => ({ ...(await withTransaction((tx) => cancelUnpaid(tx))), refunds: await runRefunds(db, payments()) }),
   },
   {
     name: "low-balance",

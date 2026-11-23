@@ -105,6 +105,27 @@ export const STORE_SELECT = `SELECT s.id, s.key, s.company_id, COALESCE(s.compan
 /** The company running an order's shop, in SQL over SHOP_ORDER_SELECT (`ss`: the order's shop) */
 export const ORDER_COMPANY_SQL = `COALESCE(ss.company_id, ${CLEANY_COMPANY_SQL})`;
 
+/**
+ * Mart delivery 8: the orders a shop sees (the company's and Cleany's team's lists, counts and reports): not those
+ * waiting for a card payment, nor those cancelled before it came (`o`: shop_orders)
+ */
+export const SHOP_SEES = `NOT (o.pay_method = 'online' AND o.payment_status IN ('pending', 'void'))`;
+
+/**
+ * A refund to the card for an order paid by card (inside a transaction): done after it by `runRefunds` (at once when
+ * the API has the gateway, else by the job). null: the order wasn't paid by card.
+ */
+export async function queueRefund(tx: Queryable, v: { orderId: string; amount: number; reason: "cancelled" | "return"; returnId?: string | null }) {
+  if (!(v.amount > 0)) return null;
+  const { rows } = await tx.query<{ id: string }>(`SELECT id FROM shop_payments WHERE order_id = $1 AND status = 'paid'`, [v.orderId]);
+  if (!rows[0]) return null;
+  const { rows: made } = await tx.query<{ id: string }>(
+    `INSERT INTO shop_refunds (payment_id, order_id, return_id, amount, reason) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+    [rows[0].id, v.orderId, v.returnId ?? null, v.amount, v.reason],
+  );
+  return made[0].id;
+}
+
 /** The shops a company runs (Cleany's own company: Cleany's shop; removed ones left out) */
 export async function companyStores(q: Queryable, companyId: string) {
   const { rows } = await q.query<{ id: string; key: string; name_en: string; name_ar: string; status: StoreStatus; live: boolean }>(
@@ -294,6 +315,8 @@ export interface ShopOrderRow {
   total: string;
   pay_method: string;
   payment_status: string;
+  pay_by: Date | null;
+  paid_at: Date | null;
   driver_id: string | null;
   driver_name: string | null;
   driver_phone: string | null;
@@ -346,7 +369,7 @@ export const SHOP_ORDER_SELECT = `
   SELECT o.id, o.ref, o.member_id, m.name AS member_name, m.phone AS member_phone, m.email AS member_email, o.status, o.delivery_type,
          to_char(o.delivery_day, 'YYYY-MM-DD') AS delivery_day, o.delivery_slot, o.booking_id, b.ref AS booking_ref, b.status AS booking_status,
          b.start_at AS visit_start, o.address, o.area_key, ar.name_en AS area_en, ar.name_ar AS area_ar, o.contact_phone, o.notes, o.subtotal, o.fee, o.total,
-         o.pay_method, o.payment_status, o.driver_id, d.name AS driver_name, d.phone AS driver_phone, d.van_plate AS driver_plate,
+         o.pay_method, o.payment_status, o.pay_by, o.paid_at, o.driver_id, d.name AS driver_name, d.phone AS driver_phone, d.van_plate AS driver_plate,
          o.staff_id, st.name AS staff_name, st.name_ar AS staff_name_ar, st.phone AS staff_phone, o.accepted_at, o.picked_up_at, o.cancel_reason,
          o.cancelled_by, o.packed_at, o.out_at, o.delivered_at, o.cancelled_at, o.created_at,
          (SELECT COALESCE(sum(i.qty), 0)::int FROM shop_order_items i WHERE i.order_id = o.id) AS items,
@@ -430,7 +453,13 @@ export function presentShopOrder(r: ShopOrderRow, now = new Date()) {
     subtotal: Number(r.subtotal),
     fee: Number(r.fee),
     total: Number(r.total),
-    payment: { method: r.pay_method, status: r.payment_status },
+    // Mart delivery 8: paid by card online, `payBy` (waiting for its payment: paid by then, or cancelled) and `paidAt`
+    // (other orders as before)
+    payment: {
+      method: r.pay_method,
+      status: r.payment_status,
+      ...(r.pay_method === "online" ? { payBy: r.pay_by?.toISOString() ?? null, paidAt: r.paid_at?.toISOString() ?? null } : {}),
+    },
     driver: r.driver_id ? { id: r.driver_id, name: r.driver_name, phone: r.driver_phone, plate: r.driver_plate } : null,
     /** The delivery's team member (Cleany's company gives it in the Team app) */
     staff: r.staff_id ? { id: r.staff_id, name: r.staff_name, nameAr: r.staff_name_ar || null, phone: r.staff_phone } : null,
@@ -937,8 +966,8 @@ export const liveOfRows = (q: Queryable, rows: ShopOrderRow[]) =>
  * Cleany's team until it's delivered (TOO_LATE). Its team member and Cleany's company are told (not who did it).
  */
 export async function cancelShopOrder(tx: Queryable, id: string, by: ShopActor & { memberId?: string }, reason: string | null) {
-  const { rows } = await tx.query<{ id: string; ref: string; member_id: string; status: string; payment_status: string; pay_method: string; staff_id: string | null; delivery_day: string; delivery_slot: string | null; delivery_type: string; picked_up_at: Date | null }>(
-    `SELECT id, ref, member_id, status, payment_status, pay_method, staff_id, to_char(delivery_day, 'YYYY-MM-DD') AS delivery_day, delivery_slot, delivery_type, picked_up_at
+  const { rows } = await tx.query<{ id: string; ref: string; member_id: string; status: string; payment_status: string; pay_method: string; staff_id: string | null; delivery_day: string; delivery_slot: string | null; delivery_type: string; picked_up_at: Date | null; total: string }>(
+    `SELECT id, ref, member_id, status, payment_status, pay_method, staff_id, to_char(delivery_day, 'YYYY-MM-DD') AS delivery_day, delivery_slot, delivery_type, picked_up_at, total
        FROM shop_orders WHERE id = $1 ${by.memberId ? "AND member_id = $2" : ""} FOR UPDATE`,
     by.memberId ? [id, by.memberId] : [id],
   );
@@ -966,11 +995,18 @@ export async function cancelShopOrder(tx: Queryable, id: string, by: ShopActor &
   ]);
   await tx.query(`INSERT INTO shop_order_events (order_id, kind, status, note, actor_type, actor_id) VALUES ($1, 'status', 'cancelled', $2, $3, $4)`, [o.id, reason, actorType(by), by.id]);
   if (payment !== o.payment_status) await tx.query(`INSERT INTO shop_order_events (order_id, kind, status, actor_type, actor_id) VALUES ($1, 'payment', $2, $3, $4)`, [o.id, payment, actorType(by), by.id]);
+  // Mart delivery 8: waiting for its card payment, the shop never saw it: nobody else to tell
+  if (o.payment_status === "pending") {
+    await tx.query(`UPDATE shop_payments SET status = 'cancelled' WHERE order_id = $1 AND status = 'pending'`, [o.id]);
+    return { id: o.id, ref: o.ref, memberId: o.member_id, refund: false, refundId: null as string | null };
+  }
   // Its order fee goes back to the shop's wallet
   await refundShopFee(tx, o.id);
+  // Paid by card: all of it back to the card (sent once this is saved: runRefunds)
+  const refundId = payment === "refunded" && o.pay_method === "online" ? await queueRefund(tx, { orderId: o.id, amount: Number(o.total), reason: "cancelled" }) : null;
   if (o.staff_id && !(by.type === "staff" && by.id === o.staff_id)) await noticeShopStaff(tx, o.staff_id, "delivery_cancelled", { id: o.id, ref: o.ref, day: o.delivery_day, slot: o.delivery_slot, type: o.delivery_type });
   if (by.type !== "company") await noticeShopCompany(tx, "shop_cancelled", o);
-  return { id: o.id, ref: o.ref, memberId: o.member_id, refund: payment === "refunded" };
+  return { id: o.id, ref: o.ref, memberId: o.member_id, refund: payment === "refunded", refundId };
 }
 
 /**

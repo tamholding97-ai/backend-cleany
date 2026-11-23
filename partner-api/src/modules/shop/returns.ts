@@ -5,8 +5,10 @@ import { licenceBlocks } from "@cleany/rules/documents";
 import { qatarDay } from "@cleany/rules/team";
 import { bookingFileFor, fileResponse } from "@cleany/server/booking-files";
 import { assignReturn, presentReturn, refundReturn, RETURN_COMPANY_SQL, RETURN_SELECT, returnDetail, shopDecideReturn, type ReturnRow } from "@cleany/server/returns";
+import { runRefunds } from "@cleany/server/payments";
 import type { AuthUser } from "@/modules/auth/auth.types";
 import { db, queryOne, queryRows, withTransaction } from "@/lib/db";
+import { payments } from "@/lib/payments";
 import { AppError } from "@/lib/errors";
 import { ok } from "@/lib/response";
 import { getPrivate } from "@/lib/storage";
@@ -164,7 +166,9 @@ export const refundedBody = z.object({ restock: restockField });
 // chosen items go back in stock, Cleany's fee on them back to the wallet, the customer is told) · RETURN_STEP
 export const refundedRoute = route<{ id: string }>(async ({ req, params, user }) => {
   const b = await parseBody(req, refundedBody);
-  await withTransaction((tx) => refundReturn(tx, params.id, { type: "company", id: user.id, ...scopeOf(user) }, b.restock));
+  const done = await withTransaction((tx) => refundReturn(tx, params.id, { type: "company", id: user.id, ...scopeOf(user) }, b.restock));
+  // Mart delivery 8: paid by card, the money goes back to the card now
+  await runRefunds(db, payments(), [done.refundId]);
   return ok(await detail(params.id, user));
 }, shopOnly);
 

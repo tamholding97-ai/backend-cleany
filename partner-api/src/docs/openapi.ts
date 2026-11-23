@@ -388,6 +388,8 @@ const SHOP_ORDER_EXAMPLE = {
   stages: STAGES_EXAMPLE,
   cancel: null,
   orderFee: null,
+  /** Mart delivery 8: paid by card online (null: not by card) */
+  card: null,
   /** The photos the driver (or the visit's team) took when it was delivered */
   deliveryPhotos: [],
   proof: null,
@@ -1589,7 +1591,8 @@ const ROUTES: RouteDoc[] = [
       "branch: `delivery.eta` { min, max }, the arrival time it was given in minutes from when it was placed; no `slot`), `window` (the day and time the customer chose), `standard` " +
       "(free, in 2–3 days: `day` and `slot` are set too) or `visit` (it comes with the customer's visit: `delivery.visit`, the visit's team brings it, no driver to choose). `delivery.distanceKm`: km from its branch (null: not known). " +
       "`delivery.slot`: w10 (10 AM–2 PM) · w14 (2–6 PM) · w18 (6–9 PM). `customer.phone`: the number to call for this order. `driver`: the team member delivering it, or null. " +
-      "`status`: placed · confirmed · packed · out_for_delivery · delivered · cancelled. `payment.method`: online · card_on_delivery · cash; `payment.status`: paid · due · collected · refunded · void.",
+      "`status`: placed · confirmed · packed · out_for_delivery · delivered · cancelled. `payment.method`: online · card_on_delivery · cash; `payment.status`: paid · due · collected · refunded · void. " +
+      "Mart delivery 8: an order paid by card online shows once it's paid (`payment.status` paid: the driver collects nothing); one waiting for its card payment, or cancelled before it was paid, is never listed (its page answers SHOP_ORDER_NOT_FOUND), nor counted in the tabs or the reports.",
     query: ["tab", "q", "day", "store", "page", "pageSize"],
     example: { orders: [SHOP_ROW_EXAMPLE], counts: { new: 2, preparing: 1, ready: 3, out: 1, current: 5, past: 31 }, total: 5, page: 1, pageSize: 20, pages: 1 },
   },
@@ -1606,8 +1609,10 @@ const ROUTES: RouteDoc[] = [
       "with the same token). `delivery.window`: the delivery time's hours. `cancel`: `{ at, by (customer · admin · company · system), reason }`. `events[].by.type`: customer · admin (Cleany's team) · company_user (a login of " +
       "this company; `name`) · staff (a team member; `name`) · system. Mart step 4: `stage` and `stages` (the timeline by who does each step: the shop accepts, marks it ready and gives it to a driver; the driver picks it up, is on the way, arrives, delivers), " +
       "`failed` (the last failed delivery: back at the shop, ready, with no driver), `proof` (where the delivery photo was taken: `{ lat, lng, distanceM }` from the address's pin), `live` (where its driver is now while it's under way: `{ position { lat, lng, heading, speedKmh, at }, km, etaMin, eta }`; null otherwise; live: GET /shop/live), " +
-      "`can.ready` (accepted: POST …/ready), `can.reject` (until its driver picks it up), `can.assign` (accepted, until its driver picks it up), `can.collect` (delivered, still owed).",
-    example: { ...SHOP_ORDER_EXAMPLE, live: LIVE_EXAMPLE },
+      "`can.ready` (accepted: POST …/ready), `can.reject` (until its driver picks it up), `can.assign` (accepted, until its driver picks it up), `can.collect` (delivered, still owed). " +
+      "Mart delivery 8: `card` (paid by card online; null: not by card): `{ provider, ref (the payment's reference), amount, paidAt, refunded (the order's money given back to the card so far), refunds: [{ id, amount, reason, status, ref, returnId, at }] }`; " +
+      "a refund's `reason`: cancelled (the whole order: the customer cancelled it, the shop rejected it or Cleany cancelled it) · return (a return's refund) · late_payment (paid after it was cancelled) · duplicate (paid twice: the second payment back); `status`: pending · done · failed (tried again every minute).",
+    example: { ...SHOP_ORDER_EXAMPLE, payment: { method: "online", status: "paid" }, live: LIVE_EXAMPLE, card: { provider: "test", ref: "test-5f0c2a1b", amount: 46, paidAt: "…", refunded: 0, refunds: [] } },
     errors: [["SHOP_ORDER_NOT_FOUND", "No such order"]],
   },
   {
@@ -1634,8 +1639,8 @@ const ROUTES: RouteDoc[] = [
     path: "/api/v1/shop/orders/{id}/reject",
     tag: "Shop: orders",
     access: "shop",
-    summary: "Reject an order (new, accepted or ready, until its driver picks it up), with the reason: it's cancelled, the stock goes back, anything paid online is refunded, and the customer is told why",
-    description: "`reason` (1–500 characters) is shown to the customer with the cancellation: write it for them. Its driver, if it had one, is told it won't go out.",
+    summary: "Reject an order (new, accepted or ready, until its driver picks it up), with the reason: it's cancelled, the stock goes back, anything paid online is refunded to the card, and the customer is told why",
+    description: "`reason` (1–500 characters) is shown to the customer with the cancellation: write it for them. Its driver, if it had one, is told it won't go out. Paid by card (Mart delivery 8): the whole amount goes back to the card at once (`payment.status` refunded; `card.refunds`).",
     body: { reason: "Sorry, this product just ran out of stock." },
     example: { ...SHOP_ORDER_EXAMPLE, status: "cancelled", tab: "past", payment: { method: "cash", status: "void" }, cancel: { at: "…", by: "company", reason: "Sorry, this product just ran out of stock." }, can: { accept: false, reject: false, assign: false } },
     errors: [["SHOP_ORDER_NOT_FOUND", "No such order"], ["TOO_LATE", "Its driver picked it up, or it's delivered"], ["ALREADY_CANCELLED", "Cancelled already"]],
@@ -1786,8 +1791,8 @@ const ROUTES: RouteDoc[] = [
     path: "/api/v1/shop/returns/{id}/refunded",
     tag: "Shop: orders",
     access: "shop",
-    summary: "Mark an accepted return refunded (the shop gave the money back itself): the chosen items go back in stock, Cleany's fee on them back to the wallet, the customer told",
-    description: "`restock` as when accepting. Sent again: answers the return as it is.",
+    summary: "Mark an accepted return refunded (the shop gave the money back itself; paid by card: it goes back to the card): the chosen items go back in stock, Cleany's fee on them back to the wallet, the customer told",
+    description: "`restock` as when accepting. Sent again: answers the return as it is. Mart delivery 8: an order paid by card online (`refund.method` card): the refund goes back to the card at once, not in cash (the order's `card.refunds`).",
     body: { restock: [] },
     example: { ...RETURN_EXAMPLE, status: "refunded", refunded: { at: "…", byType: "company_user", by: "Hamad Al Kuwari", feeBack: 2.2 }, can: { accept: false, reject: false, assign: false, refund: false } },
     errors: [["RETURN_STEP", "Not accepted (new: accept it first)"], ["RETURN_NOT_FOUND", "No such return"]],
@@ -1945,7 +1950,7 @@ const ROUTES: RouteDoc[] = [
     tag: "Team app: employees",
     access: "staff",
     summary: "The member's return pickups: active (to collect: the oldest given first) or past (refunded by them, the last 30 days)",
-    description: "The shop gave them the return: they go to the customer, collect the items (none for a missing item) and give the money back in cash. Their notices: `return_assigned`, `return_removed`, `return_cancelled` (`data.shopReturnId`).",
+    description: "The shop gave them the return: they go to the customer, collect the items (none for a missing item) and give the money back in cash; `refund.method` card (Mart delivery 8: the order was paid by card online): no cash, the money goes back to the card when they mark it done. Their notices: `return_assigned`, `return_removed`, `return_cancelled` (`data.shopReturnId`).",
     query: ["tab"],
     example: { returns: [{ id: "…", ref: "RT-2026-0001", status: "accepted", order: { id: "…", ref: "CS-2026-0141" }, store: { id: "sidra-mart", nameEn: "Sidra Mart", nameAr: "سدرة مارت", logo: null }, branch: { id: "…", nameEn: "Al Sadd", nameAr: "السد" }, customer: { name: "Fatima Al Marri", phone: "+974 5571 3268" }, address: { street: "Al Jazira Street", area: { key: "al_sadd", nameEn: "Al Sadd", nameAr: "السد" } }, reason: "damaged", itemCount: 2, refund: { total: 22, method: "cash" }, assignedAt: "…", refundedAt: null }], counts: { active: 1, past: 0 } },
   },
@@ -1963,7 +1968,7 @@ const ROUTES: RouteDoc[] = [
     path: "/api/v1/staff/returns/{id}/done",
     tag: "Team app: employees",
     access: "staff",
-    summary: "Collected and the money given back: refunded (the customer is told; the shop's chosen items go back in stock). Sent again: as it is",
+    summary: "Collected and the money given back: refunded (the customer is told; the shop's chosen items go back in stock; `refund.method` card: the money goes back to the card now). Sent again: as it is",
     example: { id: "…", ref: "RT-2026-0001", status: "refunded", refundedAt: "…", can: { done: false, fail: false } },
     errors: [["RETURN_STEP", "Not to collect any more"], ["RETURN_NOT_FOUND", "Not the member's pickup"]],
   },

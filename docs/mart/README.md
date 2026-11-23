@@ -13,6 +13,8 @@ Workflow (EN-AR)".
 | --- | --- |
 | Payment at launch | As today: the customer pays the shop in cash on delivery; Cleany's fee (the shop's commission %) comes from the shop's company wallet when it accepts an order, back if it's cancelled. |
 | Card payments (later) | Cleany collects the card money and settles with each company (balances owed to shops and payouts), with the card gateway. |
+| Paying by card (delivery 8, part 1, done; decided 23 November) | At checkout, "Pay online": the order is made with its stock and delivery time held, and the app opens the payment page. Paid: it goes to the shop as a new order. Failed or left: "Pay now" again from the order. Not paid within 15 minutes: cancelled, the stock back, the customer told; the shop never sees it. Cleany's fee is taken from the shop's wallet as for cash orders (the shops' balances and payouts are part 2). Until the gateway is chosen, test servers use a stand-in payment page (Pay, Fail, let the 15 minutes pass; no money taken); the live server keeps online payment off. Cleaning bookings' card payments aren't part of it. |
+| Refunds to the card (delivery 8, part 1, done) | Automatic, by the gateway, each with its reference: the whole amount when the customer cancels, the shop rejects or Cleany cancels; a return's amount when it's refunded (with the delivery fee when the whole order comes back); a payment that came after the order was cancelled, or a second payment of an order paid already, straight back. A refund the gateway refuses is tried again every minute (up to 10 times). |
 | Categories | Each shop's own (delivery 3): its company adds, names, orders, switches off and removes its categories and the subcategories under them. Cleany's team keeps Cleany's own shop's, can change any shop's, and can hide one from the app with a note the company sees. |
 | Which branch delivers | A branch delivers to its delivery areas (none: every area) and, with a radius, within so many km of its map pin. The order goes out from the branch that delivers to the address, is open, is nearest, and has everything in stock (delivery 3). A shop without branches delivers to every area. |
 | The shops list | Every shop in the app, open ones first and closed ones at the bottom; with the customer's location, the ones that deliver there nearest first and the ones that don't at the end; without a location, all of them (Qatar). Cleany's own shop stays the banner at the top. |
@@ -31,7 +33,7 @@ Workflow (EN-AR)".
 | Adding a shop (delivery 6, done) | No sign-up form: Cleany's super admin adds a shop (Cleany Shop → Shops → Add shop), for a partner company or with a new company that only runs a shop (no cleaning services). The new company is approved at once and its contact person, its owner, gets the welcome email to set a password; it signs the agreement with the Cleany Mart annex, adds the activation amount to its wallet and gets its shop ready; Cleany then activates it. Only the super admin by default (the permission "Add shops with a new company", `shop.add`, can be given to other roles). |
 | The Cleany Mart annex (delivery 6, done) | Part of the Cleany Partnership Agreement of every company that runs a shop, in English and Arabic, signed online with it: Cleany's fee on product sales, delivery and the delivery photo, returns and complaints, the product rules, suspension. Its wording is a draft until Cleany approves it. A cleaning partner that adds a shop later (like Sidra) signs an updated agreement with it; a shop can't be made active before its company's annex is in force. |
 | Returns and refunds (delivery 7, done) | Within the shop's return days after delivery (7 by default; each shop sets its own, 0 to 30, 0: none in the app), the customer asks to return some or all of an order's items for a problem only: damaged, wrong item, missing or expired, with photos (none for a missing item). The shop accepts or rejects it with a reason; a customer who disagrees takes it to Cleany within 3 days, and Cleany's team decides (final). |
-| The refund (delivery 7, done) | Cash, given by the shop's driver when the items are collected (or the shop marks it refunded itself); each return keeps its refund method, so card or Cleany credit can come later. The items' price, and the delivery fee when the whole order comes back. Cleany's fee on the returned items goes back to the shop's wallet; the shop chooses which items go back in stock. |
+| The refund (delivery 7, done) | Cash, given by the shop's driver when the items are collected (or the shop marks it refunded itself); each return keeps its refund method (delivery 8: an order paid by card online is refunded to the card when the return is marked refunded, no cash), so Cleany credit can come later. The items' price, and the delivery fee when the whole order comes back. Cleany's fee on the returned items goes back to the shop's wallet; the shop chooses which items go back in stock. |
 | A shop's documents (delivery 6, done) | Optional: the CR certificate and the municipality's trade licence (a new document kind), added with the shop or later from the company's page. |
 | Documents that expire (delivery 7, done) | The CR certificate and the trade licence carry their last valid day, entered whenever one is added (the website's application form doesn't ask it, decided 23 November: the company or Cleany's team adds it). The company is reminded 30 and 7 days before and on that day, in its bell and by email; from the next day the document shows Expired. Nothing changes in the app by itself: Cleany's team decides (it can suspend the company). One sent before the dates came in shows Date missing until the company (once) or Cleany's team adds it. |
 | Renewals (delivery 7, done) | The company sends the renewed one from Documents & agreement with its new date; the one in force stays until Cleany's team approves it (Partners → Documents, or the company's page; the team can correct the date). Rejected, the company reads why and sends it again. |
@@ -203,9 +205,23 @@ Delivery 7, part 5 (migration `045_mart_offers`):
 
 Planned (each with its own migration):
 
+Delivery 8, part 1 (migration `046_mart_card_payments`):
+
+- `shop_orders.payment_status` adds `pending` (paid online, waiting for its card payment); `pay_by` (15 minutes after
+  it was placed: not paid by then, the job `shop-unpaid-orders` cancels it) and `paid_at`.
+- `shop_payments`: each payment page of an order (`provider`: test until the gateway; `status` pending · paid · failed
+  · cancelled; `session_id`, `url`, `provider_ref`: the gateway's reference; one paid per order).
+- `shop_refunds`: each refund to the card (`reason` cancelled · return · late_payment · duplicate; `status` pending ·
+  done · failed, with `attempts` and `last_error`; `provider_ref`; `return_id` for a return's).
+- The live service's trigger (`shop_orders_live`) tells no company about an order waiting for its card payment (or
+  cancelled before it was paid), only its customer.
+
+Planned (each with its own migration):
+
 - Set aside (23 November): the database's row-level security (it needs the deploy's backup and restore commands
   changed, or a separate database login for the Companies API).
-- Then: card payments and the shops' settlements; a staging server.
+- Next (delivery 8, part 2): the shops' balances and payouts for card orders; then the real card gateway once it's
+  chosen; a staging server.
 
 ## Order steps (delivery 4, done)
 
@@ -599,6 +615,31 @@ The App API: products' `offer { buy, get, until, label }` (on today; each size i
 The dashboards: the product form's Buy X, get Y free (on or off, X and Y, from and to, how it reads; the price before
 the offer off while it's on), a badge in the product lists (greyed out when it isn't on today), "2 free" on order lines.
 
+## API: delivery 8, part 1: card payments, ready for the gateway (done)
+
+The gateway's connector (`@cleany/server/payments`): make a payment page, check a payment's result, refund, read the
+gateway's notices. `PAYMENTS` in the three APIs: `off` (the default: the app offers cash only) or `test` (the
+stand-in, test servers only: a production build needs `PAYMENTS_TEST_SERVER=yes` too); the real gateway comes as its
+own value. The payment steps: `newPayment` (a new page; the order's earlier ones stop counting), `paymentResult` (paid
+or failed; sent twice: as it was), `runRefunds` (sends the refunds waiting; never throws), `cancelUnpaid` (the job).
+
+The App API: `values.shopPaymentMethods`'s online is `available` with the gateway. `POST /shop/orders` with
+`payMethod: "online"` (and `returnUrl`, the app's link the page sends back to): the order `placed`, `payment.status`
+pending, `payment.url` (the page), `payment.payBy`, `can.pay`; no "Order placed" and no shop notice until it's paid.
+`POST /shop/orders/{id}/pay` makes a new page (`ONLINE_PAYMENT_OFF` · `NOT_PENDING` · `PAY_EXPIRED`). The order's
+`payment.txn` (the payment's reference) and `payment.refundedToCard`. The stand-in's page:
+`GET|POST /shop/payments/test/{id}` (a signed link; Pay, Fail, Let the 15 minutes pass); the gateway's notices:
+`POST /shop/payments/notify/{provider}`.
+
+The Companies API and the Dashboard API: an order waiting for its card payment, or cancelled before it was paid, isn't
+listed, counted, opened (`SHOP_ORDER_NOT_FOUND`) or in the reports; the order's page has `card { provider, ref,
+amount, paidAt, refunded, refunds[] }`. Rejecting or cancelling a paid order, and marking a card return refunded (the
+shop, or the driver's Done), refund the card at once. The job `shop-unpaid-orders` (every minute, `JOBS=on`, in the
+Dashboard API) cancels the orders not paid in time and sends again the refunds the gateway refused.
+
+The dashboards: the card payment's reference and what was refunded to the card (or is being refunded) on the order's
+payment, and the return's refund confirmation says the money goes back to the card.
+
 ## For the app team
 
 - The Mart page from `GET /shop/mart`; a shop's page from `GET /shop?store=…` (its categories, then subcategories,
@@ -648,6 +689,12 @@ the offer off while it's on), a badge in the product lists (greyed out when it i
 - Delivery 7, part 5, the customer app: a "Buy 1, get 1 free" badge from a product's `offer.label`; on the cart's
   lines, `free` ("1 free") and `addFree` ("Add 1 more, it's free"); the order's and receipt's items' `free`. The Team
   app: order lines' `free` ("2 free"), and the offer on the product form if it edits products.
+- Delivery 8, part 1, the customer app: "Pay online" at checkout while `values.shopPaymentMethods` says online is
+  `available` (send `returnUrl`, the app's link); open `payment.url` in the browser, then read the order again when the
+  customer comes back. While `can.pay`: "Pay now" (`payment.url`, or `POST /shop/orders/{id}/pay` for a new page when
+  it's null) and the time left until `payment.payBy`. Paid: the order as usual; `payment.refundedToCard` ("Refunded to
+  your card") on a cancelled order or after a return. The Team app: a card order shows "Paid online" (the driver
+  collects nothing); a return of one is refunded to the card (`refund.method` card: no cash to give).
 
 ## For the design team
 
@@ -668,13 +715,15 @@ agreement; the agreement's annex; Getting started for a shop) and delivery 7 (Sh
 dashboards, the return's dialog with the customer's photos, what goes back in stock and Cleany's decision; the days to
 ask for a return; Partners → Documents and the company's documents with their dates and renewals; Shop reports on both
 dashboards; the company's Change log, the company page's Change log and the audit log's Who and Company filters; Buy
-X, get Y free on the product form, its badge, "2 free" on order lines); more
+X, get Y free on the product form, its badge, "2 free" on order lines) and delivery 8 (the order's card payment and
+refunds); more
 screens with each delivery. The customer app's return form and return screen, and the Team
 app's returns and pickups, are the app team's. The Team app's invitation screen and the driver's Available switch are the app team's.
 
 ## Still open
 
-The card gateway (and with it who collects the money and pays the shops), the maps provider (routes, traffic,
+The card gateway (a gateway licensed in Qatar with a hosted payment page, notices and refunds by API: its connector
+replaces the stand-in), the shops' balances and payouts for card orders (delivery 8, part 2), the maps provider (routes, traffic,
 arrival times), the SMS provider (invitations by SMS), the Cleany Mart annex's final wording (a draft until Cleany
 approves it: `packages/rules/src/partner-kit.json` → `mart_annex`, then `draft: false`; its fee clause could add that
 Cleany's fee on returned and refunded items goes back to the wallet, as delivery 7 does), which documents become required

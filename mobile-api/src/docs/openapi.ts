@@ -2758,8 +2758,9 @@ export const openApiSpec = {
           "a cancelled order ends with `cancelled`), each with its time, `done` and the `current` one. `delivery.window`: the delivery time's hours. Cleany Mart step 3: `delivery.type` now (as soon as possible: `delivery.eta { min, max }`, the arrival time it was given in minutes from when it was placed, `label` \"As soon as possible (35–50 min)\", no `slot`; `tracking.eta` counts down to it) · window · standard · visit; `delivery.distanceKm`: km from its branch (null: not known). `driver` once the shop has chosen who brings it (accepted or ready, on its way, delivered): its name, and (Mart step 4) its `phone` only while it's under way (picked up until delivered; `plate` null). " +
           "Mart step 4: `stage` (new · accepted · ready · driver_assigned · picked_up · on_the_way · arrived · with_team · delivered · failed · rejected · cancelled) and `stageLabel` in words, `stages` (the timeline by stage: use it instead of `steps`), " +
           "`failed { at, reason, reasonText }` (the last failed delivery: the shop contacts the customer, then sends it again or cancels it; null: none), `live` (where its driver is now while it's under way: `{ position { lat, lng, heading, speedKmh, at }, km, etaMin, eta }`, null otherwise; live updates: GET /shop/live). `cancel { by: you · cleany, reason, at }` on a cancelled order (Cleany's reason is written for the customer). `tracking.late`: the delivery time has ended and it isn't delivered (on its way: a new `eta` / `etaMin`, 15 minutes ahead, each time it's read). `times.pickedUp`: when the driver picked it up. `summary { items: [{ productId, name, qty }] (the first three), more }`: " +
-          "what's in it, for the row. `payment { method, status, amount, paidAt, refundedAt, cardBrand, cardLast4, txn, receiptNo }`: method cash · card_on_delivery · online; " +
-          "status due · collected (paid on delivery) · paid (online) · refunded · void (cancelled before paying); the card and transaction come with the card gateway. `mapUrl`: the " +
+          "what's in it, for the row. `payment { method, status, amount, paidAt, refundedAt, payBy, url, refundedToCard, cardBrand, cardLast4, txn, receiptNo }`: method cash · card_on_delivery · online; " +
+          "status pending (Mart delivery 8: paid online, waiting for its card payment until `payBy`, 15 minutes after it was placed: `can.pay`, open `url`; not paid in time, it's cancelled) · due · collected (paid on delivery) · paid (online) · refunded · void (cancelled before paying). " +
+          "Paid by card: `txn` (the payment's reference) and `refundedToCard` (given back to the card so far: a cancelled order's whole amount, a return's refund, a payment that came after the order was cancelled); `cardBrand` and `cardLast4` come with the card gateway. `mapUrl`: the " +
           "delivery address on a map (null without a pin).",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "tab", in: "query", schema: { type: "string", enum: ["active", "past"] } }, { name: "active", in: "query", schema: { type: "boolean" } }, { name: "status", in: "query", schema: {type: "string",enum: ["placed","confirmed","packed","out_for_delivery","delivered","cancelled"]} }, { name: "page", in: "query", schema: { type: "integer" } }, { name: "pageSize", in: "query", schema: { type: "integer" } }],
@@ -2768,12 +2769,12 @@ export const openApiSpec = {
       post: {
         tags: ["Cleany Shop"],
         summary: "Place the order from the cart (prices and stock checked again; the stock is kept for it)",
-        description: "Header `Idempotency-Key`: the same key returns the first order. `delivery`: { type: now } (Cleany Mart step 3: as soon as possible, from the shop's open branch nearest the address, for a shop that delivers now: GET /shop/delivery `now`; NOW_UNAVAILABLE otherwise) · { type: window, day, slot } · { type: standard } · { type: visit, bookingId }. `addressId` for now, window and standard; its pin (or its area's middle) picks the branch and the fee by distance. `payMethod`: card_on_delivery · cash (online comes with the card gateway). `expectTotal`: the total the app showed. `store` (optional): the cart's shop (another one: 409 CART_OTHER_STORE). The order is the cart's shop's: its delivery times and fee, its minimum (BELOW_MIN_ORDER with `details { minOrder, subtotal }`) and its hours (STORE_CLOSED with `details.opensAt`). The order goes out from the shop's branch that delivers to the address (its areas, and its radius around its pin), is open, is nearest and has everything in stock (`branch { name }`; null: a shop without branches; none delivers there: NOT_DELIVERED_HERE); delivered now, it keeps the arrival time it was given (`delivery.eta`). The new order is `placed`: it waits for the shop's company to accept it (the customer is told: `shop_accepted`), and the customer can cancel it until it's packed. A visit can bring it only when the shop's own company does the visit.",
+        description: "Header `Idempotency-Key`: the same key returns the first order. `delivery`: { type: now } (Cleany Mart step 3: as soon as possible, from the shop's open branch nearest the address, for a shop that delivers now: GET /shop/delivery `now`; NOW_UNAVAILABLE otherwise) · { type: window, day, slot } · { type: standard } · { type: visit, bookingId }. `addressId` for now, window and standard; its pin (or its area's middle) picks the branch and the fee by distance. `payMethod`: cash · online (Mart delivery 8: paid by card at checkout, with the card gateway; on test servers a stand-in, `values.shopPaymentMethods` says when it's available) · card_on_delivery (not yet). Online: the order is placed with `payment.status` pending, its stock and delivery time held, and `payment.url`, the payment page (open it in the browser; `returnUrl`, the app's link, is where it sends the customer back), until `payment.payBy` (15 minutes). Paid: the order goes to the shop (the customer's \"Order placed\" and the shop's new order come then). Failed or left: `can.pay` and POST /shop/orders/{id}/pay for a new page. Not paid in time: cancelled, its stock back, the customer told why (\"shop_cancelled\"); the shop never sees it. `expectTotal`: the total the app showed. `store` (optional): the cart's shop (another one: 409 CART_OTHER_STORE). The order is the cart's shop's: its delivery times and fee, its minimum (BELOW_MIN_ORDER with `details { minOrder, subtotal }`) and its hours (STORE_CLOSED with `details.opensAt`). The order goes out from the shop's branch that delivers to the address (its areas, and its radius around its pin), is open, is nearest and has everything in stock (`branch { name }`; null: a shop without branches; none delivers there: NOT_DELIVERED_HERE); delivered now, it keeps the arrival time it was given (`delivery.eta`). The new order is `placed`: it waits for the shop's company to accept it (the customer is told: `shop_accepted`), and the customer can cancel it until it's packed. A visit can bring it only when the shop's own company does the visit.",
         security: [{ bearerAuth: [] }],
-        requestBody: jsonBody({ type: "object", required: ["delivery", "payMethod"] }, { delivery: { type: "window", day: "2026-11-21", slot: "w14" }, addressId: "…", payMethod: "cash", expectTotal: 46, store: "cleany" }),
+        requestBody: jsonBody({ type: "object", required: ["delivery", "payMethod"] }, { delivery: { type: "window", day: "2026-11-21", slot: "w14" }, addressId: "…", payMethod: "online", expectTotal: 46, store: "cleany", returnUrl: "cleany://shop/orders" }),
         responses: {
           201: ok("The order", { type: "object" }, { id: "…", ref: "CS-2026-0141", store: { id: "cleany", name: "Cleany Shop", logo: null }, status: "out_for_delivery", ...SHOP_STAGE_FIELDS, delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", eta: null, distanceKm: 3.4, window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null, late: false }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false, return: false }, returns: SHOP_RETURNS_EXAMPLE }),
-          400: errors(400, [["CARD_PAYMENT_OFF", "card_on_delivery: cash only until the card gateway (values.shopPaymentMethods)"], ["CART_EMPTY", "Nothing in the cart"], ["OUT_OF_STOCK", "data: { items: [{ id, left }] }"], ["MAX_QTY", "data: { items: [{ id, max }] }: over a product's limit per order (lowered since it was put in the basket)"], ["WINDOW_CLOSED", "That time isn't open"], ["NO_DELIVERY_TIME", "Nothing free in two weeks"], ["VISIT_UNAVAILABLE", "Not a visit that can bring it"], ["ADDRESS_REQUIRED", "No addressId"], ["AREA_NOT_FOUND", "An area Cleany doesn't serve"], ["PRICE_CHANGED", "data: { total, subtotal, fee }"], ["ONLINE_PAYMENT_OFF", "Online payment isn't on yet"], ["SHOP_CLOSED", "The Shop is off"], ["STORE_CLOSED", "The shop is outside its hours or off: details.opensAt"], ["NOT_DELIVERED_HERE", "None of the shop's branches delivers to the address (GET /shop/stores?addressId=…: deliversHere)"], ["NOW_UNAVAILABLE", "Delivered now: the shop doesn't, or its branch that delivers there is closed (choose a delivery time)"], ["STORE_NOT_FOUND", "The shop isn't in the app any more (suspended or closed)"], ["BELOW_MIN_ORDER", "Under the shop's minimum: details { minOrder, subtotal }"], ["STORE_NOT_FOUND", "The cart's shop was removed"]]),
+          400: errors(400, [["CARD_PAYMENT_OFF", "card_on_delivery: cash only until the card gateway (values.shopPaymentMethods)"], ["CART_EMPTY", "Nothing in the cart"], ["OUT_OF_STOCK", "data: { items: [{ id, left }] }"], ["MAX_QTY", "data: { items: [{ id, max }] }: over a product's limit per order (lowered since it was put in the basket)"], ["WINDOW_CLOSED", "That time isn't open"], ["NO_DELIVERY_TIME", "Nothing free in two weeks"], ["VISIT_UNAVAILABLE", "Not a visit that can bring it"], ["ADDRESS_REQUIRED", "No addressId"], ["AREA_NOT_FOUND", "An area Cleany doesn't serve"], ["PRICE_CHANGED", "data: { total, subtotal, fee }"], ["ONLINE_PAYMENT_OFF", "Online payment isn't available (no card gateway; values.shopPaymentMethods)"], ["SHOP_CLOSED", "The Shop is off"], ["STORE_CLOSED", "The shop is outside its hours or off: details.opensAt"], ["NOT_DELIVERED_HERE", "None of the shop's branches delivers to the address (GET /shop/stores?addressId=…: deliversHere)"], ["NOW_UNAVAILABLE", "Delivered now: the shop doesn't, or its branch that delivers there is closed (choose a delivery time)"], ["STORE_NOT_FOUND", "The shop isn't in the app any more (suspended or closed)"], ["BELOW_MIN_ORDER", "Under the shop's minimum: details { minOrder, subtotal }"], ["STORE_NOT_FOUND", "The cart's shop was removed"]]),
           409: errors(409, [["CART_OTHER_STORE", "`store` isn't the cart's shop: details.store"]]),
         },
       },
@@ -2858,12 +2859,55 @@ export const openApiSpec = {
     "/api/v1/shop/orders/{id}/cancel": {
       post: {
         tags: ["Cleany Shop"],
-        summary: "Cancel the order until it's packed (the stock back; an online payment refunded)",
-        description: "`reason` is optional (up to 500 characters).",
+        summary: "Cancel the order until it's packed (the stock back; an online payment refunded to the card)",
+        description: "`reason` is optional (up to 500 characters). Paid by card (Mart delivery 8): the whole amount goes back to the card at once (`payment.status` refunded, `payment.refundedToCard`). Waiting for its card payment: cancelled, nothing to refund (`payment.status` void).",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
         requestBody: jsonBody({ type: "object" }, { reason: "Changed my mind" }),
         responses: { 200: ok("The order", { type: "object" }, { status: "cancelled", payment: { method: "cash", status: "void" } }), 400: errors(400, [["TOO_LATE", "Packed already"], ["ALREADY_CANCELLED", "Cancelled already (by you, Cleany or the company)"], ["SHOP_ORDER_NOT_FOUND", "Not this customer's"]]) },
+      },
+    },
+    "/api/v1/shop/orders/{id}/pay": {
+      post: {
+        tags: ["Cleany Shop"],
+        summary: "Pay again (Mart delivery 8): a new payment page for an order waiting for its card payment (`can.pay`: the first failed or was left); the earlier pages stop counting",
+        description:
+          "Open `url` in the browser; `returnUrl` (optional) is the app's link the page sends the customer back to. `payBy`: the order's deadline (15 minutes after it was placed; it doesn't move). Paid: the order goes to the shop. " +
+          "A page paid after another one was (an older page still open): that payment goes straight back to the card. The body is optional.",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+        requestBody: jsonBody({ type: "object" }, { returnUrl: "cleany://shop/orders" }),
+        responses: {
+          200: ok("The payment page", { type: "object" }, { url: "https://app-api.cleany.qa/api/v1/shop/payments/test/…?back=cleany%3A%2F%2Fshop%2Forders&exp=1795000000&sig=…", payBy: "…", amount: 46 }),
+          400: errors(400, [["ONLINE_PAYMENT_OFF", "No card gateway"], ["SHOP_ORDER_NOT_FOUND", "Not this customer's"], ["NOT_PENDING", "Paid already, or not paid online"], ["PAY_EXPIRED", "Its 15 minutes have passed: it was cancelled"]]),
+        },
+      },
+    },
+    "/api/v1/shop/payments/test/{id}": {
+      get: {
+        tags: ["Cleany Shop"],
+        summary: "The stand-in payment page (test servers only: PAYMENTS=test): Pay, Fail, or let the 15 minutes pass; no money is taken",
+        description:
+          "The page of an order's `payment.url` until the card gateway is connected (a signed link, 30 minutes; then the gateway's own page takes its place). An HTML page in English and Arabic, marked TEST PAYMENT. " +
+          "Its buttons post `outcome` paid · failed · expire (expire: the order's 15 minutes are over now; the job \"shop-unpaid-orders\" cancels it at its next run, every minute). Not a test server, or a changed link: 404.",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }, { name: "back", in: "query", schema: { type: "string" } }, { name: "exp", in: "query", required: true, schema: { type: "integer" } }, { name: "sig", in: "query", required: true, schema: { type: "string" } }],
+        responses: { 200: { description: "The page", content: { "text/html": { schema: { type: "string" } } } }, 404: { description: "Not a valid link", content: { "text/html": { schema: { type: "string" } } } } },
+      },
+      post: {
+        tags: ["Cleany Shop"],
+        summary: "The stand-in page's buttons (test servers only): the payment's result as the gateway would send it",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }, { name: "exp", in: "query", required: true, schema: { type: "integer" } }, { name: "sig", in: "query", required: true, schema: { type: "string" } }],
+        requestBody: { content: { "application/x-www-form-urlencoded": { schema: { type: "object", required: ["outcome"], properties: { outcome: { type: "string", enum: ["paid", "failed", "expire"] } } } } } },
+        responses: { 200: { description: "What happened, with the way back to the app", content: { "text/html": { schema: { type: "string" } } } }, 400: { description: "No outcome", content: { "text/html": { schema: { type: "string" } } } }, 404: { description: "Not a valid link", content: { "text/html": { schema: { type: "string" } } } } },
+      },
+    },
+    "/api/v1/shop/payments/notify/{provider}": {
+      post: {
+        tags: ["Cleany Shop"],
+        summary: "The card gateway's notices (its server, not the app): a payment's result, checked by the gateway's connector",
+        description: "Paid: the order is paid and goes to its shop; paid after the order was cancelled (its time passed) or paid twice: that payment goes straight back to the card. Failed: the order keeps waiting. The same notice twice changes nothing.",
+        parameters: [{ name: "provider", in: "path", required: true, schema: { type: "string" } }],
+        responses: { 200: ok("Received", { type: "object" }, { received: true }), 400: errors(400, [["PAYMENT_PROVIDER_UNKNOWN", "Not the gateway in use"], ["NOTICE_INVALID", "This notice can't be read"], ["PAYMENT_NOT_FOUND", "Not one of Cleany's payments"]]) },
       },
     },
     "/api/v1/shop/orders/{id}/buy-again": {
@@ -3191,7 +3235,7 @@ export const openApiSpec = {
         description:
           "No sign-in. `texts`: Home's `brandLine` and the welcome screen's `welcomeTitle` and `welcomeText`, in the request's language (set in the dashboard: Customer app → Home & pop-up). `nextAvailable.when`: open (when the app opens) · browse (back on Home after looking at a service); `who`: all · no_upcoming; at most once every `everyDays`; free times looked for `aheadDays` ahead (GET /api/v1/availability); `max`: how many times to show. " +
           "`options`: the allowed values of those settings. `defaults`: a new visitor's category (the first shown on Home) and its first service type. `values`: every list the app shows, each item `{ key, name }` in the request's language (`Accept-Language`) with its extras: " +
-          "`families` (+ `pricing`: estimate · quote), `windows` (the times of day, + `from`, `to` as set in the dashboard), `propertyTypes`, `customerTypes`, `frequencies`, `addressKinds`, `paymentMethods` (+ `available`: only cash for now, card payments wait for the card gateway), `shopPaymentMethods` (a Cleany Shop order's: cash, card_on_delivery, online, + `available`: only cash for now), " +
+          "`families` (+ `pricing`: estimate · quote), `windows` (the times of day, + `from`, `to` as set in the dashboard), `propertyTypes`, `customerTypes`, `frequencies`, `addressKinds`, `paymentMethods` (+ `available`: only cash for now, card payments wait for the card gateway), `shopPaymentMethods` (a Cleany Mart order's: cash, card_on_delivery, online, + `available`: cash; online with the card gateway, on test servers its stand-in; card_on_delivery not yet), " +
           "`cancelReasons` (a cancellation request's `reason`), `declineReasons` (a quotation decline's `reasonKey`), `reviewTags` (+ `positive`; a review's `tags` are these keys).",
         responses: {
           200: ok("The config", { type: "object" }, {
@@ -3208,7 +3252,7 @@ export const openApiSpec = {
               frequencies: [{ key: "once", name: "One-time" }],
               addressKinds: [{ key: "home", name: "Home" }],
               paymentMethods: [{ key: "cash", available: true, name: "Cash" }],
-              shopPaymentMethods: [{ key: "cash", available: true, name: "Cash on delivery" }, { key: "card_on_delivery", available: false, name: "Card on delivery" }],
+              shopPaymentMethods: [{ key: "cash", available: true, name: "Cash on delivery" }, { key: "card_on_delivery", available: false, name: "Card on delivery" }, { key: "online", available: true, name: "Online" }],
               cancelReasons: [{ key: "plans", name: "My plans changed" }],
               declineReasons: [{ key: "price", name: "Too expensive" }],
               reviewTags: [{ key: "punctual", positive: true, name: "On time" }],

@@ -494,14 +494,19 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
    the product form, a badge in the lists and "2 free" on order lines in both dashboards. The database's row-level
    security is set aside (it needs the deploy's backup command changed, or a separate database login); the website's
    application form keeps no expiry date (the company or Cleany's team adds it).
-8. With the card gateway: card payments (Cleany collects and settles with each company), balances owed to shops,
-   payouts; a staging server.
+8. Card payments (Cleany collects and settles with each company), balances owed to shops, payouts; a staging server.
+   **Part 1 done (23 November):** paying by card at checkout, ready for the gateway: "Pay online" makes the order with
+   its stock held and opens the payment page; paid, it goes to the shop; failed or left, "Pay now" again; not paid
+   within 15 minutes, it's cancelled with its stock back and the shop never sees it. Refunds go back to the card by
+   themselves (a cancelled order's whole amount, a return's refund, a late or second payment), each with its
+   reference. Until the gateway is chosen, test servers use a stand-in payment page (`PAYMENTS=test`); the live server
+   keeps online payment off. Next: part 2, each shop's balance and payouts for card orders; then the real gateway.
 
 ## Connections to choose (each has a stand-in until then)
 
 | | Until it's chosen |
 | --- | --- |
-| Card payments: a gateway licensed in Qatar (hosted page, webhooks, refunds by API) | Online payment off; wallets funded by bank transfer |
+| Card payments: a gateway licensed in Qatar (hosted page, webhooks, refunds by API) | Online payment off; wallets funded by bank transfer. Cleany Mart's card payments are ready for it: test servers use a stand-in page (`PAYMENTS=test`) |
 | SMS: a Qatar gateway with a registered sender name | Codes written to the App API's log |
 | Email: Hostinger mail (`noreply@cleany.qa`) | Emails written to the log |
 | Push: Firebase (customer app and Team app) | Inbox only |

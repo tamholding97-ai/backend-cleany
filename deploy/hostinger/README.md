@@ -97,6 +97,7 @@ Fill them in (`nano dashboard-api/.env.production`, etc.):
 | `partner-api/.env.production` | `LIVE_URL` | `https://partner-api.cleany.qa` |
 | `realtime/.env.production` (the live service) | `DATABASE_URL`, `LIVE_SECRET` | the same database, and the same `LIVE_SECRET` as the APIs |
 | `dashboard-api` and `partner-api` | `PDF_BROWSER` | empty: the Chromium installed by `setup-server.sh` prints the signed agreements as PDF and is found by itself (set its path only if it lives elsewhere; check with `which chromium chromium-browser`) |
+| `dashboard-api`, `mobile-api` and `partner-api` | `PAYMENTS` | `off` on the live server until the card gateway is connected (Cleany Mart offers cash only). A test server: `test` and `PAYMENTS_TEST_SERVER=yes` in the three APIs (a stand-in payment page, no money taken) |
 
 Never commit these files or the Firebase key.
 
@@ -196,6 +197,14 @@ PostgreSQL handles easily (the backups grow with it).
 
 **After Cleany Mart's delivery 7, part 5 (Buy X, get Y free):** nothing to set. The deploy runs the migration
 (`045_mart_offers`); no product has the offer until a shop (or your team) sets it on the product form.
+
+**After Cleany Mart's delivery 8, part 1 (card payments, ready for the gateway):** nothing to set on the live server.
+The deploy runs the migration (`046_mart_card_payments`); `PAYMENTS` stays `off` (the default), so the app offers cash
+only, as before. On a test server, to try paying by card with the stand-in page (no money taken): in the three APIs'
+`.env.production` set `PAYMENTS=test` and `PAYMENTS_TEST_SERVER=yes`, then
+`pm2 startOrReload deploy/hostinger/ecosystem.config.cjs --update-env`; the
+Dashboard API's `JOBS=on` runs the job `shop-unpaid-orders` (every minute: it cancels the orders not paid within 15
+minutes and sends again the refunds the gateway refused; Super Admin → Background jobs shows its runs).
 
 Each deploy backs up the database to `~/backups` (kept 14 days) before migrating. To restore one: `pg_restore --clean -d "$DATABASE_URL" ~/backups/<file>.dump`. Copy backups off the server now and then (Hostinger's VPS backups cover the whole disk weekly).
 

@@ -1,5 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
+import { cardPayments, newPayment, payBy, runRefunds, savePaymentPage } from "@cleany/server/payments";
+import { payments } from "@/lib/payments";
 import { addDays, qatarDay } from "@cleany/rules/team";
 import {
   arrivalMinutes,
@@ -998,6 +1000,8 @@ const placeBody = z.object({
   notes: z.string().trim().max(500).default(""),
   /** The cart's shop (optional; another one: 409 CART_OTHER_STORE) */
   store: z.string().trim().toLowerCase().max(40).optional(),
+  /** Paid online (Mart delivery 8): where the payment page sends the customer back (the app's link) */
+  returnUrl: z.string().trim().max(500).optional(),
 });
 
 async function customerOrder(id: string, memberId: string, locale: Locale) {
@@ -1013,7 +1017,13 @@ async function customerOrder(id: string, memberId: string, locale: Locale) {
  */
 async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = false) {
   const ids = rows.map((r) => r.id);
-  const [items, live, returnsOf, chances] = await Promise.all([shopOrderItems(db, ids), liveOfRows(db, rows), orderReturnSummaries(db, ids), returnChances(db, rows)]);
+  const [items, live, returnsOf, chances, cards] = await Promise.all([
+    shopOrderItems(db, ids),
+    liveOfRows(db, rows),
+    orderReturnSummaries(db, ids),
+    returnChances(db, rows),
+    cardPayments(db, ids),
+  ]);
   // Mart delivery 7: with the items, how many of each can still be returned, and the order's returns
   const returnLines = withItems ? new Map(await Promise.all(rows.map(async (r) => [r.id, await orderReturnLines(db, r.id)] as const))) : null;
   const returnLists = withItems ? new Map(await Promise.all(rows.map(async (r) => [r.id, await orderReturns(db, r.id)] as const))) : null;
@@ -1037,7 +1047,10 @@ async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = 
             : null;
     const lines = items.get(o.id) ?? [];
     const receipt = shopReceiptReady(o.status, o.payment.status);
-    const paidAt = o.payment.status === "paid" ? o.times.placed : o.payment.status === "collected" ? o.times.delivered : null;
+    const card = cards.get(o.id) ?? null;
+    const paidAt = o.payment.paidAt ?? (o.payment.status === "paid" ? o.times.placed : o.payment.status === "collected" ? o.times.delivered : null);
+    // Mart delivery 8: waiting for its card payment, it can be paid until `payBy`
+    const canPay = o.payment.status === "pending" && o.status !== "cancelled" && Boolean(o.payment.payBy && new Date(o.payment.payBy) > new Date());
     const pin = o.address as { lat?: number; lng?: number };
     const returned = returnsOf.get(o.id);
     const chance = chances.get(o.id);
@@ -1071,17 +1084,21 @@ async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = 
       fee: o.fee,
       total: o.total,
       /**
-       * method: cash · card_on_delivery · online; status: due (to pay) · collected (paid on delivery) · paid (online) ·
-       * refunded · void (cancelled before paying). Card details and the transaction come with the card gateway.
+       * method: cash · card_on_delivery · online; status: pending (waiting for the card payment: `url`, until `payBy`) ·
+       * due (to pay) · collected (paid on delivery) · paid (online) · refunded · void (cancelled before paying).
+       * Mart delivery 8: `txn` (the card payment's reference), `refundedToCard` (given back to the card so far).
        */
       payment: {
         ...o.payment,
         amount: o.total,
         paidAt,
         refundedAt: o.payment.status === "refunded" ? o.times.cancelled : null,
+        payBy: o.payment.payBy ?? null,
+        url: canPay ? (card?.url ?? null) : null,
+        refundedToCard: card?.refunded ?? 0,
         cardBrand: null,
         cardLast4: null,
-        txn: null,
+        txn: card?.ref ?? null,
         receiptNo: receipt ? o.ref : null,
       },
       driver,
@@ -1130,7 +1147,7 @@ async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = 
             }
           : {}),
       },
-      can: { cancel: customerCanCancel(o.status), buyAgain: o.status === "delivered" || o.status === "cancelled", receipt, return: Boolean(chance?.check.ok) },
+      can: { cancel: customerCanCancel(o.status), buyAgain: o.status === "delivered" || o.status === "cancelled", receipt, return: Boolean(chance?.check.ok), pay: canPay },
       ...(withItems
         ? {
             // `returnable`: how many can still be returned (Mart delivery 7; 0 once returned, or under way)
@@ -1182,8 +1199,9 @@ export const placeRoute = route(async ({ req, member, locale }) =>
       const again = await queryOne<{ id: string }>(`SELECT id FROM shop_orders WHERE member_id = $1 AND idempotency_key = $2`, [member.id, key]);
       if (again) return created(await customerOrder(again.id, member.id, locale));
     }
-    // Online payment comes with the card gateway (Go live): until then it's refused, nothing is placed
-    if (b.payMethod === "online") throw new AppError("ONLINE_PAYMENT_OFF", "Online payment isn't available yet");
+    // Mart delivery 8: by card online, with the gateway (on test servers, the stand-in); without it, refused
+    const gateway = b.payMethod === "online" ? payments(req) : null;
+    if (b.payMethod === "online" && !gateway) throw new AppError("ONLINE_PAYMENT_OFF", "Online payment isn't available yet");
     // Cash only for now (decided 15 November): a card on delivery comes with the card gateway too
     if (b.payMethod === "card_on_delivery") throw new AppError("CARD_PAYMENT_OFF", "Card payment isn't available yet: pay in cash");
     const address = b.delivery.type === "visit" ? null : b.addressId ? await savedAddress(member.id, b.addressId) : null;
@@ -1195,7 +1213,7 @@ export const placeRoute = route(async ({ req, member, locale }) =>
       // The same Idempotency-Key again, sent while the first was being placed: that order, not a second one
       if (key) {
         const again = await queryOne<{ id: string }>(`SELECT id FROM shop_orders WHERE member_id = $1 AND idempotency_key = $2`, [member.id, key], tx);
-        if (again) return again.id;
+        if (again) return { id: again.id, payment: null };
       }
       await assertOpen(tx);
       const cart = await findCart({ memberId: member.id }, tx);
@@ -1278,8 +1296,8 @@ export const placeRoute = route(async ({ req, member, locale }) =>
 
       const row = await queryOne<{ id: string; ref: string }>(
         `INSERT INTO shop_orders (member_id, delivery_type, delivery_day, delivery_slot, booking_id, address, area_key, contact_phone, notes, subtotal, fee, total, pay_method, payment_status, idempotency_key, store_key, branch_id,
-                                  distance_km, eta_min, eta_max)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) RETURNING id, ref`,
+                                  distance_km, eta_min, eta_max, pay_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21) RETURNING id, ref`,
         [
           member.id,
           b.delivery.type,
@@ -1301,6 +1319,8 @@ export const placeRoute = route(async ({ req, member, locale }) =>
           km,
           eta?.min ?? null,
           eta?.max ?? null,
+          // By card: it waits for its payment so long (its stock and delivery time held), the shop seeing it once paid
+          gateway ? payBy() : null,
         ],
         tx,
       );
@@ -1324,11 +1344,17 @@ export const placeRoute = route(async ({ req, member, locale }) =>
       const ordered = [cart, lines.map((l) => l.id), lines.map((l) => l.qty)];
       await tx.query(`DELETE FROM shop_cart_lines l USING unnest($2::uuid[], $3::int[]) AS o(product_id, qty) WHERE l.cart_id = $1 AND l.product_id = o.product_id AND l.qty <= o.qty`, ordered);
       await tx.query(`UPDATE shop_cart_lines l SET qty = l.qty - o.qty FROM unnest($2::uuid[], $3::int[]) AS o(product_id, qty) WHERE l.cart_id = $1 AND l.product_id = o.product_id`, ordered);
+      // By card: its payment (the page made once this is saved); "Order placed" and the shop's "New order" once it's paid
+      if (gateway) return { id, payment: await newPayment(tx, id, gateway.name) };
       await noticeShopCustomer(tx, member.id, "shop_placed", { ref: row!.ref, when: deliveryLabel(b.delivery.type, day, slot, { min: eta?.min ?? null, max: eta?.max ?? null }), visit: !!bookingId }, id);
       await noticeShopCompany(tx, "shop_new", { id, ref: row!.ref });
-      return id;
+      return { id, payment: null };
     });
-    return created(await customerOrder(placed, member.id, locale));
+    if (placed.payment && gateway) {
+      const page = await gateway.createPage({ paymentId: placed.payment.id, orderRef: placed.payment.ref, amount: placed.payment.amount, returnUrl: b.returnUrl ?? null });
+      await savePaymentPage(db, placed.payment.id, page);
+    }
+    return created(await customerOrder(placed.id, member.id, locale));
   }),
 );
 
@@ -1454,10 +1480,13 @@ export const cancelRoute = route<{ id: string }>(async ({ req, params, member, l
   }
   const b = cancelBody.parse(json);
   if (!UUID.test(params.id)) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
-  await withTransaction(async (tx) => {
+  const c = await withTransaction(async (tx) => {
     const c = await cancelShopOrder(tx, params.id, { type: "customer", id: member.id, memberId: member.id }, b.reason || null);
     await noticeShopCustomer(tx, member.id, "shop_cancelled", { ref: c.ref, refund: c.refund }, c.id);
+    return c;
   });
+  // Mart delivery 8: paid by card, the money goes back to the card now (else the job tries again)
+  await runRefunds(db, payments(req), [c.refundId]);
   return ok(await customerOrder(params.id, member.id, locale));
 });
 

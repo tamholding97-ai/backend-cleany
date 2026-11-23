@@ -431,7 +431,7 @@ function ReturnDialog({ id, side, api, keyBase, onClose }) {
           )}
           {company && mode === "refund" && (
             <div className="border-brand/40 flex flex-col gap-3 rounded-xl border p-3">
-              <p className="text-ink text-[13.5px]">{t("refundConfirm", { amount: money(r.refund.total) })}</p>
+              <p className="text-ink text-[13.5px]">{t(r.refund.method === "card" ? "refundConfirmCard" : "refundConfirm", { amount: money(r.refund.total) })}</p>
               <div className="flex justify-end gap-2">
                 <Button variant="secondary" onClick={() => setMode(null)}>
                   {tc("cancel")}

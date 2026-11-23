@@ -526,6 +526,22 @@ companies' shops, each with its own categories and products. One shop per basket
   new ticket: each reconnection needs one). Events: `order { id, ref, status, at }` (ask the order again) and
   `position { lat, lng, heading, speedKmh, at, orders: [{ id, km, etaMin, eta }] }` (move the driver's pin). `LIVE_OFF`
   (or no connection): ask `GET /shop/orders/{id}/track` every 10 seconds while it's under way.
+- **Paying by card** (delivery 8, part 1): offer "Pay online" while `GET /app/config` → `values.shopPaymentMethods`
+  has online `available` (with the card gateway; on test servers a stand-in page, no money taken).
+  1. `POST /shop/orders { …, payMethod: "online", returnUrl }` (`returnUrl`: the app's link the payment page sends the
+     customer back to) → 201 the order, `placed` with `payment.status` **pending**: its stock and delivery time are
+     held, `payment.url` is the payment page, `payment.payBy` its deadline (15 minutes) and `can.pay` true. Open
+     `payment.url` in the browser; when the customer comes back, read the order again.
+  2. Paid (`payment.status` paid, `paidAt`, `txn`: the payment's reference): the order goes to the shop, the
+     customer gets "Order placed" (`shop_placed`) and the order goes on as usual.
+  3. Failed or left: while `can.pay`, show "Pay now" and the time left until `payBy`: open `payment.url`, or when it's
+     null (the last one failed) `POST /shop/orders/{id}/pay { returnUrl }` → `{ url, payBy, amount }`.
+     `NOT_PENDING`: paid already; `PAY_EXPIRED`: too late.
+  4. Not paid by `payBy`: cancelled within a minute (`payment.status` void, its stock back), the customer told why
+     (`shop_cancelled`); the shop never saw it. A payment that comes after that goes straight back to the card.
+  5. Refunds go back to the card by themselves: the whole amount when the order is cancelled (by the customer, the
+     shop or Cleany: `payment.status` refunded), a return's refund once the shop gives it back (`refund.method` card).
+     `payment.refundedToCard`: what was given back to the card so far ("Refunded to your card").
 
 ## 5. The Partner app
 
@@ -784,6 +800,11 @@ same page (Shop orders). Mart step 4, who does what:
    YYYY-MM-DD, Qatar, both counted; none: from now, until it's taken off) and take it off with `{ offer: null }`. One
    offer at a time: it ends `wasPrice`, a `wasPrice` ends it (both at once: `VALIDATION_ERROR`); an imported file's
    price before the offer ends it too.
+14. **Orders paid by card** (delivery 8, part 1): an order paid online shows once it's paid (`payment.method` online,
+   `payment.status` paid: "Paid online", the driver collects nothing); one waiting for its payment, or cancelled before
+   it was paid, never shows. The order's page has `card { provider, ref, amount, paidAt, refunded, refunds[] }`.
+   Rejecting it refunds the whole amount to the card at once; a return of it is refunded to the card when it's marked
+   refunded (the shop's Refunded, or the driver's Done: `refund.method` card, no cash to give).
 
 ### 5.7 Cleany Mart: the driver and the visit's team (the employee)
 
@@ -1227,12 +1248,21 @@ The App API (§4.13, "Buy X, get Y free"): products' `offer`, the cart's lines' 
 receipt's items' `free` and `offer`; returns give back what the units cost. The Companies API: a product's `offer`
 (§5.6). Nothing else changes for the customer app.
 
+### Cleany Mart, delivery 8, part 1: paying by card (23 November)
+
+The App API (§4.13, "Paying by card"): `payMethod: "online"` at checkout with `returnUrl`; the order's `payment.status`
+pending, `payment.url`, `payment.payBy`, `can.pay`; `POST /shop/orders/{id}/pay`; `payment.txn` and
+`payment.refundedToCard`; `values.shopPaymentMethods`'s online `available` with the card gateway (on test servers, a
+stand-in page). The Companies API (§5.6, item 14): card orders show once paid, with `card` on the order; refunds to the
+card. Cleaning bookings don't change.
+
 ## 9. What comes next
 
 Every request in `REQUESTS.md` is done or answered, except what waits for outside services:
 
 - **Card payments** (C6, C92): with the card gateway Cleany chooses (then `payment: "pay_link"`, `POST /bookings/{id}/pay`,
-  online shop payments, `card` / `txn` on payments and receipts, refunds linked to their charge).
+  `card` / `txn` on payments and receipts, refunds linked to their charge). Cleany Mart's online payment is ready for it
+  (delivery 8, part 1: a stand-in page on test servers until then).
 - **Push** (B1): with the Firebase apps and the service account on the server; the bell, the push data and the settings
   are ready.
 - **Content** for Cleany's team in the dashboard: the photos (services, shop products and categories), the FAQs, the

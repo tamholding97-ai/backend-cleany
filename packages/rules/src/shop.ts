@@ -463,11 +463,18 @@ export function shopSteps(o: {
 }
 
 /** The payment's status when the order is placed, delivered or cancelled */
-export const paymentOnPlace = (method: string) => (method === "online" ? "paid" : "due");
+/**
+ * Mart delivery 8: an order paid by card ("online") waits for its payment (pending) until it's paid, for this many
+ * minutes after it's placed; the shop sees it once it's paid. Cash and card at the door: owed (due).
+ */
+export const PAY_WINDOW_MINUTES = 15;
+export const paymentOnPlace = (method: string) => (method === "online" ? "pending" : "due");
+/** Paid by card, or waiting to be (null: neither); `pending` orders can be paid, `void` online ones never were */
+export const SHOP_PAYMENT_STATUSES = ["pending", "paid", "refunded", "due", "collected", "void"] as const;
 export const paymentOnDeliver = (current: string) => (current === "due" ? "collected" : current);
 /** Delivered without the money (P54): the cash can be recorded later, by its driver or Cleany's company */
 export const canCollectLater = (o: { status: string; payment: { method: string; status: string } }) => o.status === "delivered" && o.payment.status === "due" && o.payment.method !== "online";
-export const paymentOnCancel = (current: string) => (current === "paid" ? "refunded" : current === "due" ? "void" : current);
+export const paymentOnCancel = (current: string) => (current === "paid" ? "refunded" : current === "due" || current === "pending" ? "void" : current);
 
 /**
  * Where the order is, for the customer's tracking card. There's no live map position until Google Maps and the
@@ -566,7 +573,9 @@ export function shopNotice(kind: (typeof SHOP_NOTICE_KINDS)[number], v: { ref: s
         title: { en: "Order cancelled", ar: "تم إلغاء الطلب" },
         body: v.refund
           ? { en: `${v.ref}: your payment is being refunded to your card.${v.reason ? ` ${v.reason}` : ""}`, ar: `${v.ref}: يجري رد المبلغ إلى بطاقتك.${v.reason ? ` ${v.reason}` : ""}` }
-          : { en: `${v.ref} was cancelled.${v.reason ? ` ${v.reason}` : ""}`, ar: `تم إلغاء ${v.ref}.${v.reason ? ` ${v.reason}` : ""}` },
+          : v.why
+            ? { en: `${v.ref} was cancelled: ${v.why.en}.`, ar: `تم إلغاء ${v.ref}: ${v.why.ar}.` }
+            : { en: `${v.ref} was cancelled.${v.reason ? ` ${v.reason}` : ""}`, ar: `تم إلغاء ${v.ref}.${v.reason ? ` ${v.reason}` : ""}` },
       };
     case "shop_moved":
       return { kind, title: { en: "Delivery moved", ar: "تم تغيير موعد التوصيل" }, body: { en: `${v.ref}: your visit was cancelled, so your order comes ${w.en}, still free.`, ar: `${v.ref}: أُلغيت زيارتك، لذا يصلك طلبك ${w.ar} مجانًا.` } };

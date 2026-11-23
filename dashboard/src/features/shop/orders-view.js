@@ -258,6 +258,14 @@ function OrderDialog({ id, onClose, live }) {
             <Info title={t("payment")}>
               <p className="text-ink">{t(`payMethods.${o.payment.method}`)}</p>
               <p>{t(`payStatus.${o.payment.status}`)}</p>
+              {/* Mart delivery 8: paid by card: its reference, what went back to the card */}
+              {o.card?.ref && (
+                <p className="text-muted text-[12px]" dir="ltr">
+                  {t("cardRef", { ref: o.card.ref })}
+                </p>
+              )}
+              {o.card?.refunded > 0 && <p className="text-[12px]">{t("cardRefunded", { amount: money(o.card.refunded) })}</p>}
+              {o.card?.refunds.some((r) => r.status !== "done") && <p className="text-warning text-[12px]">{t("cardRefunding")}</p>}
               {o.driver && (
                 <p>
                   {t("driver")}: {o.driver.name} · <span dir="ltr">{o.driver.phone}</span>

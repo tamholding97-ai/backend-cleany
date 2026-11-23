@@ -121,6 +121,11 @@ const schema = z.object({
   DB_POOL_MAX: z.preprocess(blankToUndefined, z.coerce.number().int().min(2).max(100).default(10)),
   // A request slower than this is recorded in Error logs (category slow_request); 0 = off
   SLOW_REQUEST_MS: z.preprocess(blankToUndefined, z.coerce.number().int().min(0).max(60_000).default(1000)),
+  // Cleany Mart's card payments (delivery 8): off (the default: "Pay online" is refused) · test (the stand-in payment
+  // page with Pay and Fail buttons, for test servers only: on a production build it also needs PAYMENTS_TEST_SERVER=yes,
+  // so the live server can't take fake payments). The gateway Cleany chooses comes as its own value.
+  PAYMENTS: z.preprocess(blankToUndefined, z.enum(["off", "test"]).default("off")),
+  PAYMENTS_TEST_SERVER: z.preprocess(blankToUndefined, z.enum(["yes", "no"]).default("no")),
 });
 
 export type Env = z.infer<typeof schema>;

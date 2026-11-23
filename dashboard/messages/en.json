@@ -5013,7 +5013,8 @@
         "refunded": "Refunded",
         "due": "To collect",
         "collected": "Collected",
-        "void": "Nothing to pay"
+        "void": "Nothing to pay",
+        "pending": "Waiting for the card payment"
       },
       "statuses": {
         "placed": "Waiting to be accepted",
@@ -5072,7 +5073,10 @@
         "company_user": "the shop",
         "staff": "driver"
       },
-      "freeUnits": "{count} free"
+      "freeUnits": "{count} free",
+      "cardRef": "Card payment {ref}",
+      "cardRefunded": "{amount} back to the card",
+      "cardRefunding": "A refund to the card is on its way"
     },
     "delivery": {
       "shop": "Shop",
@@ -5464,6 +5468,7 @@
       "pickups": "{count, plural, one {# pickup} other {# pickups}}",
       "markRefunded": "Mark refunded",
       "refundConfirm": "Did the customer get {amount} back? The ticked items go back in stock and Cleany's fee on them comes back to your wallet.",
+      "refundConfirmCard": "Send {amount} back to the customer's card? The ticked items go back in stock and Cleany's fee on them comes back to your wallet.",
       "refundYes": "Yes, refunded",
       "acceptedDone": "Return accepted: the customer is told",
       "rejectedDone": "Return rejected: the customer is told why",

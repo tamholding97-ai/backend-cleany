@@ -2,12 +2,25 @@ import { z } from "zod";
 import { paymentOnDeliver, SHOP_NEXT, shopNotice, SLOT_IDS, teamCanCancel, type ShopOrderStatus } from "@cleany/rules/shop";
 import { bookingFileFor, fileResponse } from "@cleany/server/booking-files";
 import { liveTicket } from "@cleany/server/live";
+import { orderCardPayment, runRefunds } from "@cleany/server/payments";
 import { orderReturns, orderReturnSummaries } from "@cleany/server/returns";
-import { acceptShopOrder, cancelShopOrder, liveOfRows, presentShopOrder, SHOP_ORDER_SELECT, shopDeliveryPhotos, shopOrderEvents, shopOrderItems, type ShopOrderRow } from "@cleany/server/shop";
+import {
+  acceptShopOrder,
+  cancelShopOrder,
+  liveOfRows,
+  presentShopOrder,
+  SHOP_ORDER_SELECT,
+  SHOP_SEES,
+  shopDeliveryPhotos,
+  shopOrderEvents,
+  shopOrderItems,
+  type ShopOrderRow,
+} from "@cleany/server/shop";
 import { env } from "@/config/env";
 import { audit } from "@/lib/audit";
 import { db, queryOne, queryRows, withTransaction } from "@/lib/db";
 import { AppError } from "@/lib/errors";
+import { payments } from "@/lib/payments";
 import { ok } from "@/lib/response";
 import { getPrivate } from "@/lib/storage";
 import { parseBody, parseQuery, route } from "@/middleware/route";
@@ -66,7 +79,8 @@ export const listRoute = route(
                    AND ($5::text IS NULL OR o.pay_method = $5)
                    AND ($6::date IS NULL OR (o.created_at AT TIME ZONE 'Asia/Qatar')::date >= $6::date)
                    AND ($7::date IS NULL OR (o.created_at AT TIME ZONE 'Asia/Qatar')::date <= $7::date)
-                   AND ($10::text IS NULL OR o.store_key = $10)`;
+                   AND ($10::text IS NULL OR o.store_key = $10)
+                   AND ${SHOP_SEES}`;
     const values = [q.day ?? null, q.slot ?? null, like, q.memberId ?? null, q.payMethod ?? null, q.from ?? null, q.to ?? null];
     const store = q.store ?? null;
     // Waiting work: soonest delivery first; done: newest first
@@ -89,15 +103,17 @@ export const listRoute = route(
 );
 
 async function load(id: string) {
-  const r = UUID.test(id) ? await queryOne<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE o.id = $1`, [id]) : null;
+  // Mart delivery 8: like the shop, not an order waiting for (or cancelled before) its card payment
+  const r = UUID.test(id) ? await queryOne<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE o.id = $1 AND ${SHOP_SEES}`, [id]) : null;
   if (!r) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
-  const [items, events, photos, live, returnsOf, returns] = await Promise.all([
+  const [items, events, photos, live, returnsOf, returns, card] = await Promise.all([
     shopOrderItems(db, [r.id]),
     shopOrderEvents(db, r.id),
     shopDeliveryPhotos(db, r.id),
     liveOfRows(db, [r]),
     orderReturnSummaries(db, [r.id]),
     orderReturns(db, r.id),
+    orderCardPayment(db, r.id),
   ]);
   const o = presentShopOrder(r);
   const returned = returnsOf.get(r.id);
@@ -108,6 +124,8 @@ async function load(id: string) {
     /** Where its driver is now, while it's under way (the Team app; null otherwise) */
     live: live.get(r.id) ?? null,
     items: items.get(r.id) ?? [],
+    /** Mart delivery 8: paid by card: { provider, ref, amount, paidAt, refunded, refunds }; null: not by card */
+    card,
     // The photos taken when it was delivered (the Team app)
     deliveryPhotos: photos.map((f) => ({ ...f, url: `/api/v1/shop/orders/${r.id}/files/${f.id}` })),
     events,
@@ -193,6 +211,8 @@ export const cancelRoute = route<{ id: string }>(
     const b = await parseBody(req, cancelBody);
     if (!UUID.test(params.id)) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
     const c = await withTransaction((tx) => cancelShopOrder(tx, params.id, { type: "admin", id: user.id }, b.reason));
+    // Mart delivery 8: paid by card, the money goes back to the card now (else the job tries again)
+    await runRefunds(db, payments(), [c.refundId]);
     await tell(c.memberId, "shop_cancelled", { ref: c.ref, refund: c.refund }, { shopOrderId: c.id, ref: c.ref });
     await audit(req, user.id, { action: "shop_order.cancel", entityType: "shop_order", entityId: c.id, summary: `${c.ref}: ${b.reason}` });
     return ok(await load(c.id));

@@ -2,7 +2,9 @@ import { z } from "zod";
 import { FAIL_REASON_TEXT, FAIL_REASONS } from "@cleany/rules/shop";
 import { bookingFileFor, fileResponse } from "@cleany/server/booking-files";
 import { failReturnPickup, presentReturn, refundReturn, RETURN_SELECT, returnDetail, type ReturnRow } from "@cleany/server/returns";
+import { runRefunds } from "@cleany/server/payments";
 import { db, queryOne, queryRows, withTransaction } from "@/lib/db";
+import { payments } from "@/lib/payments";
 import { AppError } from "@/lib/errors";
 import { ok } from "@/lib/response";
 import { getPrivate } from "@/lib/storage";
@@ -103,7 +105,9 @@ export const detailRoute = staffRoute<{ id: string }>(async ({ params, staff }) 
 // POST /api/v1/staff/returns/:id/done -> the pickup (refunded: collected and the money given back; the customer is told,
 // the shop's chosen items go back in stock) · RETURN_STEP
 export const doneRoute = staffRoute<{ id: string }>(async ({ params, staff }) => {
-  await withTransaction((tx) => refundReturn(tx, params.id, { type: "staff", id: staff.id }));
+  const done = await withTransaction((tx) => refundReturn(tx, params.id, { type: "staff", id: staff.id }));
+  // Mart delivery 8: paid by card, the money goes back to the card now (the driver gives no cash)
+  await runRefunds(db, payments(), [done.refundId]);
   return ok(await pickup(staff, params.id));
 });
 

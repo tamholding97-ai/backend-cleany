@@ -3,6 +3,21 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## Cleany Mart, delivery 8, part 1 (23 November)
+
+Paying by card at checkout, ready for the card gateway. README §4.13 ("Paying by card") and §5.6 (item 14).
+
+| Item | Done |
+| --- | --- |
+| "Pay online" at checkout | `payMethod: "online"` (with `returnUrl`) while `values.shopPaymentMethods` has online `available`: the order waits for its payment (`payment.status` pending, `payment.url`, `payment.payBy`: 15 minutes), its stock held |
+| Pay again | `can.pay`: `POST /shop/orders/{id}/pay` for a new payment page |
+| Not paid in time | Cancelled within a minute, its stock back, the customer told why; the shop never sees it |
+| Refunds to the card | By themselves: a cancelled order's whole amount, a return's refund; `payment.refundedToCard` |
+| The shop's side | Card orders show once paid ("Paid online", nothing to collect), with `card` on the order |
+| Until the gateway | Test servers: a stand-in payment page (Pay, Fail, let the 15 minutes pass; no money taken). The live server: online stays off |
+
+Next: the shops' balances and payouts for card orders (delivery 8, part 2), then the real card gateway once it's chosen.
+
 ## Cleany Mart, delivery 7, part 5 (23 November)
 
 Buy X, get Y free. README §4.13 ("Buy X, get Y free") and §5.6 (item 13).

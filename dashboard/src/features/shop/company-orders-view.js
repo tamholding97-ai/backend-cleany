@@ -259,6 +259,14 @@ function OrderDialog({ id, onClose, live }) {
             <Info title={to("payment")}>
               <p className="text-ink">{to(`payMethods.${o.payment.method}`)}</p>
               <p>{to(`payStatus.${o.payment.status}`)}</p>
+              {/* Mart delivery 8: paid by card: its reference, what went back to the card */}
+              {o.card?.ref && (
+                <p className="text-muted text-[12px]" dir="ltr">
+                  {to("cardRef", { ref: o.card.ref })}
+                </p>
+              )}
+              {o.card?.refunded > 0 && <p className="text-[12px]">{to("cardRefunded", { amount: money(o.card.refunded) })}</p>}
+              {o.card?.refunds.some((r) => r.status !== "done") && <p className="text-warning text-[12px]">{to("cardRefunding")}</p>}
               {o.driver && (
                 <p>
                   {t("driver")}: {pick(locale, o.driver.name, o.driver.nameAr)}

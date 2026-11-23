@@ -35,6 +35,9 @@ jobs:
       TWO_FACTOR_ENCRYPTION_KEY: 0000000000000000000000000000000000000000000000000000000000000000
       API_DOCS: "on"
       JOBS: "off"
+      # Cleany Mart's card payments with the stand-in page (the App API's [m10]; a production build: a test server)
+      PAYMENTS: test
+      PAYMENTS_TEST_SERVER: "yes"
       NEXT_TELEMETRY_DISABLED: "1"
       # Chrome prints the agreement PDFs without its sandbox here (it stalls on the runner)
       PDF_NO_SANDBOX: "true"

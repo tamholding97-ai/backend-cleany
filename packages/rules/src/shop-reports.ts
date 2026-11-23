@@ -52,6 +52,7 @@ export const REPORT_METHOD_TEXT: Record<ReportMethod, Bilingual> = {
 
 /** An order's payment, in words */
 export const PAYMENT_STATUS_TEXT: Record<string, Bilingual> = {
+  pending: both("Waiting for the card payment", "بانتظار الدفع بالبطاقة"),
   due: both("Still owed", "مستحق"),
   collected: both("Collected", "تم التحصيل"),
   paid: both("Paid online", "مدفوع عبر الإنترنت"),

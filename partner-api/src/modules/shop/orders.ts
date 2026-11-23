@@ -17,11 +17,13 @@ import {
   presentShopOrder,
   readyShopOrder,
   SHOP_ORDER_SELECT,
+  SHOP_SEES,
   shopDeliveryPhotos,
   shopOrderEvents,
   shopOrderItems,
   type ShopOrderRow,
 } from "@cleany/server/shop";
+import { orderCardPayment, runRefunds } from "@cleany/server/payments";
 import { orderReturns, orderReturnSummaries } from "@cleany/server/returns";
 import { availabilityInputs } from "@cleany/server/team";
 import type { AuthUser } from "@/modules/auth/auth.types";
@@ -29,6 +31,7 @@ import { env } from "@/config/env";
 import { db, queryOne, queryRows, withTransaction } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { ok } from "@/lib/response";
+import { payments } from "@/lib/payments";
 import { getPrivate } from "@/lib/storage";
 import { parseBody, parseQuery, route } from "@/middleware/route";
 
@@ -51,7 +54,7 @@ const branchScope = (user: AuthUser) => (user.branchIds.length ? user.branchIds 
 async function ownOrder(id: string, user: AuthUser) {
   const r = UUID.test(id)
     ? await queryOne<{ id: string }>(
-        `SELECT o.id FROM shop_orders o JOIN shop_stores ss ON ss.key = o.store_key WHERE o.id = $1 AND ${ORDER_COMPANY_SQL} = $2 AND ($3::uuid[] IS NULL OR o.branch_id = ANY($3))`,
+        `SELECT o.id FROM shop_orders o JOIN shop_stores ss ON ss.key = o.store_key WHERE o.id = $1 AND ${ORDER_COMPANY_SQL} = $2 AND ${SHOP_SEES} AND ($3::uuid[] IS NULL OR o.branch_id = ANY($3))`,
         [id, user.companyId, branchScope(user)],
       )
     : null;
@@ -139,7 +142,8 @@ export const listRoute = route(
     const q = parseQuery(req, listQuery);
     const like = q.q ? `%${q.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null;
     // Mart step 5: a login kept to some branches sees their orders only ($6)
-    const where = `${ORDER_COMPANY_SQL} = $3 AND ($4::text IS NULL OR o.store_key = $4) AND ($5::uuid IS NULL OR o.branch_id = $5) AND ($6::uuid[] IS NULL OR o.branch_id = ANY($6))
+    // Mart delivery 8: never an order waiting for (or cancelled before) its card payment
+    const where = `${ORDER_COMPANY_SQL} = $3 AND ${SHOP_SEES} AND ($4::text IS NULL OR o.store_key = $4) AND ($5::uuid IS NULL OR o.branch_id = $5) AND ($6::uuid[] IS NULL OR o.branch_id = ANY($6))
       AND ($1::text IS NULL OR o.ref ILIKE $1 OR m.name ILIKE $1 OR m.phone ILIKE $1 OR o.contact_phone ILIKE $1) AND ($2::date IS NULL OR o.delivery_day = $2::date)`;
     const values = [like, q.day ?? null, user.companyId, q.store ?? null, q.branch ?? null, branchScope(user)];
     const [rows, counts] = await Promise.all([
@@ -185,17 +189,18 @@ const canAssign = (o: { status: string; delivery: { type: string }; times: { pic
 /** The order with its items, the address, the timeline and what can be done now */
 async function detail(id: string, user: AuthUser) {
   const r = UUID.test(id)
-    ? await queryOne<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE o.id = $1 AND ${ORDER_COMPANY_SQL} = $2 AND ($3::uuid[] IS NULL OR o.branch_id = ANY($3))`, [id, user.companyId, branchScope(user)])
+    ? await queryOne<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE o.id = $1 AND ${ORDER_COMPANY_SQL} = $2 AND ${SHOP_SEES} AND ($3::uuid[] IS NULL OR o.branch_id = ANY($3))`, [id, user.companyId, branchScope(user)])
     : null;
   if (!r) throw notFound();
   const logos = await logosOf([r]);
-  const [items, events, delivered, live, returnsOf, returns] = await Promise.all([
+  const [items, events, delivered, live, returnsOf, returns, card] = await Promise.all([
     shopOrderItems(db, [r.id]),
     shopOrderEvents(db, r.id),
     shopDeliveryPhotos(db, r.id),
     liveOfRows(db, [r]),
     orderReturnSummaries(db, [r.id]),
     orderReturns(db, r.id),
+    orderCardPayment(db, r.id),
   ]);
   const list = items.get(r.id) ?? [];
   const photos = await productPhotos(list.map((i) => i.productId));
@@ -207,6 +212,8 @@ async function detail(id: string, user: AuthUser) {
     address: o.address,
     notes: o.notes,
     items: list.map((i) => ({ ...i, photo: photos.get(i.productId) ?? null })),
+    /** Mart delivery 8: paid by card: { provider, ref, amount, paidAt, refunded, refunds: [{ amount, reason, status, ref, returnId, at }] }; null: not by card */
+    card,
     subtotal: o.subtotal,
     fee: o.fee,
     total: o.total,
@@ -264,10 +271,13 @@ export const readyRoute = route<{ id: string }>(async ({ params, user }) => {
 export const rejectRoute = route<{ id: string }>(async ({ req, params, user }) => {
   const b = await parseBody(req, rejectBody);
   await ownOrder(params.id, user);
-  await withTransaction(async (tx) => {
+  const c = await withTransaction(async (tx) => {
     const c = await cancelShopOrder(tx, params.id, { type: "company", id: user.id }, b.reason);
     await noticeShopCustomer(tx, c.memberId, "shop_cancelled", { ref: c.ref, refund: c.refund, reason: b.reason }, c.id);
+    return c;
   });
+  // Mart delivery 8: paid by card, the money goes back to the card now (else the job tries again)
+  await runRefunds(db, payments(), [c.refundId]);
   return ok(await detail(params.id, user));
 }, shopOnly);
 

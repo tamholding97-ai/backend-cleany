@@ -16,7 +16,7 @@ import {
 import type { Queryable } from "./db";
 import { AppError } from "./errors";
 import { reportPeriod } from "./reports";
-import { CLEANY_COMPANY_SQL } from "./shop";
+import { CLEANY_COMPANY_SQL, SHOP_SEES } from "./shop";
 
 // The shop's reports (Cleany Mart, delivery 7, part 3), shared by the Companies API (a shop's company: its shops) and
 // the Dashboard API (Cleany's team: every shop or one). Over a period of Qatar days, against the one before: the orders
@@ -76,7 +76,9 @@ const bucket = (col: string, step: "day" | "month") => `to_char(${col} AT TIME Z
  */
 const ORDER_FILTERS = (driver = "o.staff_id") =>
   `($3::text[] IS NULL OR o.store_key = ANY($3::text[])) AND ($4::uuid IS NULL OR o.branch_id = $4::uuid) ` +
-  `AND ($5::text IS NULL OR o.pay_method = $5::text) AND ($6::uuid IS NULL OR ${driver} = $6::uuid)`;
+  `AND ($5::text IS NULL OR o.pay_method = $5::text) AND ($6::uuid IS NULL OR ${driver} = $6::uuid) ` +
+  // Mart delivery 8: never an order waiting for (or cancelled before) its card payment
+  `AND ${SHOP_SEES}`;
 
 /**
  * SQL: a refunded return (alias r, its order o) that brought the whole order back: with the ones refunded before it, all

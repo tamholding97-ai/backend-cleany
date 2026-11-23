@@ -20,6 +20,8 @@ import {
   orderStage,
   orderStages,
   paymentOnCancel,
+  paymentOnPlace,
+  PAY_WINDOW_MINUTES,
   paymentOnDeliver,
   readShopSettings,
   SHOP_DEFAULTS,
@@ -89,6 +91,13 @@ test("stock, visits, payments and tracking", () => {
   assert.equal(visitFits(at("2026-11-19T10:00:00Z"), now), true);
   assert.equal(visitFits(at("2026-11-27T10:00:00Z"), now), false);
   assert.deepEqual([paymentOnDeliver("due"), paymentOnCancel("paid"), paymentOnCancel("due")], ["collected", "refunded", "void"]);
+  // Mart delivery 8: by card it waits for its payment; cancelled before it came: nothing to give back
+  assert.deepEqual([paymentOnPlace("online"), paymentOnPlace("cash"), paymentOnCancel("pending"), paymentOnDeliver("paid")], ["pending", "due", "void", "paid"]);
+  assert.equal(PAY_WINDOW_MINUTES, 15);
+  assert.deepEqual(shopNotice("shop_cancelled", { ref: "CS-1", why: { en: "it wasn't paid within 15 minutes", ar: "لم يُدفع خلال 15 دقيقة" } }).body, {
+    en: "CS-1 was cancelled: it wasn't paid within 15 minutes.",
+    ar: "تم إلغاء CS-1: لم يُدفع خلال 15 دقيقة.",
+  });
 
   const base = { deliveryType: "window", day: "2026-11-19", slot: "w14", outAt: null, deliveredAt: null };
   assert.equal(trackOrder({ ...base, status: "packed" }, now).phase, "waiting");

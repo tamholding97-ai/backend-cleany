@@ -32,7 +32,7 @@ import { addJobPhotos, listBookingFiles } from "./booking-files";
 import type { Queryable } from "./db";
 import { assertLicence } from "./documents";
 import { AppError } from "./errors";
-import { CLEANY_COMPANY_SQL, moveStock, shopSettings, TX_REF } from "./shop";
+import { CLEANY_COMPANY_SQL, moveStock, queueRefund, shopSettings, TX_REF } from "./shop";
 
 // Cleany Mart's returns and refunds (delivery 7, part 1), shared by the App API (the customer asks, takes a rejected
 // one to Cleany, cancels), the Companies API (the shop accepts or rejects, gives it to a driver or marks it refunded;
@@ -414,8 +414,9 @@ async function event(q: Queryable, r: { id: string; order_id: string }, step: st
 /** The return, locked for a step (`where`: the caller's limit on whose it is, $2 onwards) */
 async function lock(q: Queryable, id: string, where = "", values: unknown[] = []) {
   if (!/^[0-9a-f-]{36}$/i.test(id)) throw notFound();
-  const { rows } = await q.query<Brief & { status: string; staff_id: string | null; decided_at: Date | null; cleany_decision: string | null; fee_amount: string; items_amount: string }>(
-    `SELECT r.id, r.ref, r.order_id, o.ref AS order_ref, r.member_id, r.refund_amount, r.reason, r.status, r.staff_id, r.decided_at, r.cleany_decision, r.fee_amount, r.items_amount
+  const { rows } = await q.query<Brief & { status: string; staff_id: string | null; decided_at: Date | null; cleany_decision: string | null; fee_amount: string; items_amount: string; refund_method: string }>(
+    `SELECT r.id, r.ref, r.order_id, o.ref AS order_ref, r.member_id, r.refund_amount, r.reason, r.status, r.staff_id, r.decided_at, r.cleany_decision, r.fee_amount, r.items_amount,
+            r.refund_method
        FROM shop_returns r JOIN shop_orders o ON o.id = r.order_id JOIN shop_stores ss ON ss.key = o.store_key
       WHERE r.id = $1 ${where} FOR UPDATE OF r`,
     [id, ...values],
@@ -449,8 +450,8 @@ export interface NewReturn {
  * TOO_MANY_PHOTOS · FILE_TOO_LARGE · FILE_NOT_ALLOWED
  */
 export async function createReturn(tx: Queryable, v: NewReturn, now = new Date()) {
-  const { rows } = await tx.query<{ id: string; ref: string; store_key: string; status: string; payment_status: string; delivered_at: Date | null; fee: string }>(
-    `SELECT id, ref, store_key, status, payment_status, delivered_at, fee FROM shop_orders WHERE id = $1 AND member_id = $2 FOR UPDATE`,
+  const { rows } = await tx.query<{ id: string; ref: string; store_key: string; status: string; payment_status: string; pay_method: string; delivered_at: Date | null; fee: string }>(
+    `SELECT id, ref, store_key, status, payment_status, pay_method, delivered_at, fee FROM shop_orders WHERE id = $1 AND member_id = $2 FOR UPDATE`,
     [v.orderId, v.memberId],
   );
   const o = rows[0];
@@ -478,8 +479,9 @@ export async function createReturn(tx: Queryable, v: NewReturn, now = new Date()
   const money = returnRefund({ items: chosen, deliveryFee: Number(o.fee), wholeOrder: wholeOrder(ordered, back) });
   const { rows: made } = await tx.query<{ id: string; ref: string }>(
     `INSERT INTO shop_returns (order_id, member_id, reason, note, items_amount, fee_amount, refund_amount, refund_method)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 'cash') RETURNING id, ref`,
-    [o.id, v.memberId, v.reason, v.note, money.items, money.fee, money.total],
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, ref`,
+    // Mart delivery 8: paid by card, the money goes back to the card (else in cash, by the driver or the shop)
+    [o.id, v.memberId, v.reason, v.note, money.items, money.fee, money.total, o.pay_method === "online" ? "card" : "cash"],
   );
   const r = made[0];
   for (const i of chosen)
@@ -637,7 +639,7 @@ export async function refundReturn(
     by.type === "staff"
       ? await lock(tx, id, `AND r.staff_id = $2`, [by.id])
       : await lock(tx, id, `AND ${RETURN_COMPANY_SQL} = $2 AND ($3::uuid[] IS NULL OR o.branch_id = ANY($3))`, [by.companyId, by.branchIds]);
-  if (r.status === "refunded") return { id: r.id, ref: r.ref, already: true };
+  if (r.status === "refunded") return { id: r.id, ref: r.ref, already: true, refundId: null as string | null };
   if (!shopCanCollect(r.status)) throw moved(r.status === "requested" ? "Accept the return first" : undefined);
   if (by.type === "company") await setRestock(tx, r.id, restock);
   const items = (await returnItems(tx, [r.id])).get(r.id) ?? [];
@@ -671,6 +673,8 @@ export async function refundReturn(
     feeBack,
   ]);
   await event(tx, r, "refunded", `${r.ref} · QAR ${Number(r.refund_amount).toFixed(2)}`, by.type === "staff" ? { type: "staff", id: by.id } : { type: "company", id: by.id });
+  // Mart delivery 8: paid by card, the money goes back to the card (sent once this is saved: runRefunds)
+  const refundId = r.refund_method === "card" ? await queueRefund(tx, { orderId: r.order_id, amount: Number(r.refund_amount), reason: "return", returnId: r.id }) : null;
   await tellCustomer(tx, r, "shop_return_refunded");
-  return { id: r.id, ref: r.ref, already: false, feeBack, whole };
+  return { id: r.id, ref: r.ref, already: false, feeBack, whole, refundId };
 }

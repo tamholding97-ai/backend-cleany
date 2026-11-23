@@ -4,6 +4,7 @@ import { CLEANY_STORE, distanceKm, inQatar, qatarPhone, storeHours, type StoreRe
 import { annexInForce } from "./agreement-parts";
 import type { Queryable } from "./db";
 import { AppError } from "./errors";
+import { SHOP_SEES } from "./shop";
 
 // Cleany Mart, step 1 (docs/mart/README.md), shared by the Companies API (a partner's company dashboard -> Shop: its
 // own shops) and the Dashboard API (Cleany Shop -> Shops: any shop):
@@ -75,8 +76,8 @@ interface BranchRow {
 
 const BRANCH_SELECT = `SELECT b.id, b.store_key, b.name_en, b.name_ar, b.area_key, b.address, b.lat, b.lng, b.phone, b.zones, b.radius_km,
          to_char(b.opens_at, 'HH24:MI') AS opens_at, to_char(b.closes_at, 'HH24:MI') AS closes_at, b.prep_minutes, b.is_main, b.sort_order, b.is_active,
-         (SELECT count(*)::int FROM shop_orders o WHERE o.branch_id = b.id AND o.status NOT IN ('delivered', 'cancelled')) AS open_orders,
-         (SELECT count(*)::int FROM shop_orders o WHERE o.branch_id = b.id) AS orders, b.created_at, b.updated_at
+         (SELECT count(*)::int FROM shop_orders o WHERE o.branch_id = b.id AND o.status NOT IN ('delivered', 'cancelled') AND ${SHOP_SEES}) AS open_orders,
+         (SELECT count(*)::int FROM shop_orders o WHERE o.branch_id = b.id AND ${SHOP_SEES}) AS orders, b.created_at, b.updated_at
     FROM shop_branches b WHERE b.deleted_at IS NULL`;
 const BRANCH_ORDER = "b.is_main DESC, b.sort_order, b.name_en";
 

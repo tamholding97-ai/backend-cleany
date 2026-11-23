@@ -3,7 +3,7 @@ import { CLEANY_STORE, readShopSettings, STORE_KEY, STORE_STATUSES, storeHours, 
 import { companyNotice } from "@cleany/rules/partners";
 import { branchCreateBody, createBranch, storeReadiness } from "@cleany/server/mart";
 import { checkStoreTimes, STORE_PROFILE_FIELDS } from "@cleany/server/shop-profile";
-import { shopOpen, STORE_SELECT, type StoreRow } from "@cleany/server/shop";
+import { SHOP_SEES, shopOpen, STORE_SELECT, type StoreRow } from "@cleany/server/shop";
 import { audit, snap } from "@/lib/audit";
 import { db, isUniqueViolation, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
 import { AppError } from "@/lib/errors";
@@ -41,8 +41,8 @@ interface Row extends StoreRow {
 
 const SELECT = `SELECT x.*, co2.kind AS company_kind, co2.partner_status, co2.account_status,
                        (SELECT count(*)::int FROM shop_products p WHERE p.store_key = x.key AND p.deleted_at IS NULL) AS products,
-                       (SELECT count(*)::int FROM shop_orders o WHERE o.store_key = x.key AND o.status NOT IN ('delivered', 'cancelled')) AS open_orders,
-                       (SELECT count(*)::int FROM shop_orders o WHERE o.store_key = x.key) AS orders
+                       (SELECT count(*)::int FROM shop_orders o WHERE o.store_key = x.key AND o.status NOT IN ('delivered', 'cancelled') AND ${SHOP_SEES}) AS open_orders,
+                       (SELECT count(*)::int FROM shop_orders o WHERE o.store_key = x.key AND ${SHOP_SEES}) AS orders
                   FROM (${STORE_SELECT}) x LEFT JOIN companies co2 ON co2.id = x.run_by`;
 
 async function present(rows: Row[]) {
