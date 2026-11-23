@@ -84,6 +84,9 @@ const ERRORS: Record<string, Text> = {
   WRONG_EMPLOYEE_LOGIN: { en: "Wrong employee ID or password.", ar: "رقم الموظف أو كلمة المرور غير صحيحة." },
   STAFF_LOGIN_OFF: { en: "Your company has turned off your sign-in. Ask your manager.", ar: "أوقفت شركتك تسجيل دخولك. تواصل مع مديرك." },
   STAFF_NOT_FOUND: { en: "This team member doesn't exist.", ar: "عضو الفريق هذا غير موجود." },
+  // Cleany Mart delivery 7: returns
+  RETURN_NOT_FOUND: { en: "This return doesn't exist.", ar: "طلب الإرجاع هذا غير موجود." },
+  RETURN_STEP: { en: "This isn't possible for this return now. Refresh to see where it stands.", ar: "هذا غير ممكن لطلب الإرجاع الآن. حدّث لترى آخر حالة." },
   STAFF_INACTIVE: { en: "Make this team member active first.", ar: "فعّل عضو الفريق هذا أولًا." },
   APPLICATION_LOCKED: { en: "Your application is with Cleany's team, so it can't be changed now.", ar: "طلبك لدى فريق كليني، لذا لا يمكن تعديله الآن." },
   APPLICATION_INCOMPLETE: { en: "Your application isn't complete yet. Fill in what's missing, then send it.", ar: "طلبك غير مكتمل بعد. أكمل البيانات الناقصة ثم أرسله." },

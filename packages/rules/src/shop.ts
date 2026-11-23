@@ -3,6 +3,7 @@
 // own (the caller passes `now`).
 
 import { round2 } from "./money";
+import { RETURN_DAYS_DEFAULT, RETURN_DAYS_MAX } from "./returns";
 import { addDays, dayKey, qatarDay, qatarTime } from "./team";
 
 // ---------------------------------------------------------------- settings
@@ -28,9 +29,11 @@ export interface ShopSettings {
   capacity: number;
   /** Days without delivery ("2026-12-18") */
   closedDays: string[];
+  /** Delivery 7: days after delivery a customer can ask for a return (0: none through the app) */
+  returnDays: number;
 }
 
-export const SHOP_DEFAULTS: ShopSettings = { fee: 10, feeBaseKm: 3, feePerKm: 0, deliverNow: false, freeOver: 150, freeAll: false, standardDays: 2, maxPerProduct: 10, capacity: 0, closedDays: [] };
+export const SHOP_DEFAULTS: ShopSettings = { fee: 10, feeBaseKm: 3, feePerKm: 0, deliverNow: false, freeOver: 150, freeAll: false, standardDays: 2, maxPerProduct: 10, capacity: 0, closedDays: [], returnDays: RETURN_DAYS_DEFAULT };
 
 const num = (v: unknown, fallback: number, min: number, max: number) => (typeof v === "number" && Number.isFinite(v) && v >= min && v <= max ? v : fallback);
 
@@ -50,6 +53,7 @@ export function readShopSettings(saved: unknown): ShopSettings {
     maxPerProduct: Math.round(num(v.max_per_product, d.maxPerProduct, 1, 99)),
     capacity: Math.round(num(v.capacity, d.capacity, 0, 10_000)),
     closedDays: [...new Set(days)].sort(),
+    returnDays: Math.round(num(v.return_days, d.returnDays, 0, RETURN_DAYS_MAX)),
   };
 }
 
@@ -65,6 +69,7 @@ export const shopSettingsRow = (s: ShopSettings) => ({
   max_per_product: s.maxPerProduct,
   capacity: s.capacity,
   closed_days: s.closedDays,
+  return_days: s.returnDays,
 });
 
 // ---------------------------------------------------------------- products and stock

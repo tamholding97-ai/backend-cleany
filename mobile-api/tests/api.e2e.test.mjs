@@ -1046,9 +1046,12 @@ describe("[m1] Cleany Mart: the Mart page, a shop's branches and delivery areas,
     assert.equal(data(await company("GET", `/api/v1/shop/products/${dish.id}`, { token: sidra })).subcategory, null);
   });
 
-  test("[m1d] a suspended shop leaves the app (its company told why), and comes back once it's ready", { skip: !process.env.DASHBOARD_API_URL || !process.env.ADMIN_EMAIL }, async () => {
+  test("[m1d] a suspended shop leaves the app (its company told why), and comes back once it's ready", { skip: !process.env.DASHBOARD_API_URL || !process.env.ADMIN_EMAIL }, async (t) => {
     const adminToken = data(await admin("POST", "/api/v1/auth/login", { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).accessToken;
     const store = data(await admin("GET", "/api/v1/shop/stores/sidra-mart", { token: adminToken }));
+    // Mart delivery 6: active again needs its company's Cleany Mart annex in force (the Companies API's [m6] tests have
+    // Sidra sign it); without it, suspending the sample shop would leave it out of the app for the tests after this one
+    if (!store.readiness?.checks?.annex) return t.skip("Sidra's Cleany Mart annex isn't in force yet (the Companies API's [m6] tests)");
     if (!store.logo) {
       const form = new FormData();
       form.set("ownerType", "shop_store");
@@ -3006,5 +3009,243 @@ describe("[d4] the list of 15 November, delivery 4: the Companies API's fields",
     const jobs = data(await company("GET", "/api/v1/staff/jobs?tab=active", { token: staff })).items;
     const job = jobs.find((j) => j.kind === "job");
     assert.ok(job && job.createdAt && job.money && job.money.balance === Math.round((job.money.total - job.money.collected) * 100) / 100);
+  });
+});
+
+describe("[m7] Cleany Mart returns: asked in the app, decided by the shop or Cleany, collected by the driver, refunded in cash", { skip: !DASHBOARD_API_URL || !process.env.ADMIN_EMAIL }, () => {
+  const MARIA = "5a1d0000-0000-4000-8002-000000000001";
+  const JOY = "5a1d0000-0000-4000-8002-000000000002";
+  const shop = (method, path, opts) => call(method, `/api/v1/shop${path}`, opts);
+  let token, sidra, adminToken, maria, joy, order, dish, floor, first;
+  const kinds = async () => data(await call("GET", "/api/v1/notifications", { token })).items.map((n) => n.kind);
+  const staffSignIn = async (staffId) => {
+    const on = data(await company("POST", `/api/v1/team/${staffId}/login`, { token: sidra, body: { password: "sidra123" } }));
+    return data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: on.employeeId, password: "sidra123" } })).accessToken;
+  };
+  /** A return asked with photos (multipart) */
+  const ask = async (orderId, fields, photos = 1) => {
+    const form = new FormData();
+    for (const [k, v] of Object.entries(fields)) form.set(k, typeof v === "string" ? v : JSON.stringify(v));
+    for (let i = 0; i < photos; i++) form.append("photos", new Blob([png(640, 480)], { type: "image/png" }), `problem-${i}.png`);
+    const res = await fetch(`${API_URL}/api/v1/shop/orders/${orderId}/returns`, { method: "POST", headers: { ...DEVICE, Authorization: `Bearer ${token}` }, body: form });
+    return { status: res.status, body: await res.json() };
+  };
+  const feeBacks = async () => data(await company("GET", "/api/v1/wallets/history?kind=refund&pageSize=50", { token: sidra })).items.filter((t) => t.note?.includes(order.ref));
+  const stockOf = async (id) => data(await company("GET", `/api/v1/shop/products/${id}`, { token: sidra })).stock;
+  const r2 = (v) => Math.round((v + Number.EPSILON) * 100) / 100;
+
+  after(async () => {
+    // Sidra Mart's hours as the sample has them
+    if (sidra) await company("PATCH", "/api/v1/shop/stores/sidra-mart", { token: sidra, body: { opensAt: "07:00", closesAt: "23:00" } });
+  });
+
+  test("[m7a] a delivered order of a partner shop: returnable within its days; the reasons; what's refused", async () => {
+    sidra = await companyLogin("ops@sidra.qa");
+    adminToken = data(await admin("POST", "/api/v1/auth/login", { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).accessToken;
+    // Open all day for the test (its hours back after)
+    data(await company("PATCH", "/api/v1/shop/stores/sidra-mart", { token: sidra, body: { opensAt: null, closesAt: null } }));
+    const cat = data(await shop("GET", "?store=sidra-mart"));
+    dish = cat.products.find((p) => p.name === "Dishwashing Liquid, Lemon");
+    floor = cat.products.find((p) => p.name === "Floor Cleaner, Pine");
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Returns Customer", phone, password: PASSWORD, acceptedLegal: legal } }));
+    token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    const addressId = data(await call("POST", "/api/v1/addresses", { token, body: { label: "Home", area: "al_sadd", street: "Return St" } }), 201).id;
+    data(await shop("POST", "/cart", { token, body: { productId: dish.id, qty: 2, store: "sidra-mart", replace: true } }));
+    data(await shop("POST", "/cart", { token, body: { productId: floor.id, qty: 1, store: "sidra-mart" } }));
+    const times = data(await shop("GET", "/delivery?store=sidra-mart", { token }));
+    const day = times.days.find((d) => d.slots.some((s) => s.open));
+    order = data(await shop("POST", "/orders", { token, body: { delivery: { type: "window", day: day.day, slot: day.slots.find((s) => s.open).id }, addressId, payMethod: "cash", store: "sidra-mart" } }), 201);
+    assert.ok(order.fee > 0, "a window's delivery fee");
+    assert.deepEqual([order.returns.state, order.returns.canAsk, order.returns.why, order.can.return], ["none", false, "not_delivered", false]);
+    expectError(await ask(order.id, { reason: "damaged", items: [{ productId: dish.id, qty: 1 }] }), 400, "RETURN_NOT_DELIVERED");
+
+    // Sidra accepts (its fee from the wallet), gives it to Maria, who delivers it and collects the cash
+    data(await company("POST", `/api/v1/shop/orders/${order.id}/accept`, { token: sidra }));
+    data(await company("POST", `/api/v1/shop/orders/${order.id}/assign`, { token: sidra, body: { staffId: MARIA } }));
+    maria = await staffSignIn(MARIA);
+    data(await company("POST", `/api/v1/staff/deliveries/${order.id}/picked-up`, { token: maria }));
+    const form = new FormData();
+    form.set("collected", "true");
+    form.append("photos", new Blob([png(640, 480)], { type: "image/png" }), "door.png");
+    const res = await fetch(`${PARTNER_API_URL}/api/v1/staff/deliveries/${order.id}/delivered`, { method: "POST", headers: { Authorization: `Bearer ${maria}` }, body: form });
+    assert.equal(data({ status: res.status, body: await res.json() }).status, "delivered");
+
+    order = data(await shop("GET", `/orders/${order.id}`, { token }));
+    const delivered = new Date(order.times.delivered).getTime();
+    assert.deepEqual([order.returns.state, order.returns.canAsk, order.returns.why, order.returns.days, order.can.return], ["none", true, null, 7, true]);
+    assert.equal(new Date(order.returns.until).getTime(), delivered + 7 * 86400_000);
+    assert.deepEqual(order.items.map((i) => [i.productId, i.returnable]).sort(), [[dish.id, 2], [floor.id, 1]].sort());
+    assert.deepEqual(order.returns.list, []);
+
+    const reasons = data(await shop("GET", "/returns/reasons", { token, lang: "ar" }));
+    assert.deepEqual(reasons.reasons.map((r) => [r.key, r.photoRequired]), [["damaged", true], ["wrong_item", true], ["missing", false], ["expired", true]]);
+    assert.equal(reasons.reasons[0].label, "تالف أو يسرّب");
+    assert.equal(reasons.photosMax, 4);
+
+    expectError(await ask(order.id, { reason: "damaged", items: [{ productId: dish.id, qty: 1 }] }, 0), 400, "RETURN_PHOTO_REQUIRED");
+    const tooMany = await ask(order.id, { reason: "damaged", items: [{ productId: dish.id, qty: 3 }] });
+    assert.deepEqual([tooMany.status, tooMany.body.code, tooMany.body.details.left], [400, "RETURN_ITEMS", 2]);
+    expectError(await ask(order.id, { reason: "damaged", items: [{ productId: randomUUID(), qty: 1 }] }), 400, "RETURN_ITEMS");
+    expectError(await ask(order.id, { reason: "broken", items: [{ productId: dish.id, qty: 1 }] }), 400, "VALIDATION_ERROR");
+    expectError(await ask(order.id, { reason: "damaged", items: [{ productId: dish.id, qty: 1 }] }, 5), 400, "TOO_MANY_PHOTOS");
+  });
+
+  test("[m7b] the shop rejects it; the customer takes it to Cleany, who accepts; the driver collects it and gives the money back", async () => {
+    const asked = data(await ask(order.id, { reason: "damaged", note: "The cap was broken and it leaked", items: [{ productId: dish.id, qty: 1 }] }), 201);
+    first = asked;
+    assert.match(asked.ref, /^RT-\d{4}-\d{4}$/);
+    assert.deepEqual([asked.status, asked.reason, asked.refund, asked.photos.length, asked.items.length, asked.can], [
+      "requested",
+      "damaged",
+      { items: dish.price, deliveryFee: 0, total: dish.price, method: "cash" },
+      1,
+      1,
+      { cancel: true, escalate: false },
+    ]);
+    assert.equal((await fileAt(API_URL, asked.photos[0].url, token)).type, "image/webp");
+    expectError(await ask(order.id, { reason: "expired", items: [{ productId: floor.id, qty: 1 }] }), 400, "RETURN_OPEN");
+    let o = data(await shop("GET", `/orders/${order.id}`, { token }));
+    assert.deepEqual([o.returns.state, o.returns.open.ref, o.returns.why, o.items.find((i) => i.productId === dish.id).returnable], ["requested", asked.ref, "open_return", 1]);
+    assert.equal(o.history.find((e) => e.kind === "return").label, "Return requested");
+
+    // The shop: in New, with the customer's photo; rejected with its reason
+    const list = data(await company("GET", "/api/v1/shop/returns?tab=new", { token: sidra }));
+    assert.ok(list.returns.some((r) => r.id === asked.id) && list.counts.new >= 1);
+    let seen = data(await company("GET", `/api/v1/shop/returns/${asked.id}`, { token: sidra }));
+    assert.deepEqual([seen.status, seen.items[0].restock, seen.photos.length, seen.can], ["requested", false, 1, { accept: true, reject: true, assign: false, refund: false }]);
+    assert.equal((await fileAt(PARTNER_API_URL, seen.photos[0].url, sidra)).type, "image/webp");
+    const notices = data(await company("GET", "/api/v1/notices", { token: sidra }));
+    assert.ok((notices.notices ?? notices.items).some((n) => n.kind === "shop_return_new" && n.data.shopReturnId === asked.id));
+    expectError(await company("POST", `/api/v1/shop/returns/${asked.id}/reject`, { token: sidra, body: {} }), 400, "VALIDATION_ERROR");
+    seen = data(await company("POST", `/api/v1/shop/returns/${asked.id}/reject`, { token: sidra, body: { reason: "The bottle in the photo isn't one of ours" } }));
+    assert.deepEqual([seen.status, seen.shopDecision.accepted, seen.shopDecision.reason], ["rejected", false, "The bottle in the photo isn't one of ours"]);
+    expectError(await company("POST", `/api/v1/shop/returns/${asked.id}/accept`, { token: sidra, body: {} }), 400, "RETURN_STEP");
+    // Another company can't see it
+    const cleany = await companyLogin("ops@cleany.qa");
+    expectError(await company("GET", `/api/v1/shop/returns/${asked.id}`, { token: cleany }), 200, "RETURN_NOT_FOUND");
+
+    // The customer takes it to Cleany within 3 days
+    let mine = data(await shop("GET", `/returns/${asked.id}`, { token }));
+    assert.deepEqual([mine.status, mine.can.escalate, mine.shopDecision.reason], ["rejected", true, "The bottle in the photo isn't one of ours"]);
+    assert.ok(new Date(mine.escalateUntil).getTime() - Date.now() > 2.9 * 86400_000);
+    assert.ok((await kinds()).includes("shop_return_rejected"));
+    mine = data(await shop("POST", `/returns/${asked.id}/escalate`, { token, body: { note: "It leaked in the bag, see the photo" } }));
+    assert.deepEqual([mine.status, mine.cleany.note, mine.can], ["escalated", "It leaked in the bag, see the photo", { cancel: true, escalate: false }]);
+    expectError(await shop("POST", `/returns/${asked.id}/escalate`, { token, body: {} }), 400, "RETURN_STEP");
+
+    // Cleany decides (final)
+    const waiting = data(await admin("GET", "/api/v1/shop/returns?tab=escalated", { token: adminToken }));
+    assert.ok(waiting.items.some((r) => r.id === asked.id) && waiting.counts.escalated >= 1);
+    const one = data(await admin("GET", `/api/v1/shop/returns/${asked.id}`, { token: adminToken }));
+    assert.deepEqual([one.can.decide, one.photos.length, one.history.map((h) => h.step)], [true, 1, ["requested", "rejected", "escalated"]]);
+    assert.equal((await fileAt(DASHBOARD_API_URL, one.photos[0].url, adminToken)).type, "image/webp");
+    expectError(await admin("POST", `/api/v1/shop/returns/${asked.id}/decide`, { token: adminToken, body: { decision: "reject" } }), 400, "VALIDATION_ERROR");
+    const decided = data(await admin("POST", `/api/v1/shop/returns/${asked.id}/decide`, { token: adminToken, body: { decision: "accept", note: "The photo shows the leak" } }));
+    assert.deepEqual([decided.status, decided.cleany.decision, decided.can.decide], ["accepted", "accepted", false]);
+    expectError(await admin("POST", `/api/v1/shop/returns/${asked.id}/decide`, { token: adminToken, body: { decision: "accept" } }), 400, "RETURN_STEP");
+    assert.ok((await kinds()).includes("shop_return_decided"));
+    const adminOrder = data(await admin("GET", `/api/v1/shop/orders/${order.id}`, { token: adminToken }));
+    assert.deepEqual([adminOrder.returns.state, adminOrder.returns.list[0].ref], ["requested", asked.ref]);
+
+    // The shop gives it to Joy, putting the bottle back in stock; Joy collects it and gives the money back
+    const candidates = data(await company("GET", `/api/v1/shop/returns/${asked.id}/candidates`, { token: sidra }));
+    assert.ok(candidates.members.some((m) => m.id === JOY));
+    seen = data(await company("POST", `/api/v1/shop/returns/${asked.id}/assign`, { token: sidra, body: { staffId: JOY, restock: [dish.id] } }));
+    assert.deepEqual([seen.driver.id, seen.items[0].restock, seen.can.refund], [JOY, true, true]);
+    mine = data(await shop("GET", `/returns/${asked.id}`, { token }));
+    assert.deepEqual([mine.driver.name, mine.can.cancel], ["Joy Mendoza", false], "a driver is on the way: the customer can't cancel it now");
+    expectError(await shop("POST", `/returns/${asked.id}/cancel`, { token }), 400, "RETURN_STEP");
+    joy = await staffSignIn(JOY);
+    const pickups = data(await company("GET", "/api/v1/staff/returns", { token: joy }));
+    assert.ok(pickups.returns.some((r) => r.id === asked.id) && pickups.counts.active >= 1);
+    const pickup = data(await company("GET", `/api/v1/staff/returns/${asked.id}`, { token: joy }));
+    assert.deepEqual([pickup.refund.total, pickup.collectItems, pickup.can, pickup.customer.name], [dish.price, true, { done: true, fail: true }, "Returns Customer"]);
+    expectError(await company("GET", `/api/v1/staff/returns/${asked.id}`, { token: maria }), 200, "RETURN_NOT_FOUND");
+    const stock = await stockOf(dish.id);
+    const done = data(await company("POST", `/api/v1/staff/returns/${asked.id}/done`, { token: joy }));
+    assert.deepEqual([done.status, done.can], ["refunded", { done: false, fail: false }]);
+    assert.equal(data(await company("POST", `/api/v1/staff/returns/${asked.id}/done`, { token: joy })).status, "refunded", "sent twice: as it is");
+    assert.equal(await stockOf(dish.id), stock + 1, "back in stock");
+
+    mine = data(await shop("GET", `/returns/${asked.id}`, { token }));
+    assert.deepEqual([mine.status, Boolean(mine.refundedAt), mine.history.map((h) => h.step).slice(-2)], ["refunded", true, ["assigned", "refunded"]]);
+    assert.ok((await kinds()).includes("shop_return_refunded"));
+    o = data(await shop("GET", `/orders/${order.id}`, { token }));
+    assert.deepEqual([o.returns.state, o.returns.refunded, o.returns.canAsk, o.items.find((i) => i.productId === dish.id).returnable], ["partial", dish.price, true, 1]);
+    // Cleany's fee on the bottle back to Sidra's wallet
+    const back = await feeBacks();
+    const company_ = data(await company("GET", `/api/v1/shop/orders/${order.id}`, { token: sidra }));
+    assert.equal(back.length, 1);
+    assert.equal(back[0].amount, r2((company_.orderFee * dish.price) / order.subtotal));
+    assert.deepEqual([company_.returns.state, company_.returns.list.length], ["partial", 1]);
+  });
+
+  test("[m7c] the rest of it missing: no photo, the shop accepts, the pickup fails, the shop refunds it itself: the delivery fee and the rest of Cleany's fee back", async () => {
+    const res = await call("POST", `/api/v1/shop/orders/${order.id}/returns`, { token, body: { reason: "missing", items: [{ productId: dish.id, qty: 1 }, { productId: floor.id, qty: 1 }] } });
+    const asked = data(res, 201);
+    assert.deepEqual([asked.reason, asked.photos.length, asked.refund.deliveryFee, asked.refund.total], ["missing", 0, order.fee, r2(dish.price + floor.price + order.fee)]);
+    let seen = data(await company("POST", `/api/v1/shop/returns/${asked.id}/accept`, { token: sidra, body: { restock: [] } }));
+    assert.deepEqual([seen.status, seen.items.every((i) => !i.restock)], ["accepted", true]);
+    assert.ok((await kinds()).includes("shop_return_accepted"));
+    data(await company("POST", `/api/v1/shop/returns/${asked.id}/assign`, { token: sidra, body: { staffId: JOY } }));
+    assert.equal(data(await company("GET", `/api/v1/staff/returns/${asked.id}`, { token: joy })).collectItems, false, "a missing item: just the money");
+    expectError(await company("POST", `/api/v1/staff/returns/${asked.id}/failed`, { token: joy, body: { reason: "other" } }), 400, "VALIDATION_ERROR");
+    data(await company("POST", `/api/v1/staff/returns/${asked.id}/failed`, { token: joy, body: { reason: "no_answer" } }));
+    seen = data(await company("GET", `/api/v1/shop/returns/${asked.id}`, { token: sidra }));
+    assert.deepEqual([seen.status, seen.driver, seen.failed.reason, seen.failed.count], ["accepted", null, "no_answer", 1]);
+    assert.ok((await kinds()).includes("shop_return_failed"));
+    const stock = await stockOf(floor.id);
+    seen = data(await company("POST", `/api/v1/shop/returns/${asked.id}/refunded`, { token: sidra, body: {} }));
+    assert.deepEqual([seen.status, seen.refunded.byType, seen.refunded.by !== null], ["refunded", "company_user", true]);
+    assert.equal(await stockOf(floor.id), stock, "nothing back in stock");
+    const o = data(await shop("GET", `/orders/${order.id}`, { token }));
+    assert.deepEqual([o.returns.state, o.returns.canAsk, o.returns.why, o.returns.refunded], ["returned", false, "nothing_left", r2(2 * dish.price + floor.price + order.fee)]);
+    expectError(await ask(order.id, { reason: "damaged", items: [{ productId: dish.id, qty: 1 }] }), 400, "RETURN_NOTHING_LEFT");
+    // All of Cleany's fee is back now
+    const total = (await feeBacks()).reduce((s, t) => s + t.amount, 0);
+    const placed = data(await company("GET", `/api/v1/shop/orders/${order.id}`, { token: sidra }));
+    assert.equal(r2(total), placed.orderFee);
+    assert.deepEqual([placed.returns.state, placed.returns.list.length], ["returned", 2]);
+    assert.equal(data(await company("POST", `/api/v1/shop/returns/${first.id}/refunded`, { token: sidra, body: {} })).status, "refunded", "sent again: as it is");
+    expectError(await company("POST", `/api/v1/shop/returns/${first.id}/assign`, { token: sidra, body: { staffId: JOY } }), 400, "RETURN_STEP");
+  });
+
+  test("[m7d] the customer cancels a return; a shop that takes no returns in the app (RETURNS_OFF); the return days in its settings", async () => {
+    const cleany = await companyLogin("ops@cleany.qa");
+    const product = data(await call("GET", "/api/v1/shop?q=Microfiber")).products[0];
+    data(await shop("POST", "/cart", { token, body: { productId: product.id, qty: 1, replace: true } }));
+    const addressId = data(await call("GET", "/api/v1/addresses", { token })).items[0].id;
+    const placed = data(await shop("POST", "/orders", { token, body: { delivery: { type: "standard" }, addressId, payMethod: "cash" } }), 201);
+    data(await admin("POST", `/api/v1/shop/orders/${placed.id}/status`, { token: adminToken, body: { status: "confirmed" } }));
+    data(await admin("POST", `/api/v1/shop/orders/${placed.id}/status`, { token: adminToken, body: { status: "packed" } }));
+    const driverId = data(await admin("GET", "/api/v1/shop/drivers", { token: adminToken })).find((d) => d.active).id;
+    data(await admin("POST", `/api/v1/shop/orders/${placed.id}/status`, { token: adminToken, body: { status: "out_for_delivery", driverId } }));
+    data(await admin("POST", `/api/v1/shop/orders/${placed.id}/status`, { token: adminToken, body: { status: "delivered", collected: true } }));
+    const asked = data(await ask(placed.id, { reason: "wrong_item", items: [{ productId: product.id, qty: 1 }] }), 201);
+    const shopSide = data(await company("GET", `/api/v1/shop/returns/${asked.id}`, { token: cleany }));
+    assert.equal(shopSide.items[0].restock, true, "a wrong item goes back in stock by default");
+    const cancelled = data(await shop("POST", `/returns/${asked.id}/cancel`, { token }));
+    assert.deepEqual([cancelled.status, cancelled.can], ["cancelled", { cancel: false, escalate: false }]);
+    const notices = data(await company("GET", "/api/v1/notices", { token: cleany }));
+    assert.ok((notices.notices ?? notices.items).some((n) => n.kind === "shop_return_cancelled" && n.data.shopReturnId === asked.id));
+    assert.ok(data(await shop("GET", "/returns?tab=done", { token })).items.some((r) => r.id === asked.id));
+
+    // Cleany's shop takes no returns in the app for a moment (its delivery settings)
+    const now = data(await admin("GET", "/api/v1/shop/settings?store=cleany", { token: adminToken })).settings;
+    assert.equal(now.returnDays, 7);
+    try {
+      const off = data(await admin("PUT", "/api/v1/shop/settings?store=cleany", { token: adminToken, body: { ...now, returnDays: 0 } }));
+      assert.equal(off.settings.returnDays, 0);
+      const o = data(await shop("GET", `/orders/${placed.id}`, { token }));
+      assert.deepEqual([o.returns.canAsk, o.returns.why, o.returns.until], [false, "no_returns", null]);
+      expectError(await ask(placed.id, { reason: "wrong_item", items: [{ productId: product.id, qty: 1 }] }), 400, "RETURNS_OFF");
+      // Left out of a save: kept as it is
+      const { returnDays, ...rest } = now;
+      assert.equal(data(await admin("PUT", "/api/v1/shop/settings?store=cleany", { token: adminToken, body: rest })).settings.returnDays, 0);
+    } finally {
+      data(await admin("PUT", "/api/v1/shop/settings?store=cleany", { token: adminToken, body: { ...now, returnDays: 7 } }));
+    }
   });
 });

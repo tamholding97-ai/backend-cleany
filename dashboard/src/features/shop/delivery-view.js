@@ -115,7 +115,16 @@ export function DeliverySettingsForm({ data, manage, onSave, saving, onCancel })
   useEffect(() => setV(asForm(data.settings)), [data]);
   const set = (k) => (e) => setV((x) => ({ ...x, [k]: e.target.value }));
   const changed = JSON.stringify(v) !== JSON.stringify(asForm(data.settings));
-  const valid = ["fee", "freeOver", "maxPerProduct", "feeBaseKm", "feePerKm"].every((k) => v[k] !== "" && Number(v[k]) >= 0) && Number(v.maxPerProduct) >= 1 && Number(v.feeBaseKm) <= 100 && Number(v.feePerKm) <= 100;
+  const returnDays = v.returnDays ?? "7";
+  const valid =
+    ["fee", "freeOver", "maxPerProduct", "feeBaseKm", "feePerKm"].every((k) => v[k] !== "" && Number(v[k]) >= 0) &&
+    Number(v.maxPerProduct) >= 1 &&
+    Number(v.feeBaseKm) <= 100 &&
+    Number(v.feePerKm) <= 100 &&
+    returnDays !== "" &&
+    Number.isInteger(Number(returnDays)) &&
+    Number(returnDays) >= 0 &&
+    Number(returnDays) <= 30;
   const dayLabel = (day) => format.dateTime(new Date(`${day}T00:00:00Z`), { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
   const submit = () =>
     onSave({
@@ -129,6 +138,7 @@ export function DeliverySettingsForm({ data, manage, onSave, saving, onCancel })
       maxPerProduct: Number(v.maxPerProduct),
       capacity: Number(v.capacity) || 0,
       closedDays: v.closedDays,
+      returnDays: Number(returnDays),
     });
 
   return (
@@ -173,6 +183,9 @@ export function DeliverySettingsForm({ data, manage, onSave, saving, onCancel })
           </Field>
           <Field label={t("maxPerProduct")} htmlFor="sd-max">
             <Input id="sd-max" type="number" min="1" max="99" step="1" value={v.maxPerProduct} onChange={set("maxPerProduct")} />
+          </Field>
+          <Field label={t("returnDays")} htmlFor="sd-returns" hint={t("returnDaysHint")}>
+            <Input id="sd-returns" type="number" min="0" max="30" step="1" value={returnDays} onChange={set("returnDays")} />
           </Field>
         </fieldset>
       </Panel>

@@ -462,8 +462,14 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
    Cleany Mart annex in the agreement of every company that runs a shop (a draft until Cleany approves the wording),
    an updated agreement for a company whose agreement is in force (the one in force stays until the new one is
    verified), and a shop can't be made active before its company's annex is in force.
-7. Returns and refunds, the change log, document expiry, the shop's reports (Excel and PDF), the database's row-level
-   security.
+7. One part at a time. **Part 1 done (23 November):** returns and refunds: within the shop's return days after
+   delivery (7 by default, each shop sets its own) the customer asks to return items for a problem (damaged, wrong,
+   missing, expired) with photos; the shop accepts (choosing what goes back in stock) or rejects with a reason; a
+   rejection can be taken to Cleany within 3 days and Cleany's team decides; the shop's driver collects the items and
+   gives the money back in cash (or the shop marks it refunded), the delivery fee too when the whole order comes back;
+   Cleany's fee on the returned items back to the wallet; Shop orders → Returns on both dashboards, the Team app's
+   pickups, the customer app's return. Next parts: document expiry and renewals, the shop's reports (Excel and PDF),
+   the change log, the database's row-level security.
 8. With the card gateway: card payments (Cleany collects and settles with each company), balances owed to shops,
    payouts; a staging server.
 

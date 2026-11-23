@@ -173,6 +173,11 @@ runs the migration (`040_mart_shop_companies`), which gives the super admin the 
 company" (`shop.add`); give it to another role on the Permissions page if needed. The annex's wording is a draft:
 once Cleany approves it, set `mart_annex.draft` to false in `packages/rules/src/partner-kit.json` and deploy.
 
+**After Cleany Mart's delivery 7, part 1 (returns and refunds):** nothing to set. The deploy runs the migration
+(`041_mart_returns`); every shop takes returns for 7 days after delivery until it changes it (Delivery: "Days to ask
+for a return"; 0: none in the app). The customer's photos of a return are kept private like the delivery photos
+(`PRIVATE_UPLOADS_DIR`, folder `shop-returns`).
+
 Each deploy backs up the database to `~/backups` (kept 14 days) before migrating. To restore one: `pg_restore --clean -d "$DATABASE_URL" ~/backups/<file>.dump`. Copy backups off the server now and then (Hostinger's VPS backups cover the whole disk weekly).
 
 ## Database load

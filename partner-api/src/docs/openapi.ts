@@ -28,6 +28,8 @@ import { replyBody } from "@/modules/partner/reviews";
 import { assignBody as shopAssignBody, rejectBody as shopRejectBody } from "@/modules/shop/orders";
 import { createBody as productCreateBody, patchBody as productPatchBody, stockBody as productStockBody } from "@/modules/shop/products";
 import { failedBody, positionBody } from "@/modules/staff/deliveries";
+import { acceptBody as returnAcceptBody, assignBody as returnAssignBody, refundedBody as returnRefundedBody, rejectBody as returnRejectBody } from "@/modules/shop/returns";
+import { failedBody as returnFailedBody } from "@/modules/staff/returns";
 import { availabilityBody, issueBody, joinBody, loginBody as staffLoginBody, passwordBody as staffPasswordBody, refreshBody as staffRefreshBody } from "@/modules/staff/staff";
 
 /** The bodies whose schema is the server's own rules (every limit: maxLength, minimum, maximum, patterns) */
@@ -63,6 +65,11 @@ const RULES: Record<string, ZodTypeAny> = {
   "post /api/v1/shop/orders/{id}/reject": shopRejectBody,
   "post /api/v1/shop/orders/{id}/assign": shopAssignBody,
   "post /api/v1/staff/deliveries/{id}/failed": failedBody,
+  "post /api/v1/shop/returns/{id}/accept": returnAcceptBody,
+  "post /api/v1/shop/returns/{id}/reject": returnRejectBody,
+  "post /api/v1/shop/returns/{id}/assign": returnAssignBody,
+  "post /api/v1/shop/returns/{id}/refunded": returnRefundedBody,
+  "post /api/v1/staff/returns/{id}/failed": returnFailedBody,
   "post /api/v1/staff/position": positionBody,
   "post /api/v1/shop/branches": branchCreateBody,
   "patch /api/v1/shop/branches/{id}": branchPatchBody,
@@ -322,6 +329,39 @@ const SHOP_ROW_EXAMPLE = {
   driver: { id: "…", name: "Rashid", nameAr: "راشد", phone: "+974 5550 1201" },
   createdAt: "…",
 };
+const RETURN_EXAMPLE = {
+  id: "…",
+  ref: "RT-2026-0001",
+  status: "accepted",
+  statusText: { en: "Return accepted", ar: "قُبل الإرجاع" },
+  order: { id: "…", ref: "CS-2026-0141", total: 50, deliveredAt: "…" },
+  reason: "damaged",
+  reasonText: { en: "Damaged or leaking", ar: "تالف أو يسرّب" },
+  note: "The cap was broken and it leaked",
+  itemCount: 2,
+  photoCount: 2,
+  refund: { items: 22, deliveryFee: 0, total: 22, method: "cash" },
+  shopDecision: { accepted: true, reason: null, at: "…", by: "Hamad Al Kuwari" },
+  cleany: null,
+  escalateUntil: null,
+  canEscalate: false,
+  driver: { id: "…", name: "Joy Mendoza", nameAr: "جوي مندوزا", phone: "+974 5512 1002", assignedAt: "…" },
+  failed: null,
+  refunded: null,
+  customer: { id: "…", name: "Fatima Al Marri", phone: "+974 5571 3268" },
+  store: { uuid: "…", key: "sidra-mart", id: "sidra-mart", nameEn: "Sidra Mart", nameAr: "سدرة مارت", companyId: "…", logo: null },
+  branch: { id: "…", nameEn: "Al Sadd", nameAr: "السد" },
+  address: { street: "Al Jazira Street", building: "12", area: { key: "al_sadd", nameEn: "Al Sadd", nameAr: "السد" } },
+  times: { requested: "…", decided: "…", escalated: null, cleanyDecided: null, assigned: "…", failed: null, refunded: null, cancelled: null },
+  items: [{ productId: "…", nameEn: "Dishwashing Liquid, Lemon", nameAr: "سائل غسيل الأطباق، ليمون", sizeEn: "1.5 L", sizeAr: "1.5 لتر", price: 11, qty: 2, total: 22, restock: false, photo: null }],
+  photos: [{ id: "…", kind: "image", name: "problem-1.webp", mimeType: "image/webp", sizeBytes: 48211, width: 800, height: 600, createdAt: "…", url: "/api/v1/shop/returns/…/files/…" }],
+  history: [
+    { step: "requested", at: "…", label: { en: "Return requested", ar: "طُلب الإرجاع" } },
+    { step: "accepted", at: "…", label: { en: "Accepted by the shop", ar: "قبله المتجر" } },
+    { step: "assigned", at: "…", label: { en: "A driver is collecting it", ar: "سائق في طريقه لاستلامه" } },
+  ],
+  can: { accept: false, reject: false, assign: true, refund: true },
+};
 const SHOP_ORDER_EXAMPLE = {
   ...SHOP_ROW_EXAMPLE,
   customer: { name: "Aisha", phone: "+974 5555 0101", email: "aisha@example.com" },
@@ -355,6 +395,8 @@ const SHOP_ORDER_EXAMPLE = {
     { id: "2", kind: "status", status: "confirmed", note: null, by: { type: "company_user", name: "Sara" }, at: "…" },
     { id: "3", kind: "driver", status: null, note: "Rashid", by: { type: "company_user", name: "Sara" }, at: "…" },
   ],
+  /** Mart delivery 7: none · requested (one under way: `open`) · partial · returned; the money given back; its returns (`list`, the order only) */
+  returns: { state: "none", open: null, refunded: 0, list: [] },
   can: { accept: false, reject: true, ready: false, assign: true, collect: false },
 };
 
@@ -683,7 +725,9 @@ const ROUTES: RouteDoc[] = [
       "`visit_approved` / `visit_declined`. Cleany Shop (Cleany's own company only; `data.shopOrderId` opens the order, GET /shop/orders/{id}): " +
       "`shop_new` (a new order: accept it and choose who delivers it), `shop_cancelled` (the customer or Cleany's team cancelled it), `shop_moved` " +
       "(the visit it was coming with was cancelled: it goes out in a delivery window now, so choose who delivers it), `shop_unpaid` (delivered, but " +
-      "the payment wasn't collected: it's still owed).",
+      "the payment wasn't collected: it's still owed). Cleany Mart delivery 7, a shop's returns (`data.shopReturnId` opens the return, GET /shop/returns/{id}; " +
+      "`data.shopOrderId`, `ref`: RT-…, `order`: CS-…): `shop_return_new`, `shop_return_escalated` (the customer took your rejection to Cleany), " +
+      "`shop_return_decided` (Cleany's decision), `shop_return_cancelled` (by the customer), `shop_return_failed` (the pickup failed).",
     query: ["limit", "before"],
     example: { notices: [{ id: "…", kind: "transfer_received", title: "Transfer received for checking", body: "QAR 200.00 · FT-26-118233…", data: {}, read: false, createdAt: "…" }], unread: 1, more: false },
   },
@@ -1403,7 +1447,7 @@ const ROUTES: RouteDoc[] = [
   {"method":"get","path":"/api/v1/staff/jobs/{id}","tag":"Team app: employees","access":"staff","summary":"One of the member's jobs (the booking id): the visit, customer, address, services, payment, the customer's photos and videos, and the steps open to them","description":"`role`: `work` (assigned to the job) or `site_visit` (the inspection before a quotation). No order fee, no customer email and no internal timeline. `order.answers`: the booking form's answers; `files`: the customer's photos and videos (GET each `url` with the member's token). `can.start` is true from `assigned`: On the way and Arrived are optional. A site visit (`role: site_visit`): `can.inspect`, then `can.sendFinal` (the final quotation, with `quoteRules` for its preview). `shopOrders`: Cleany Shop orders the customer asked to come with this visit (Cleany's own visits): bring them and hand them over with GET /staff/deliveries/{id} and its steps (`can` once Cleany's company accepted them). Another job answers ORDER_NOT_FOUND.","example":JOB_EXAMPLE,"errors":[["ORDER_NOT_FOUND","Not one of the member's jobs"]]},
   {"method":"get","path":"/api/v1/staff/jobs/{id}/files/{fileId}","tag":"Team app: employees","access":"staff","summary":"One of the customer's photos or videos on the member's job","description":FILE_TEXT,"file":true,"errors":[["ORDER_NOT_FOUND","Not one of the member's jobs"],["FILE_NOT_FOUND","Not this job's"]]},
   {"method":"get","path":"/api/v1/staff/jobs","tag":"Team app: employees","access":"staff","summary":"My jobs: the member's own work, site visits and Cleany Shop deliveries, Active (soonest first) or Past (latest first), with each tab's count","description":"Active: the jobs they're on that are assigned or under way, the site visits booked with them, and the deliveries given to them (`kind: delivery`: `shopOrderId` opens it, GET /staff/deliveries/{id}; `bookingId` is null; `start` and `end` are the delivery time; `delivery { store, type, stage, itemCount, total, payment, window }` (`store { id, nameEn, nameAr }`: the shop to pick it up from; `type`: now · window · standard (now: `start` is when it was placed, `end` the end of its arrival time; `window` null); `stage`: Mart step 4's finer step: driver_assigned · picked_up · on_the_way · arrived · delivered…), `customer.phone` to call (the order's contact number, else the customer's; null on other rows); no `category` or `services`). Past: the jobs done, the visits inspected and the orders delivered. A job taken off them, moved or cancelled leaves the list (their notices say so); so does a delivery. A job's `shopOrders`: how many Cleany Shop orders come with the visit, still to hand over (they're on the job, not separate rows). `startOpensAt`: when the app shows Start (an hour before the arrival time). `money` (a job): `{ total, collected, balance }`; a job done with cash still owed is in **Past** with `balance` above 0 (POST /staff/jobs/{id}/payment still records it). `createdAt`: when the order was made; `doneAt`: when the job was done, or the visit inspected or the order delivered. Query: `tab` (active · past), `page`, `pageSize` (20, up to 100).","query":["tab","page","pageSize"],"example":{"items":[{"bookingId":"…","shopOrderId":null,"ref":"CLN-40003","kind":"job","status":"assigned","start":"2026-11-16T10:00:00.000Z","end":"2026-11-16T14:00:00.000Z","startOpensAt":"2026-11-16T09:00:00.000Z","doneAt":null,"createdAt":"2026-11-14T08:12:00.000Z","money":{"total":141,"collected":0,"balance":141},"category":{"key":"residential_cleaning","nameEn":"Residential Cleaning","nameAr":"تنظيف المنازل"},"services":[{"typeKey":"res_regular","nameEn":"Regular home cleaning","nameAr":"تنظيف منزلي دوري"}],"customer":{"name":"Mariam Al Thani"},"area":{"key":"the_pearl","nameEn":"The Pearl","nameAr":"اللؤلؤة"},"address":{"zone":"66","street":"Porto Arabia Drive","building":"12","buildingName":"Tower 12","unit":"1504","floor":"15"},"shopOrders":0,"delivery":null},{"bookingId":null,"shopOrderId":"…","ref":"CS-2026-0141","kind":"delivery","status":"confirmed","start":"2026-11-21T11:00:00.000Z","end":"2026-11-21T15:00:00.000Z","startOpensAt":null,"doneAt":null,"category":null,"services":[],"customer":{"name":"Aisha","phone":"+974 5512 7788"},"area":{"key":"al_sadd","nameEn":"Al Sadd","nameAr":"السد"},"address":{"zone":"38","street":"Al Sadd St","building":"12","buildingName":"","unit":"4","floor":"2"},"shopOrders":0,"delivery":{"store":{"id":"sidra-mart","nameEn":"Sidra Mart","nameAr":"سدرة مارت"},"type":"window","stage":"driver_assigned","itemCount":3,"total":111,"payment":{"method":"cash","status":"due"},"window":{"from":"14:00","to":"18:00"}}}],"counts":{"active":4,"past":12},"total":4,"page":1,"pageSize":20,"pages":1}},
-  {"method":"get","path":"/api/v1/staff/notices","tag":"Team app: employees","access":"staff","summary":"The member's own notices (their bell), newest first","description":"`kind`: `job_assigned` (a job given to them; `data.start`), `job_removed` (the office gave it to someone else), `job_moved` (the customer moved it: the office sets the new time and team), `job_cancelled` (it won't go ahead), `visit_assigned` / `visit_moved` (a site visit with them; `data.start`), `quote_accepted` / `quote_declined` (the customer's answer to their quotation). `data.bookingId` opens the job (GET /staff/jobs/{id}); `data.ref` is its reference. Cleany's own team, Cleany Shop's deliveries (`data.shopOrderId`, `data.day`, `data.slot`): `delivery_assigned` (a delivery given to them), `delivery_removed` (given to someone else), `delivery_cancelled` (it won't go out). Texts in `Accept-Language`. Query: `limit` (30, up to 100), `before` (a `createdAt`, for the next page).","query":["limit","before"],"example":{"notices":[{"id":"…","kind":"job_assigned","title":"New job","body":"CLN-40003, Mon 16 Nov, 13:00: you're on the team.","data":{"bookingId":"…","ref":"CLN-40003","start":"2026-11-16T10:00:00.000Z"},"read":false,"createdAt":"…"}],"unread":1,"more":false}},
+  {"method":"get","path":"/api/v1/staff/notices","tag":"Team app: employees","access":"staff","summary":"The member's own notices (their bell), newest first","description":"`kind`: `job_assigned` (a job given to them; `data.start`), `job_removed` (the office gave it to someone else), `job_moved` (the customer moved it: the office sets the new time and team), `job_cancelled` (it won't go ahead), `visit_assigned` / `visit_moved` (a site visit with them; `data.start`), `quote_accepted` / `quote_declined` (the customer's answer to their quotation). `data.bookingId` opens the job (GET /staff/jobs/{id}); `data.ref` is its reference. Cleany's own team, Cleany Shop's deliveries (`data.shopOrderId`, `data.day`, `data.slot`): `delivery_assigned` (a delivery given to them), `delivery_removed` (given to someone else), `delivery_cancelled` (it won't go out). Mart delivery 7, return pickups (`data.shopReturnId`, GET /staff/returns/{id}): `return_assigned`, `return_removed`, `return_cancelled`. Texts in `Accept-Language`. Query: `limit` (30, up to 100), `before` (a `createdAt`, for the next page).","query":["limit","before"],"example":{"notices":[{"id":"…","kind":"job_assigned","title":"New job","body":"CLN-40003, Mon 16 Nov, 13:00: you're on the team.","data":{"bookingId":"…","ref":"CLN-40003","start":"2026-11-16T10:00:00.000Z"},"read":false,"createdAt":"…"}],"unread":1,"more":false}},
   {"method":"post","path":"/api/v1/staff/notices/{id}/read","tag":"Team app: employees","access":"staff","summary":"Mark one of the member's notices read (the push they tapped: its `noticeId`); answers the unread count left","example":{"id":"…","unread":2},"errors":[["NOTICE_NOT_FOUND","Not the member's notice"]]},
   {"method":"post","path":"/api/v1/staff/notices/read-all","tag":"Team app: employees","access":"staff","summary":"Mark all the member's notices read","example":{"unread":0}},
   {"method":"post","path":"/api/v1/staff/devices/register","tag":"Team app: employees","access":"staff","summary":"The member's install and push token (headers X-Device-Id and X-Platform), after sign-in and whenever the token changes","description":"The member's own notices (GET /staff/notices) go to their installs while their sign-in is on. Each new notice is pushed within about a minute (Firebase project cleany-ea0f7), in the install's language (X-Accept-Language / the locale sent here), with the iPhone badge = unread notices. The push `data`: the notice's own `data` keys (strings), `noticeId`, `kind` and `source: team_app`; on tap, open the notice and POST its read.","body":{"fcmToken":"fcm-token-from-firebase…"},"example":{"ok":true},"errors":[["INVALID_DEVICE_HEADERS","X-Device-Id or X-Platform missing"]]},
@@ -1424,8 +1468,8 @@ const ROUTES: RouteDoc[] = [
   {"method":"delete","path":"/api/v1/shop/stores/{key}/logo","tag":"Shop: Cleany Mart","access":"shop","summary":"Remove the shop's logo","example":"the profile","errors":[["PICTURE_NOT_FOUND","There's no logo"]]},
   {"method":"post","path":"/api/v1/shop/stores/{key}/cover","tag":"Shop: Cleany Mart","access":"shop","summary":"The shop's cover: the wide picture at the top of its page in the app (replaces the last)","multipart":{"file":"JPG, PNG or WebP, up to 10 MB (wide, e.g. 1200 × 400)"},"example":"the profile","errors":[["STORE_NOT_FOUND","Not one of the company's shops"]]},
   {"method":"delete","path":"/api/v1/shop/stores/{key}/cover","tag":"Shop: Cleany Mart","access":"shop","summary":"Remove the shop's cover","example":"the profile","errors":[["PICTURE_NOT_FOUND","There's no cover"]]},
-  {"method":"get","path":"/api/v1/shop/settings","tag":"Shop: Cleany Mart","access":"shop","summary":"The shop's delivery settings (Mart step 5), with the next 7 days' windows","description":"`store`: one of the company's shops (none: its first). `fee` (QAR) covers `feeBaseKm` from the branch, each km more adds `feePerKm`; `deliverNow`: it delivers now too; free from `freeOver` (or `freeAll`); `standardDays`: \"free in N days\"; `maxPerProduct`: the most of one product in an order; `capacity`: orders per window (0: no limit); `closedDays`: days without delivery.","query":["store"],"example":{"store":"sidra-mart","settings":{"fee":10,"feeBaseKm":3,"feePerKm":0,"deliverNow":true,"freeOver":150,"freeAll":false,"standardDays":2,"maxPerProduct":10,"capacity":20,"closedDays":["2026-12-18"]},"slots":"the delivery windows","days":"the next 7 days: each window open or why not, with its orders","updatedAt":"…"},"errors":[["STORE_NOT_FOUND","Not one of the company's shops"]]},
-  {"method":"put","path":"/api/v1/shop/settings","tag":"Shop: Cleany Mart","access":"shop","summary":"Save the shop's delivery settings: new orders follow at once (the ones placed keep theirs)","description":"All the fields (as GET answers them); past closed days drop off. Answers as GET.","query":["store"],"body":{"fee":10,"feeBaseKm":3,"feePerKm":0,"deliverNow":true,"freeOver":150,"freeAll":false,"standardDays":2,"maxPerProduct":10,"capacity":20,"closedDays":["2026-12-18"]},"example":"as GET","errors":[["STORE_NOT_FOUND","Not one of the company's shops"]]},
+  {"method":"get","path":"/api/v1/shop/settings","tag":"Shop: Cleany Mart","access":"shop","summary":"The shop's delivery settings (Mart step 5), with the next 7 days' windows","description":"`store`: one of the company's shops (none: its first). `fee` (QAR) covers `feeBaseKm` from the branch, each km more adds `feePerKm`; `deliverNow`: it delivers now too; free from `freeOver` (or `freeAll`); `standardDays`: \"free in N days\"; `maxPerProduct`: the most of one product in an order; `capacity`: orders per window (0: no limit); `closedDays`: days without delivery; `returnDays` (delivery 7): days after delivery a customer can ask for a return (0 to 30; 0: none through the app).","query":["store"],"example":{"store":"sidra-mart","settings":{"fee":10,"feeBaseKm":3,"feePerKm":0,"deliverNow":true,"freeOver":150,"freeAll":false,"standardDays":2,"maxPerProduct":10,"capacity":20,"closedDays":["2026-12-18"],"returnDays":7},"slots":"the delivery windows","days":"the next 7 days: each window open or why not, with its orders","updatedAt":"…"},"errors":[["STORE_NOT_FOUND","Not one of the company's shops"]]},
+  {"method":"put","path":"/api/v1/shop/settings","tag":"Shop: Cleany Mart","access":"shop","summary":"Save the shop's delivery settings: new orders follow at once (the ones placed keep theirs)","description":"All the fields (as GET answers them); past closed days drop off; `returnDays` left out: kept as it is. Answers as GET.","query":["store"],"body":{"fee":10,"feeBaseKm":3,"feePerKm":0,"deliverNow":true,"freeOver":150,"freeAll":false,"standardDays":2,"maxPerProduct":10,"capacity":20,"closedDays":["2026-12-18"],"returnDays":7},"example":"as GET","errors":[["STORE_NOT_FOUND","Not one of the company's shops"]]},
   {"method":"get","path":"/api/v1/shop/areas","tag":"Shop: Cleany Mart","access":"shop","summary":"The areas Cleany serves (a branch's area and delivery zones)","example":[{"key":"al_sadd","nameEn":"Al Sadd","nameAr":"السد"}]},
   {"method":"get","path":"/api/v1/shop/branches","tag":"Shop: Cleany Mart","access":"shop","summary":"A shop's branches, the main one first","description":"`store`: one of the company's shops (none: its first). An order goes out from the first branch that's on (the main one, then in order) whose `zones` cover the address's area (no zones: every area); the order carries it (`branch`). A shop without branches delivers to every area. `prepMinutes`: to get an order ready. `radiusKm` (Mart step 3): the branch delivers within so many km of its map pin (null: no limit). An order goes out from the branch that delivers to the address (its zones and radius), is open, is nearest and has everything in stock.","query":["store"],"example":[{"id":"…","store":"sidra-mart","nameEn":"Al Sadd","nameAr":"السد","area":{"key":"al_sadd","nameEn":"Al Sadd","nameAr":"السد"},"address":"Al Sadd Street","location":{"lat":25.2849,"lng":51.4925},"phone":"+97444001234","zones":[],"radiusKm":15,"opensAt":"07:00","closesAt":"23:00","openNow":true,"prepMinutes":20,"main":true,"sortOrder":0,"active":true,"openOrders":0,"orders":12,"createdAt":"…","updatedAt":"…"}]},
   {"method":"post","path":"/api/v1/shop/branches","tag":"Shop: Cleany Mart","access":"shop","summary":"Add a branch (a shop's first one is its main one)","description":"`area`: the area it's in; `zones`: the areas it delivers to (keys from GET /shop/areas; empty: every area); `location`: its map pin, in Qatar; `phone`: +974 and 8 digits; `opensAt` / `closesAt`: both or neither (all day). `radiusKm` (Mart step 3): it delivers within so many km of its pin (0.5–100; needs `location`; null: no limit, its zones decide).","body":{"store":"sidra-mart","nameEn":"Al Sadd","nameAr":"السد","area":"al_sadd","address":"Al Sadd Street","location":{"lat":25.2849,"lng":51.4925},"phone":"+974 4400 1234","zones":[],"radiusKm":8,"opensAt":"07:00","closesAt":"23:00","prepMinutes":20},"example":{"id":"…","store":"sidra-mart","nameEn":"Al Sadd","nameAr":"السد","area":{"key":"al_sadd","nameEn":"Al Sadd","nameAr":"السد"},"address":"Al Sadd Street","location":{"lat":25.2849,"lng":51.4925},"phone":"+97444001234","zones":[],"radiusKm":8,"opensAt":"07:00","closesAt":"23:00","openNow":true,"prepMinutes":20,"main":true,"sortOrder":0,"active":true,"openOrders":0,"orders":12,"createdAt":"…","updatedAt":"…"},"errors":[["STORE_NOT_FOUND","Not one of the company's shops"],["AREA_NOT_FOUND","Not an area Cleany serves (`details.areas`)"],["VALIDATION_ERROR","A radius without the map pin (`location`)"]]},
@@ -1585,6 +1629,95 @@ const ROUTES: RouteDoc[] = [
     example: { url: "https://partner-api.cleany.qa", path: "/socket.io", ticket: "eyJ…", expiresIn: 120, rooms: ["company:…"], events: ["order", "position"] },
     errors: [["LIVE_OFF", "The live service isn't set up here"]],
   },
+  // ---------------------------------------------------------------- Cleany Mart delivery 7: returns
+  {
+    method: "get",
+    path: "/api/v1/shop/returns",
+    tag: "Shop: orders",
+    access: "shop",
+    summary: "The company's shops' returns (Mart delivery 7), by tab: new (to accept or reject) · accepted (to collect and refund) · escalated (with Cleany) · done",
+    description:
+      "A customer asks within the shop's return days after delivery (its delivery settings: `returnDays`, 7 by default) to return some or all of an order's items for a problem " +
+      "(damaged, wrong_item, missing, expired), with photos (none for a missing item). New and to collect: the oldest first; the others: the latest. `q`: RT-…, the order's CS-…, the " +
+      "customer's name or phone. A login kept to some branches sees those branches' returns only. The company's notices: `shop_return_new`, `shop_return_escalated`, " +
+      "`shop_return_decided` (Cleany's decision), `shop_return_cancelled`, `shop_return_failed` (`data`: shopReturnId, shopOrderId, ref, order).",
+    query: ["tab", "q", "store", "branch", "page", "pageSize"],
+    example: { returns: [{ id: "…", ref: "RT-2026-0001", status: "requested", tab: "new", order: { id: "…", ref: "CS-2026-0141", deliveredAt: "…" }, store: { id: "sidra-mart", nameEn: "Sidra Mart", nameAr: "سدرة مارت", logo: null }, customer: { id: "…", name: "Fatima Al Marri", phone: "+974 5571 3268" }, reason: "damaged", itemCount: 2, photoCount: 2, refund: { items: 22, deliveryFee: 0, total: 22, method: "cash" }, driver: null, failed: null, createdAt: "…" }], counts: { new: 1, accepted: 0, escalated: 0, done: 3 }, total: 1, page: 1, pageSize: 20, pages: 1 },
+  },
+  {
+    method: "get",
+    path: "/api/v1/shop/returns/{id}",
+    tag: "Shop: orders",
+    access: "shop",
+    summary: "One return: its items (`restock`: back in stock when it's refunded), the customer's photos (`url`), the money back, the decisions, the driver, the timeline and `can`",
+    description:
+      "`shopDecision`: accepted, or rejected with the reason the customer read. `cleany`: the customer took the rejection to Cleany (`note`) and Cleany's decision (final; " +
+      "accepted: collect it and give the money back). `failed`: the last pickup that failed. `refunded`: when, by whom (`byType` staff: the driver; company_user: the shop) and " +
+      "`feeBack`, Cleany's order fee on the items given back to the wallet. `can`: accept and reject (new), assign and refund (accepted).",
+    example: RETURN_EXAMPLE,
+    errors: [["RETURN_NOT_FOUND", "Not one of the company's (or the login's branches')"]],
+  },
+  {
+    method: "post",
+    path: "/api/v1/shop/returns/{id}/accept",
+    tag: "Shop: orders",
+    access: "shop",
+    summary: "Accept a new return: the customer is told the shop collects the items and gives the money back",
+    description: "`restock`: the products that go back in stock when it's refunded (the others don't; a wrong item does by default). Not sent: as they are.",
+    body: { restock: [] },
+    example: { ...RETURN_EXAMPLE, driver: null, history: RETURN_EXAMPLE.history.slice(0, 2), can: { accept: false, reject: false, assign: true, refund: true } },
+    errors: [["RETURN_STEP", "Not new any more (decided, or cancelled by the customer)"], ["RETURN_NOT_FOUND", "No such return"]],
+  },
+  {
+    method: "post",
+    path: "/api/v1/shop/returns/{id}/reject",
+    tag: "Shop: orders",
+    access: "shop",
+    summary: "Reject a new return with the reason the customer reads (they can take it to Cleany within 3 days)",
+    body: { reason: "The label in the photo shows it's the right item" },
+    example: { ...RETURN_EXAMPLE, status: "rejected", shopDecision: { accepted: false, reason: "The label in the photo shows it's the right item", at: "…", by: "Hamad Al Kuwari" }, driver: null, can: { accept: false, reject: false, assign: false, refund: false } },
+    errors: [["RETURN_STEP", "Not new any more"], ["RETURN_NOT_FOUND", "No such return"]],
+  },
+  {
+    method: "get",
+    path: "/api/v1/shop/returns/{id}/candidates",
+    tag: "Shop: orders",
+    access: "shop",
+    summary: "Who can collect it: the company's active team, its drivers available for the order's branch first (`pickups`: the returns each is collecting now)",
+    example: { members: [{ id: "…", employeeId: "E2001", name: "Joy Mendoza", nameAr: "جوي مندوزا", phone: "+974 5512 1002", appLogin: true, current: false, pickups: 0, driver: { isDriver: true, available: true, servesBranch: true, vehicle: "car", licence: "valid" } }] },
+    errors: [["RETURN_NOT_FOUND", "No such return"]],
+  },
+  {
+    method: "post",
+    path: "/api/v1/shop/returns/{id}/assign",
+    tag: "Shop: orders",
+    access: "shop",
+    summary: "Give an accepted return to a team member to collect (in the Team app: GET /staff/returns); one it was taken from is told too",
+    description: "`restock` as when accepting. A pickup that failed comes back here without a driver: give it again, or mark it refunded.",
+    body: { staffId: "…", restock: ["…"] },
+    example: RETURN_EXAMPLE,
+    errors: [["RETURN_STEP", "Not accepted (new: accept it first; or done)"], ["STAFF_NOT_FOUND", "Not an active member of the company"], ["RETURN_NOT_FOUND", "No such return"]],
+  },
+  {
+    method: "post",
+    path: "/api/v1/shop/returns/{id}/refunded",
+    tag: "Shop: orders",
+    access: "shop",
+    summary: "Mark an accepted return refunded (the shop gave the money back itself): the chosen items go back in stock, Cleany's fee on them back to the wallet, the customer told",
+    description: "`restock` as when accepting. Sent again: answers the return as it is.",
+    body: { restock: [] },
+    example: { ...RETURN_EXAMPLE, status: "refunded", refunded: { at: "…", byType: "company_user", by: "Hamad Al Kuwari", feeBack: 2.2 }, can: { accept: false, reject: false, assign: false, refund: false } },
+    errors: [["RETURN_STEP", "Not accepted (new: accept it first)"], ["RETURN_NOT_FOUND", "No such return"]],
+  },
+  {
+    method: "get",
+    path: "/api/v1/shop/returns/{id}/files/{fileId}",
+    tag: "Shop: orders",
+    access: "shop",
+    summary: "One of the customer's photos of the problem (image/webp, private: load it with the token)",
+    file: true,
+    errors: [["RETURN_NOT_FOUND", "No such return"], ["FILE_NOT_FOUND", "Not this return's"]],
+  },
   // ---------------------------------------------------------------- the Team app: a delivery (Cleany's own team)
   {
     method: "get",
@@ -1722,6 +1855,46 @@ const ROUTES: RouteDoc[] = [
     errors: [["LIVE_OFF", "The live service isn't set up here"]],
   },
   { method: "get", path: "/api/v1/staff/deliveries/{id}/files/{fileId}", tag: "Team app: employees", access: "staff", summary: "A photo taken when it was delivered (image/webp, with the member's token)", file: true, errors: [["SHOP_ORDER_NOT_FOUND", "Not the member's delivery"], ["FILE_NOT_FOUND", "Not this delivery's"]] },
+  // ---------------------------------------------------------------- the Team app: return pickups (Mart delivery 7)
+  {
+    method: "get",
+    path: "/api/v1/staff/returns",
+    tag: "Team app: employees",
+    access: "staff",
+    summary: "The member's return pickups: active (to collect: the oldest given first) or past (refunded by them, the last 30 days)",
+    description: "The shop gave them the return: they go to the customer, collect the items (none for a missing item) and give the money back in cash. Their notices: `return_assigned`, `return_removed`, `return_cancelled` (`data.shopReturnId`).",
+    query: ["tab"],
+    example: { returns: [{ id: "…", ref: "RT-2026-0001", status: "accepted", order: { id: "…", ref: "CS-2026-0141" }, store: { id: "sidra-mart", nameEn: "Sidra Mart", nameAr: "سدرة مارت", logo: null }, branch: { id: "…", nameEn: "Al Sadd", nameAr: "السد" }, customer: { name: "Fatima Al Marri", phone: "+974 5571 3268" }, address: { street: "Al Jazira Street", area: { key: "al_sadd", nameEn: "Al Sadd", nameAr: "السد" } }, reason: "damaged", itemCount: 2, refund: { total: 22, method: "cash" }, assignedAt: "…", refundedAt: null }], counts: { active: 1, past: 0 } },
+  },
+  {
+    method: "get",
+    path: "/api/v1/staff/returns/{id}",
+    tag: "Team app: employees",
+    access: "staff",
+    summary: "One pickup: whom and where, what to collect (`collectItems` false: a missing item, just the money), the money to give back, the customer's photos, `can` and `failReasons`",
+    example: { id: "…", ref: "RT-2026-0001", status: "accepted", refund: { total: 22, method: "cash" }, items: [{ productId: "…", nameEn: "Dishwashing Liquid, Lemon", nameAr: "سائل غسيل الأطباق، ليمون", sizeEn: "1.5 L", sizeAr: "1.5 لتر", qty: 2, photo: null }], collectItems: true, photos: [{ id: "…", url: "/api/v1/staff/returns/…/files/…" }], can: { done: true, fail: true }, failReasons: [{ key: "no_answer", name: { en: "No answer", ar: "لا يوجد رد" }, noteRequired: false }] },
+    errors: [["RETURN_NOT_FOUND", "Not the member's pickup"]],
+  },
+  {
+    method: "post",
+    path: "/api/v1/staff/returns/{id}/done",
+    tag: "Team app: employees",
+    access: "staff",
+    summary: "Collected and the money given back: refunded (the customer is told; the shop's chosen items go back in stock). Sent again: as it is",
+    example: { id: "…", ref: "RT-2026-0001", status: "refunded", refundedAt: "…", can: { done: false, fail: false } },
+    errors: [["RETURN_STEP", "Not to collect any more"], ["RETURN_NOT_FOUND", "Not the member's pickup"]],
+  },
+  {
+    method: "post",
+    path: "/api/v1/staff/returns/{id}/failed",
+    tag: "Team app: employees",
+    access: "staff",
+    summary: "The pickup failed, with why: it goes back to the shop (to give again or refund itself) and leaves the member's list; the customer and the shop are told",
+    body: { reason: "no_answer", note: "Rang twice" },
+    example: { id: "…", ref: "RT-2026-0001", status: "accepted" },
+    errors: [["RETURN_STEP", "Not to collect any more"], ["RETURN_NOT_FOUND", "Not the member's pickup"]],
+  },
+  { method: "get", path: "/api/v1/staff/returns/{id}/files/{fileId}", tag: "Team app: employees", access: "staff", summary: "One of the customer's photos of the problem (image/webp, private)", file: true, errors: [["RETURN_NOT_FOUND", "Not the member's pickup"], ["FILE_NOT_FOUND", "Not this return's"]] },
   // ---------------------------------------------------------------- health
   {
     method: "get",

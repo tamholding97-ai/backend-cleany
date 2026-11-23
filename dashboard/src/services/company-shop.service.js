@@ -88,4 +88,15 @@ export const companyShopService = {
   // -> { store, settings, slots, days, updatedAt }
   settings: (store) => companyFetch("/api/v1/shop/settings", { query: { store } }),
   saveSettings: ({ store, ...body }) => companyFetch("/api/v1/shop/settings", { method: "PUT", query: { store }, body }),
+
+  // Cleany Mart delivery 7: its shops' returns (partner-api/src/modules/shop/returns.ts). { tab: new | accepted |
+  // escalated | done, q, store, page, pageSize } -> { returns, counts, total, page, pageSize, pages }. `restock`: the
+  // products that go back in stock when it's refunded.
+  returns: (query) => companyFetch("/api/v1/shop/returns", { query }),
+  returnDetail: (id) => companyFetch(`/api/v1/shop/returns/${id}`),
+  acceptReturn: ({ id, restock }) => companyFetch(`/api/v1/shop/returns/${id}/accept`, { method: "POST", body: { restock } }),
+  rejectReturn: ({ id, reason }) => companyFetch(`/api/v1/shop/returns/${id}/reject`, { method: "POST", body: { reason } }),
+  returnCandidates: (id) => companyFetch(`/api/v1/shop/returns/${id}/candidates`),
+  assignReturn: ({ id, staffId, restock }) => companyFetch(`/api/v1/shop/returns/${id}/assign`, { method: "POST", body: { staffId, restock } }),
+  refundReturn: ({ id, restock }) => companyFetch(`/api/v1/shop/returns/${id}/refunded`, { method: "POST", body: { restock } }),
 };

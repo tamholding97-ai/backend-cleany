@@ -15,6 +15,8 @@ const PAGE = [
   [/^(profile_|changes_)/, "/company/profile"],
   [/^(transfer_|funds_added)/, "/company/wallet"],
   [/^(service_|categories_changed)/, "/company/services"],
+  // Cleany Mart: the shop's orders and (delivery 7) its returns
+  [/^shop_(new|cancelled|moved|unpaid|failed|return_)/, "/company/shop-orders"],
 ];
 const pageOf = (kind) => PAGE.find(([re]) => re.test(kind))?.[1] ?? "/company";
 

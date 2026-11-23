@@ -1426,6 +1426,10 @@ describe("[m5] Cleany Mart: who does what (roles, by branch), the Team app's inv
     data(await call("GET", "/api/v1/wallets", { token: accounts.token }));
     expectError(await call("GET", "/api/v1/shop/orders", { token: accounts.token }), 200, "NOT_ALLOWED");
     expectError(await call("POST", "/api/v1/shop/products", { token: accounts.token, body: {} }), 400, "NOT_ALLOWED");
+    // Delivery 7: the returns go with the shop's orders (a branch manager: its branches' only)
+    assert.ok(data(await call("GET", "/api/v1/shop/returns?tab=done", { token: bm.token })).returns.every((r) => r.branch?.id === other.id));
+    expectError(await call("GET", "/api/v1/shop/returns", { token: products.token }), 200, "NOT_ALLOWED");
+    expectError(await call("POST", `/api/v1/shop/returns/${randomUUID()}/accept`, { token: accounts.token, body: {} }), 400, "NOT_ALLOWED");
     // A role that isn't a branch one has no branches
     const listed = data(await call("GET", "/api/v1/users", { token: owner })).users.find((u) => u.id === products.id);
     assert.deepEqual([listed.role, listed.branches], ["products", []]);

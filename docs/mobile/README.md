@@ -304,6 +304,28 @@ the whole address. `isDefault: true` makes it the default (the earlier one stops
   `seller`, `customer`, `address`, `delivery`, `items` (both languages), `money { subtotal, fee, total }`, `payment`,
   `paid`, `due`; `?format=html` is the printable page in English and Arabic (open it in a browser view with the
   token). Before that: `SHOP_RECEIPT_NOT_READY`.
+- **Returns** (Cleany Mart delivery 7): a delivered order shows "Return items" while **`can.return`** (until
+  `returns.until`: the shop's return days after delivery, 7 by default); otherwise `returns.whyText` says why (not
+  delivered, not paid, the shop takes none in the app, too late, one under way, all returned). `returns.state`: none ·
+  requested · partial · returned, in words in `returns.label`; `returns.refunded`: the money given back so far. With
+  the items, each one's **`returnable`** and `returns.list`.
+  1. The form: `GET /shop/returns/reasons` (damaged · wrong item · missing · expired, in the app's language, and
+     whether each needs a photo), how many of each item (up to `returnable`), 1–4 photos (none for a missing item), a
+     note.
+  2. `POST /shop/orders/{id}/returns`, multipart/form-data: `reason`, `note`, `items` (JSON `[{ productId, qty }]`),
+     `photos` (JSON without photos for a missing item) → 201 the return. Refused: `RETURN_NOT_DELIVERED`,
+     `RETURN_NOT_PAID`, `RETURNS_OFF`, `RETURN_TOO_LATE` (`details.until`), `RETURN_OPEN`, `RETURN_NOTHING_LEFT`,
+     `RETURN_ITEMS` (`details.left`), `RETURN_PHOTO_REQUIRED`, `TOO_MANY_PHOTOS`.
+  3. The return's screen: `GET /shop/returns/{id}` → `status` (requested · accepted: the shop's driver collects it and
+     gives the money back in cash, `driver` with their phone · rejected: `shopDecision.reason` · escalated: with
+     Cleany · refunded · cancelled), `refund { items, deliveryFee, total, method }` (the delivery fee comes back with
+     the whole order), `items`, `photos` (load each `url` with the token), `cleany` (your note and Cleany's decision),
+     `failed` (the last pickup that failed: the shop will contact you) and `history` (the timeline, with labels).
+     "Ask Cleany to review" while **`can.escalate`** (until `escalateUntil`, 3 days after the shop's decision):
+     `POST /shop/returns/{id}/escalate { note? }`; Cancel while **`can.cancel`**: `POST /shop/returns/{id}/cancel`.
+  4. All of them: `GET /shop/returns?tab=open|done&orderId`. Notices (the shop group; the screen: the order, with
+     `data.shopReturnId`): `shop_return_accepted`, `shop_return_rejected`, `shop_return_decided`,
+     `shop_return_failed`, `shop_return_refunded`.
 
 ### 4.7 Account and app start
 
@@ -707,6 +729,15 @@ same page (Shop orders). Mart step 4, who does what:
    ready, `shop_failed` in the bell): give it to a driver again (`assign`) or reject it.
 8. **Live** (Mart step 4): `GET /shop/live` → a ticket for the live service (Socket.IO): every change of the company's
    orders (`order`) and where its drivers are (`position`); without it ask the list every 30 seconds. Section 4.13.
+9. **Returns** (delivery 7): `GET /shop/returns?tab=new|accepted|escalated|done` (with `counts`) and
+   `GET /shop/returns/{id}` (the items with `restock`, the customer's `photos`, `history`, `can`). A new one
+   (`shop_return_new`): `POST /shop/returns/{id}/accept { restock? }` (the products that go back in stock when it's
+   refunded) or `POST …/reject { reason }` (the customer reads it, and can take it to Cleany within 3 days:
+   `shop_return_escalated`, then `shop_return_decided` with Cleany's decision). Accepted: give it to a driver
+   (`GET …/candidates`, `POST …/assign { staffId, restock? }`), who collects the items and gives the money back in
+   cash in the Team app, or mark it refunded yourself (`POST …/refunded { restock? }`). A pickup that failed comes
+   back without a driver (`shop_return_failed`). Refunded, the chosen items go back in stock and Cleany's fee on them
+   back to the wallet. The days to ask for a return: `returnDays` in `GET`/`PUT /shop/settings`.
 
 ### 5.7 Cleany Mart: the driver and the visit's team (the employee)
 
@@ -756,6 +787,11 @@ shop sees it when giving an order to someone.
   reason, and the Privacy policy.
 - **Live** (Mart step 4): `GET /staff/live` → a ticket for the live service: hear when their deliveries change
   (`order`: given to them, taken off, cancelled); without it, refresh My jobs every so often.
+- **Return pickups** (delivery 7): `GET /staff/returns?tab=active|past` and `GET /staff/returns/{id}`: whom and where,
+  what to collect (`collectItems` false: a missing item, just the money), `refund.total` to give back in cash, the
+  customer's `photos`. `POST /staff/returns/{id}/done` once collected and paid back (refunded: the customer is told),
+  or `POST …/failed { reason, note? }` (`failReasons`; it goes back to the shop and leaves the list). Notices:
+  `return_assigned`, `return_removed`, `return_cancelled` (`data.shopReturnId`).
 - **With the visit:** `GET /staff/jobs/{bookingId}` → **`shopOrders[]`** `{ id, ref, status, itemCount, total,
   payment, pickedUp, can }`: the team brings them and hands them over with the same steps (no `on-the-way`). `can`
   is all false until Cleany's company accepts the order. The admin's order (`GET /orders/{id}`) lists them too.
@@ -1110,6 +1146,13 @@ The Companies API (§3.2): `GET /me` → `company.offersServices` (false: a comp
 `GET /agreement` → `agreement.update` (an updated agreement, the one in force staying until Cleany verifies it) and
 `document.annex` (the Cleany Mart annex, for a company that runs a shop); `POST /agreement/sign` signs either. Nothing
 changes in the customer app or the App API.
+
+### Cleany Mart, delivery 7, part 1: returns and refunds (23 November)
+
+The App API (§4.6): an order's `returns` and `can.return`, each item's `returnable`; `GET /shop/returns/reasons`,
+`POST /shop/orders/{id}/returns`, `GET /shop/returns`, `GET /shop/returns/{id}`, `POST …/escalate`, `POST …/cancel`,
+`GET …/files/{fileId}`; the notices `shop_return_*`. The Companies API (§5.6, §5.7): the shop's returns
+(`/shop/returns…`), the driver's pickups (`/staff/returns…`), `returnDays` in the shop's settings.
 
 ## 9. What comes next
 

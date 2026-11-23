@@ -151,7 +151,7 @@ export async function takenWindows(q: Queryable, from: string, to: string, store
   return new Map(rows.map((r) => [`${r.day}|${r.slot}`, Number(r.n)]));
 }
 
-export type StockReason = "order" | "cancel" | "count" | "received" | "damaged" | "transfer" | "import";
+export type StockReason = "order" | "cancel" | "count" | "received" | "damaged" | "transfer" | "import" | "return";
 export interface StockBy {
   orderId?: string | null;
   note?: string | null;
@@ -508,7 +508,7 @@ export async function orderCompanyId(q: Queryable, orderId: string) {
 
 // ---------------------------------------------------------------- Cleany's order fee (a partner's shop)
 
-const TX_REF = `'TX-' || to_char(now() AT TIME ZONE 'Asia/Qatar', 'YYYY') || '-' || lpad(nextval('wallet_tx_ref_seq')::text, 5, '0')`;
+export const TX_REF = `'TX-' || to_char(now() AT TIME ZONE 'Asia/Qatar', 'YYYY') || '-' || lpad(nextval('wallet_tx_ref_seq')::text, 5, '0')`;
 
 /** Takes a partner shop's order fee from its company's main wallet when it accepts the order (the shop's share of the products) */
 export async function takeShopFee(q: Queryable, orderId: string) {
@@ -619,7 +619,7 @@ export async function noticeShopCustomer(q: Queryable, memberId: string, kind: P
 
 export type ShopActor = { type: "customer" | "admin" | "company" | "staff" | "system"; id: string | null };
 /** shop_order_events.actor_type of who did it */
-const actorType = (a: ShopActor) => (a.type === "company" ? "company_user" : a.type);
+export const actorType = (a: ShopActor) => (a.type === "company" ? "company_user" : a.type);
 
 /**
  * Accepts a new order (placed → confirmed) inside a transaction: Cleany's company in the Team app, or Cleany's team in

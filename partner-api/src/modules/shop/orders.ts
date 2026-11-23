@@ -20,6 +20,7 @@ import {
   shopOrderItems,
   type ShopOrderRow,
 } from "@cleany/server/shop";
+import { orderReturns, orderReturnSummaries } from "@cleany/server/returns";
 import { availabilityInputs } from "@cleany/server/team";
 import type { AuthUser } from "@/modules/auth/auth.types";
 import { env } from "@/config/env";
@@ -97,9 +98,12 @@ type Logos = Map<string, { small: string | null; medium: string | null; large: s
 /** The shops' logos (WebP: small, medium, large) */
 const logosOf = (rows: Array<{ store_id: string }>): Promise<Logos> => photosOf("shop_store", "logo", [...new Set(rows.map((r) => r.store_id))]);
 
+type ReturnsOf = Awaited<ReturnType<typeof orderReturnSummaries>>;
+
 /** An order in the lists: who, where, when, how much, and who delivers it (`driver`: the team member) */
-function row(r: ShopOrderRow, storeLogos: Logos) {
+function row(r: ShopOrderRow, storeLogos: Logos, returnsOf?: ReturnsOf) {
   const o = presentShopOrder(r);
+  const returned = returnsOf?.get(r.id);
   return {
     id: o.id,
     ref: o.ref,
@@ -121,6 +125,8 @@ function row(r: ShopOrderRow, storeLogos: Logos) {
     total: o.total,
     payment: o.payment,
     driver: o.staff,
+    /** Mart delivery 7: none · requested (a return under way: `open`) · partial (some of it refunded) · returned */
+    returns: returned ? { state: returned.state, open: returned.open, refunded: returned.refunded } : { state: "none", open: null, refunded: 0 },
     createdAt: o.createdAt,
   };
 }
@@ -143,8 +149,8 @@ export const listRoute = route(
       ),
     ]);
     const n = Object.fromEntries(TABS.map((k) => [k, counts?.[k] ?? 0])) as Record<Tab, number>;
-    const logos = await logosOf(rows);
-    return ok({ orders: rows.map((r) => row(r, logos)), counts: n, total: n[q.tab], page: q.page, pageSize: q.pageSize, pages: Math.max(1, Math.ceil(n[q.tab] / q.pageSize)) });
+    const [logos, returnsOf] = await Promise.all([logosOf(rows), orderReturnSummaries(db, rows.map((r) => r.id))]);
+    return ok({ orders: rows.map((r) => row(r, logos, returnsOf)), counts: n, total: n[q.tab], page: q.page, pageSize: q.pageSize, pages: Math.max(1, Math.ceil(n[q.tab] / q.pageSize)) });
   },
   { ...shopOnly, empty: { orders: [], counts: { new: 0, preparing: 0, ready: 0, out: 0, current: 0, past: 0 }, total: 0, page: 1, pageSize: 20, pages: 1 } },
 );
@@ -181,11 +187,18 @@ async function detail(id: string, user: AuthUser) {
     : null;
   if (!r) throw notFound();
   const logos = await logosOf([r]);
-  const [items, events, delivered, live] = await Promise.all([shopOrderItems(db, [r.id]), shopOrderEvents(db, r.id), shopDeliveryPhotos(db, r.id), liveOfRows(db, [r])]);
+  const [items, events, delivered, live, returnsOf, returns] = await Promise.all([
+    shopOrderItems(db, [r.id]),
+    shopOrderEvents(db, r.id),
+    shopDeliveryPhotos(db, r.id),
+    liveOfRows(db, [r]),
+    orderReturnSummaries(db, [r.id]),
+    orderReturns(db, r.id),
+  ]);
   const list = items.get(r.id) ?? [];
   const photos = await productPhotos(list.map((i) => i.productId));
   const o = presentShopOrder(r);
-  const base = row(r, logos);
+  const base = row(r, logos, returnsOf);
   return {
     ...base,
     customer: { ...base.customer, email: o.customer.email },
@@ -208,6 +221,8 @@ async function detail(id: string, user: AuthUser) {
     /** Where its driver is now, while it's under way (null: not under way, or no position in the last 10 minutes) */
     live: live.get(r.id) ?? null,
     events,
+    /** Mart delivery 7: its return state and its returns, newest first (`list`; each: GET /shop/returns/{id}) */
+    returns: { ...base.returns, list: returns },
     can: {
       accept: o.status === "placed",
       reject: companyCanReject(o.status, Boolean(o.times.pickedUp)),

@@ -21,25 +21,39 @@ import { useErrorMessage } from "@/hooks/use-error-message";
 import { cn } from "@/lib/cn";
 import { companyShopService } from "@/services/company-shop.service";
 import { FailedNote, Info, LiveDriver, PrivatePhoto, ProofNote, StageBadge, Stages, useEventNote, useLiveOrders } from "./order-parts";
+import { OrderReturns, ReturnsList, ReturnStateBadge } from "./returns-parts";
 
 // A shop's company runs its orders here (Cleany Mart step 4; partner-api/src/modules/shop/orders.ts): new ones to accept
 // or reject; accepted ones to mark ready for pickup and give to a driver (one of its team members with a Team app
 // sign-in); the driver's steps (picked up, on the way, the photo, delivered, or failed) come from the Team app and show
 // here as they happen (the live service), with where the driver is. A failed delivery comes back ready, without a
-// driver: give it to one again, or reject it.
+// driver: give it to one again, or reject it. Delivery 7: its returns (the last tab; ./returns-parts).
 
-const TABS = ["new", "preparing", "ready", "out", "past"];
+const TABS = ["new", "preparing", "ready", "out", "past", "returns"];
 const pick = (locale, en, ar) => (locale === "ar" ? ar || en : en);
 const KEYS = (m) => [["company-shop", "orders"], ["company-shop", "order", m.id]];
+/** The company's return calls (partner-api/src/modules/shop/returns.ts) */
+const RETURNS_API = {
+  list: companyShopService.returns,
+  detail: companyShopService.returnDetail,
+  file: companyShopService.file,
+  accept: companyShopService.acceptReturn,
+  reject: companyShopService.rejectReturn,
+  candidates: companyShopService.returnCandidates,
+  assign: companyShopService.assignReturn,
+  refund: companyShopService.refundReturn,
+};
 
 export function CompanyShopOrdersView() {
   const t = useTranslations("shop.companyOrders");
   const to = useTranslations("shop.orders");
+  const tr = useTranslations("shop.returns");
   const tc = useTranslations("common");
   const locale = useLocale();
   const format = useFormatter();
   const errorMessage = useErrorMessage();
   const [tab, setTab] = useState("new");
+  const returns = tab === "returns";
   const [store, setStore] = useState("");
   const [day, setDay] = useState("");
   const [q, setQ] = useState("");
@@ -56,7 +70,12 @@ export function CompanyShopOrdersView() {
     placeholderData: keepPreviousData,
     // Live updates refresh it as things happen; without them, every half minute
     refetchInterval: live.connected ? 120_000 : 30_000,
+    enabled: !returns,
   });
+  // The Returns tab's number: the new ones and the ones to collect
+  const returnCounts = useQuery({ queryKey: ["company-shop", "return-counts"], queryFn: () => companyShopService.returns({ tab: "new", pageSize: 1 }), refetchInterval: 60_000 });
+  const waitingReturns = returnCounts.data ? returnCounts.data.counts.new + returnCounts.data.counts.accepted : undefined;
+  const countOf = (s) => (s === "returns" ? waitingReturns : data?.counts?.[s]);
   const money = (n) => format.number(n, { style: "currency", currency: "QAR" });
   const reset = (fn) => (e) => (fn(e.target.value), setPage(1));
 
@@ -69,7 +88,7 @@ export function CompanyShopOrdersView() {
             label={to("tabsLabel")}
             value={tab}
             onChange={(s) => (setTab(s), setPage(1))}
-            options={TABS.map((s) => ({ value: s, label: `${t(`tabs.${s}`)}${data?.counts?.[s] !== undefined ? ` ${data.counts[s]}` : ""}` }))}
+            options={TABS.map((s) => ({ value: s, label: `${t(`tabs.${s}`)}${countOf(s) !== undefined ? ` ${countOf(s)}` : ""}` }))}
           />
           <div className="flex flex-wrap gap-2">
             {several && (
@@ -82,12 +101,14 @@ export function CompanyShopOrdersView() {
                 ))}
               </Select>
             )}
-            <Input type="date" aria-label={to("day")} value={day} onChange={reset(setDay)} className="w-44" />
-            <Input type="search" aria-label={tc("searchList")} placeholder={t("search")} value={q} onChange={reset(setQ)} className="w-64" />
-            <span className="text-muted ms-auto self-center text-[12px]">{live.connected ? t("liveOn") : t("liveOff")}</span>
+            {!returns && <Input type="date" aria-label={to("day")} value={day} onChange={reset(setDay)} className="w-44" />}
+            <Input type="search" aria-label={tc("searchList")} placeholder={returns ? tr("search") : t("search")} value={q} onChange={reset(setQ)} className="w-64" />
+            {!returns && <span className="text-muted ms-auto self-center text-[12px]">{live.connected ? t("liveOn") : t("liveOff")}</span>}
           </div>
         </div>
-        {isPending ? (
+        {returns ? (
+          <ReturnsList side="company" api={RETURNS_API} keyBase="company-shop" store={store} q={q.trim()} />
+        ) : isPending ? (
           <div className="grid h-64 place-items-center">
             <Spinner label={tc("loading")} />
           </div>
@@ -139,6 +160,11 @@ export function CompanyShopOrdersView() {
                     <Td>
                       <StageBadge stage={o.stage} />
                       {o.failed && o.stage !== "failed" && <p className="text-danger mt-0.5 text-[12px]">{t("failedBefore", { count: o.failed.count })}</p>}
+                      {o.returns?.state !== "none" && (
+                        <div className="mt-1">
+                          <ReturnStateBadge state={o.returns?.state} />
+                        </div>
+                      )}
                     </Td>
                   </tr>
                 ))}
@@ -156,6 +182,7 @@ export function CompanyShopOrdersView() {
 function OrderDialog({ id, onClose, live }) {
   const t = useTranslations("shop.companyOrders");
   const to = useTranslations("shop.orders");
+  const tr = useTranslations("shop.returns");
   const tc = useTranslations("common");
   const locale = useLocale();
   const format = useFormatter();
@@ -283,6 +310,7 @@ function OrderDialog({ id, onClose, live }) {
             </tbody>
           </Table>
           {o.notes && <p className="text-muted text-[13px]">{to("customerNote", { note: o.notes })}</p>}
+          <OrderReturns returns={o.returns} />
 
           {o.deliveryPhotos?.length > 0 && (
             <div>
@@ -370,7 +398,13 @@ function OrderDialog({ id, onClose, live }) {
                 <li key={e.id} className="flex gap-3">
                   <span className="text-muted w-28 shrink-0 tabular-nums">{when(e.at)}</span>
                   <span className="text-ink">
-                    {e.kind === "status" ? to(`statuses.${e.status}`) : e.kind === "payment" ? to(`payStatus.${e.status}`) : to(`eventKinds.${e.kind}`)}
+                    {e.kind === "status"
+                      ? to(`statuses.${e.status}`)
+                      : e.kind === "payment"
+                        ? to(`payStatus.${e.status}`)
+                        : e.kind === "return" && tr.has(`steps.${e.status}`)
+                          ? tr(`steps.${e.status}`)
+                          : to(`eventKinds.${e.kind}`)}
                     {e.by.name ? <span className="text-muted"> · {e.by.name}</span> : e.by.type !== "admin" ? <span className="text-muted"> · {to(`actors.${e.by.type}`)}</span> : null}
                     {noteOf(e) && <span className="text-muted block">{noteOf(e)}</span>}
                   </span>

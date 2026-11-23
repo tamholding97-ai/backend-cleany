@@ -2,6 +2,7 @@ import { z } from "zod";
 import { paymentOnDeliver, SHOP_NEXT, shopNotice, SLOT_IDS, teamCanCancel, type ShopOrderStatus } from "@cleany/rules/shop";
 import { bookingFileFor, fileResponse } from "@cleany/server/booking-files";
 import { liveTicket } from "@cleany/server/live";
+import { orderReturns, orderReturnSummaries } from "@cleany/server/returns";
 import { acceptShopOrder, cancelShopOrder, liveOfRows, presentShopOrder, SHOP_ORDER_SELECT, shopDeliveryPhotos, shopOrderEvents, shopOrderItems, type ShopOrderRow } from "@cleany/server/shop";
 import { env } from "@/config/env";
 import { audit } from "@/lib/audit";
@@ -80,7 +81,9 @@ export const listRoute = route(
       ),
     ]);
     const n = Object.fromEntries(Object.keys(TAB_SQL).map((k) => [k, Number(counts?.[k as keyof typeof TAB_SQL] ?? 0)])) as Record<keyof typeof TAB_SQL, number>;
-    return ok({ items: rows.map((r) => presentShopOrder(r)), total: n[q.tab], page: q.page, pageSize: q.pageSize, counts: n });
+    // Mart delivery 7: each order's return state (none · requested · partial · returned)
+    const returnsOf = await orderReturnSummaries(db, rows.map((r) => r.id));
+    return ok({ items: rows.map((r) => ({ ...presentShopOrder(r), returnState: returnsOf.get(r.id)?.state ?? "none" })), total: n[q.tab], page: q.page, pageSize: q.pageSize, counts: n });
   },
   { permission: "shopOrders.manage" },
 );
@@ -88,10 +91,20 @@ export const listRoute = route(
 async function load(id: string) {
   const r = UUID.test(id) ? await queryOne<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE o.id = $1`, [id]) : null;
   if (!r) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
-  const [items, events, photos, live] = await Promise.all([shopOrderItems(db, [r.id]), shopOrderEvents(db, r.id), shopDeliveryPhotos(db, r.id), liveOfRows(db, [r])]);
+  const [items, events, photos, live, returnsOf, returns] = await Promise.all([
+    shopOrderItems(db, [r.id]),
+    shopOrderEvents(db, r.id),
+    shopDeliveryPhotos(db, r.id),
+    liveOfRows(db, [r]),
+    orderReturnSummaries(db, [r.id]),
+    orderReturns(db, r.id),
+  ]);
   const o = presentShopOrder(r);
+  const returned = returnsOf.get(r.id);
   return {
     ...o,
+    /** Mart delivery 7: none · requested (one under way: `open`) · partial · returned, the money given back, and its returns (`list`, newest first) */
+    returns: { state: returned?.state ?? "none", open: returned?.open ?? null, refunded: returned?.refunded ?? 0, list: returns },
     /** Where its driver is now, while it's under way (the Team app; null otherwise) */
     live: live.get(r.id) ?? null,
     items: items.get(r.id) ?? [],

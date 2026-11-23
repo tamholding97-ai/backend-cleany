@@ -3,6 +3,22 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## Cleany Mart, delivery 7, part 1 (23 November)
+
+Returns and refunds. README §4.6 (the customer app), §5.6 (the shop), §5.7 (the driver).
+
+| Item | Done |
+| --- | --- |
+| Return some or all of an order's items | Within the shop's return days after delivery (7 by default, each shop sets its own): `can.return`, `POST /shop/orders/{id}/returns` with the items, the reason (damaged, wrong item, missing, expired) and 1–4 photos (none for a missing item) |
+| The shop decides | Accept (choosing what goes back in stock) or reject with a reason the customer reads (Companies API `/shop/returns`) |
+| Cleany steps in | The customer takes a rejection to Cleany within 3 days (`POST /shop/returns/{id}/escalate`); Cleany's team decides in its dashboard (final) |
+| The refund | Cash, given by the shop's driver when the items are collected (Team app `/staff/returns`), or the shop marks it refunded; the delivery fee too when the whole order comes back; each return keeps its method (card or credit later) |
+| The shop's side | The chosen items back in stock; Cleany's fee on the returned items back to the wallet; the order shows "Return requested", "Partly returned" or "Returned" |
+| Notices | The customer: `shop_return_accepted`, `_rejected`, `_decided`, `_failed`, `_refunded`; the shop: `shop_return_new`, `_escalated`, `_decided`, `_cancelled`, `_failed`; the driver: `return_assigned`, `return_removed`, `return_cancelled` |
+
+Next in delivery 7, one part at a time: document expiry and renewals, the shop's reports (Excel and PDF), the change
+log, the database's row-level security; then card payments and settlements.
+
 ## Cleany Mart, delivery 6 (23 November)
 
 Shops added by Cleany, with a new company when needed, and the Cleany Mart annex. README §3.2.
@@ -13,8 +29,6 @@ Shops added by Cleany, with a new company when needed, and the Cleany Mart annex
 | A company that only runs a shop | `GET /me` → `company.offersServices` false, `user.can.bookings` false (no bookings, schedule, services or profile) |
 | The Cleany Mart annex (fee on product sales, delivery and the photo, returns, product rules) | In the agreement signed online (`GET /agreement` → `document.annex`); a company adding a shop later signs an updated agreement (`agreement.update`); a shop can't go live before |
 | The trade licence | A document kind (`trade`), optional, like the CR certificate |
-
-Next: returns and reports; then card payments and settlements.
 
 ## Cleany Mart, delivery 5 (23 November)
 

@@ -30,6 +30,8 @@ import {
   type ShopSettings,
 } from "@cleany/rules/shop";
 import { readAppHome } from "@cleany/rules/app-home";
+import { ORDER_RETURN_TEXT, RETURN_BLOCK_TEXT, RETURN_STEP_TEXT, type ReturnStep } from "@cleany/rules/returns";
+import { orderReturnLines, orderReturns, orderReturnSummaries, returnChances } from "@cleany/server/returns";
 import { bookingFileFor, fileResponse } from "@cleany/server/booking-files";
 import { categoryShown, completeSpot, NOWHERE, pickBranch, productShown, servingBranches, storeCategories, type Serving, type Spot } from "@cleany/server/mart";
 import { liveTicket } from "@cleany/server/live";
@@ -123,11 +125,11 @@ const storeField = z.preprocess(blank, z.string().trim().toLowerCase().max(40).o
 const storeFor = (key: string | undefined, q: Queryable = db) => storeOrThrow(q, key || CLEANY_STORE);
 
 /** The shops' logos and covers */
-const storePictures = (rows: Array<{ id: string }>) => picturesFor("shop_store", [...new Set(rows.map((r) => r.id))]);
-const logoOf = (pics: Awaited<ReturnType<typeof storePictures>>, id: string) => pics.get(id)?.logo ?? null;
+export const storePictures = (rows: Array<{ id: string }>) => picturesFor("shop_store", [...new Set(rows.map((r) => r.id))]);
+export const logoOf = (pics: Awaited<ReturnType<typeof storePictures>>, id: string) => pics.get(id)?.logo ?? null;
 
 /** A shop, short: on a product, the cart and an order */
-const briefStore = (s: { id: string; key: string; name_en: string; name_ar: string }, locale: Locale, logo: unknown) => ({ id: s.key, name: pick(locale, s.name_en, s.name_ar), logo });
+export const briefStore = (s: { id: string; key: string; name_en: string; name_ar: string }, locale: Locale, logo: unknown) => ({ id: s.key, name: pick(locale, s.name_en, s.name_ar), logo });
 
 // ---------------------------------------------------------------- where the customer is (Mart step 3)
 
@@ -977,7 +979,11 @@ async function customerOrder(id: string, memberId: string, locale: Locale) {
  * timeline, and with the items the photos taken when it was delivered
  */
 async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = false) {
-  const [items, live] = await Promise.all([shopOrderItems(db, rows.map((r) => r.id)), liveOfRows(db, rows)]);
+  const ids = rows.map((r) => r.id);
+  const [items, live, returnsOf, chances] = await Promise.all([shopOrderItems(db, ids), liveOfRows(db, rows), orderReturnSummaries(db, ids), returnChances(db, rows)]);
+  // Mart delivery 7: with the items, how many of each can still be returned, and the order's returns
+  const returnLines = withItems ? new Map(await Promise.all(rows.map(async (r) => [r.id, await orderReturnLines(db, r.id)] as const))) : null;
+  const returnLists = withItems ? new Map(await Promise.all(rows.map(async (r) => [r.id, await orderReturns(db, r.id)] as const))) : null;
   const pics = withItems ? await picturesFor("shop_product", [...new Set([...items.values()].flat().map((i) => i.productId))]) : null;
   const photos = withItems ? new Map(await Promise.all(rows.map(async (r) => [r.id, await shopDeliveryPhotos(db, r.id)] as const))) : null;
   const history = withItems ? new Map(await Promise.all(rows.map(async (r) => [r.id, await shopOrderEvents(db, r.id)] as const))) : null;
@@ -1000,6 +1006,9 @@ async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = 
     const receipt = shopReceiptReady(o.status, o.payment.status);
     const paidAt = o.payment.status === "paid" ? o.times.placed : o.payment.status === "collected" ? o.times.delivered : null;
     const pin = o.address as { lat?: number; lng?: number };
+    const returned = returnsOf.get(o.id);
+    const chance = chances.get(o.id);
+    const why = chance ? (chance.check.ok ? null : chance.check.why) : "not_delivered";
     return {
       id: o.id,
       ref: o.ref,
@@ -1056,17 +1065,67 @@ async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = 
       steps: shopSteps({ status: o.status, deliveryType: o.delivery.type, times: o.times }).map((x) => ({ ...x, label: x.label[locale] })),
       /** Mart step 4's timeline by stage (use it instead of `steps`) */
       stages: o.stages.map((x) => ({ ...x, label: x.label[locale] })),
-      can: { cancel: customerCanCancel(o.status), buyAgain: o.status === "delivered" || o.status === "cancelled", receipt },
+      /**
+       * Mart delivery 7, its returns: `state` none · requested (one under way: `open`) · partial (some of it refunded) ·
+       * returned (all of it), in words (`label`; null: none); `canAsk` (also `can.return`) until `until` (the shop's
+       * return days after delivery), or `why` not (not_delivered · not_paid · no_returns · too_late · open_return ·
+       * nothing_left) in words; `refunded`: the money given back so far. With the order's items: its returns (`list`).
+       */
+      returns: {
+        state: returned?.state ?? "none",
+        label: returned && returned.state !== "none" ? ORDER_RETURN_TEXT[returned.state][locale] : null,
+        canAsk: Boolean(chance?.check.ok),
+        until: chance?.check.until ?? null,
+        days: chance?.returnDays ?? null,
+        why,
+        whyText: why ? RETURN_BLOCK_TEXT[why][locale] : null,
+        open: returned?.open ?? null,
+        refunded: returned?.refunded ?? 0,
+        ...(withItems
+          ? {
+              list: (returnLists?.get(o.id) ?? []).map((x) => ({
+                id: x.id,
+                ref: x.ref,
+                status: x.status,
+                statusLabel: x.statusText[locale],
+                reason: x.reason,
+                reasonLabel: x.reasonText[locale],
+                itemCount: x.itemCount,
+                refund: x.refund.total,
+                createdAt: x.createdAt,
+              })),
+            }
+          : {}),
+      },
+      can: { cancel: customerCanCancel(o.status), buyAgain: o.status === "delivered" || o.status === "cancelled", receipt, return: Boolean(chance?.check.ok) },
       ...(withItems
         ? {
-            items: lines.map((i) => ({ productId: i.productId, category: i.category, name: pick(locale, i.nameEn, i.nameAr), size: pick(locale, i.sizeEn, i.sizeAr), price: i.price, qty: i.qty, total: i.total, photo: pics?.get(i.productId)?.photo ?? null })),
+            // `returnable`: how many can still be returned (Mart delivery 7; 0 once returned, or under way)
+            items: lines.map((i) => ({
+              productId: i.productId,
+              category: i.category,
+              name: pick(locale, i.nameEn, i.nameAr),
+              size: pick(locale, i.sizeEn, i.sizeAr),
+              price: i.price,
+              qty: i.qty,
+              total: i.total,
+              photo: pics?.get(i.productId)?.photo ?? null,
+              returnable: returnLines?.get(o.id)?.find((l) => l.productId === i.productId)?.left ?? 0,
+            })),
             /** The photos taken when it was delivered (load each `url` with the customer's token) */
             deliveryPhotos: (photos?.get(o.id) ?? []).map((f) => ({ ...f, url: `/api/v1/shop/orders/${o.id}/files/${f.id}` })),
             /**
              * Everything that happened, oldest first: kind status (status), payment (status: collected), picked_up, moved (its
              * visit was cancelled: it goes out in a delivery window), driver (given to a driver); by: you · cleany · driver · system
              */
-            history: (history?.get(o.id) ?? []).map((e) => ({ kind: e.kind, status: e.status, at: e.at, by: who(e.by.type) })),
+            history: (history?.get(o.id) ?? []).map((e) => ({
+              kind: e.kind,
+              status: e.status,
+              at: e.at,
+              by: who(e.by.type),
+              // Mart delivery 7: a return's step (kind return; status: requested · accepted · rejected · escalated · cleany_accepted · cleany_rejected · assigned · failed · refunded · cancelled), in words
+              ...(e.kind === "return" && e.status && e.status in RETURN_STEP_TEXT ? { label: RETURN_STEP_TEXT[e.status as ReturnStep][locale] } : {}),
+            })),
           }
         : {}),
       createdAt: o.createdAt,

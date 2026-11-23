@@ -719,6 +719,25 @@ describe("Cleany Shop: products & stock, delivery & drivers, orders", () => {
     assert.equal(data(await call("GET", "/api/v1/shop/categories", { token })).length, before.length);
   });
 
+  test("[m7] Cleany Mart returns: every shop's, by tab; a shop's return days (0 to 30, kept when a caller leaves them out)", async () => {
+    const list = data(await call("GET", "/api/v1/shop/returns?tab=all", { token }));
+    assert.deepEqual(Object.keys(list.counts).sort(), ["all", "done", "escalated", "open"]);
+    expectError(await call("GET", "/api/v1/shop/returns?tab=nope", { token }), 400, "VALIDATION_ERROR");
+    expectError(await call("GET", `/api/v1/shop/returns/${crypto.randomUUID()}`, { token }), 400, "RETURN_NOT_FOUND");
+    expectError(await call("POST", `/api/v1/shop/returns/${crypto.randomUUID()}/decide`, { token, body: { decision: "accept" } }), 400, "RETURN_NOT_FOUND");
+    expectError(await call("POST", `/api/v1/shop/returns/${crypto.randomUUID()}/decide`, { token, body: { decision: "reject" } }), 400, "VALIDATION_ERROR");
+    const before = data(await call("GET", "/api/v1/shop/settings?store=sidra-mart", { token })).settings;
+    assert.equal(before.returnDays, 7);
+    try {
+      assert.equal(data(await call("PUT", "/api/v1/shop/settings?store=sidra-mart", { token, body: { ...before, returnDays: 14 } })).settings.returnDays, 14);
+      const { returnDays: _r, ...older } = before;
+      assert.equal(data(await call("PUT", "/api/v1/shop/settings?store=sidra-mart", { token, body: older })).settings.returnDays, 14, "left out: kept as it was");
+      expectError(await call("PUT", "/api/v1/shop/settings?store=sidra-mart", { token, body: { ...before, returnDays: 31 } }), 400, "VALIDATION_ERROR");
+    } finally {
+      data(await call("PUT", "/api/v1/shop/settings?store=sidra-mart", { token, body: before }));
+    }
+  });
+
   test("[m3] Cleany Mart: a big brand, the fee by distance and delivering now (a shop's settings), a branch's radius around its pin", async () => {
     const store = data(await call("PATCH", "/api/v1/shop/stores/sidra-mart", { token, body: { bigBrand: false } }));
     try {

@@ -11,7 +11,8 @@ import { datedKey } from "./storage";
 // 'booking', purpose 'customer_file', 'inspection_photo' or 'finish_photo'): the customer sees them on the booking, the
 // company on the order, its team member on the job,
 // Cleany's team in the dashboard. Pictures are cleaned and resized to WebP; videos are kept as sent. A shop order's
-// delivery photos are kept the same way (owner_type 'shop_order', purpose 'delivery_photo').
+// delivery photos are kept the same way (owner_type 'shop_order', purpose 'delivery_photo'), and a return's photos of
+// the problem (Mart delivery 7: owner_type 'shop_return', purpose 'return_photo').
 
 const MB = 1024 * 1024;
 const L = BOOKING_KIT.limits as unknown as { files: number; image_mb: number; total_mb: number };
@@ -43,11 +44,12 @@ export function videoType(body: Buffer): string | null {
 
 /**
  * What a booking's file is: the customer's (with the request) or the team's (the inspection, the finished work); a shop
- * order's: the photos when it's delivered
+ * order's: the photos when it's delivered; a return's: the customer's photos of the problem
  */
-export type BookingFilePurpose = "customer_file" | "inspection_photo" | "finish_photo" | "delivery_photo";
-/** Whose files: a booking's, or a Cleany Shop order's */
-export type FileOwner = "booking" | "shop_order";
+export type BookingFilePurpose = "customer_file" | "inspection_photo" | "finish_photo" | "delivery_photo" | "return_photo";
+/** Whose files: a booking's, a Cleany Shop order's or a return's */
+export type FileOwner = "booking" | "shop_order" | "shop_return";
+const FOLDER: Record<FileOwner, string> = { booking: "bookings", shop_order: "shop-orders", shop_return: "shop-returns" };
 
 /** The booking's (or shop order's) files of one kind (the customer's by default), in the order sent */
 export async function listBookingFiles(q: Queryable, bookingId: string, purpose: BookingFilePurpose = "customer_file", owner: FileOwner = "booking"): Promise<BookingFile[]> {
@@ -180,7 +182,7 @@ export async function addJobPhotos(
   }
   for (const [i, f] of ready.entries()) {
     const id = randomUUID();
-    const key = `${datedKey(owner === "booking" ? "bookings" : "shop-orders", id)}.webp`;
+    const key = `${datedKey(FOLDER[owner], id)}.webp`;
     await putPrivate(key, f.body);
     await q.query(
       `INSERT INTO attachments (id, owner_type, owner_id, purpose, original_name, mime_type, size_bytes, width, height, storage, storage_key, variants, sort_order)

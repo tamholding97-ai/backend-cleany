@@ -1,4 +1,5 @@
 import type { Locale } from "@/config/constants";
+import { RETURN_BLOCK_CODE, RETURN_BLOCK_TEXT, type ReturnBlock } from "@cleany/rules/returns";
 import { APP_NAME } from "@/config/brand";
 
 // Everything the Mobile API says to the app, in English and Arabic (Accept-Language).
@@ -128,6 +129,13 @@ REQUEST_NOT_FOUND: { en: "This request doesn't exist.", ar: "هذا الطلب �
   ALREADY_CANCELLED: { en: "This order is already cancelled.", ar: "هذا الطلب ملغى بالفعل." },
   TOO_LATE: { en: "It's packed already, so it can't be cancelled.", ar: "تم تجهيز الطلب، لذا لا يمكن إلغاؤه." },
   SHOP_RECEIPT_NOT_READY: { en: "The receipt is ready once the order is delivered or paid.", ar: "يصبح الإيصال جاهزًا بعد توصيل الطلب أو دفعه." },
+  // Cleany Mart delivery 7: returns (why one can't be asked for: @cleany/rules/returns RETURN_BLOCK_TEXT)
+  ...Object.fromEntries((Object.keys(RETURN_BLOCK_CODE) as ReturnBlock[]).map((k) => [RETURN_BLOCK_CODE[k], RETURN_BLOCK_TEXT[k]])),
+  RETURN_NOT_FOUND: { en: "This return doesn't exist.", ar: "طلب الإرجاع هذا غير موجود." },
+  RETURN_ITEMS: { en: "Choose what to return: up to what's left of each item in this order.", ar: "اختر ما تريد إرجاعه: بحد أقصى ما تبقى من كل منتج في هذا الطلب." },
+  RETURN_PHOTO_REQUIRED: { en: "Add a photo of the problem.", ar: "أضف صورة توضّح المشكلة." },
+  RETURN_STEP: { en: "This isn't possible for this return now. Refresh to see where it stands.", ar: "هذا غير ممكن لطلب الإرجاع الآن. حدّث لترى آخر حالة." },
+  ESCALATE_TOO_LATE: { en: "The 3 days to ask Cleany to review it have passed.", ar: "انتهت مدة الأيام الثلاثة لطلب مراجعة كليني." },
   ALREADY_REVIEWED: { en: "You've already rated this visit.", ar: "لقد قيّمت هذه الزيارة من قبل." },
   CANNOT_REVIEW: { en: "You can rate a visit once it's completed, within 30 days.", ar: "يمكنك تقييم الزيارة بعد اكتمالها، خلال 30 يومًا." },
   NO_RECEIPT_YET: { en: "The receipt is ready once the visit is completed or paid.", ar: "يصبح الإيصال جاهزًا بعد اكتمال الزيارة أو الدفع." },

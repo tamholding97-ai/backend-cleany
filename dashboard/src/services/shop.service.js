@@ -67,4 +67,10 @@ export const shopService = {
   file: (url) => apiBlob(url),
   // Cleany Mart step 4: a ticket for the live service (Socket.IO): every shop order's changes, the drivers' positions
   live: () => apiFetch("/api/v1/shop/live"),
+  // Cleany Mart delivery 7: every shop's returns; Cleany decides the ones the customer took to it. { tab: escalated |
+  // open | done | all, store, q, page, pageSize } -> { items, total, page, pageSize, counts }
+  returns: (query) => apiFetch("/api/v1/shop/returns", { query }),
+  returnDetail: (id) => apiFetch(`/api/v1/shop/returns/${id}`),
+  // { decision: accept | reject, note } (a note is needed to reject: the customer reads it)
+  decideReturn: ({ id, ...body }) => apiFetch(`/api/v1/shop/returns/${id}/decide`, { method: "POST", body }),
 };

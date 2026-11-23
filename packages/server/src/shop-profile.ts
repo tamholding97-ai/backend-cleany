@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { CLEANY_STORE, deliveryDays, readShopSettings, SHOP_SLOTS, shopSettingsRow, type ShopSettings } from "@cleany/rules/shop";
 import { addDays, qatarDay } from "@cleany/rules/team";
+import { RETURN_DAYS_MAX } from "@cleany/rules/returns";
 import type { Queryable } from "./db";
 import { AppError } from "./errors";
 import { shopSettings, takenWindows } from "./shop";
@@ -96,6 +97,8 @@ export const shopSettingsBody = z.object({
   maxPerProduct: z.number().int().min(1).max(99),
   capacity: z.number().int().min(0).max(10_000),
   closedDays: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).max(100),
+  /** Delivery 7: days after delivery a customer can ask for a return (0: none through the app); not sent: kept as saved */
+  returnDays: z.number().int().min(0).max(RETURN_DAYS_MAX).optional(),
 });
 
 /** A shop's delivery settings with the next 7 days' windows (open or why not, with their orders) and when they were saved */
@@ -124,7 +127,8 @@ export async function loadShopSettings(q: Queryable, store: string) {
  */
 export async function saveShopSettings(q: Queryable, store: string, b: z.infer<typeof shopSettingsBody>, adminId: string | null = null): Promise<ShopSettings> {
   const today = qatarDay(new Date());
-  const s = readShopSettings(shopSettingsRow({ ...b, closedDays: b.closedDays.filter((d) => d >= today) }));
+  const returnDays = b.returnDays ?? (await shopSettings(q, store)).returnDays;
+  const s = readShopSettings(shopSettingsRow({ ...b, returnDays, closedDays: b.closedDays.filter((d) => d >= today) }));
   if (store === CLEANY_STORE)
     await q.query(
       `INSERT INTO platform_settings (key, value, updated_by) VALUES ('shop', $1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by`,
@@ -136,4 +140,4 @@ export async function saveShopSettings(q: Queryable, store: string, b: z.infer<t
 
 /** A line saying what the settings are (the team's history of changes) */
 export const settingsSummary = (s: ShopSettings) =>
-  `Delivery QAR ${s.fee}${s.feePerKm > 0 ? ` up to ${s.feeBaseKm} km, then QAR ${s.feePerKm} a km` : ""}${s.deliverNow ? ", delivers now" : ""}, free from QAR ${s.freeOver}${s.freeAll ? ", free on every order" : ""}; ${s.capacity || "no"} limit per window; ${s.closedDays.length} closed days`;
+  `Delivery QAR ${s.fee}${s.feePerKm > 0 ? ` up to ${s.feeBaseKm} km, then QAR ${s.feePerKm} a km` : ""}${s.deliverNow ? ", delivers now" : ""}, free from QAR ${s.freeOver}${s.freeAll ? ", free on every order" : ""}; ${s.capacity || "no"} limit per window; ${s.closedDays.length} closed days; ${s.returnDays ? `returns within ${s.returnDays} days` : "no returns in the app"}`;

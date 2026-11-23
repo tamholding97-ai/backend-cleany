@@ -2,6 +2,8 @@
 // filters: bookings · offers · support · shop), the screen it opens (`data.screen`) and every kind there is, for the
 // apps' docs. A kind not listed belongs to bookings (the account's own notices too).
 
+import { RETURN_CUSTOMER_KINDS } from "./returns";
+
 export const NOTICE_GROUPS = ["bookings", "offers", "support", "shop"] as const;
 export type NoticeGroup = (typeof NOTICE_GROUPS)[number];
 
@@ -79,5 +81,9 @@ export const CUSTOMER_NOTICE_KINDS: Record<NoticeGroup, Array<{ kind: string; da
   bookings: BOOKING_NOTICE_KINDS.map((kind) => ({ kind, data: ["bookingId", "ref"] })),
   offers: [{ kind: "admin_message", data: ["updateId (when it's about an offer or news item)"] }],
   support: [{ kind: "support_request", data: ["supportRequestId", "ref"] }],
-  shop: ["shop_placed", "shop_accepted", "shop_packed", "shop_out", "shop_delivered", "shop_cancelled", "shop_moved", "shop_failed"].map((kind) => ({ kind, data: ["shopOrderId", "ref"] })),
+  shop: [
+    ...["shop_placed", "shop_accepted", "shop_packed", "shop_out", "shop_delivered", "shop_cancelled", "shop_moved", "shop_failed"].map((kind) => ({ kind, data: ["shopOrderId", "ref"] })),
+    // Mart delivery 7: a return's steps (`ref`: the return's RT-…, `order`: its order's CS-…)
+    ...RETURN_CUSTOMER_KINDS.map((kind) => ({ kind, data: ["shopReturnId", "shopOrderId", "ref", "order"] })),
+  ],
 };

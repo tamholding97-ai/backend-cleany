@@ -30,6 +30,8 @@ Workflow (EN-AR)".
 | A shop's profile (delivery 5, done) | Its company changes what the app shows of its shop (names, lines, offer, tags, delivery time, smallest order, hours, logo, cover) and its delivery settings, live at once. Cleany's team keeps its fee, its place in the list, the review of its products, big brand and its status. |
 | Adding a shop (delivery 6, done) | No sign-up form: Cleany's super admin adds a shop (Cleany Shop → Shops → Add shop), for a partner company or with a new company that only runs a shop (no cleaning services). The new company is approved at once and its contact person, its owner, gets the welcome email to set a password; it signs the agreement with the Cleany Mart annex, adds the activation amount to its wallet and gets its shop ready; Cleany then activates it. Only the super admin by default (the permission "Add shops with a new company", `shop.add`, can be given to other roles). |
 | The Cleany Mart annex (delivery 6, done) | Part of the Cleany Partnership Agreement of every company that runs a shop, in English and Arabic, signed online with it: Cleany's fee on product sales, delivery and the delivery photo, returns and complaints, the product rules, suspension. Its wording is a draft until Cleany approves it. A cleaning partner that adds a shop later (like Sidra) signs an updated agreement with it; a shop can't be made active before its company's annex is in force. |
+| Returns and refunds (delivery 7, done) | Within the shop's return days after delivery (7 by default; each shop sets its own, 0 to 30, 0: none in the app), the customer asks to return some or all of an order's items for a problem only: damaged, wrong item, missing or expired, with photos (none for a missing item). The shop accepts or rejects it with a reason; a customer who disagrees takes it to Cleany within 3 days, and Cleany's team decides (final). |
+| The refund (delivery 7, done) | Cash, given by the shop's driver when the items are collected (or the shop marks it refunded itself); each return keeps its refund method, so card or Cleany credit can come later. The items' price, and the delivery fee when the whole order comes back. Cleany's fee on the returned items goes back to the shop's wallet; the shop chooses which items go back in stock. |
 | A shop's documents (delivery 6, done) | Optional: the CR certificate and the municipality's trade licence (a new document kind), added with the shop or later from the company's page. |
 | Products | Live straight away; Cleany can hide any product; a "review new products" switch per shop. |
 | Baskets | One shop per basket (already so since C170). |
@@ -143,10 +145,27 @@ Delivery 6 (migration `040_mart_shop_companies`):
 - The timeline's kinds add `shop_added`; the company's notices `shop_added`, `agreement_update`,
   `agreement_update_verified` and `agreement_verified_shop`.
 
+Delivery 7, part 1 (migration `041_mart_returns`):
+
+- `shop_returns`: RT-2026-0001; its order and customer; `status` requested · accepted · rejected · escalated ·
+  refunded · cancelled (one under way per order: requested, accepted or escalated); `reason` damaged · wrong_item ·
+  missing · expired and the customer's `note`; the money back (`items_amount`, `fee_amount`: the delivery fee when the
+  whole order comes back, `refund_amount`) and `refund_method` (cash; card and credit later); the shop's decision
+  (`decided_at`, `decided_by`, `reject_reason`); taken to Cleany (`escalated_at`, `escalation_note`) and Cleany's
+  decision (`cleany_decision`, `cleany_note`, `cleany_by`, `cleany_at`); the driver collecting it (`staff_id`,
+  `assigned_at`) and the last failed pickup (`failed_at`, `fail_reason`, `fail_note`, `fail_count`); refunded
+  (`refunded_at`, `refunded_by_type` staff · company_user, `refunded_by`) and Cleany's fee given back (`fee_back`).
+- `shop_return_items`: what comes back (the order's names, sizes and prices), how many, and `restock` (goes back in
+  stock when it's refunded: the shop's choice; a wrong item by default).
+- The customer's photos: `attachments` (owner_type `shop_return`, purpose `return_photo`, private).
+- `shop_order_events`: kind `return` (`status`: the return's step) and `return_id`; `shop_stock_moves`: reason
+  `return`; `wallet_tx.shop_return_id` (Cleany's fee given back: a `refund` of the order's fee, once per return).
+- A shop's settings: `return_days` (7 by default).
+
 Planned (each with its own migration):
 
-- Next: returns (`shop_returns`, `shop_return_items`), the change log with before and after for the shop's side,
-  document expiry dates and renewals, the shop's reports (Excel and PDF), the database's row-level security.
+- Next (delivery 7, one part at a time): document expiry dates and renewals, the shop's reports (Excel and PDF), the
+  change log with before and after for the shop's side, the database's row-level security.
 - Then: card payments and the shops' settlements; a staging server.
 
 ## Order steps (delivery 4, done)
@@ -366,6 +385,51 @@ the timeline's shop added and updated agreement. The company dashboard: the menu
 shop-only company, Getting started (the agreement, the wallet, Cleany's activation, the shop live), and the updated
 agreement to sign.
 
+## API: delivery 7, part 1: returns and refunds (done)
+
+App API, the customer:
+
+- An order (`GET /shop/orders`, `/shop/orders/{id}`): `returns { state (none · requested · partial · returned), label,
+  canAsk, until, days, why, whyText, open, refunded }` and `can.return`; with its items, each one's `returnable` and
+  `returns.list`. `history` has kind `return` (its step in `status`, in words in `label`).
+- `GET /shop/returns/reasons` (the form's choices in the app's language); `POST /shop/orders/{id}/returns`
+  (multipart: `reason`, `note`, `items` as JSON `[{ productId, qty }]`, 1–4 `photos`; JSON without photos for a
+  missing item): `RETURN_NOT_DELIVERED`, `RETURN_NOT_PAID`, `RETURNS_OFF`, `RETURN_TOO_LATE`, `RETURN_OPEN`,
+  `RETURN_NOTHING_LEFT`, `RETURN_ITEMS`, `RETURN_PHOTO_REQUIRED`.
+- `GET /shop/returns` (`tab` open · done, `orderId`), `GET /shop/returns/{id}` (items, photos, the decisions, the
+  driver while it's collected, `history`, `can { cancel, escalate }`), `POST /shop/returns/{id}/escalate { note? }`
+  (within 3 days of the shop's rejection: `ESCALATE_TOO_LATE`), `POST /shop/returns/{id}/cancel` (until a driver is
+  collecting it), `GET /shop/returns/{id}/files/{fileId}`.
+- The customer's notices: `shop_return_accepted`, `shop_return_rejected`, `shop_return_decided` (Cleany's),
+  `shop_return_failed`, `shop_return_refunded` (`data`: `shopReturnId`, `shopOrderId`, `ref`, `order`; the screen:
+  the order).
+
+Companies API, the shop (the area of the shop's orders: owners, managers, branch managers and orders logins; a login
+kept to some branches sees those branches' returns):
+
+- `GET /shop/returns` (`tab` new · accepted · escalated · done, `q`, `store`, `branch`) with `counts`;
+  `GET /shop/returns/{id}`; `POST …/accept { restock? }`; `POST …/reject { reason }`; `GET …/candidates`;
+  `POST …/assign { staffId, restock? }`; `POST …/refunded { restock? }` (the shop gave the money back itself);
+  `GET …/files/{fileId}`. `restock`: the products that go back in stock when it's refunded. An order's `returns`
+  (the list: `state`, `open`, `refunded`; one order: with `list`).
+- The company's notices: `shop_return_new`, `shop_return_escalated`, `shop_return_decided`, `shop_return_cancelled`,
+  `shop_return_failed`.
+- The Team app, the driver: `GET /staff/returns` (`tab` active · past), `GET /staff/returns/{id}` (`collectItems`
+  false for a missing item: just the money), `POST …/done` (collected and the money given: refunded),
+  `POST …/failed { reason, note? }` (back to the shop), `GET …/files/{fileId}`; their notices `return_assigned`,
+  `return_removed`, `return_cancelled`.
+- `GET` and `PUT /shop/settings`: `returnDays` (0 to 30; left out of a save: kept as it is).
+
+Dashboard API, Cleany's team (`shopOrders.manage`): `GET /shop/returns` (`tab` escalated · open · done · all,
+`store`, `q`), `GET /shop/returns/{id}`, `POST /shop/returns/{id}/decide { decision: accept | reject, note }` (final;
+a note is needed to reject), `GET …/files/{fileId}`; an order's `returns` and the list's `returnState`;
+`returnDays` in a shop's settings.
+
+The dashboards: Shop orders → Returns, in the company dashboard (New, To collect, With Cleany, Done: accept with what
+goes back in stock, reject with the reason, give it to a driver, mark it refunded) and in the main dashboard (To
+decide, With the shops, Done, All: Cleany's decision); an order's returns in its dialog; the days to ask for a return
+in Delivery (both).
+
 ## For the app team
 
 - The Mart page from `GET /shop/mart`; a shop's page from `GET /shop?store=…` (its categories, then subcategories,
@@ -395,6 +459,13 @@ agreement to sign.
   manager's shop orders are its branches' (the API keeps to them).
 - Delivery 6, the Team app: a company that only runs a shop (`GET /me` → `company.offersServices` false) has no
   bookings: show its shop orders and deliveries only.
+- Delivery 7, the customer app: "Return items" on a delivered order while `can.return` (else `returns.whyText`): the
+  items with how many to return (up to `returnable`), the reason (`GET /shop/returns/reasons`), photos from the camera
+  or gallery (not for a missing item), a note; then the return's screen (`GET /shop/returns/{id}`): its status and
+  timeline, the money back in cash, "Ask Cleany to review" while `can.escalate`, Cancel while `can.cancel`; the order
+  shows `returns.label`.
+- Delivery 7, the Team app: the shop's Returns for owners and managers (accept, reject, give to a driver, refunded),
+  and the driver's return pickups (`GET /staff/returns`: Done, Failed with `failReasons`).
 
 ## For the design team
 
@@ -411,11 +482,15 @@ On the way, Done; accept, reject, ready, the driver; the timeline, a failed deli
 where the driver is, live; the team's Shop orders with the same) and delivery 5 (Users with six roles and branches; a
 member's invitation link and driver details; Shop profile and Delivery; the menu by role; the invitation page) and
 delivery 6 (Add shop with a new company, its documents and first branch; the company page's annex and updated
-agreement; the agreement's annex; Getting started for a shop); more screens with each delivery. The Team app's invitation screen and the driver's Available switch are the app team's.
+agreement; the agreement's annex; Getting started for a shop) and delivery 7 (Shop orders → Returns on both
+dashboards, the return's dialog with the customer's photos, what goes back in stock and Cleany's decision; the days to
+ask for a return); more screens with each delivery. The customer app's return form and return screen, and the Team
+app's returns and pickups, are the app team's. The Team app's invitation screen and the driver's Available switch are the app team's.
 
 ## Still open
 
 The card gateway (and with it who collects the money and pays the shops), the maps provider (routes, traffic,
 arrival times), the SMS provider (invitations by SMS), the Cleany Mart annex's final wording (a draft until Cleany
-approves it: `packages/rules/src/partner-kit.json` → `mart_annex`, then `draft: false`), which documents become required
+approves it: `packages/rules/src/partner-kit.json` → `mart_annex`, then `draft: false`; its fee clause could add that
+Cleany's fee on returned and refunded items goes back to the wallet, as delivery 7 does), which documents become required
 for shops under Qatar's rules, the commission and payout terms, and whether Cleany's own drivers deliver for shops.

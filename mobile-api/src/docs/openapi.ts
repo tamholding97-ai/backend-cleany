@@ -178,6 +178,8 @@ const SHOP_STAGES_EXAMPLE = [
 ];
 const SHOP_LIVE_EXAMPLE = { position: { lat: 25.29, lng: 51.513, heading: 90, speedKmh: 28, at: "…" }, km: 2.06, etaMin: 7, eta: "…" };
 const SHOP_STAGE_FIELDS = { stage: "on_the_way", stageLabel: "On the way", stages: SHOP_STAGES_EXAMPLE, failed: null, live: SHOP_LIVE_EXAMPLE };
+/** Mart delivery 7: an order's returns (not delivered yet: none can be asked) */
+const SHOP_RETURNS_EXAMPLE = { state: "none", label: null, canAsk: false, until: null, days: null, why: "not_delivered", whyText: "A return can be asked for once the order is delivered.", open: null, refunded: 0 };
 
 const SHOP_STEPS_EXAMPLE = [
   { key: "placed", label: "Order placed", at: "…", done: true, current: false },
@@ -2760,7 +2762,7 @@ export const openApiSpec = {
           "delivery address on a map (null without a pin).",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "tab", in: "query", schema: { type: "string", enum: ["active", "past"] } }, { name: "active", in: "query", schema: { type: "boolean" } }, { name: "status", in: "query", schema: {type: "string",enum: ["placed","confirmed","packed","out_for_delivery","delivered","cancelled"]} }, { name: "page", in: "query", schema: { type: "integer" } }, { name: "pageSize", in: "query", schema: { type: "integer" } }],
-        responses: { 200: ok("A page of orders", { type: "object" }, { items: [{ id: "…", ref: "CS-2026-0141", store: { id: "cleany", name: "Cleany Shop", logo: null }, status: "out_for_delivery", ...SHOP_STAGE_FIELDS, delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", eta: null, distanceKm: 3.4, window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null, late: false }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false } }], total: 1, page: 1, pageSize: 20, pages: 1, counts: { active: 1, past: 4 } }) },
+        responses: { 200: ok("A page of orders", { type: "object" }, { items: [{ id: "…", ref: "CS-2026-0141", store: { id: "cleany", name: "Cleany Shop", logo: null }, status: "out_for_delivery", ...SHOP_STAGE_FIELDS, delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", eta: null, distanceKm: 3.4, window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null, late: false }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false, return: false }, returns: SHOP_RETURNS_EXAMPLE }], total: 1, page: 1, pageSize: 20, pages: 1, counts: { active: 1, past: 4 } }) },
       },
       post: {
         tags: ["Cleany Shop"],
@@ -2769,7 +2771,7 @@ export const openApiSpec = {
         security: [{ bearerAuth: [] }],
         requestBody: jsonBody({ type: "object", required: ["delivery", "payMethod"] }, { delivery: { type: "window", day: "2026-11-21", slot: "w14" }, addressId: "…", payMethod: "cash", expectTotal: 46, store: "cleany" }),
         responses: {
-          201: ok("The order", { type: "object" }, { id: "…", ref: "CS-2026-0141", store: { id: "cleany", name: "Cleany Shop", logo: null }, status: "out_for_delivery", ...SHOP_STAGE_FIELDS, delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", eta: null, distanceKm: 3.4, window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null, late: false }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false } }),
+          201: ok("The order", { type: "object" }, { id: "…", ref: "CS-2026-0141", store: { id: "cleany", name: "Cleany Shop", logo: null }, status: "out_for_delivery", ...SHOP_STAGE_FIELDS, delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", eta: null, distanceKm: 3.4, window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null, late: false }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false, return: false }, returns: SHOP_RETURNS_EXAMPLE }),
           400: errors(400, [["CARD_PAYMENT_OFF", "card_on_delivery: cash only until the card gateway (values.shopPaymentMethods)"], ["CART_EMPTY", "Nothing in the cart"], ["OUT_OF_STOCK", "data: { items: [{ id, left }] }"], ["MAX_QTY", "data: { items: [{ id, max }] }: over a product's limit per order (lowered since it was put in the basket)"], ["WINDOW_CLOSED", "That time isn't open"], ["NO_DELIVERY_TIME", "Nothing free in two weeks"], ["VISIT_UNAVAILABLE", "Not a visit that can bring it"], ["ADDRESS_REQUIRED", "No addressId"], ["AREA_NOT_FOUND", "An area Cleany doesn't serve"], ["PRICE_CHANGED", "data: { total, subtotal, fee }"], ["ONLINE_PAYMENT_OFF", "Online payment isn't on yet"], ["SHOP_CLOSED", "The Shop is off"], ["STORE_CLOSED", "The shop is outside its hours or off: details.opensAt"], ["NOT_DELIVERED_HERE", "None of the shop's branches delivers to the address (GET /shop/stores?addressId=…: deliversHere)"], ["NOW_UNAVAILABLE", "Delivered now: the shop doesn't, or its branch that delivers there is closed (choose a delivery time)"], ["STORE_NOT_FOUND", "The shop isn't in the app any more (suspended or closed)"], ["BELOW_MIN_ORDER", "Under the shop's minimum: details { minOrder, subtotal }"], ["STORE_NOT_FOUND", "The cart's shop was removed"]]),
           409: errors(409, [["CART_OTHER_STORE", "`store` isn't the cart's shop: details.store"]]),
         },
@@ -2781,10 +2783,11 @@ export const openApiSpec = {
         summary: "One order with its items (name, size, price at the time and the product's shop `category`) and the photos taken when it was delivered (`deliveryPhotos`: load each `url` with the customer's token)",
         description:
           "The list's fields, with `items` and `history[] { kind, status, at, by }`: kind status (the new `status`) · payment (collected) · picked_up · moved (its visit was cancelled, so it " +
-          "goes out in a delivery window) · driver (given to a driver); by you · cleany · driver · system. SHOP_ORDER_NOT_FOUND: not this customer's.",
+          "goes out in a delivery window) · driver (given to a driver) · return (a return's step in `status`, in words in `label`); by you · cleany · driver · system. " +
+          "Delivery 7: each item's `returnable` (how many can still be returned), and `returns.list` (its returns). SHOP_ORDER_NOT_FOUND: not this customer's.",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
-        responses: { 200: ok("The order", { type: "object" }, { ...{ id: "…", ref: "CS-2026-0141", status: "out_for_delivery", ...SHOP_STAGE_FIELDS, delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", eta: null, distanceKm: 3.4, window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null, late: false }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false } }, items: [{ productId: "…", name: "All-Purpose Degreaser", size: "750 ml", price: 18, qty: 2, total: 36, photo: null }], deliveryPhotos: [] }) },
+        responses: { 200: ok("The order", { type: "object" }, { ...{ id: "…", ref: "CS-2026-0141", status: "out_for_delivery", ...SHOP_STAGE_FIELDS, delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", eta: null, distanceKm: 3.4, window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null, late: false }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false, return: false }, returns: SHOP_RETURNS_EXAMPLE }, items: [{ productId: "…", name: "All-Purpose Degreaser", size: "750 ml", price: 18, qty: 2, total: 36, photo: null, returnable: 0 }], deliveryPhotos: [] }) },
       },
     },
     "/api/v1/shop/orders/{id}/track": {
@@ -2871,6 +2874,128 @@ export const openApiSpec = {
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
         requestBody: jsonBody({ type: "object" }, { replace: true }),
         responses: { 200: ok("Added and skipped, and the cart", { type: "object" }, { added: ["…"], skipped: [], cart: { lines: [{ ...{ id: "…", category: "kitchen_care", name: "All-Purpose Degreaser", size: "750 ml", price: 18, wasPrice: null, store: { id: "cleany", name: "Cleany Shop", logo: null }, stock: { state: "low", left: 3, count: 3 }, bestSeller: true, usedByTeam: false, photo: { small: "…", medium: "…", large: "…" }, subcategory: null, brand: "Cleany", unit: { key: "bottle", name: "Bottle" }, sizes: 2, priceFrom: 18, maxPerOrder: 10 }, qty: 2, total: 36, short: false }], count: 2, subtotal: 36, subtotalBefore: 40, discount: 4, fee: 10, feeBefore: 10, total: 46, freeOver: 150, freeAll: false, toFree: 114, minOrder: null, store: { id: "cleany", name: "Cleany Shop", logo: null }, deliversHere: null, branch: null, distanceKm: null, eta: null } }) },
+      },
+    },
+    // Cleany Mart delivery 7: returns and refunds
+    "/api/v1/shop/orders/{id}/returns": {
+      post: {
+        tags: ["Cleany Shop"],
+        summary: "Ask to return some or all of a delivered order's items for a problem (within the shop's return days): the shop accepts or rejects it",
+        description:
+          "multipart/form-data: `reason` (damaged · wrong_item · missing · expired), `note` (optional, up to 500 characters), `items` (JSON: `[{ productId, qty }]`, " +
+          "up to each item's `returnable` on the order) and `photos` (1–4 pictures of the problem, 10 MB each; none for a missing item: JSON is fine then). " +
+          "The order shows when it can be asked (`returns.canAsk`, `returns.until`, or `returns.why` not, in words: `returns.whyText`). The money back: the items' price, " +
+          "and the delivery fee when the whole order comes back; given in cash when the shop's driver collects the items (`refund.method` cash; card and Cleany credit later). " +
+          "One return of an order at a time. The shop is told; the customer's notices: `shop_return_accepted`, `shop_return_rejected`, `shop_return_decided` (Cleany's decision), " +
+          "`shop_return_failed` (the pickup failed), `shop_return_refunded` (`data`: shopReturnId, shopOrderId, ref (the return's RT-…), order).",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+        requestBody: {
+          required: true,
+          content: {
+            "multipart/form-data": {
+              schema: {
+                type: "object",
+                required: ["reason", "items"],
+                properties: {
+                  reason: { type: "string", enum: ["damaged", "wrong_item", "missing", "expired"] },
+                  note: { type: "string", maxLength: 500 },
+                  items: { type: "string", description: "JSON: [{ productId, qty }]", example: '[{"productId":"…","qty":1}]' },
+                  photos: { type: "array", maxItems: 4, items: { type: "string", format: "binary" } },
+                },
+              },
+            },
+            "application/json": { schema: { type: "object" }, example: { reason: "missing", items: [{ productId: "…", qty: 1 }] } },
+          },
+        },
+        responses: {
+          201: ok("The return", { type: "object" }, { id: "…", ref: "RT-2026-0001", status: "requested", statusLabel: "Return requested", order: { id: "…", ref: "CS-2026-0141" }, reason: "damaged", reasonLabel: "Damaged or leaking", refund: { items: 22, deliveryFee: 0, total: 22, method: "cash" }, can: { cancel: true, escalate: false } }),
+          400: errors(400, [
+            ["RETURN_NOT_DELIVERED", "Not delivered yet"],
+            ["RETURN_NOT_PAID", "Delivered without the payment: contact us"],
+            ["RETURNS_OFF", "The shop takes no returns in the app"],
+            ["RETURN_TOO_LATE", "Its return days have passed (details.until)"],
+            ["RETURN_OPEN", "A return of this order is under way"],
+            ["RETURN_NOTHING_LEFT", "Everything in it was returned"],
+            ["RETURN_ITEMS", "An item not in the order, or more than can be returned (details.productId, details.left)"],
+            ["RETURN_PHOTO_REQUIRED", "A photo is needed (but for a missing item)"],
+            ["TOO_MANY_PHOTOS", "Up to 4"],
+            ["FILE_TOO_LARGE", "A photo up to 10 MB"],
+            ["FILE_NOT_ALLOWED", "JPG, PNG or WebP"],
+            ["SHOP_ORDER_NOT_FOUND", "Not this customer's"],
+          ]),
+        },
+      },
+    },
+    "/api/v1/shop/returns/reasons": {
+      get: {
+        tags: ["Cleany Shop"],
+        summary: "The return form's choices, in the request's language: the reasons (and whether each needs a photo) and the most photos",
+        security: [{ bearerAuth: [] }],
+        responses: { 200: ok("The reasons", { type: "object" }, { reasons: [{ key: "damaged", label: "Damaged or leaking", photoRequired: true }, { key: "missing", label: "Missing from the order", photoRequired: false }], photosMax: 4 }) },
+      },
+    },
+    "/api/v1/shop/returns": {
+      get: {
+        tags: ["Cleany Shop"],
+        summary: "The customer's returns, newest first",
+        description: "`tab`: open (requested, accepted, with Cleany) · done (rejected, refunded, cancelled); none: all. `orderId`: one order's.",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: "tab", in: "query", schema: { type: "string", enum: ["open", "done"] } },
+          { name: "orderId", in: "query", schema: { type: "string", format: "uuid" } },
+          { name: "page", in: "query", schema: { type: "integer", default: 1 } },
+          { name: "pageSize", in: "query", schema: { type: "integer", default: 20, maximum: 50 } },
+        ],
+        responses: { 200: ok("A page of returns", { type: "object" }, { items: [{ id: "…", ref: "RT-2026-0001", status: "accepted", statusLabel: "Return accepted", order: { id: "…", ref: "CS-2026-0141" }, store: { id: "sidra-mart", name: "Sidra Mart", logo: null }, reason: "damaged", reasonLabel: "Damaged or leaking", itemCount: 1, refund: { items: 11, deliveryFee: 0, total: 11, method: "cash" }, driver: { name: "Joy Mendoza", phone: "+974 5512 1002" }, can: { cancel: false, escalate: false }, createdAt: "…" }], total: 1, page: 1, pageSize: 20, pages: 1 }) },
+      },
+    },
+    "/api/v1/shop/returns/{id}": {
+      get: {
+        tags: ["Cleany Shop"],
+        summary: "A return: its items, your photos (`url`), the money back, the shop's and Cleany's decisions, the driver collecting it, and its timeline (`history`)",
+        description:
+          "`status`: requested · accepted (the shop's driver collects it and gives the money back in cash; `driver` with their phone) · rejected (`shopDecision.reason`; " +
+          "`can.escalate` until `escalateUntil`, 3 days) · escalated (with Cleany) · refunded (`refundedAt`) · cancelled. `cleany`: taken to Cleany and its decision (final). " +
+          "`failed`: the last pickup that failed (the shop will contact you). `can.cancel`: until a driver is collecting it.",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+        responses: {
+          200: ok("The return", { type: "object" }, { id: "…", ref: "RT-2026-0001", status: "rejected", shopDecision: { accepted: false, reason: "The seal isn't broken.", at: "…" }, cleany: null, escalateUntil: "…", items: [{ productId: "…", name: "Dishwashing Liquid, Lemon", size: "1.5 L", price: 11, qty: 1, total: 11, photo: null }], photos: [{ id: "…", name: "problem-1.webp", mimeType: "image/webp", width: 800, height: 600, url: "/api/v1/shop/returns/…/files/…" }], history: [{ step: "requested", label: "Return requested", at: "…" }, { step: "rejected", label: "Not accepted by the shop", at: "…" }], can: { cancel: false, escalate: true } }),
+          400: errors(400, [["RETURN_NOT_FOUND", "Not this customer's"]]),
+        },
+      },
+    },
+    "/api/v1/shop/returns/{id}/escalate": {
+      post: {
+        tags: ["Cleany Shop"],
+        summary: "Take the shop's rejection to Cleany (within 3 days): Cleany's team reviews it and decides (final)",
+        description: "`note`: optional, up to 500 characters. The shop is told.",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+        requestBody: jsonBody({ type: "object" }, { note: "It leaked in the bag, see the photo" }),
+        responses: {
+          200: ok("The return", { type: "object" }, { status: "escalated", cleany: { escalatedAt: "…", note: "It leaked in the bag, see the photo", decision: null } }),
+          400: errors(400, [["RETURN_STEP", "Not rejected by the shop, or Cleany decided already"], ["ESCALATE_TOO_LATE", "3 days after the shop's decision"], ["RETURN_OPEN", "Another return of the order is under way"], ["RETURN_ITEMS", "Returned since"], ["RETURN_NOT_FOUND", "Not this customer's"]]),
+        },
+      },
+    },
+    "/api/v1/shop/returns/{id}/cancel": {
+      post: {
+        tags: ["Cleany Shop"],
+        summary: "Cancel the return: until it's decided, while it's with Cleany, or accepted before a driver is collecting it",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+        responses: { 200: ok("The return", { type: "object" }, { status: "cancelled", can: { cancel: false, escalate: false } }), 400: errors(400, [["RETURN_STEP", "A driver is collecting it, or it's decided"], ["RETURN_NOT_FOUND", "Not this customer's"]]) },
+      },
+    },
+    "/api/v1/shop/returns/{id}/files/{fileId}": {
+      get: {
+        tags: ["Cleany Shop"],
+        summary: "One of your photos of the problem (image/webp, private: load it with the customer's token)",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }, { name: "fileId", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+        responses: { 200: { description: "The photo", content: { "image/webp": { schema: { type: "string", format: "binary" } } } }, 400: errors(400, [["RETURN_NOT_FOUND", "Not this customer's"], ["FILE_NOT_FOUND", "Not this return's"]]) },
       },
     },
     "/api/v1/addresses": {

@@ -4681,7 +4681,8 @@
         "order": "Order",
         "cancel": "Cancelled order",
         "transfer": "Moved from a removed branch",
-        "import": "Import"
+        "import": "Import",
+        "return": "Returned"
       },
       "onShelf": "On the shelf",
       "qty": "How many",
@@ -4807,7 +4808,8 @@
         "out": "On the way",
         "delivered": "Delivered",
         "cancelled": "Cancelled",
-        "all": "All"
+        "all": "All",
+        "returns": "Returns"
       },
       "day": "Delivery day",
       "window": "Delivery time",
@@ -4894,7 +4896,8 @@
         "note": "Note",
         "picked_up": "Picked up",
         "arrived": "Driver at the door",
-        "failed": "Delivery failed"
+        "failed": "Delivery failed",
+        "return": "Return"
       },
       "deliveryPhotos": "Photos when delivered",
       "deliveryPhoto": "Delivery photo {n}",
@@ -4923,6 +4926,8 @@
       "standardHint": "The first open delivery time this many days on.",
       "daysOn": "{count, plural, one {# day on} other {# days on}}",
       "maxPerProduct": "Most of one product per order",
+      "returnDays": "Days to ask for a return",
+      "returnDaysHint": "After delivery, 0 to 30 (0: no returns in the app)",
       "windows": "Delivery times",
       "windowsText": "10 AM–2 PM, 2–6 PM and 6–9 PM; Fridays from 2 PM. Each closes 2 hours before it starts.",
       "capacity": "Orders per delivery time",
@@ -5138,7 +5143,8 @@
         "preparing": "Preparing",
         "ready": "Ready for pickup",
         "out": "On the way",
-        "past": "Done"
+        "past": "Done",
+        "returns": "Returns"
       },
       "empty": {
         "new": "No new orders.",
@@ -5206,6 +5212,126 @@
       "hoursHint": "Both, or neither: open all day.",
       "fee": "Cleany's fee on your products: {pct}% (Cleany sets it).",
       "saved": "Shop profile saved"
+    },
+    "returns": {
+      "title": "Returns",
+      "tabsLabel": "Returns by status",
+      "companyTabs": {
+        "new": "New",
+        "accepted": "To collect",
+        "escalated": "With Cleany",
+        "done": "Done"
+      },
+      "teamTabs": {
+        "escalated": "To decide",
+        "open": "With the shops",
+        "done": "Done",
+        "all": "All"
+      },
+      "companyEmpty": {
+        "new": "No new return requests",
+        "accepted": "No returns to collect",
+        "escalated": "No returns with Cleany",
+        "done": "No returns yet"
+      },
+      "teamEmpty": {
+        "escalated": "No returns waiting for Cleany's decision",
+        "open": "No returns with the shops",
+        "done": "No returns yet",
+        "all": "No returns yet"
+      },
+      "search": "Return, order, customer or phone",
+      "loadFailed": "Couldn't load the returns",
+      "return": "Return",
+      "dialogTitle": "Return {ref}",
+      "customer": "Customer",
+      "reason": "Reason",
+      "refund": "Money back",
+      "driver": "Driver",
+      "shop": "Shop",
+      "status": "Status",
+      "product": "Product",
+      "qty": "Qty",
+      "price": "Price",
+      "total": "Total",
+      "forOrder": "Order {ref}",
+      "askedAt": "Asked {when}",
+      "itemsCount": "{count, plural, one {# item} other {# items}}",
+      "photosCount": "{count, plural, one {# photo} other {# photos}}",
+      "noDriver": "No driver yet",
+      "pickupFailed": "Pickup failed",
+      "map": "Map",
+      "noNote": "No note",
+      "withDeliveryFee": "With the delivery fee ({amount}): the whole order came back",
+      "methods": {
+        "cash": "Cash, given when it's collected",
+        "card": "Back to the card",
+        "credit": "Cleany credit"
+      },
+      "refundedBy": "Refunded {when} · {by}",
+      "feeBack": "Cleany's fee back to the wallet: {amount}",
+      "restock": "Back in stock",
+      "restockItem": "{name} goes back in stock",
+      "restockHint": "Ticked items go back in stock when it's refunded.",
+      "yes": "Yes",
+      "no": "No",
+      "photos": "The customer's photos",
+      "photo": "Photo {n}",
+      "noPhotos": "No photos: a missing item.",
+      "youRejected": "You didn't accept it",
+      "shopRejected": "The shop didn't accept it",
+      "cleany": {
+        "waiting": "The customer asked Cleany to review it",
+        "accepted": "Cleany accepted it",
+        "rejected": "Cleany didn't accept it"
+      },
+      "customerSaid": "The customer: “{note}”",
+      "cleanySaid": "Cleany: “{note}”",
+      "accept": "Accept",
+      "reject": "Reject",
+      "rejectReason": "Why (the customer reads it)",
+      "rejectHint": "The customer can ask Cleany to review it within 3 days.",
+      "assign": "Give to a driver",
+      "changeDriver": "Give to another driver",
+      "chooseDriver": "Choose who collects it",
+      "give": "Give",
+      "pickups": "{count, plural, one {# pickup} other {# pickups}}",
+      "markRefunded": "Mark refunded",
+      "refundConfirm": "Did the customer get {amount} back? The ticked items go back in stock and Cleany's fee on them comes back to your wallet.",
+      "refundYes": "Yes, refunded",
+      "acceptedDone": "Return accepted: the customer is told",
+      "rejectedDone": "Return rejected: the customer is told why",
+      "assignedDone": "Given to the driver: they're told in the Team app",
+      "refundedDone": "Marked refunded",
+      "decideTitle": "Cleany's decision",
+      "decideHint": "Final: the customer and the shop are told. Accepted, the shop collects the items and gives the money back.",
+      "decideNote": "Note for the customer",
+      "decideNoteHint": "Needed to reject; optional to accept",
+      "decideAccept": "Accept the return",
+      "decideReject": "Reject",
+      "decidedAccept": "Accepted: the shop collects it and gives the money back",
+      "decidedReject": "Rejected: the shop's decision stands",
+      "timeline": "Timeline",
+      "orderReturns": "Returns",
+      "refundedSoFar": "{amount} given back",
+      "seeInReturns": "Shop orders → Returns has each one.",
+      "state": {
+        "requested": "Return requested",
+        "partial": "Partly returned",
+        "returned": "Returned"
+      },
+      "steps": {
+        "requested": "Return requested",
+        "accepted": "Return accepted",
+        "rejected": "Return not accepted",
+        "escalated": "Return sent to Cleany",
+        "cleany_accepted": "Return accepted by Cleany",
+        "cleany_rejected": "Return not accepted by Cleany",
+        "assigned": "Return given to a driver",
+        "failed": "Return pickup failed",
+        "refunded": "Return refunded",
+        "cancelled": "Return cancelled"
+      }
     }
   },
   "appSearch": {
