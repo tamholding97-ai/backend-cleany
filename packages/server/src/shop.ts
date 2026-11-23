@@ -3,6 +3,13 @@ import {
   companyCanReject,
   customerCanCancel,
   deliverySteps,
+  distanceKm,
+  FAIL_REASON_TEXT,
+  liveArrival,
+  orderStage,
+  orderStages,
+  POSITION_FRESH_MINUTES,
+  type FailReason,
   nextDayWindow,
   paymentOnCancel,
   paymentOnDeliver,
@@ -321,6 +328,17 @@ export interface ShopOrderRow {
   distance_km: string | null;
   eta_min: number | null;
   eta_max: number | null;
+  /** Mart step 4: when its driver was given it, the driver at the door, the last failed delivery, the photo's place */
+  assigned_at: Date | null;
+  arrived_at: Date | null;
+  failed_at: Date | null;
+  fail_reason: string | null;
+  fail_note: string | null;
+  fail_count: number;
+  failed_by: string | null;
+  proof_lat: string | null;
+  proof_lng: string | null;
+  proof_m: number | null;
 }
 
 export const SHOP_ORDER_SELECT = `
@@ -332,7 +350,8 @@ export const SHOP_ORDER_SELECT = `
          o.cancelled_by, o.packed_at, o.out_at, o.delivered_at, o.cancelled_at, o.created_at,
          (SELECT COALESCE(sum(i.qty), 0)::int FROM shop_order_items i WHERE i.order_id = o.id) AS items,
          o.store_key, ss.id AS store_id, ss.name_en AS store_en, ss.name_ar AS store_ar, COALESCE(ss.company_id, ${CLEANY_COMPANY_SQL}) AS company_id, o.fee_amount,
-         o.branch_id, br.name_en AS branch_en, br.name_ar AS branch_ar, br.phone AS branch_phone, o.distance_km, o.eta_min, o.eta_max
+         o.branch_id, br.name_en AS branch_en, br.name_ar AS branch_ar, br.phone AS branch_phone, o.distance_km, o.eta_min, o.eta_max,
+         o.assigned_at, o.arrived_at, o.failed_at, o.fail_reason, o.fail_note, o.fail_count, o.failed_by, o.proof_lat, o.proof_lng, o.proof_m
     FROM shop_orders o
     JOIN shop_stores ss ON ss.key = o.store_key
     JOIN members m ON m.id = o.member_id
@@ -344,12 +363,51 @@ export const SHOP_ORDER_SELECT = `
 
 const iso = (d: Date | null) => d?.toISOString() ?? null;
 
+type StageRow = Pick<
+  ShopOrderRow,
+  "status" | "delivery_type" | "cancelled_by" | "staff_id" | "driver_id" | "created_at" | "accepted_at" | "packed_at" | "assigned_at" | "picked_up_at" | "out_at" | "arrived_at" | "delivered_at" | "failed_at" | "cancelled_at"
+>;
+
+/** The order's stage input (Mart step 4) from its row */
+export const stageOf = (r: StageRow) => ({
+  status: r.status,
+  deliveryType: r.delivery_type,
+  cancelledBy: r.cancelled_by,
+  hasDriver: Boolean(r.staff_id || r.driver_id),
+  times: {
+    placed: iso(r.created_at),
+    accepted: iso(r.accepted_at),
+    packed: iso(r.packed_at),
+    assigned: iso(r.assigned_at),
+    pickedUp: iso(r.picked_up_at),
+    out: iso(r.out_at),
+    arrived: iso(r.arrived_at),
+    delivered: iso(r.delivered_at),
+    failed: iso(r.failed_at),
+    cancelled: iso(r.cancelled_at),
+  },
+});
+
 /** An order as both sides show it (names in both languages; the App API picks the customer's) */
 export function presentShopOrder(r: ShopOrderRow, now = new Date()) {
+  const stage = stageOf(r);
+  const reason = r.fail_reason as FailReason | null;
   return {
     id: r.id,
     ref: r.ref,
     status: r.status,
+    /**
+     * Mart step 4: the finer step (new · accepted · ready · driver_assigned · picked_up · on_the_way · arrived ·
+     * with_team · delivered · failed · rejected · cancelled) and the timeline of them (labels in both languages)
+     */
+    stage: orderStage(stage),
+    stages: orderStages(stage),
+    /** The last failed delivery (back at the shop, ready for pickup): why, the driver's words, how many times; null: none */
+    failed: r.failed_at
+      ? { at: iso(r.failed_at), reason, reasonText: reason ? FAIL_REASON_TEXT[reason] : null, note: r.fail_note, count: r.fail_count, byStaffId: r.failed_by }
+      : null,
+    /** Where the delivery photo was taken (the driver's phone) and how far from the address's pin, in metres; null: not known */
+    proof: r.proof_lat !== null && r.proof_lng !== null ? { lat: Number(r.proof_lat), lng: Number(r.proof_lng), distanceM: r.proof_m } : null,
     delivery: {
       /** now (as soon as possible, Mart) · window · standard · visit */
       type: r.delivery_type,
@@ -380,7 +438,18 @@ export function presentShopOrder(r: ShopOrderRow, now = new Date()) {
       now,
     ),
     cancel: r.cancelled_at ? { at: iso(r.cancelled_at), by: r.cancelled_by, reason: r.cancel_reason } : null,
-    times: { placed: iso(r.created_at), accepted: iso(r.accepted_at), packed: iso(r.packed_at), pickedUp: iso(r.picked_up_at), out: iso(r.out_at), delivered: iso(r.delivered_at), cancelled: iso(r.cancelled_at) },
+    times: {
+      placed: iso(r.created_at),
+      accepted: iso(r.accepted_at),
+      packed: iso(r.packed_at),
+      assigned: iso(r.assigned_at),
+      pickedUp: iso(r.picked_up_at),
+      out: iso(r.out_at),
+      arrived: iso(r.arrived_at),
+      delivered: iso(r.delivered_at),
+      failed: iso(r.failed_at),
+      cancelled: iso(r.cancelled_at),
+    },
     customer: { id: r.member_id, name: r.member_name, phone: r.member_phone, email: r.member_email },
     /** Its shop; `companyId`: the company that runs it */
     store: { uuid: r.store_id, key: r.store_key, nameEn: r.store_en, nameAr: r.store_ar || r.store_en, companyId: r.company_id },
@@ -481,7 +550,7 @@ export async function refundShopFee(q: Queryable, orderId: string) {
   return rows.length > 0;
 }
 
-export type ShopCompanyNoticeKind = "shop_new" | "shop_cancelled" | "shop_moved" | "shop_unpaid";
+export type ShopCompanyNoticeKind = "shop_new" | "shop_cancelled" | "shop_moved" | "shop_unpaid" | "shop_failed";
 
 /** The bell of the company that runs the order's shop (its dashboard and the Team app) */
 export async function noticeShopCompany(q: Queryable, kind: ShopCompanyNoticeKind, o: { id: string; ref: string }, when?: { en: string; ar: string }) {
@@ -493,6 +562,11 @@ export async function noticeShopCompany(q: Queryable, kind: ShopCompanyNoticeKin
     shop_cancelled: { title: { en: "Shop order cancelled", ar: "أُلغي طلب من المتجر" }, body: { en: `${o.ref} was cancelled.`, ar: `أُلغي ${o.ref}.` } },
     shop_moved: { title: { en: "Shop order to deliver", ar: "طلب من المتجر لتوصيله" }, body: { en: `${o.ref}: the visit was cancelled, so it goes out ${w.en}. Choose who delivers it.`, ar: `${o.ref}: أُلغيت الزيارة، لذا يُرسَل ${w.ar}. اختر من يوصله.` } },
     shop_unpaid: { title: { en: "Delivered, not paid", ar: "سُلِّم دون دفع" }, body: { en: `${o.ref}: delivered, but the payment wasn't collected.`, ar: `${o.ref}: سُلِّم الطلب، لكن لم يُحصَّل المبلغ.` } },
+    // Mart step 4: `when` is why it failed
+    shop_failed: {
+      title: { en: "Delivery failed", ar: "تعذّر التوصيل" },
+      body: { en: `${o.ref}: ${w.en}. It's back with you, ready for pickup: give it to a driver again or reject it.`, ar: `${o.ref}: ${w.ar}. عاد الطلب إليك جاهزًا للاستلام: أسنده إلى سائق مجددًا أو ارفضه.` },
+    },
   }[kind];
   await q.query(`INSERT INTO company_notices (company_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [
     companyId,
@@ -570,58 +644,150 @@ export async function acceptShopOrder(tx: Queryable, id: string, by: ShopActor, 
 /** The photos taken when it was delivered (kept private: each API serves them to who may see them) */
 export const shopDeliveryPhotos = (q: Queryable, orderId: string) => listBookingFiles(q, orderId, "delivery_photo", "shop_order");
 
-export type DeliveryStep = "pick_up" | "on_the_way" | "deliver";
+const photoCount = async (q: Queryable, orderId: string) =>
+  (await q.query<{ n: number }>(`SELECT count(*)::int AS n FROM attachments WHERE owner_type = 'shop_order' AND owner_id = $1 AND purpose = 'delivery_photo' AND status = 'active'`, [orderId])).rows[0].n;
 
 /**
- * A delivery's step in a transaction (its team member in the Team app, or the visit's team for an order coming with a
- * visit; WRONG_STEP when it isn't open): picked up (packed then, if it wasn't), on the way (the customer tracks it),
- * delivered with up to 4 photos and the payment (`collected: false` leaves it owed; `method` when the customer paid
- * another way). The customer is told at each step.
+ * Ready for pickup (Mart step 4: the shop marks it; confirmed → packed) inside a transaction. The customer isn't told
+ * (they are when it's accepted, on its way and delivered). WRONG_STEP before it's accepted, or once cancelled.
+ */
+export async function readyShopOrder(tx: Queryable, id: string, by: ShopActor) {
+  const { rows } = await tx.query<{ id: string; ref: string; status: string }>(`SELECT id, ref, status FROM shop_orders WHERE id = $1 FOR UPDATE`, [id]);
+  const o = rows[0];
+  if (!o) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
+  // Ready already, or further on (a second tap): nothing to do
+  if (["packed", "out_for_delivery", "delivered"].includes(o.status)) return { id: o.id, ref: o.ref, already: true };
+  if (o.status === "placed") throw new AppError("WRONG_STEP", "Accept the order first");
+  if (o.status !== "confirmed") throw new AppError("WRONG_STEP", "This order was cancelled");
+  await tx.query(`UPDATE shop_orders SET status = 'packed', packed_at = now() WHERE id = $1`, [o.id]);
+  await tx.query(`INSERT INTO shop_order_events (order_id, kind, status, actor_type, actor_id) VALUES ($1, 'status', 'packed', $2, $3)`, [o.id, actorType(by), by.id]);
+  return { id: o.id, ref: o.ref, already: false };
+}
+
+export type DeliveryStep = "pick_up" | "on_the_way" | "arrive" | "photo" | "deliver" | "fail";
+
+/** A pin from a JSON address (null without one) */
+const pinOf = (a: Record<string, unknown> | null) => {
+  const lat = Number(a?.lat);
+  const lng = Number(a?.lng);
+  return a && a.lat !== null && a.lat !== undefined && a.lat !== "" && Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+};
+
+/** The driver's last position, if it's from the last minutes (the delivery photo's place when the phone sent none) */
+async function lastPosition(q: Queryable, staffId: string, withinMinutes: number) {
+  const { rows } = await q.query<{ lat: string; lng: string }>(
+    `SELECT lat, lng FROM shop_driver_positions WHERE staff_id = $1 AND recorded_at > now() - make_interval(mins => $2) ORDER BY recorded_at DESC LIMIT 1`,
+    [staffId, withinMinutes],
+  );
+  return rows[0] ? { lat: Number(rows[0].lat), lng: Number(rows[0].lng) } : null;
+}
+
+/**
+ * A delivery's step in a transaction (its driver in the Team app, or the visit's team for an order coming with a visit;
+ * WRONG_STEP when it isn't open): picked up (ready then, if the shop didn't mark it), on the way (the customer is told
+ * and follows it), arrived at the door, the delivery photo (up to 4, with where the phone was), delivered with the
+ * payment (`collected: false` leaves it owed; `method` when the customer paid another way; a driver's delivery needs
+ * its photo first: PHOTO_REQUIRED), or failed (Mart step 4: with a reason; it goes back to the shop, ready for pickup,
+ * with no driver; the customer and the shop are told).
  */
 export async function shopDeliveryStep(
   tx: Queryable,
   id: string,
   by: ShopActor,
   step: DeliveryStep,
-  opts: { collected?: boolean; method?: "cash" | "card_on_delivery"; photos?: { files: { name: string; body: Buffer }[]; putPrivate: (key: string, body: Buffer) => Promise<unknown> } | null } = {},
+  opts: {
+    collected?: boolean;
+    method?: "cash" | "card_on_delivery";
+    photos?: { files: { name: string; body: Buffer }[]; putPrivate: (key: string, body: Buffer) => Promise<unknown> } | null;
+    /** Where the driver's phone is now (the delivery photo's place) */
+    at?: { lat: number; lng: number } | null;
+    fail?: { reason: FailReason; note: string | null };
+  } = {},
 ) {
-  const { rows } = await tx.query<{ id: string; ref: string; member_id: string; status: string; delivery_type: string; payment_status: string; pay_method: string; picked_up_at: Date | null }>(
-    `SELECT id, ref, member_id, status, delivery_type, payment_status, pay_method, picked_up_at FROM shop_orders WHERE id = $1 FOR UPDATE`,
-    [id],
-  );
+  const { rows } = await tx.query<{
+    id: string;
+    ref: string;
+    member_id: string;
+    status: string;
+    delivery_type: string;
+    payment_status: string;
+    pay_method: string;
+    picked_up_at: Date | null;
+    arrived_at: Date | null;
+    staff_id: string | null;
+    address: Record<string, unknown> | null;
+  }>(`SELECT id, ref, member_id, status, delivery_type, payment_status, pay_method, picked_up_at, arrived_at, staff_id, address FROM shop_orders WHERE id = $1 FOR UPDATE`, [id]);
   const o = rows[0];
   if (!o) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
-  const can = deliverySteps({ status: o.status, deliveryType: o.delivery_type, pickedUp: Boolean(o.picked_up_at) });
+  const photos = await photoCount(tx, o.id);
+  const can = deliverySteps({ status: o.status, deliveryType: o.delivery_type, pickedUp: Boolean(o.picked_up_at), arrived: Boolean(o.arrived_at), photos });
   const wrong = () => new AppError("WRONG_STEP", o.status === "cancelled" ? "This order was cancelled" : o.status === "delivered" ? "This order is delivered already" : "This step isn't open now");
   const event = (kind: string, status: string | null, note: string | null = null) =>
     tx.query(`INSERT INTO shop_order_events (order_id, kind, status, note, actor_type, actor_id) VALUES ($1, $2, $3, $4, $5, $6)`, [o.id, kind, status, note, actorType(by), by.id]);
   const visit = o.delivery_type === "visit";
   // The step done already (a retry, a second tap): nothing to do, the caller answers the order as it is
-  const done =
-    step === "pick_up" ? Boolean(o.picked_up_at) || ["out_for_delivery", "delivered"].includes(o.status) : step === "on_the_way" ? ["out_for_delivery", "delivered"].includes(o.status) : o.status === "delivered";
+  const done = {
+    pick_up: Boolean(o.picked_up_at) || ["out_for_delivery", "delivered"].includes(o.status),
+    on_the_way: ["out_for_delivery", "delivered"].includes(o.status),
+    arrive: Boolean(o.arrived_at) || o.status === "delivered",
+    photo: false,
+    deliver: o.status === "delivered",
+    fail: false,
+  }[step];
   if (done) return { id: o.id, ref: o.ref };
-  // Packed on the way, when nobody marked it
+  // Ready on the way, when the shop didn't mark it
   const pack = async () => {
     if (o.status !== "confirmed") return false;
     await tx.query(`UPDATE shop_orders SET status = 'packed', packed_at = COALESCE(packed_at, now()) WHERE id = $1`, [o.id]);
     await event("status", "packed");
     return true;
   };
+  /** The delivery photos, and where the driver's phone was (or its last position) against the address's pin */
+  const addPhotos = async () => {
+    if (!opts.photos?.files.length) return;
+    await addJobPhotos(tx, o.id, "delivery_photo", opts.photos.files, opts.photos.putPrivate, "shop_order");
+    if (by.type !== "staff" || !by.id) return;
+    const here = opts.at ?? (await lastPosition(tx, by.id, 2));
+    if (!here) return;
+    const pin = pinOf(o.address);
+    await tx.query(`UPDATE shop_orders SET proof_lat = $2, proof_lng = $3, proof_m = $4 WHERE id = $1`, [o.id, here.lat, here.lng, pin ? Math.round(distanceKm(here, pin) * 1000) : null]);
+  };
   if (step === "pick_up") {
     if (!can.pickUp) throw wrong();
-    const packed = await pack();
+    await pack();
     await tx.query(`UPDATE shop_orders SET picked_up_at = now() WHERE id = $1`, [o.id]);
     await event("picked_up", null);
-    if (packed) await noticeShopCustomer(tx, o.member_id, "shop_packed", { ref: o.ref, visit }, o.id);
   } else if (step === "on_the_way") {
     if (!can.onTheWay) throw wrong();
     await pack();
     await tx.query(`UPDATE shop_orders SET status = 'out_for_delivery', out_at = now(), picked_up_at = COALESCE(picked_up_at, now()) WHERE id = $1`, [o.id]);
     await event("status", "out_for_delivery");
     await noticeShopCustomer(tx, o.member_id, "shop_out", { ref: o.ref, visit }, o.id);
+  } else if (step === "arrive") {
+    if (!can.arrive) throw wrong();
+    await tx.query(`UPDATE shop_orders SET arrived_at = now() WHERE id = $1`, [o.id]);
+    await event("arrived", null);
+  } else if (step === "photo") {
+    if (!can.photo) throw wrong();
+    if (!opts.photos?.files.length) throw new AppError("PHOTO_REQUIRED", "Send the delivery photo");
+    await addPhotos();
+  } else if (step === "fail") {
+    if (!can.fail || !opts.fail) throw wrong();
+    const why = FAIL_REASON_TEXT[opts.fail.reason];
+    await tx.query(
+      `UPDATE shop_orders SET status = 'packed', packed_at = COALESCE(packed_at, now()), picked_up_at = NULL, out_at = NULL, arrived_at = NULL,
+              staff_id = NULL, assigned_at = NULL, failed_at = now(), fail_reason = $2, fail_note = $3, fail_count = fail_count + 1, failed_by = $4
+        WHERE id = $1`,
+      [o.id, opts.fail.reason, opts.fail.note, by.type === "staff" ? by.id : null],
+    );
+    await event("failed", "packed", [opts.fail.reason, opts.fail.note].filter(Boolean).join(": "));
+    await noticeShopCustomer(tx, o.member_id, "shop_failed", { ref: o.ref, why }, o.id);
+    await noticeShopCompany(tx, "shop_failed", o, why);
   } else {
     if (!can.deliver) throw wrong();
-    if (opts.photos?.files.length) await addJobPhotos(tx, o.id, "delivery_photo", opts.photos.files, opts.photos.putPrivate, "shop_order");
+    await addPhotos();
+    // A driver's delivery: its photo first (the visit's team hands it over without one)
+    if (by.type === "staff" && !visit && !(await photoCount(tx, o.id))) throw new AppError("PHOTO_REQUIRED", "Take the delivery photo first");
     const onDelivery = o.pay_method !== "online";
     const method = onDelivery && opts.method && opts.method !== o.pay_method ? opts.method : null;
     const pay = opts.collected === false ? o.payment_status : paymentOnDeliver(o.payment_status);
@@ -639,20 +805,104 @@ export async function shopDeliveryStep(
   return { id: o.id, ref: o.ref };
 }
 
+// ---------------------------------------------------------------- the driver's position (Mart step 4)
+
+export interface PositionInput {
+  lat: number;
+  lng: number;
+  /** Degrees from north (0–359) */
+  heading?: number | null;
+  speedKmh?: number | null;
+  accuracyM?: number | null;
+  /** When the phone took it (a late one, sent after being offline); now when not given */
+  at?: Date | null;
+}
+
+/**
+ * Where a driver is (the Team app, about every 5 seconds), kept only while they have a delivery under way (picked up
+ * until delivered): each such delivery's distance to the address and arrival time, sent to the live service (its
+ * customer, its shop, Cleany's team). `tracking: false` when nothing is under way: the app can stop sending.
+ */
+export async function recordPosition(q: Queryable, staff: { id: string; companyId: string }, p: PositionInput) {
+  const { rows } = await q.query<{ id: string; ref: string; member_id: string; address: Record<string, unknown> | null }>(
+    `SELECT id, ref, member_id, address FROM shop_orders
+      WHERE staff_id = $1 AND delivery_type <> 'visit' AND (status = 'out_for_delivery' OR (status = 'packed' AND picked_up_at IS NOT NULL))
+      ORDER BY picked_up_at, created_at`,
+    [staff.id],
+  );
+  if (!rows.length) return { tracking: false, orders: [] as Array<{ id: string; ref: string; km: number | null; etaMin: number | null }> };
+  const at = p.at ?? new Date();
+  await q.query(
+    `INSERT INTO shop_driver_positions (staff_id, company_id, order_ids, lat, lng, heading, speed_kmh, accuracy_m, recorded_at) VALUES ($1, $2, $3::uuid[], $4, $5, $6, $7, $8, $9)`,
+    [staff.id, staff.companyId, rows.map((r) => r.id), p.lat, p.lng, p.heading ?? null, p.speedKmh ?? null, p.accuracyM ?? null, at],
+  );
+  const orders = rows.map((r) => {
+    const pin = pinOf(r.address);
+    const km = pin ? distanceKm(p, pin) : null;
+    return { id: r.id, ref: r.ref, member: r.member_id, km, etaMin: km === null ? null : liveArrival(km) };
+  });
+  await q.query(`SELECT pg_notify('cleany_live', $1)`, [
+    JSON.stringify({ t: "position", staff: staff.id, company: staff.companyId, lat: p.lat, lng: p.lng, heading: p.heading ?? null, speedKmh: p.speedKmh ?? null, at: at.toISOString(), orders }),
+  ]);
+  return { tracking: true, orders: orders.map(({ member: _member, ...o }) => o) };
+}
+
+export type LiveDelivery = {
+  /** Where the driver is (from their phone), and when it was there */
+  position: { lat: number; lng: number; heading: number | null; speedKmh: number | null; at: string };
+  /** km to the address and the minutes until it arrives (null without the address's pin) */
+  km: number | null;
+  etaMin: number | null;
+  eta: string | null;
+};
+
+/**
+ * Each order's driver where they are now, while it's under way (picked up until delivered) and the phone sent a
+ * position in the last 10 minutes; orders without one are left out.
+ */
+export async function liveDeliveries(q: Queryable, orders: Array<{ id: string; status: string; delivery_type: string; staff_id: string | null; picked_up_at: Date | null; address: Record<string, unknown> | null }>) {
+  const out = new Map<string, LiveDelivery>();
+  const live = orders.filter((o) => o.staff_id && o.delivery_type !== "visit" && (o.status === "out_for_delivery" || (o.status === "packed" && o.picked_up_at)));
+  if (!live.length) return out;
+  const { rows } = await q.query<{ staff_id: string; lat: string; lng: string; heading: number | null; speed_kmh: string | null; recorded_at: Date }>(
+    `SELECT DISTINCT ON (staff_id) staff_id, lat, lng, heading, speed_kmh, recorded_at FROM shop_driver_positions
+      WHERE staff_id = ANY($1::uuid[]) AND recorded_at > now() - make_interval(mins => $2) ORDER BY staff_id, recorded_at DESC`,
+    [[...new Set(live.map((o) => o.staff_id))], POSITION_FRESH_MINUTES],
+  );
+  const where = new Map(rows.map((r) => [r.staff_id, r]));
+  for (const o of live) {
+    const p = where.get(o.staff_id!);
+    if (!p) continue;
+    const position = { lat: Number(p.lat), lng: Number(p.lng), heading: p.heading, speedKmh: p.speed_kmh === null ? null : Number(p.speed_kmh), at: p.recorded_at.toISOString() };
+    const pin = pinOf(o.address);
+    const km = pin ? distanceKm(position, pin) : null;
+    const etaMin = km === null ? null : liveArrival(km);
+    out.set(o.id, { position, km, etaMin, eta: etaMin === null ? null : new Date(Date.now() + etaMin * 60_000).toISOString() });
+  }
+  return out;
+}
+
+/** The live delivery of the orders' rows (SHOP_ORDER_SELECT) */
+export const liveOfRows = (q: Queryable, rows: ShopOrderRow[]) =>
+  liveDeliveries(
+    q,
+    rows.map((r) => ({ id: r.id, status: r.status, delivery_type: r.delivery_type, staff_id: r.staff_id, picked_up_at: r.picked_up_at, address: r.address })),
+  );
+
 /**
  * Cancels an order inside a transaction: the stock goes back, an online payment is refunded (on delivery: void), and
  * the timeline says who and why. The customer may until it's packed, Cleany's company (rejecting it) until it's packed,
  * Cleany's team until it's delivered (TOO_LATE). Its team member and Cleany's company are told (not who did it).
  */
 export async function cancelShopOrder(tx: Queryable, id: string, by: ShopActor & { memberId?: string }, reason: string | null) {
-  const { rows } = await tx.query<{ id: string; ref: string; member_id: string; status: string; payment_status: string; pay_method: string; staff_id: string | null; delivery_day: string; delivery_slot: string | null; delivery_type: string }>(
-    `SELECT id, ref, member_id, status, payment_status, pay_method, staff_id, to_char(delivery_day, 'YYYY-MM-DD') AS delivery_day, delivery_slot, delivery_type
+  const { rows } = await tx.query<{ id: string; ref: string; member_id: string; status: string; payment_status: string; pay_method: string; staff_id: string | null; delivery_day: string; delivery_slot: string | null; delivery_type: string; picked_up_at: Date | null }>(
+    `SELECT id, ref, member_id, status, payment_status, pay_method, staff_id, to_char(delivery_day, 'YYYY-MM-DD') AS delivery_day, delivery_slot, delivery_type, picked_up_at
        FROM shop_orders WHERE id = $1 ${by.memberId ? "AND member_id = $2" : ""} FOR UPDATE`,
     by.memberId ? [id, by.memberId] : [id],
   );
   const o = rows[0];
   if (!o) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
-  const allowed = by.type === "customer" ? customerCanCancel(o.status) : by.type === "company" ? companyCanReject(o.status) : teamCanCancel(o.status);
+  const allowed = by.type === "customer" ? customerCanCancel(o.status) : by.type === "company" ? companyCanReject(o.status, Boolean(o.picked_up_at)) : teamCanCancel(o.status);
   if (o.status === "cancelled") throw new AppError("ALREADY_CANCELLED", "This order is already cancelled");
   if (!allowed)
     throw new AppError(

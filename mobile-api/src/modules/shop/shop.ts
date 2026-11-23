@@ -24,6 +24,7 @@ import {
   stockState,
   visitFits,
   shopStatusLabel,
+  STAGE_TEXT,
   type DeliveryType,
   type ProductUnit,
   type ShopSettings,
@@ -31,9 +32,11 @@ import {
 import { readAppHome } from "@cleany/rules/app-home";
 import { bookingFileFor, fileResponse } from "@cleany/server/booking-files";
 import { categoryShown, completeSpot, NOWHERE, pickBranch, productShown, servingBranches, storeCategories, type Serving, type Spot } from "@cleany/server/mart";
+import { liveTicket } from "@cleany/server/live";
 import { likePattern, normalizeSearch, normSql } from "@cleany/server/search-text";
 import {
   cancelShopOrder,
+  liveOfRows,
   moveStock,
   noticeShopCompany,
   noticeShopCustomer,
@@ -54,6 +57,7 @@ import {
   type StoreRow,
 } from "@cleany/server/shop";
 import type { Locale } from "@/config/constants";
+import { env } from "@/config/env";
 import { errorMessage } from "@/i18n/messages";
 import { db, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
 import { AppError } from "@/lib/errors";
@@ -968,11 +972,12 @@ async function customerOrder(id: string, memberId: string, locale: Locale) {
 }
 
 /**
- * The order as the customer sees it, in their language: the driver only while it's on its way (Cleany's team member by
- * name only, no personal phone), its steps for the timeline, and with the items the photos taken when it was delivered
+ * The order as the customer sees it, in their language: who brings it once the shop chose them (Mart step 4: with their
+ * phone only while it's under way, picked up until delivered), where they are then (`live`), its stages for the
+ * timeline, and with the items the photos taken when it was delivered
  */
 async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = false) {
-  const items = await shopOrderItems(db, rows.map((r) => r.id));
+  const [items, live] = await Promise.all([shopOrderItems(db, rows.map((r) => r.id)), liveOfRows(db, rows)]);
   const pics = withItems ? await picturesFor("shop_product", [...new Set([...items.values()].flat().map((i) => i.productId))]) : null;
   const photos = withItems ? new Map(await Promise.all(rows.map(async (r) => [r.id, await shopDeliveryPhotos(db, r.id)] as const))) : null;
   const history = withItems ? new Map(await Promise.all(rows.map(async (r) => [r.id, await shopOrderEvents(db, r.id)] as const))) : null;
@@ -981,14 +986,15 @@ async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = 
   const who = (type: string) => (type === "customer" ? "you" : type === "staff" ? "driver" : type === "system" ? "system" : "cleany");
   return rows.map((r) => {
     const o = presentShopOrder(r);
-    // Who brings it, once Cleany has chosen them (C145): by name only (a team member's own number isn't shared)
+    // Who brings it, once the shop has chosen them (C145): by name; their phone only while it's under way (Mart step 4)
+    const underWay = o.status === "out_for_delivery" || (o.status === "packed" && Boolean(o.times.pickedUp));
     const driver =
       !["confirmed", "packed", "out_for_delivery", "delivered"].includes(o.status)
         ? null
         : o.driver
           ? { name: o.driver.name, phone: o.driver.phone, plate: o.driver.plate }
           : o.staff
-            ? { name: pick(locale, o.staff.name ?? "", o.staff.nameAr ?? ""), phone: null, plate: null }
+            ? { name: pick(locale, o.staff.name ?? "", o.staff.nameAr ?? ""), phone: underWay && o.delivery.type !== "visit" ? o.staff.phone || null : null, plate: null }
             : null;
     const lines = items.get(o.id) ?? [];
     const receipt = shopReceiptReady(o.status, o.payment.status);
@@ -1004,9 +1010,17 @@ async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = 
       status: o.status,
       /** The status in words, in the request's language (show it for a status the app doesn't know) */
       statusLabel: shopStatusLabel(o.status, o.delivery.type)[locale],
+      /**
+       * Mart step 4: the finer step (new · accepted · ready · driver_assigned · picked_up · on_the_way · arrived ·
+       * with_team · delivered · failed · rejected · cancelled), in words too
+       */
+      stage: o.stage,
+      stageLabel: STAGE_TEXT[o.stage][locale],
+      /** The last failed delivery (the shop contacts the customer; it goes out again or is cancelled); null: none */
+      failed: o.failed ? { at: o.failed.at, reason: o.failed.reason, reasonText: o.failed.reasonText?.[locale] ?? null } : null,
       delivery: { ...o.delivery, label: o.delivery.label[locale] },
       address: { ...o.address, area: o.address.area ? { key: o.address.area.key, name: pick(locale, o.address.area.nameEn ?? "", o.address.area.nameAr ?? "") } : null },
-      /** The delivery address on a map (null without a pin; there's no live position of the driver) */
+      /** The delivery address on a map (null without a pin); where the driver is: `live` */
       mapUrl: typeof pin.lat === "number" && typeof pin.lng === "number" ? `https://www.google.com/maps?q=${pin.lat},${pin.lng}` : null,
       itemCount: o.itemCount,
       /** What's in it (the list's row): the first three items, and how many more */
@@ -1030,11 +1044,18 @@ async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = 
       },
       driver,
       tracking: o.tracking,
+      /**
+       * Where its driver is now, while it's under way and their phone sent it in the last 10 minutes (else null): the
+       * position, km to the address and the minutes until it arrives. Live: GET /shop/live (Socket.IO `position`).
+       */
+      live: live.get(o.id) ?? null,
       /** A cancelled order: who cancelled it (you · cleany), why (Cleany's reason is written for the customer; yours as you gave it) and when */
       cancel: o.cancel ? { by: o.cancel.by === "customer" ? "you" : "cleany", reason: o.cancel.reason || null, at: o.cancel.at } : null,
       times: o.times,
       /** The timeline: placed → accepted → packed → on the way (with a visit: with your team) → delivered, or cancelled */
       steps: shopSteps({ status: o.status, deliveryType: o.delivery.type, times: o.times }).map((x) => ({ ...x, label: x.label[locale] })),
+      /** Mart step 4's timeline by stage (use it instead of `steps`) */
+      stages: o.stages.map((x) => ({ ...x, label: x.label[locale] })),
       can: { cancel: customerCanCancel(o.status), buyAgain: o.status === "delivered" || o.status === "cancelled", receipt },
       ...(withItems
         ? {
@@ -1255,15 +1276,21 @@ export const ordersRoute = route(
 // GET /api/v1/shop/orders/:id (signed in) -> the order with its items
 export const orderRoute = route<{ id: string }>(async ({ params, member, locale }) => ok(await customerOrder(params.id, member.id, locale)), { empty: null });
 
-// GET /api/v1/shop/orders/:id/track (signed in) -> { status, tracking: { phase, progress, eta, etaMin, leaves, at }, driver, steps, mapUrl }
-// (the app asks again every few seconds while it's on its way)
+// GET /api/v1/shop/orders/:id/track (signed in) -> { status, stage, stageLabel, tracking: { phase, progress, eta, etaMin,
+// leaves, at }, live, driver, steps, stages, failed, mapUrl } (the app asks again every few seconds while it's on its way,
+// when it isn't connected to the live service)
 export const trackRoute = route<{ id: string }>(
   async ({ params, member, locale }) => {
     const o = await customerOrder(params.id, member.id, locale);
-    return ok({ status: o.status, tracking: o.tracking, driver: o.driver, steps: o.steps, mapUrl: o.mapUrl });
+    return ok({ status: o.status, stage: o.stage, stageLabel: o.stageLabel, tracking: o.tracking, live: o.live, driver: o.driver, steps: o.steps, stages: o.stages, failed: o.failed, mapUrl: o.mapUrl });
   },
   { empty: null },
 );
+
+// GET /api/v1/shop/live (signed in) -> { url, path, ticket, expiresIn, rooms, events }: a ticket for the live service
+// (Mart step 4, Socket.IO): connect to `url` with `path` and `auth: { ticket }` within 2 minutes to hear the customer's
+// orders change (`order`) and, while one is under way, where its driver is (`position`) · LIVE_OFF (ask /track instead)
+export const liveRoute = route(async ({ member }) => ok(await liveTicket({ secret: env().LIVE_SECRET, url: env().LIVE_URL }, [`member:${member.id}`], `member:${member.id}`)), { empty: null });
 
 /** The order's receipt (SHOP_RECEIPT_NOT_READY until it's delivered or paid online): seller (the shop's company), customer, items and money, both languages */
 export async function shopReceipt(id: string, memberId: string) {

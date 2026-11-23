@@ -32,6 +32,7 @@ Team app ............. companies' phones ─────┘
 | `mobile-api/` | App API: the customer app, and the website's booking form and partner application (app-api.cleany.qa) | :4130 |
 | `partner-api/` | Companies API: the dashboard's company pages and the Team app (partner-api.cleany.qa) | :4230 |
 | `packages/server/` | the base's shared server code (database, errors, mail, passwords…) | |
+| `realtime/` | the live service: Socket.IO next to the APIs (Cleany Mart: orders' changes, drivers' positions) | :4330 |
 | `packages/rules/` (`@cleany/rules`) | Cleany's rules, used by all three APIs: the booking kit, the partner kit, statuses, money | |
 | `database/` | PostgreSQL migrations and seeds (one database, `cleany`) | :5432 |
 
@@ -440,10 +441,14 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
    discount and struck-through fee, re-checking the cart when the address changes, search grouped by shop, big brands;
    the dashboards' Categories for each shop, a branch's radius, the big brand switch, the fee by distance and
    delivering now.
-4. The order's steps (the shop accepts or rejects, marks it ready and assigns the driver; the driver picks it up, is on
-   the way and delivers with the required photo), failed deliveries, pushes sent at once, the companies' web Orders
-   page, the driver's contact while it's under way; a Socket.IO service for live updates and the drivers' positions,
-   with the arrival time worked out again as they move (the maps provider for traffic later).
+4. **Done (23 November):** the order's steps by who does them (the shop accepts or rejects, marks it ready for pickup
+   and gives it to a driver; the driver picks it up, is on the way, arrives and delivers it after the required photo,
+   whose place is kept against the address), each order's `stage` and timeline, failed deliveries (back at the shop,
+   ready, with no driver; the customer and the shop told), the customer told when it's accepted, on its way and
+   delivered, pushes sent at once, the companies' web Shop orders page, the driver's phone while it's under way; the
+   live service (`realtime/`: Socket.IO, tickets from each API, Postgres NOTIFY) with the drivers' positions (every 5
+   seconds while a delivery is under way, kept 30 days) and the arrival time worked out again as they move (the maps
+   provider for traffic later).
 5. Company users' roles by branch, invitations, drivers; the shop's version of the sign-up form; companies changing
    their shop's profile and delivery settings.
 6. Returns and refunds, the change log, document expiry, the shop's reports (Excel and PDF), the database's row-level

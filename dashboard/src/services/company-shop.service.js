@@ -62,4 +62,20 @@ export const companyShopService = {
   createSubcategory: (body) => companyFetch("/api/v1/shop/subcategories", { method: "POST", body }),
   saveSubcategory: ({ id, ...body }) => companyFetch(`/api/v1/shop/subcategories/${id}`, { method: "PATCH", body }),
   removeSubcategory: (id) => companyFetch(`/api/v1/shop/subcategories/${id}`, { method: "DELETE" }),
+
+  // Cleany Mart step 4: its shops' orders (partner-api/src/modules/shop/orders.ts), step by step: accept or reject,
+  // ready for pickup, its driver; the driver's steps are in the Team app. { tab: new | preparing | ready | out | past,
+  // q, day, store, page, pageSize } -> { orders, counts, total, page, pageSize, pages }
+  orders: (query) => companyFetch("/api/v1/shop/orders", { query }),
+  order: (id) => companyFetch(`/api/v1/shop/orders/${id}`),
+  accept: (id) => companyFetch(`/api/v1/shop/orders/${id}/accept`, { method: "POST" }),
+  ready: (id) => companyFetch(`/api/v1/shop/orders/${id}/ready`, { method: "POST" }),
+  reject: ({ id, reason }) => companyFetch(`/api/v1/shop/orders/${id}/reject`, { method: "POST", body: { reason } }),
+  candidates: (id) => companyFetch(`/api/v1/shop/orders/${id}/candidates`),
+  assign: ({ id, staffId }) => companyFetch(`/api/v1/shop/orders/${id}/assign`, { method: "POST", body: { staffId } }),
+  collect: ({ id, method }) => companyFetch(`/api/v1/shop/orders/${id}/payment`, { method: "POST", body: { method } }),
+  // A photo taken when the order was delivered (its `url`), as a Blob
+  file: (url) => companyBlob(url),
+  // A ticket for the live service (Socket.IO): its orders' changes and its drivers' positions
+  live: () => companyFetch("/api/v1/shop/live"),
 };

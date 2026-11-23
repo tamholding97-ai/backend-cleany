@@ -18,6 +18,11 @@ for app in "${APPS[@]}"; do
   [ ! -f "$app/.env.local" ] || { echo "Remove $app/.env.local: the server uses .env.production only"; exit 1; }
 done
 
+# The live service (Cleany Mart step 4) runs once it has its settings; without them the apps ask every few seconds
+if [ -f realtime/package.json ] && [ ! -f realtime/.env.production ]; then
+  echo "Note: realtime/.env.production is missing, so the live service won't start (see deploy/hostinger/README.md)"
+fi
+
 git fetch origin
 git checkout "$BRANCH"
 git pull --ff-only origin "$BRANCH"

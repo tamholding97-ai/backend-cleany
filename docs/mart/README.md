@@ -19,8 +19,10 @@ Workflow (EN-AR)".
 | Delivery fee | By distance: the shop's fee covers so many km from the branch, each km more (or part of one) adds so much (both per shop; 0 a km: the same fee anywhere). Free delivery from an amount, as before. |
 | Delivered now | "Arriving in 20–40 mins", for shops that turn it on (Cleany's own shop keeps its delivery windows). The arrival time: the branch's preparation, the drive at 30 km/h, 10 minutes at the door; the order keeps it. |
 | Prices | One price per shop (not per branch); offers as a price before the offer. "Buy 1 Get 1" comes later. |
-| Order steps (delivery 4) | The shop (owner or manager) accepts or rejects, marks it ready for pickup and assigns the driver; the driver picks it up, is on the way, delivers (with the photo). The customer is told when it's accepted, on its way and delivered. |
-| Live tracking (delivery 4) | A small Socket.IO service next to the APIs, sharing the database (Postgres LISTEN/NOTIFY): rooms by the token (the customer their orders, the company its orders and drivers, the driver their deliveries, Cleany's team by permission). The driver's position about every 5 seconds while a delivery is out (by the socket, or an HTTP call in the background), the arrival time worked out again with each one, positions shared only from pickup to delivered or cancelled and deleted 30 days after. Asking every few seconds stays as the fallback. |
+| Order steps (delivery 4, done) | The shop (owner or manager) accepts or rejects, marks it ready for pickup and assigns the driver; the driver picks it up, is on the way, arrives (optional), takes the delivery photo and delivers it. The customer is told when it's accepted, on its way and delivered (not when it's ready). |
+| A failed delivery (delivery 4, done) | The driver marks it failed with a reason (no answer, wrong address, refused, couldn't reach the address, other with a note): it goes back to the shop, ready for pickup, with no driver; the customer and the shop are told; the shop gives it to a driver again or rejects it (until a driver picks it up). |
+| The delivery photo (delivery 4, done) | Needed before a driver's delivery is marked delivered (not for an order coming with a visit); the shop sees how far from the address's pin it was taken. The app opens the camera only. |
+| Live tracking (delivery 4, done) | A small Socket.IO service (`realtime/`) next to the APIs, sharing the database (Postgres LISTEN/NOTIFY): each API gives a short ticket naming the rooms (the customer their orders, the company its orders and drivers, the driver their deliveries, Cleany's team every order). The driver's phone sends its position about every 5 seconds through the Companies API (HTTP works in the background), only while a delivery is under way (picked up until delivered); the distance and arrival time are worked out again with each one; positions are deleted 30 days after. Asking every few seconds stays as the fallback. New notices are pushed at once. |
 | Driver's number | Shown to the customer only while the delivery is under way. |
 | Drivers | The Team app, not a new app. |
 | Products | Live straight away; Cleany can hide any product; a "review new products" switch per shop. |
@@ -35,7 +37,7 @@ The section's name, "Cleany Mart", is a text in the dashboard (Customer app → 
 | Who | Where | API |
 | --- | --- | --- |
 | Cleany team | Main dashboard: Cleany Shop → Shops, Products & stock, Shop orders, Delivery & drivers | Dashboard API |
-| Shop owner (a partner company) | Company dashboard → Shop | Companies API |
+| Shop owner (a partner company) | Company dashboard → Shop, Shop orders | Companies API |
 | The shop's team and drivers | Team app | Companies API (`/staff`) |
 | Customer | Cleany app → Shop tab | App API |
 
@@ -96,11 +98,19 @@ Delivery 3 (migrations `036_mart_categories`, `037_mart_delivery`):
 - `shop_orders`: `delivery_type` `now` (no window), `distance_km`, `eta_min` and `eta_max` (the arrival time it was
   given, in minutes from when it was placed).
 
+Delivery 4 (migration `038_mart_order_steps`):
+
+- `shop_orders`: `assigned_at` (its driver given), `arrived_at` (at the door), `failed_at`, `fail_reason`
+  (no_answer · wrong_address · refused · no_access · other), `fail_note`, `fail_count`, `failed_by` (the last failed
+  delivery), `proof_lat`, `proof_lng`, `proof_m` (where the delivery photo was taken, and metres from the address's pin).
+  The timeline's kinds add `arrived` and `failed`.
+- `shop_driver_positions`: a driver's positions while a delivery was under way (the deliveries then, the place, heading,
+  speed, accuracy, when the phone took it); deleted after 30 days (the job `driver-positions-cleanup`).
+- Triggers: `shop_orders_live` (an order's change: NOTIFY `cleany_live` for the live service) and `notices_push` (a new
+  customer, company or team member notice: NOTIFY `cleany_push`, and the Dashboard API pushes it at once).
+
 Planned (each with its own migration):
 
-- Delivery 4: the order steps below, the driver's steps, the delivery photo (`shop_delivery_proofs`), failed deliveries,
-  pushes sent at once, the companies' web Orders page, the driver's contact; the Socket.IO service with the drivers'
-  positions (`shop_driver_positions`, deleted after 30 days) and the arrival time worked out again as they move.
 - Then: company users' roles (owner, branch manager, products, orders, drivers, accounts) with the branches they cover,
   invitations instead of passwords the owner sets, drivers (vehicle, plate, licence, availability, branches); the shop's
   version of the sign-up form; companies changing their shop's profile and delivery settings.
@@ -108,18 +118,28 @@ Planned (each with its own migration):
   document expiry dates and renewals, the shop's reports (Excel and PDF), the database's row-level security.
 - Then: card payments and the shops' settlements; a staging server.
 
-## Order steps (delivery 4)
+## Order steps (delivery 4, done)
 
-The requirements' steps are New, Accepted, Preparing, Ready for pickup, Driver assigned, Picked up, On the way,
-Arriving, Delivered, Completed, with Rejected, Cancelled, Delivery failed and returns. So that the apps already in use
-keep working, orders keep today's `status` (`placed`, `confirmed`, `packed`, `out_for_delivery`, `delivered`,
-`cancelled`) and get a `stage` with the finer step; the apps switch to `stage` with the "update required" check.
+So that the apps already in use keep working, orders keep their `status` (`placed`, `confirmed`, `packed`,
+`out_for_delivery`, `delivered`, `cancelled`) and get a `stage` with the finer step, and `stages`, the timeline:
 
-The driver's steps: assigned → accepted → arrived at the shop → picked up → on the way → arrived at the customer →
-photo → delivered. **The photo**: "arrived at the customer" opens a slot for that order and driver (about 30 minutes);
-the photo goes up against that slot, once; "delivered" is refused without it. The server can't tell a camera photo from
-a gallery one: the app opens the camera only. A delivery that can't be photographed or finished goes to "delivery
-failed" with a reason (given to another driver, or back to the branch, its stock back).
+| Stage | Who | Status |
+| --- | --- | --- |
+| `new` | the customer placed it | placed |
+| `accepted` | the shop accepted it (or `rejected`, with the reason the customer reads) | confirmed |
+| `ready` | the shop marked it ready for pickup | packed |
+| `driver_assigned` | the shop gave it to a driver (before or after it's ready) | confirmed or packed |
+| `picked_up` | the driver picked it up (ready then, if the shop didn't mark it) | packed |
+| `on_the_way` | the driver is on the way: the customer is told and follows the map | out_for_delivery |
+| `arrived` | the driver is at the door (optional) | out_for_delivery |
+| `delivered` | the driver delivered it, after the photo (or `failed`: back at the shop, ready, no driver) | delivered |
+| `with_team` | an order coming with a visit: the visit's team has it (no photo needed) | out_for_delivery |
+| `cancelled` | the customer (until it's ready) or Cleany's team | cancelled |
+
+The customer is told when it's accepted (`shop_accepted`), on its way (`shop_out`), delivered (`shop_delivered`), and
+when it's rejected or cancelled (`shop_cancelled`), its delivery failed (`shop_failed`) or moved (`shop_moved`). The shop
+is told of a new order (`shop_new`), a cancelled one, a failed delivery (`shop_failed`) and one delivered unpaid; the
+driver when a delivery is given to them, taken off them or cancelled. Every notice is pushed at once.
 
 ## API: delivery 1 (done)
 
@@ -204,6 +224,46 @@ Dashboard API (Cleany): the same categories for any shop (`?store`, none: Cleany
 { action: hide | show, note }` (the company is told); `PATCH /shop/stores/{key} { bigBrand }`; `PUT /shop/settings
 { feeBaseKm, feePerKm, deliverNow }`; branches take `radiusKm`.
 
+## API: delivery 4 (done)
+
+Every order, in the three APIs: `stage`, `stages` (the timeline by stage, with each one's time, `done`, `current`),
+`failed` (`{ at, reason, reasonText, note, count }` the last failed delivery, or null), `times.assigned`, `arrived`,
+`failed`.
+
+App API (the customer):
+
+- `GET /shop/orders`, `GET /shop/orders/{id}`, `GET /shop/orders/{id}/track` → also `stageLabel`, `live` (where its
+  driver is while it's under way: `{ position { lat, lng, heading, speedKmh, at }, km, etaMin, eta }`, null otherwise)
+  and `driver.phone` (only while it's under way, picked up until delivered).
+- `GET /shop/live` → a ticket for the live service (below).
+
+Companies API, the shop (its owner or manager; the company dashboard's Shop orders and the Team app):
+
+- `GET /shop/orders?tab=new|preparing|ready|out|current|past` (with every tab's count); each row's `stage`, `failed`.
+- `POST /shop/orders/{id}/ready` (accepted → ready for pickup); `POST …/reject` until a driver picks it up (a ready
+  order and a failed one too); `POST …/assign` until the driver picks it up, a delivery now too (`GET …/candidates`:
+  `window.from` / `to`); the order's `can.ready`, `proof` and `live`.
+- `GET /shop/live` → a ticket: every change of its shops' orders (`order`) and where its drivers are (`position`).
+
+Companies API, the driver (Team app, `/staff`):
+
+- `POST /staff/deliveries/{id}/arrived` (optional), `POST …/photo` (multipart: 1–4 `photos`, `lat`, `lng`),
+  `POST …/failed { reason, note? }` (back at the shop; `role: was_driver` for 15 minutes), `POST …/delivered`
+  (`PHOTO_REQUIRED` without the photo; the visit's team needs none). The delivery's `can.arrive`, `photo`, `fail`,
+  `needsPhoto`, `failReasons`, `stage`, `stages`; My jobs' rows have `delivery.stage` and a delivery now's times.
+- `POST /staff/position { lat, lng, heading?, speedKmh?, accuracyM?, at? }` about every 5 seconds while a delivery is
+  under way (`tracking: false`: nothing is, stop sending); `GET /staff/live` → a ticket (their deliveries' changes).
+
+Dashboard API (Cleany): every order's `stage`, `stages`, `failed`, `proof`, `live`; `GET /shop/live` → a ticket for
+every shop order; the customer isn't told when Cleany's team marks it packed.
+
+**The live service** (`realtime/`, Socket.IO 4): connect within 2 minutes with the ticket: `io(url, { path, auth:
+{ ticket } })`; each reconnection needs a new ticket. Events: `order { id, ref, status, at }` (an order changed: ask
+the API for it) and `position { lat, lng, heading, speedKmh, at, orders: [{ id, km, etaMin, eta }], staffId? }` (a
+customer hears their own delivery only; a shop and Cleany's team the driver's, with `staffId`). Without it (`LIVE_OFF`),
+the apps ask every few seconds as before. On the server: PM2's `cleany-realtime` and nginx's `/socket.io/` on each
+API's address (`deploy/hostinger/README.md`).
+
 The details and examples: each API's Swagger (`/api/docs`).
 
 ## For the app team
@@ -220,9 +280,15 @@ The details and examples: each API's Swagger (`/api/docs`).
   shows a size picker from `variants` (tapping one loads its own `GET /shop/products/{id}`), the photos carousel from
   `photos`, the brand and unit, the warning and a "Safety data sheet" link, and keeps the quantity stepper to
   `maxPerOrder` and the stock.
-- Later: the order's new steps and the live map (deliveries 4, 5);
-  in the Team app, the driver's steps, the camera-only delivery photo and the position while a delivery is out
-  (background location: Google Play's declaration and prominent disclosure, Apple's "Always" reason, the Privacy policy).
+- Delivery 4, the customer app: the order's timeline from `stages` (and `stageLabel`); while it's under way the live
+  map from `live` (the driver's pin, km and minutes left) and a Call button from `driver.phone`; a failed delivery's
+  note from `failed.reasonText`. Connect to the live service (`GET /shop/live`) on the order and tracking screens;
+  without it ask `GET /shop/orders/{id}/track` every 10 seconds.
+- Delivery 4, the Team app: the shop's steps for owners and managers (Accept, Reject, Ready for pickup, the driver from
+  `candidates`), the driver's steps (Picked up, On the way, Arrived, the camera-only delivery photo, Delivered, Failed
+  with `failReasons`); while a delivery is under way, the phone's position every 5 seconds (`POST /staff/position`,
+  also in the background: Google Play's location declaration and prominent disclosure, Apple's "Always" reason, the
+  Privacy policy).
 
 ## For the design team
 
@@ -232,9 +298,11 @@ discount and fee lines, checkout's "Arriving in 20–40 mins", the closed and em
 time. Team app: the driver's steps and the camera screen. Dashboards: already in place for delivery 1 (Shops: Status,
 Branches; company Shop: status banner, Branches), delivery 2 (Products & stock: Import, the product's brand, unit, SKU,
 barcode, warnings, safety data sheet and limit, its sizes, more photos, each branch's stock; the team's Review and its
-tabs To review and Hidden by Cleany; the shop's "review new products" switch) and delivery 3 (Categories for each shop,
+tabs To review and Hidden by Cleany; the shop's "review new products" switch), delivery 3 (Categories for each shop,
 with photos, order, on/off and Cleany's hide; a branch's delivery radius; the big brand switch; the fee by distance
-and delivering now in Delivery & drivers); more screens with each delivery.
+and delivering now in Delivery & drivers) and delivery 4 (the company's Shop orders: New, Preparing, Ready for pickup,
+On the way, Done; accept, reject, ready, the driver; the timeline, a failed delivery, the delivery photo's place and
+where the driver is, live; the team's Shop orders with the same); more screens with each delivery.
 
 ## Still open
 

@@ -65,4 +65,6 @@ export const shopService = {
   cancel: ({ id, reason }) => apiFetch(`/api/v1/shop/orders/${id}/cancel`, { method: "POST", body: { reason } }),
   // A photo taken when the order was delivered (its `url`), as a Blob
   file: (url) => apiBlob(url),
+  // Cleany Mart step 4: a ticket for the live service (Socket.IO): every shop order's changes, the drivers' positions
+  live: () => apiFetch("/api/v1/shop/live"),
 };

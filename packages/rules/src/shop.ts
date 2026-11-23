@@ -207,10 +207,13 @@ export const SHOP_ORDER_STATUSES = ["placed", "confirmed", "packed", "out_for_de
 export type ShopOrderStatus = (typeof SHOP_ORDER_STATUSES)[number];
 /** The one step forward from each status (the dashboard's button) */
 export const SHOP_NEXT: Partial<Record<ShopOrderStatus, ShopOrderStatus>> = { placed: "confirmed", confirmed: "packed", packed: "out_for_delivery", out_for_delivery: "delivered" };
-/** The customer cancels until it's packed; Cleany's team until it's delivered; Cleany's company rejects it until it's packed */
+/**
+ * The customer cancels until it's ready (packed); Cleany's team until it's delivered; the shop's company rejects it until
+ * its driver picks it up (Mart step 4: a ready order too, and one whose delivery failed, back at the shop)
+ */
 export const customerCanCancel = (status: string) => status === "placed" || status === "confirmed";
 export const teamCanCancel = (status: string) => status === "placed" || status === "confirmed" || status === "packed" || status === "out_for_delivery";
-export const companyCanReject = (status: string) => status === "placed" || status === "confirmed";
+export const companyCanReject = (status: string, pickedUp = false) => status === "placed" || status === "confirmed" || (status === "packed" && !pickedUp);
 /** The Team app's tabs for Cleany's company: new (to accept), current (accepted, under way), past */
 export const SHOP_ORDER_TABS = ["new", "current", "past"] as const;
 export type ShopOrderTab = (typeof SHOP_ORDER_TABS)[number];
@@ -224,18 +227,147 @@ export function shopWindow(slot: string | null) {
 }
 
 /**
- * The delivery's steps in the Team app (its team member, or the visit's team for an order coming with a visit), each
- * optional but the last: picked up (packed then, if it wasn't), on the way (the customer tracks it; not with a visit),
- * delivered (with photos and the payment).
+ * The delivery's steps in the Team app (its driver, or the visit's team for an order coming with a visit): picked up
+ * (ready then, if the shop didn't mark it), on the way (the customer follows it on the map; not with a visit), arrived
+ * at the door (optional), the delivery photo, delivered (with the payment), or failed (with a reason: it goes back to
+ * the shop). Mart step 4: a driver's delivery needs its photo first (`needsPhoto`); the visit's team needs none.
  */
-export function deliverySteps(o: { status: string; deliveryType: string; pickedUp: boolean }) {
+export function deliverySteps(o: { status: string; deliveryType: string; pickedUp: boolean; arrived?: boolean; photos?: number }) {
   const before = o.status === "confirmed" || o.status === "packed";
+  const visit = o.deliveryType === "visit";
+  const underWay = o.status === "out_for_delivery" || (o.status === "packed" && o.pickedUp);
   return {
     pickUp: before && !o.pickedUp,
-    onTheWay: before && o.deliveryType !== "visit",
+    onTheWay: before && !visit,
+    arrive: o.status === "out_for_delivery" && !visit && !o.arrived,
+    photo: underWay && !visit,
     deliver: before || o.status === "out_for_delivery",
+    fail: underWay && !visit,
+    /** Delivered is refused until the delivery photo is up (PHOTO_REQUIRED) */
+    needsPhoto: !visit && !(o.photos ?? 0),
   };
 }
+
+// ---------------------------------------------------------------- the order's stages (Mart step 4)
+
+/**
+ * The finer steps the apps show, by who does them: the shop accepts (or rejects), marks it ready for pickup and gives it
+ * to a driver; the driver picks it up, is on the way, arrives (optional) and delivers it, or the delivery fails (it goes
+ * back to the shop, ready, with no driver). An order coming with a visit: accepted, ready, with your team, delivered.
+ * `status` stays as before for the apps already in use; `stage` is the finer one.
+ */
+export const ORDER_STAGES = ["new", "accepted", "ready", "driver_assigned", "picked_up", "on_the_way", "arrived", "with_team", "delivered", "failed", "rejected", "cancelled"] as const;
+export type OrderStage = (typeof ORDER_STAGES)[number];
+
+export const STAGE_TEXT: Record<OrderStage, { en: string; ar: string }> = {
+  new: { en: "Order placed", ar: "تم تقديم الطلب" },
+  accepted: { en: "Accepted", ar: "تم قبول الطلب" },
+  ready: { en: "Ready for pickup", ar: "جاهز للاستلام" },
+  driver_assigned: { en: "Driver assigned", ar: "تم تعيين السائق" },
+  picked_up: { en: "Picked up", ar: "استلمه السائق" },
+  on_the_way: { en: "On the way", ar: "في الطريق" },
+  arrived: { en: "Driver at your door", ar: "السائق عند بابك" },
+  with_team: { en: "With your team", ar: "مع فريقك" },
+  delivered: { en: "Delivered", ar: "تم التوصيل" },
+  failed: { en: "Delivery failed", ar: "تعذّر التوصيل" },
+  rejected: { en: "Rejected by the shop", ar: "رفض المتجر الطلب" },
+  cancelled: { en: "Cancelled", ar: "تم الإلغاء" },
+};
+
+export interface StageInput {
+  status: string;
+  deliveryType: string;
+  /** customer · admin · company · system (who cancelled it) */
+  cancelledBy?: string | null;
+  /** A driver has it now (the Team app's team member, or the dashboard's driver) */
+  hasDriver: boolean;
+  times: {
+    placed: string | null;
+    accepted: string | null;
+    /** Ready for pickup (packed) */
+    packed: string | null;
+    assigned?: string | null;
+    pickedUp: string | null;
+    out: string | null;
+    arrived?: string | null;
+    delivered: string | null;
+    failed?: string | null;
+    cancelled: string | null;
+  };
+}
+
+const STATUS_RANK: Record<string, number> = { placed: 0, confirmed: 1, packed: 2, out_for_delivery: 5, delivered: 8 };
+
+/** The order's finer step now */
+export function orderStage(o: StageInput): OrderStage {
+  if (o.status === "cancelled") return o.cancelledBy === "company" ? "rejected" : "cancelled";
+  if (o.status === "delivered") return "delivered";
+  const visit = o.deliveryType === "visit";
+  if (o.status === "out_for_delivery") return visit ? "with_team" : o.times.arrived ? "arrived" : "on_the_way";
+  if (o.times.pickedUp && !visit) return "picked_up";
+  // Back at the shop after a failed delivery, until it's given to a driver again
+  if (o.times.failed && !o.hasDriver && o.status === "packed") return "failed";
+  if (o.hasDriver && !visit) return "driver_assigned";
+  if (o.status === "packed") return "ready";
+  if (o.status === "confirmed") return "accepted";
+  return "new";
+}
+
+/**
+ * The order's timeline: each stage with its time (null when it wasn't recorded, e.g. before step 4), `done` and the
+ * `current` one. Arrived shows once it happened; a failed delivery or the end (rejected, cancelled) comes last.
+ */
+export function orderStages(o: StageInput) {
+  const visit = o.deliveryType === "visit";
+  const stage = orderStage(o);
+  const at: Partial<Record<OrderStage, string | null>> = {
+    new: o.times.placed,
+    accepted: o.times.accepted,
+    ready: o.times.packed,
+    driver_assigned: o.hasDriver ? (o.times.assigned ?? null) : null,
+    picked_up: o.times.pickedUp,
+    on_the_way: o.times.out,
+    arrived: o.times.arrived ?? null,
+    with_team: o.times.out,
+    delivered: o.times.delivered,
+  };
+  const keys: OrderStage[] = visit
+    ? ["new", "accepted", "ready", "with_team", "delivered"]
+    : ["new", "accepted", "ready", "driver_assigned", "picked_up", "on_the_way", ...(o.times.arrived ? (["arrived"] as const) : []), "delivered"];
+  // A later status means the steps before it were done, even without their time
+  const rank = STATUS_RANK[o.status] ?? 0;
+  const implied: Partial<Record<OrderStage, number>> = { new: 0, accepted: 1, ready: 2, driver_assigned: 5, picked_up: 5, on_the_way: 5, with_team: 5, arrived: 9, delivered: 8 };
+  const isDone = (k: OrderStage) => k === "new" || Boolean(at[k]) || (o.status !== "cancelled" && rank >= (implied[k] ?? 99));
+  const item = (k: OrderStage, done: boolean, when: string | null) => ({ key: k, label: STAGE_TEXT[k], at: when, done, current: k === stage });
+  if (stage === "rejected" || stage === "cancelled") {
+    return [...keys.filter((k) => k === "new" || at[k]).map((k) => item(k, true, at[k] ?? null)), item(stage, true, o.times.cancelled)];
+  }
+  if (stage === "failed") return [...keys.filter((k) => isDone(k) && k !== "driver_assigned" && k !== "picked_up").map((k) => item(k, true, at[k] ?? null)), item("failed", true, o.times.failed ?? null)];
+  return keys.map((k) => item(k, isDone(k), at[k] ?? null));
+}
+
+/** Why a delivery failed (the driver's choice; `other` needs their words) */
+export const FAIL_REASONS = ["no_answer", "wrong_address", "refused", "no_access", "other"] as const;
+export type FailReason = (typeof FAIL_REASONS)[number];
+export const FAIL_REASON_TEXT: Record<FailReason, { en: string; ar: string }> = {
+  no_answer: { en: "The customer didn't answer", ar: "لم يرد العميل" },
+  wrong_address: { en: "The address is wrong or incomplete", ar: "العنوان خاطئ أو غير مكتمل" },
+  refused: { en: "The customer refused the order", ar: "رفض العميل الطلب" },
+  no_access: { en: "The driver couldn't reach the address", ar: "تعذّر على السائق الوصول إلى العنوان" },
+  other: { en: "Another reason", ar: "سبب آخر" },
+};
+
+// ---------------------------------------------------------------- the driver's position (Mart step 4)
+
+/** The Team app sends its position about this often (seconds) while a delivery is under way */
+export const POSITION_EVERY_SECONDS = 5;
+/** A position older than this isn't shown as live (minutes) */
+export const POSITION_FRESH_MINUTES = 10;
+/** At the door: parking and handing it over (minutes) */
+export const LIVE_DOOR_MINUTES = 2;
+
+/** Minutes until it arrives, from the driver's distance to the address (the drive at DRIVE_KMH, then the door) */
+export const liveArrival = (km: number) => Math.max(1, Math.ceil((Math.max(0, km) / DRIVE_KMH) * 60) + LIVE_DOOR_MINUTES);
 
 /** Its receipt: once it's delivered, or paid online (and not cancelled) */
 export const shopReceiptReady = (status: string, paymentStatus: string) => status === "delivered" || (paymentStatus === "paid" && status !== "cancelled");
@@ -349,12 +481,22 @@ export function windowLabel(day: string, slot: string | null) {
   };
 }
 
-export const SHOP_NOTICE_KINDS = ["shop_placed", "shop_accepted", "shop_packed", "shop_out", "shop_delivered", "shop_cancelled", "shop_moved"] as const;
+/**
+ * The customer's notices (Mart step 4: accepted, on its way and delivered; also cancelled or rejected, a failed
+ * delivery and a moved one; `shop_packed` isn't sent any more, older ones stay in the bell)
+ */
+export const SHOP_NOTICE_KINDS = ["shop_placed", "shop_accepted", "shop_packed", "shop_out", "shop_delivered", "shop_cancelled", "shop_moved", "shop_failed"] as const;
 
 /** The customer's notification at each step of a shop order */
-export function shopNotice(kind: (typeof SHOP_NOTICE_KINDS)[number], v: { ref: string; when?: { en: string; ar: string }; visit?: boolean; refund?: boolean; reason?: string | null }) {
+export function shopNotice(kind: (typeof SHOP_NOTICE_KINDS)[number], v: { ref: string; when?: { en: string; ar: string }; visit?: boolean; refund?: boolean; reason?: string | null; why?: { en: string; ar: string } }) {
   const w = v.when ?? { en: "", ar: "" };
   switch (kind) {
+    case "shop_failed":
+      return {
+        kind,
+        title: { en: "We couldn't deliver your order", ar: "تعذّر توصيل طلبك" },
+        body: { en: `${v.ref}: ${v.why?.en ?? "the delivery failed"}. The shop will contact you.`, ar: `${v.ref}: ${v.why?.ar ?? "تعذّر التوصيل"}. سيتواصل معك المتجر.` },
+      };
     case "shop_placed":
       return { kind, title: { en: "Order placed", ar: "تم تقديم طلبك" }, body: v.visit ? { en: `${v.ref}: your team brings it on your next visit.`, ar: `${v.ref}: يحضره فريقك في زيارتك القادمة.` } : { en: `${v.ref}: delivery ${w.en}.`, ar: `${v.ref}: التوصيل ${w.ar}.` } };
     case "shop_accepted":

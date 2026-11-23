@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { AlertCircle, ShoppingBag } from "lucide-react";
@@ -21,14 +21,16 @@ import { Table, Td, Th } from "@/components/ui/table";
 import { useErrorMessage } from "@/hooks/use-error-message";
 import { cn } from "@/lib/cn";
 import { shopService } from "@/services/shop.service";
+import { FailedNote, Info, LiveDriver, PrivatePhoto, ProofNote, StageBadge, Stages, useEventNote, useLiveOrders } from "./order-parts";
 
 // Cleany Shop -> Shop orders: by delivery day and time, the waiting ones soonest first. Each order moves on one step at
 // a time: accepted → packed → out for delivery (with a driver; an order coming with a visit goes with the team; one
 // given to a team member in the Team app goes with them) → delivered (paid on delivery: collected). Cancelling puts the
-// stock back and refunds an online payment. The customer is told at each step.
+// stock back and refunds an online payment. The customer is told when it's accepted, on its way and delivered. Cleany
+// Mart step 4: each order's stage and timeline, a failed delivery, the delivery photo's place and (live service) where
+// its driver is; the list and the open order follow the changes as they happen.
 
 const TABS = ["to_accept", "to_pack", "to_send", "out", "delivered", "cancelled", "all"];
-const STATUS_TONE = { placed: "warning", confirmed: "brand", packed: "warning", out_for_delivery: "warning", delivered: "success", cancelled: "neutral" };
 const pick = (locale, en, ar) => (locale === "ar" ? ar || en : en);
 
 export function ShopOrdersView() {
@@ -48,6 +50,7 @@ export function ShopOrdersView() {
   const [pageSize, setPageSize] = useState(20);
   const [open, setOpen] = useState(null);
   const query = { tab, store, day, slot, q: q.trim(), page, pageSize };
+  const live = useLiveOrders(shopService.live, (m) => [["shop", "orders"], ["shop", "order", m.id]]);
   const { data, isPending, isError, error, refetch } = useQuery({ queryKey: ["shop", "orders", query], queryFn: () => shopService.orders(query), placeholderData: keepPreviousData, refetchInterval: 60_000 });
   const money = (n) => format.number(n, { style: "currency", currency: "QAR" });
   const reset = (fn) => (e) => (fn(e.target.value), setPage(1));
@@ -138,9 +141,7 @@ export function ShopOrdersView() {
                       <p className="text-muted text-[12px]">{t(`payStatus.${o.payment.status}`)}</p>
                     </Td>
                     <Td>
-                      <Badge tone={STATUS_TONE[o.status]} dot>
-                        {t(`statuses.${o.status}`)}
-                      </Badge>
+                      <StageBadge stage={o.stage} />
                     </Td>
                   </tr>
                 ))}
@@ -150,18 +151,19 @@ export function ShopOrdersView() {
           </>
         )}
       </Panel>
-      {open && <OrderDialog id={open} onClose={() => setOpen(null)} />}
+      {open && <OrderDialog id={open} onClose={() => setOpen(null)} live={live} />}
     </>
   );
 }
 
-function OrderDialog({ id, onClose }) {
+function OrderDialog({ id, onClose, live }) {
   const t = useTranslations("shop.orders");
   const tc = useTranslations("common");
   const locale = useLocale();
   const format = useFormatter();
   const errorMessage = useErrorMessage();
   const queryClient = useQueryClient();
+  const noteOf = useEventNote();
   const { data: o, isPending, isError, error } = useQuery({ queryKey: ["shop", "order", id], queryFn: () => shopService.order(id) });
   // Sending it out needs a driver, unless it goes with a visit's team or with its team member (given in the Team app)
   const needsDriver = o?.next === "out_for_delivery" && o?.delivery.type !== "visit" && !o?.staff;
@@ -199,9 +201,7 @@ function OrderDialog({ id, onClose }) {
       ) : (
         <div className="flex flex-col gap-5">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone={STATUS_TONE[o.status]} dot>
-              {t(`statuses.${o.status}`)}
-            </Badge>
+            <StageBadge stage={o.stage} />
             <span className="text-muted text-[13px]">{t("placedAt", { when: when(o.createdAt) })}</span>
             {o.store.key !== "cleany" && (
               <Badge tone="brand">
@@ -210,6 +210,10 @@ function OrderDialog({ id, onClose }) {
               </Badge>
             )}
           </div>
+
+          <Stages stages={o.stages} />
+          <FailedNote failed={o.failed} hint={false} />
+          <LiveDriver live={live.positions[o.id] ?? o.live} connected={live.connected} />
 
           <div className="grid gap-4 md:grid-cols-3">
             <Info title={t("customer")}>
@@ -297,9 +301,10 @@ function OrderDialog({ id, onClose }) {
               <h3 className="text-ink mb-2 text-[13px] font-semibold">{t("deliveryPhotos")}</h3>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {o.deliveryPhotos.map((f, i) => (
-                  <PrivatePhoto key={f.id} file={f} label={t("deliveryPhoto", { n: i + 1 })} />
+                  <PrivatePhoto key={f.id} file={f} label={t("deliveryPhoto", { n: i + 1 })} load={shopService.file} />
                 ))}
               </div>
+              <ProofNote proof={o.proof} />
             </div>
           )}
 
@@ -371,7 +376,7 @@ function OrderDialog({ id, onClose }) {
                     ) : e.by.type !== "admin" ? (
                       <span className="text-muted"> · {t(`actors.${e.by.type}`)}</span>
                     ) : null}
-                    {e.note && <span className="text-muted block">{e.note}</span>}
+                    {noteOf(e) && <span className="text-muted block">{noteOf(e)}</span>}
                   </span>
                 </li>
               ))}
@@ -380,46 +385,5 @@ function OrderDialog({ id, onClose }) {
         </div>
       )}
     </Dialog>
-  );
-}
-
-/** A private photo (signed-in download), shown when loaded; opens full size */
-function PrivatePhoto({ file, label }) {
-  const [src, setSrc] = useState(null);
-  useEffect(() => {
-    let alive = true;
-    let objectUrl = null;
-    shopService
-      .file(file.url)
-      .then((blob) => {
-        objectUrl = URL.createObjectURL(blob);
-        if (alive) setSrc(objectUrl);
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [file.url]);
-  if (!src)
-    return (
-      <div className="bg-paper grid h-28 place-items-center rounded-xl">
-        <Spinner />
-      </div>
-    );
-  return (
-    <a href={src} target="_blank" rel="noreferrer" className="border-line block overflow-hidden rounded-xl border">
-      {/* eslint-disable-next-line @next/next/no-img-element -- a private photo from an object URL */}
-      <img src={src} alt={label} className="h-28 w-full object-cover" />
-    </a>
-  );
-}
-
-function Info({ title, children }) {
-  return (
-    <div className="border-line text-muted flex flex-col gap-0.5 rounded-xl border p-3 text-[13px]">
-      <h3 className="text-ink mb-1 text-[12px] font-semibold tracking-wide uppercase">{title}</h3>
-      {children}
-    </div>
   );
 }

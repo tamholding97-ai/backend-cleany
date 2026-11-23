@@ -23,6 +23,7 @@ import { acceptInviteBody, forgotBody, loginBody, refreshBody, resetBody } from 
 import { replyBody } from "@/modules/partner/reviews";
 import { assignBody as shopAssignBody, rejectBody as shopRejectBody } from "@/modules/shop/orders";
 import { createBody as productCreateBody, patchBody as productPatchBody, stockBody as productStockBody } from "@/modules/shop/products";
+import { failedBody, positionBody } from "@/modules/staff/deliveries";
 import { issueBody, loginBody as staffLoginBody, passwordBody as staffPasswordBody, refreshBody as staffRefreshBody } from "@/modules/staff/staff";
 
 /** The bodies whose schema is the server's own rules (every limit: maxLength, minimum, maximum, patterns) */
@@ -57,6 +58,8 @@ const RULES: Record<string, ZodTypeAny> = {
   "post /api/v1/staff/jobs/{id}/issue": issueBody,
   "post /api/v1/shop/orders/{id}/reject": shopRejectBody,
   "post /api/v1/shop/orders/{id}/assign": shopAssignBody,
+  "post /api/v1/staff/deliveries/{id}/failed": failedBody,
+  "post /api/v1/staff/position": positionBody,
   "post /api/v1/shop/branches": branchCreateBody,
   "patch /api/v1/shop/branches/{id}": branchPatchBody,
   "post /api/v1/shop/categories": categoryCreateBody,
@@ -268,12 +271,27 @@ const APPLICATION_EXAMPLE = {
 
 // Cleany Shop's orders as Cleany's company sees them in the Team app: a row of GET /shop/orders, and one order (GET
 // /shop/orders/{id} and every step). `driver` is the team member delivering it.
+// Cleany Mart step 4: an order's stages (the timeline by who does each step), labels in both languages
+const STAGES_EXAMPLE = [
+  { key: "new", label: { en: "Order placed", ar: "تم تقديم الطلب" }, at: "…", done: true, current: false },
+  { key: "accepted", label: { en: "Accepted", ar: "تم قبول الطلب" }, at: "…", done: true, current: false },
+  { key: "ready", label: { en: "Ready for pickup", ar: "جاهز للاستلام" }, at: "…", done: true, current: false },
+  { key: "driver_assigned", label: { en: "Driver assigned", ar: "تم تعيين السائق" }, at: "…", done: true, current: true },
+  { key: "picked_up", label: { en: "Picked up", ar: "استلمه السائق" }, at: null, done: false, current: false },
+  { key: "on_the_way", label: { en: "On the way", ar: "في الطريق" }, at: null, done: false, current: false },
+  { key: "delivered", label: { en: "Delivered", ar: "تم التوصيل" }, at: null, done: false, current: false },
+];
+const LIVE_EXAMPLE = { position: { lat: 25.29, lng: 51.513, heading: 90, speedKmh: 28, at: "…" }, km: 2.06, etaMin: 7, eta: "…" };
+const FAILED_EXAMPLE = { at: "…", reason: "no_answer", reasonText: { en: "The customer didn't answer", ar: "لم يرد العميل" }, note: "Rang twice", count: 1, byStaffId: "…" };
+
 const SHOP_ROW_EXAMPLE = {
   id: "…",
   ref: "CS-2026-0141",
   store: { id: "cleany", nameEn: "Cleany Shop", nameAr: "متجر كليني", logo: null },
-  status: "confirmed",
+  status: "packed",
+  stage: "driver_assigned",
   tab: "current",
+  failed: null,
   customer: { name: "Aisha", phone: "+974 5555 0101" },
   area: { key: "al_sadd", nameEn: "Al Sadd", nameAr: "السد" },
   delivery: { type: "window", day: "2026-11-21", slot: "w14", label: { en: "Sat 21 Nov, 2 PM–6 PM", ar: "السبت 21 نوفمبر، 2 م–6 م" }, eta: null, distanceKm: 4.1, window: { from: "14:00", to: "18:00" }, visit: null },
@@ -303,17 +321,20 @@ const SHOP_ORDER_EXAMPLE = {
   ],
   subtotal: 101,
   fee: 10,
-  times: { placed: "…", accepted: "…", packed: null, pickedUp: null, out: null, delivered: null, cancelled: null },
+  times: { placed: "…", accepted: "…", packed: "…", assigned: "…", pickedUp: null, out: null, arrived: null, delivered: null, failed: null, cancelled: null },
+  stages: STAGES_EXAMPLE,
   cancel: null,
   orderFee: null,
   /** The photos the driver (or the visit's team) took when it was delivered */
   deliveryPhotos: [],
+  proof: null,
+  live: null,
   events: [
     { id: "1", kind: "status", status: "placed", note: null, by: { type: "customer", name: null }, at: "…" },
     { id: "2", kind: "status", status: "confirmed", note: null, by: { type: "company_user", name: "Sara" }, at: "…" },
     { id: "3", kind: "driver", status: null, note: "Rashid", by: { type: "company_user", name: "Sara" }, at: "…" },
   ],
-  can: { accept: false, reject: true, assign: true },
+  can: { accept: false, reject: true, ready: false, assign: true, collect: false },
 };
 
 // A delivery as its team member sees it in the Team app (GET /staff/deliveries/{id} and each of its steps)
@@ -321,6 +342,8 @@ const DELIVERY_EXAMPLE = {
   id: "…",
   ref: "CS-2026-0141",
   status: "out_for_delivery",
+  stage: "on_the_way",
+  stages: STAGES_EXAMPLE.map((s) => ({ ...s, done: s.key !== "delivered", current: s.key === "on_the_way", at: s.key === "delivered" ? null : "…" })),
   role: "driver",
   customer: { name: "Aisha", phone: "+974 5555 0101" },
   address: SHOP_ORDER_EXAMPLE.address,
@@ -332,9 +355,17 @@ const DELIVERY_EXAMPLE = {
   fee: 10,
   total: 111,
   payment: { method: "cash", status: "due" },
-  times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null },
+  times: { placed: "…", accepted: "…", packed: "…", assigned: "…", pickedUp: "…", out: "…", arrived: null, delivered: null, failed: null, cancelled: null },
   deliveryPhotos: [],
-  can: { pickUp: false, onTheWay: false, deliver: true },
+  failed: null,
+  can: { pickUp: false, onTheWay: false, arrive: true, photo: true, deliver: true, fail: true, needsPhoto: true, collect: false },
+  failReasons: [
+    { key: "no_answer", name: { en: "The customer didn't answer", ar: "لم يرد العميل" }, noteRequired: false },
+    { key: "wrong_address", name: { en: "The address is wrong or incomplete", ar: "العنوان خاطئ أو غير مكتمل" }, noteRequired: false },
+    { key: "refused", name: { en: "The customer refused the order", ar: "رفض العميل الطلب" }, noteRequired: false },
+    { key: "no_access", name: { en: "The driver couldn't reach the address", ar: "تعذّر على السائق الوصول إلى العنوان" }, noteRequired: false },
+    { key: "other", name: { en: "Another reason", ar: "سبب آخر" }, noteRequired: true },
+  ],
 };
 
 const ROUTES: RouteDoc[] = [
@@ -1315,7 +1346,7 @@ const ROUTES: RouteDoc[] = [
   {"method":"get","path":"/api/v1/staff/schedule","tag":"Team app: employees","access":"staff","summary":"The member's own days: shift (or off) and their jobs and site visits, in order","description":"Query: `from` (YYYY-MM-DD, default today in Qatar), `days` (1–31, default 7).","query":["from","days"],"example":{"from":"2026-11-12","today":"2026-11-12","open":[],"days":[{"day":"2026-11-12","shift":{"from":"08:00","to":"17:00"},"items":[{"kind":"job","bookingId":"…","ref":"CLN-40012","status":"assigned","start":"…","end":"…"}]}]}},
   {"method":"get","path":"/api/v1/staff/jobs/{id}","tag":"Team app: employees","access":"staff","summary":"One of the member's jobs (the booking id): the visit, customer, address, services, payment, the customer's photos and videos, and the steps open to them","description":"`role`: `work` (assigned to the job) or `site_visit` (the inspection before a quotation). No order fee, no customer email and no internal timeline. `order.answers`: the booking form's answers; `files`: the customer's photos and videos (GET each `url` with the member's token). `can.start` is true from `assigned`: On the way and Arrived are optional. A site visit (`role: site_visit`): `can.inspect`, then `can.sendFinal` (the final quotation, with `quoteRules` for its preview). `shopOrders`: Cleany Shop orders the customer asked to come with this visit (Cleany's own visits): bring them and hand them over with GET /staff/deliveries/{id} and its steps (`can` once Cleany's company accepted them). Another job answers ORDER_NOT_FOUND.","example":JOB_EXAMPLE,"errors":[["ORDER_NOT_FOUND","Not one of the member's jobs"]]},
   {"method":"get","path":"/api/v1/staff/jobs/{id}/files/{fileId}","tag":"Team app: employees","access":"staff","summary":"One of the customer's photos or videos on the member's job","description":FILE_TEXT,"file":true,"errors":[["ORDER_NOT_FOUND","Not one of the member's jobs"],["FILE_NOT_FOUND","Not this job's"]]},
-  {"method":"get","path":"/api/v1/staff/jobs","tag":"Team app: employees","access":"staff","summary":"My jobs: the member's own work, site visits and Cleany Shop deliveries, Active (soonest first) or Past (latest first), with each tab's count","description":"Active: the jobs they're on that are assigned or under way, the site visits booked with them, and the deliveries given to them (`kind: delivery`: `shopOrderId` opens it, GET /staff/deliveries/{id}; `bookingId` is null; `start` and `end` are the delivery time; `delivery { store, type, itemCount, total, payment, window }` (`store { id, nameEn, nameAr }`: the shop to pick it up from; `type`: window · standard), `customer.phone` to call (the order's contact number, else the customer's; null on other rows); no `category` or `services`). Past: the jobs done, the visits inspected and the orders delivered. A job taken off them, moved or cancelled leaves the list (their notices say so); so does a delivery. A job's `shopOrders`: how many Cleany Shop orders come with the visit, still to hand over (they're on the job, not separate rows). `startOpensAt`: when the app shows Start (an hour before the arrival time). `money` (a job): `{ total, collected, balance }`; a job done with cash still owed is in **Past** with `balance` above 0 (POST /staff/jobs/{id}/payment still records it). `createdAt`: when the order was made; `doneAt`: when the job was done, or the visit inspected or the order delivered. Query: `tab` (active · past), `page`, `pageSize` (20, up to 100).","query":["tab","page","pageSize"],"example":{"items":[{"bookingId":"…","shopOrderId":null,"ref":"CLN-40003","kind":"job","status":"assigned","start":"2026-11-16T10:00:00.000Z","end":"2026-11-16T14:00:00.000Z","startOpensAt":"2026-11-16T09:00:00.000Z","doneAt":null,"createdAt":"2026-11-14T08:12:00.000Z","money":{"total":141,"collected":0,"balance":141},"category":{"key":"residential_cleaning","nameEn":"Residential Cleaning","nameAr":"تنظيف المنازل"},"services":[{"typeKey":"res_regular","nameEn":"Regular home cleaning","nameAr":"تنظيف منزلي دوري"}],"customer":{"name":"Mariam Al Thani"},"area":{"key":"the_pearl","nameEn":"The Pearl","nameAr":"اللؤلؤة"},"address":{"zone":"66","street":"Porto Arabia Drive","building":"12","buildingName":"Tower 12","unit":"1504","floor":"15"},"shopOrders":0,"delivery":null},{"bookingId":null,"shopOrderId":"…","ref":"CS-2026-0141","kind":"delivery","status":"confirmed","start":"2026-11-21T11:00:00.000Z","end":"2026-11-21T15:00:00.000Z","startOpensAt":null,"doneAt":null,"category":null,"services":[],"customer":{"name":"Aisha","phone":"+974 5512 7788"},"area":{"key":"al_sadd","nameEn":"Al Sadd","nameAr":"السد"},"address":{"zone":"38","street":"Al Sadd St","building":"12","buildingName":"","unit":"4","floor":"2"},"shopOrders":0,"delivery":{"itemCount":3,"total":111,"payment":{"method":"cash","status":"due"},"window":{"from":"14:00","to":"18:00"}}}],"counts":{"active":4,"past":12},"total":4,"page":1,"pageSize":20,"pages":1}},
+  {"method":"get","path":"/api/v1/staff/jobs","tag":"Team app: employees","access":"staff","summary":"My jobs: the member's own work, site visits and Cleany Shop deliveries, Active (soonest first) or Past (latest first), with each tab's count","description":"Active: the jobs they're on that are assigned or under way, the site visits booked with them, and the deliveries given to them (`kind: delivery`: `shopOrderId` opens it, GET /staff/deliveries/{id}; `bookingId` is null; `start` and `end` are the delivery time; `delivery { store, type, stage, itemCount, total, payment, window }` (`store { id, nameEn, nameAr }`: the shop to pick it up from; `type`: now · window · standard (now: `start` is when it was placed, `end` the end of its arrival time; `window` null); `stage`: Mart step 4's finer step: driver_assigned · picked_up · on_the_way · arrived · delivered…), `customer.phone` to call (the order's contact number, else the customer's; null on other rows); no `category` or `services`). Past: the jobs done, the visits inspected and the orders delivered. A job taken off them, moved or cancelled leaves the list (their notices say so); so does a delivery. A job's `shopOrders`: how many Cleany Shop orders come with the visit, still to hand over (they're on the job, not separate rows). `startOpensAt`: when the app shows Start (an hour before the arrival time). `money` (a job): `{ total, collected, balance }`; a job done with cash still owed is in **Past** with `balance` above 0 (POST /staff/jobs/{id}/payment still records it). `createdAt`: when the order was made; `doneAt`: when the job was done, or the visit inspected or the order delivered. Query: `tab` (active · past), `page`, `pageSize` (20, up to 100).","query":["tab","page","pageSize"],"example":{"items":[{"bookingId":"…","shopOrderId":null,"ref":"CLN-40003","kind":"job","status":"assigned","start":"2026-11-16T10:00:00.000Z","end":"2026-11-16T14:00:00.000Z","startOpensAt":"2026-11-16T09:00:00.000Z","doneAt":null,"createdAt":"2026-11-14T08:12:00.000Z","money":{"total":141,"collected":0,"balance":141},"category":{"key":"residential_cleaning","nameEn":"Residential Cleaning","nameAr":"تنظيف المنازل"},"services":[{"typeKey":"res_regular","nameEn":"Regular home cleaning","nameAr":"تنظيف منزلي دوري"}],"customer":{"name":"Mariam Al Thani"},"area":{"key":"the_pearl","nameEn":"The Pearl","nameAr":"اللؤلؤة"},"address":{"zone":"66","street":"Porto Arabia Drive","building":"12","buildingName":"Tower 12","unit":"1504","floor":"15"},"shopOrders":0,"delivery":null},{"bookingId":null,"shopOrderId":"…","ref":"CS-2026-0141","kind":"delivery","status":"confirmed","start":"2026-11-21T11:00:00.000Z","end":"2026-11-21T15:00:00.000Z","startOpensAt":null,"doneAt":null,"category":null,"services":[],"customer":{"name":"Aisha","phone":"+974 5512 7788"},"area":{"key":"al_sadd","nameEn":"Al Sadd","nameAr":"السد"},"address":{"zone":"38","street":"Al Sadd St","building":"12","buildingName":"","unit":"4","floor":"2"},"shopOrders":0,"delivery":{"store":{"id":"sidra-mart","nameEn":"Sidra Mart","nameAr":"سدرة مارت"},"type":"window","stage":"driver_assigned","itemCount":3,"total":111,"payment":{"method":"cash","status":"due"},"window":{"from":"14:00","to":"18:00"}}}],"counts":{"active":4,"past":12},"total":4,"page":1,"pageSize":20,"pages":1}},
   {"method":"get","path":"/api/v1/staff/notices","tag":"Team app: employees","access":"staff","summary":"The member's own notices (their bell), newest first","description":"`kind`: `job_assigned` (a job given to them; `data.start`), `job_removed` (the office gave it to someone else), `job_moved` (the customer moved it: the office sets the new time and team), `job_cancelled` (it won't go ahead), `visit_assigned` / `visit_moved` (a site visit with them; `data.start`), `quote_accepted` / `quote_declined` (the customer's answer to their quotation). `data.bookingId` opens the job (GET /staff/jobs/{id}); `data.ref` is its reference. Cleany's own team, Cleany Shop's deliveries (`data.shopOrderId`, `data.day`, `data.slot`): `delivery_assigned` (a delivery given to them), `delivery_removed` (given to someone else), `delivery_cancelled` (it won't go out). Texts in `Accept-Language`. Query: `limit` (30, up to 100), `before` (a `createdAt`, for the next page).","query":["limit","before"],"example":{"notices":[{"id":"…","kind":"job_assigned","title":"New job","body":"CLN-40003, Mon 16 Nov, 13:00: you're on the team.","data":{"bookingId":"…","ref":"CLN-40003","start":"2026-11-16T10:00:00.000Z"},"read":false,"createdAt":"…"}],"unread":1,"more":false}},
   {"method":"post","path":"/api/v1/staff/notices/{id}/read","tag":"Team app: employees","access":"staff","summary":"Mark one of the member's notices read (the push they tapped: its `noticeId`); answers the unread count left","example":{"id":"…","unread":2},"errors":[["NOTICE_NOT_FOUND","Not the member's notice"]]},
   {"method":"post","path":"/api/v1/staff/notices/read-all","tag":"Team app: employees","access":"staff","summary":"Mark all the member's notices read","example":{"unread":0}},
@@ -1364,17 +1395,18 @@ const ROUTES: RouteDoc[] = [
     path: "/api/v1/shop/orders",
     tag: "Shop: orders",
     access: "shop",
-    summary: "The company's shop orders: new (waiting to be accepted) · current (accepted, packed or on the way) · past (delivered or cancelled), with each tab's count",
+    summary: "The company's shop orders: new (waiting to be accepted) · current (accepted, ready or on the way; inside it preparing, ready, out) · past (delivered or cancelled), with each tab's count",
     description:
       "The orders of the company's own shops only (GET /me → `company.stores`); each row's `store { id, nameEn, nameAr, logo }` says which shop the items come from. " +
-      "Query: `tab` (new, the default · current · past), `q` (the reference, the customer's name or phone), `day` (the delivery day, YYYY-MM-DD), `store` (one of its shops), `page`, `pageSize` (20, up to 50). " +
+      "Query: `tab` (new, the default · current · past; Mart step 4, inside current: preparing (accepted) · ready (for pickup, a failed delivery back at the shop too) · out (picked up or on the way)), `q` (the reference, the customer's name or phone), `day` (the delivery day, YYYY-MM-DD), `store` (one of its shops), `branch`, `page`, `pageSize` (20, up to 50). " +
+      "`stage` (Mart step 4): the finer step: new · accepted · ready · driver_assigned · picked_up · on_the_way · arrived · with_team · delivered · failed (back at the shop with no driver: give it to a driver again or reject it) · rejected · cancelled. `failed`: the last failed delivery (`{ at, reason, reasonText, note, count, byStaffId }`), or null. " +
       "New: the oldest first; current: the soonest delivery first; past: the latest first. `delivery.type`: `now` (Cleany Mart: as soon as possible, from the shop's nearest open " +
       "branch: `delivery.eta` { min, max }, the arrival time it was given in minutes from when it was placed; no `slot`), `window` (the day and time the customer chose), `standard` " +
       "(free, in 2–3 days: `day` and `slot` are set too) or `visit` (it comes with the customer's visit: `delivery.visit`, the visit's team brings it, no driver to choose). `delivery.distanceKm`: km from its branch (null: not known). " +
       "`delivery.slot`: w10 (10 AM–2 PM) · w14 (2–6 PM) · w18 (6–9 PM). `customer.phone`: the number to call for this order. `driver`: the team member delivering it, or null. " +
       "`status`: placed · confirmed · packed · out_for_delivery · delivered · cancelled. `payment.method`: online · card_on_delivery · cash; `payment.status`: paid · due · collected · refunded · void.",
     query: ["tab", "q", "day", "store", "page", "pageSize"],
-    example: { orders: [SHOP_ROW_EXAMPLE], counts: { new: 2, current: 5, past: 31 }, total: 5, page: 1, pageSize: 20, pages: 1 },
+    example: { orders: [SHOP_ROW_EXAMPLE], counts: { new: 2, preparing: 1, ready: 3, out: 1, current: 5, past: 31 }, total: 5, page: 1, pageSize: 20, pages: 1 },
   },
   {
     method: "get",
@@ -1387,8 +1419,10 @@ const ROUTES: RouteDoc[] = [
       "`orderFee`: Cleany's order fee taken from the company's main wallet when it accepted the order (a partner's shop: the shop's commission of the products; given back if the order is cancelled or rejected); null for Cleany's shop or before it's accepted. `can.accept` (a new order), `can.reject` (until it's packed), `can.assign` (accepted, before it's on its way; not for an order coming with a visit). `times`: when it was placed, accepted, packed, " +
       "picked up, sent out, delivered or cancelled; the driver's steps are in the Team app (GET /staff/deliveries/{id}). `deliveryPhotos`: the photos taken when it was delivered (GET each `url` " +
       "with the same token). `delivery.window`: the delivery time's hours. `cancel`: `{ at, by (customer · admin · company · system), reason }`. `events[].by.type`: customer · admin (Cleany's team) · company_user (a login of " +
-      "this company; `name`) · staff (a team member; `name`) · system.",
-    example: SHOP_ORDER_EXAMPLE,
+      "this company; `name`) · staff (a team member; `name`) · system. Mart step 4: `stage` and `stages` (the timeline by who does each step: the shop accepts, marks it ready and gives it to a driver; the driver picks it up, is on the way, arrives, delivers), " +
+      "`failed` (the last failed delivery: back at the shop, ready, with no driver), `proof` (where the delivery photo was taken: `{ lat, lng, distanceM }` from the address's pin), `live` (where its driver is now while it's under way: `{ position { lat, lng, heading, speedKmh, at }, km, etaMin, eta }`; null otherwise; live: GET /shop/live), " +
+      "`can.ready` (accepted: POST …/ready), `can.reject` (until its driver picks it up), `can.assign` (accepted, until its driver picks it up), `can.collect` (delivered, still owed).",
+    example: { ...SHOP_ORDER_EXAMPLE, live: LIVE_EXAMPLE },
     errors: [["SHOP_ORDER_NOT_FOUND", "No such order"]],
   },
   {
@@ -1397,19 +1431,29 @@ const ROUTES: RouteDoc[] = [
     tag: "Shop: orders",
     access: "shop",
     summary: "Accept a new order (placed → confirmed): the customer is told it's being prepared",
-    example: { ...SHOP_ORDER_EXAMPLE, driver: null, events: SHOP_ORDER_EXAMPLE.events.slice(0, 2), can: { accept: false, reject: true, assign: true } },
+    example: { ...SHOP_ORDER_EXAMPLE, status: "confirmed", stage: "accepted", driver: null, events: SHOP_ORDER_EXAMPLE.events.slice(0, 2), can: { accept: false, reject: true, ready: true, assign: true, collect: false } },
     errors: [["SHOP_ORDER_NOT_FOUND", "No such order"], ["WRONG_STEP", "Cancelled (accepted already: 200, the order)"]],
+  },
+  {
+    method: "post",
+    path: "/api/v1/shop/orders/{id}/ready",
+    tag: "Shop: orders",
+    access: "shop",
+    summary: "Ready for pickup (Mart step 4: accepted → packed, `stage: ready`): the customer isn't told (they are when it's accepted, on its way and delivered)",
+    description: "Optional: a driver picking it up marks it ready if the shop didn't. A ready order can still be rejected until its driver picks it up. Sent again: 200, the order as it is.",
+    example: { ...SHOP_ORDER_EXAMPLE, status: "packed", stage: "ready", driver: null, can: { accept: false, reject: true, ready: false, assign: true, collect: false } },
+    errors: [["SHOP_ORDER_NOT_FOUND", "No such order"], ["WRONG_STEP", "Not accepted yet, or cancelled"]],
   },
   {
     method: "post",
     path: "/api/v1/shop/orders/{id}/reject",
     tag: "Shop: orders",
     access: "shop",
-    summary: "Reject an order (new or accepted, until it's packed), with the reason: it's cancelled, the stock goes back, anything paid online is refunded, and the customer is told why",
+    summary: "Reject an order (new, accepted or ready, until its driver picks it up), with the reason: it's cancelled, the stock goes back, anything paid online is refunded, and the customer is told why",
     description: "`reason` (1–500 characters) is shown to the customer with the cancellation: write it for them. Its driver, if it had one, is told it won't go out.",
     body: { reason: "Sorry, this product just ran out of stock." },
     example: { ...SHOP_ORDER_EXAMPLE, status: "cancelled", tab: "past", payment: { method: "cash", status: "void" }, cancel: { at: "…", by: "company", reason: "Sorry, this product just ran out of stock." }, can: { accept: false, reject: false, assign: false } },
-    errors: [["SHOP_ORDER_NOT_FOUND", "No such order"], ["TOO_LATE", "Picked up, on its way or delivered already"], ["ALREADY_CANCELLED", "Cancelled already"]],
+    errors: [["SHOP_ORDER_NOT_FOUND", "No such order"], ["TOO_LATE", "Its driver picked it up, or it's delivered"], ["ALREADY_CANCELLED", "Cancelled already"]],
   },
   {
     method: "get",
@@ -1419,9 +1463,10 @@ const ROUTES: RouteDoc[] = [
     summary: "Who can deliver it: the company's active team members, with hints for the delivery's day and time",
     description:
       "Anyone listed can be chosen. Hints: `onShift` (works that day during the window), `jobs` (their jobs and site visits during the window), `deliveries` (the deliveries " +
-      "they already have in the window), `appLogin` (can sign in to the Team app to see the delivery), `current` (delivering it now). `employeeId`: the Team app ID (E1001; null without a login), for the search. The ones on shift come first, then the least busy.",
+      "they already have in the window), `appLogin` (can sign in to the Team app to see the delivery), `current` (delivering it now). `employeeId`: the Team app ID (E1001; null without a login), for the search. The ones on shift come first, then the least busy. " +
+      "`window.from` / `window.to`: when it goes out (a delivery now, Mart step 3: from now to the end of the arrival time it was given; `slot` null).",
     example: {
-      window: { day: "2026-11-21", slot: "w14", label: { en: "Sat 21 Nov, 2 PM–6 PM", ar: "السبت 21 نوفمبر، 2 م–6 م" } },
+      window: { day: "2026-11-21", slot: "w14", label: { en: "Sat 21 Nov, 2 PM–6 PM", ar: "السبت 21 نوفمبر، 2 م–6 م" }, from: "2026-11-21T11:00:00.000Z", to: "2026-11-21T15:00:00.000Z" },
       members: [{ id: "…", employeeId: "E1005", name: "Rashid", nameAr: "راشد", jobTitle: "Driver", phone: "+974 5550 1201", onShift: true, jobs: 0, deliveries: 2, appLogin: true, current: false }],
     },
     errors: [["SHOP_ORDER_NOT_FOUND", "No such order"], ["VISIT_DELIVERY", "It comes with the customer's visit: the visit's team brings it"]],
@@ -1431,13 +1476,13 @@ const ROUTES: RouteDoc[] = [
     path: "/api/v1/shop/orders/{id}/assign",
     tag: "Shop: orders",
     access: "shop",
-    summary: "Give the delivery to a team member (after accepting it, until it's on its way); choosing someone else takes it from the one before",
+    summary: "Give the delivery to a team member (after accepting it, until they pick it up; a delivery now too); choosing someone else takes it from the one before",
     description: "The team member gets `delivery_assigned` in the Team app (GET /staff/notices, and a push); the one it was taken from gets `delivery_removed`.",
     body: { staffId: "…" },
     example: SHOP_ORDER_EXAMPLE,
     errors: [
       ["SHOP_ORDER_NOT_FOUND", "No such order"],
-      ["WRONG_STEP", "Not accepted yet, or on its way, delivered or cancelled"],
+      ["WRONG_STEP", "Not accepted yet, or its driver picked it up, or it's delivered or cancelled"],
       ["VISIT_DELIVERY", "It comes with the customer's visit"],
       ["STAFF_NOT_FOUND", "Not an active member of the company"],
     ],
@@ -1462,6 +1507,18 @@ const ROUTES: RouteDoc[] = [
     file: true,
     errors: [["SHOP_ORDER_NOT_FOUND", "No such order"], ["FILE_NOT_FOUND", "Not this order's"]],
   },
+  {
+    method: "get",
+    path: "/api/v1/shop/live",
+    tag: "Shop: orders",
+    access: "shop",
+    summary: "A ticket for the live service (Socket.IO, Mart step 4): hear every change of the company's shops' orders, and where their drivers are",
+    description:
+      "Connect within 2 minutes: `io(url, { path, auth: { ticket } })` (socket.io-client 4). Events: `order { id, ref, status, at }` (a new order, a step, its driver: ask GET /shop/orders/{id} or the list again) and " +
+      "`position { staffId, lat, lng, heading, speedKmh, at, orders: [{ id, km, etaMin, eta }] }` (a driver with deliveries under way). Each reconnection needs a new ticket. LIVE_OFF: the live service isn't set up; ask the list every few seconds.",
+    example: { url: "https://partner-api.cleany.qa", path: "/socket.io", ticket: "eyJ…", expiresIn: 120, rooms: ["company:…"], events: ["order", "position"] },
+    errors: [["LIVE_OFF", "The live service isn't set up here"]],
+  },
   // ---------------------------------------------------------------- the Team app: a delivery (Cleany's own team)
   {
     method: "get",
@@ -1472,7 +1529,9 @@ const ROUTES: RouteDoc[] = [
     description:
       "For the team member Cleany's company gave it to (`role: driver`; it's in their My jobs), or for the team of the visit it comes with (`role: visit_team`; it's on that visit's job). " +
       "`delivery.visit` (with a visit): `{ id, ref, status, startAt }`, as on GET /shop/orders/{id}. `customer.phone`: the number to call. `payment`: collect the total when `status` is `due` (cash or card on delivery); nothing when it's `paid` online. `delivery.window`: the delivery " +
-      "time's hours. `can`: `pickUp` (accepted or packed, not picked up yet), `onTheWay` (not with a visit), `deliver`; each optional but the last. Anyone else gets SHOP_ORDER_NOT_FOUND.",
+      "time's hours. `can`: `pickUp` (accepted or ready, not picked up yet), `onTheWay` (not with a visit), `arrive` (on the way: at the door, optional), `photo` (picked up: the delivery photo), `deliver` (needs the photo first: `needsPhoto`; not for the visit's team), `fail` (picked up or on the way: it couldn't be delivered), `collect`. " +
+      "Mart step 4: `stage`, `stages` (the timeline), `failed` (the last failed delivery), `failReasons` (the choices for POST …/failed). `role: was_driver`: it failed with this member (back at the shop): they can read it for 15 minutes, no step is open. Anyone else gets SHOP_ORDER_NOT_FOUND. " +
+      "While a delivery is under way (picked up until delivered) the app sends where it is: POST /staff/position about every 5 seconds.",
     example: DELIVERY_EXAMPLE,
     errors: [["SHOP_ORDER_NOT_FOUND", "Not the member's delivery"]],
   },
@@ -1481,8 +1540,8 @@ const ROUTES: RouteDoc[] = [
     path: "/api/v1/staff/deliveries/{id}/picked-up",
     tag: "Team app: employees",
     access: "staff",
-    summary: "Picked up from Cleany: packed, if it wasn't (the customer is told)",
-    example: { ...DELIVERY_EXAMPLE, status: "packed", can: { pickUp: false, onTheWay: true, deliver: true } },
+    summary: "Picked up from the shop: ready, if the shop didn't mark it (Mart step 4: the customer isn't told; start sending POST /staff/position)",
+    example: { ...DELIVERY_EXAMPLE, status: "packed", stage: "picked_up", can: { pickUp: false, onTheWay: true, arrive: false, photo: true, deliver: true, fail: true, needsPhoto: true, collect: false } },
     errors: [["WRONG_STEP", "Not accepted yet, or cancelled (picked up already: 200, the delivery)"], ["SHOP_ORDER_NOT_FOUND", "Not the member's delivery"]],
   },
   {
@@ -1490,26 +1549,68 @@ const ROUTES: RouteDoc[] = [
     path: "/api/v1/staff/deliveries/{id}/on-the-way",
     tag: "Team app: employees",
     access: "staff",
-    summary: "On the way: the customer is told and tracks it, with the member's name (not for an order coming with a visit)",
+    summary: "On the way: the customer is told and follows it, with the member's name and phone (not for an order coming with a visit)",
     example: DELIVERY_EXAMPLE,
     errors: [["WRONG_STEP", "With a visit, not accepted yet, or cancelled (on its way already: 200)"], ["SHOP_ORDER_NOT_FOUND", "Not the member's delivery"]],
+  },
+  {
+    method: "post",
+    path: "/api/v1/staff/deliveries/{id}/arrived",
+    tag: "Team app: employees",
+    access: "staff",
+    summary: "At the customer's door (Mart step 4, optional): `stage: arrived`, the customer's app shows it",
+    example: { ...DELIVERY_EXAMPLE, stage: "arrived", can: { ...DELIVERY_EXAMPLE.can, arrive: false } },
+    errors: [["WRONG_STEP", "Not on its way, or with a visit (arrived already: 200)"], ["SHOP_ORDER_NOT_FOUND", "Not the member's delivery"]],
+  },
+  {
+    method: "post",
+    path: "/api/v1/staff/deliveries/{id}/photo",
+    tag: "Team app: employees",
+    access: "staff",
+    summary: "The delivery photo (Mart step 4: needed before delivered): multipart/form-data with 1–4 `photos`, and `lat`, `lng` where the phone is",
+    description:
+      "Open the camera only (the server can't tell a camera photo from a gallery one). `lat` / `lng` (optional): where the phone is; without them the member's last position (from the last 2 minutes) is used. " +
+      "The shop sees how far that is from the address's pin (`proof.distanceM` on GET /shop/orders/{id}). Up to 4 photos in all (with the ones sent with delivered).",
+    multipart: { photos: "1–4 pictures (JPG, PNG or WebP, 10 MB each; iPhone photos as JPEG)", lat: "where the phone is (optional)", lng: "where the phone is (optional)" },
+    example: { ...DELIVERY_EXAMPLE, deliveryPhotos: [{ id: "…", kind: "image", name: "door.webp", mimeType: "image/webp", sizeBytes: 96210, width: 1600, height: 1200, createdAt: "…", url: "/api/v1/staff/deliveries/…/files/…" }], can: { ...DELIVERY_EXAMPLE.can, needsPhoto: false } },
+    errors: [
+      ["PHOTO_REQUIRED", "No photo sent"],
+      ["WRONG_STEP", "Not picked up yet, delivered, cancelled, or with a visit"],
+      ["TOO_MANY_PHOTOS", "More than 4 in all"],
+      ["FILE_TOO_LARGE", "A photo over 10 MB"],
+      ["FILE_NOT_ALLOWED", "Not a JPG, PNG or WebP picture"],
+      ["SHOP_ORDER_NOT_FOUND", "Not the member's delivery"],
+    ],
+  },
+  {
+    method: "post",
+    path: "/api/v1/staff/deliveries/{id}/failed",
+    tag: "Team app: employees",
+    access: "staff",
+    summary: "The delivery failed (Mart step 4: picked up or on the way), with the reason: it goes back to the shop, ready for pickup, with no driver; the customer and the shop are told",
+    description:
+      "`reason`: no_answer · wrong_address · refused · no_access · other (`note` needed; up to 500 characters, for the shop). The order leaves the member's list (`role: was_driver` for 15 minutes); the shop gives it to a driver again or rejects it. Sent twice: 200, as it is.",
+    body: { reason: "no_answer", note: "Rang twice, no answer" },
+    example: { ...DELIVERY_EXAMPLE, status: "packed", stage: "failed", role: "was_driver", failed: FAILED_EXAMPLE, can: { pickUp: false, onTheWay: false, arrive: false, photo: false, deliver: false, fail: false, needsPhoto: true, collect: false } },
+    errors: [["WRONG_STEP", "Not picked up yet, or with a visit"], ["VALIDATION_ERROR", "No reason, or `other` without a note"], ["SHOP_ORDER_NOT_FOUND", "Not the member's delivery"]],
   },
   {
     method: "post",
     path: "/api/v1/staff/deliveries/{id}/delivered",
     tag: "Team app: employees",
     access: "staff",
-    summary: "Delivered (straight from accepted too), with up to 4 photos and the payment: the customer is told",
+    summary: "Delivered (straight from accepted too), with the payment: the customer is told; a driver's delivery needs its photo first (here or POST …/photo)",
     description:
       "No body; JSON `{ collected?, method? }`; or multipart/form-data with the same fields and `photos` (0–4 pictures, JPG, PNG or WebP, 10 MB each). Paid on delivery: `collected` " +
       "(true by default) marks the money taken; `false` leaves it owed (`payment.status: due`) and tells Cleany's company (`shop_unpaid`). `method` (`cash` · `card_on_delivery`) when " +
-      "the customer paid another way than they chose. Paid online: nothing to collect.",
+      "the customer paid another way than they chose. Paid online: nothing to collect. Mart step 4: a driver's delivery is refused without its photo (PHOTO_REQUIRED): send `photos` here, or POST …/photo first; the visit's team needs none. `lat`, `lng`: where the phone is (with the photos).",
     body: { collected: true, method: "card_on_delivery" },
-    multipart: { collected: "true (default) or false", method: "cash or card_on_delivery (optional)", photos: "0–4 pictures of the delivery (optional)" },
+    multipart: { collected: "true (default) or false", method: "cash or card_on_delivery (optional)", photos: "0–4 pictures of the delivery (needed unless sent with POST …/photo)", lat: "where the phone is (optional)", lng: "where the phone is (optional)" },
     optionalBody: true,
     example: { ...DELIVERY_EXAMPLE, status: "delivered", payment: { method: "card_on_delivery", status: "collected" }, times: { ...DELIVERY_EXAMPLE.times, delivered: "…" }, deliveryPhotos: [{ id: "…", kind: "image", name: "door.webp", mimeType: "image/webp", sizeBytes: 96210, width: 1600, height: 1200, createdAt: "…", url: "/api/v1/staff/deliveries/…/files/…" }], can: { pickUp: false, onTheWay: false, deliver: false } },
     errors: [
       ["WRONG_STEP", "Not accepted yet, or cancelled (delivered already: 200)"],
+      ["PHOTO_REQUIRED", "A driver's delivery without its photo"],
       ["SHOP_ORDER_NOT_FOUND", "Not the member's delivery"],
       ["TOO_MANY_PHOTOS", "More than 4"],
       ["FILE_TOO_LARGE", "A photo over 10 MB"],
@@ -1525,8 +1626,34 @@ const ROUTES: RouteDoc[] = [
     description: "After `/delivered { collected: false }` the order stays delivered with `payment.status: due` (the app shows what's owed); when the customer pays, send this. JSON `{ method? }` (cash, the default; card_on_delivery) or no body. Cleany's office can do it too (POST /shop/orders/{id}/payment).",
     body: { method: "cash" },
     optionalBody: true,
-    example: { ...DELIVERY_EXAMPLE, status: "delivered", payment: { method: "cash", status: "collected" }, can: { pickUp: false, onTheWay: false, deliver: false, collect: false } },
+    example: { ...DELIVERY_EXAMPLE, status: "delivered", stage: "delivered", payment: { method: "cash", status: "collected" }, can: { pickUp: false, onTheWay: false, arrive: false, photo: false, deliver: false, fail: false, needsPhoto: false, collect: false } },
     errors: [["NOT_DUE", "Nothing owed now"], ["SHOP_ORDER_NOT_FOUND", "Not the member's delivery"]],
+  },
+  {
+    method: "post",
+    path: "/api/v1/staff/position",
+    tag: "Team app: employees",
+    access: "staff",
+    summary: "Where the driver is (Mart step 4): about every `every` seconds (5) while a delivery is under way, picked up until delivered; also from the background",
+    description:
+      "`lat`, `lng` (required), `heading` (degrees from north), `speedKmh`, `accuracyM`, `at` (when the phone took it, ISO 8601, up to an hour old: send the ones taken while offline with their time). " +
+      "Kept 30 days, only while a delivery is under way: the customer of each delivery sees it (with the km and minutes left), so does the shop and Cleany's team, live (Socket.IO) and on their order pages. " +
+      "`tracking: false`: nothing is under way: stop sending until the next pickup. One every 2 seconds at most is kept (`kept: false` for a faster one).",
+    body: { lat: 25.29, lng: 51.513, heading: 90, speedKmh: 28, accuracyM: 8, at: "2026-11-23T09:01:00.000Z" },
+    example: { tracking: true, every: 5, orders: [{ id: "…", ref: "CS-2026-0141", km: 2.06, etaMin: 7 }], kept: true },
+    errors: [["VALIDATION_ERROR", "A position out of range, or `at` not in the last hour"]],
+  },
+  {
+    method: "get",
+    path: "/api/v1/staff/live",
+    tag: "Team app: employees",
+    access: "staff",
+    summary: "A ticket for the live service (Socket.IO, Mart step 4): hear when the member's deliveries change (given to them, taken off, cancelled, a step done)",
+    description:
+      "Connect within 2 minutes: `io(url, { path, auth: { ticket } })` (socket.io-client 4). Events: `order { id, ref, status, at }` (ask GET /staff/deliveries/{id} or My jobs again). " +
+      "Each reconnection needs a new ticket (pass `auth` as a function that gets one). LIVE_OFF: the live service isn't set up; check My jobs every so often.",
+    example: { url: "https://partner-api.cleany.qa", path: "/socket.io", ticket: "eyJ…", expiresIn: 120, rooms: ["staff:…"], events: ["order", "position"] },
+    errors: [["LIVE_OFF", "The live service isn't set up here"]],
   },
   { method: "get", path: "/api/v1/staff/deliveries/{id}/files/{fileId}", tag: "Team app: employees", access: "staff", summary: "A photo taken when it was delivered (image/webp, with the member's token)", file: true, errors: [["SHOP_ORDER_NOT_FOUND", "Not the member's delivery"], ["FILE_NOT_FOUND", "Not this delivery's"]] },
   // ---------------------------------------------------------------- health

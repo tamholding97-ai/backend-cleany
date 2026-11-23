@@ -1,4 +1,4 @@
-import { CalendarDays, Clock, ChartColumn, ClipboardList, FileText, KeyRound, LayoutGrid, Package, Rocket, Sparkles, Star, Store, UserCog, UsersRound, Wallet } from "lucide-react";
+import { CalendarDays, Clock, ChartColumn, ClipboardList, FileText, KeyRound, LayoutGrid, Package, Rocket, ShoppingBag, Sparkles, Star, Store, UserCog, UsersRound, Wallet } from "lucide-react";
 
 // A partner company's menu, under /company (BUILD-PLAN.md lists every page).
 // `group` -> messages company.nav.groups.<group>, `key` -> messages company.nav.items.<key>
@@ -20,6 +20,8 @@ export const COMPANY_NAV_GROUPS = [
     group: "work",
     items: [
       { key: "orders", href: "/company/orders", icon: ClipboardList },
+      // Cleany Mart step 4: its shop's orders (accept, ready for pickup, the driver), for a company that runs a shop
+      { key: "shopOrders", href: "/company/shop-orders", icon: ShoppingBag, shopOnly: true },
       { key: "schedule", href: "/company/schedule", icon: CalendarDays },
       { key: "team", href: "/company/team", icon: UsersRound },
       { key: "hours", href: "/company/hours", icon: Clock },

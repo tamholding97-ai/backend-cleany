@@ -79,5 +79,5 @@ export const CUSTOMER_NOTICE_KINDS: Record<NoticeGroup, Array<{ kind: string; da
   bookings: BOOKING_NOTICE_KINDS.map((kind) => ({ kind, data: ["bookingId", "ref"] })),
   offers: [{ kind: "admin_message", data: ["updateId (when it's about an offer or news item)"] }],
   support: [{ kind: "support_request", data: ["supportRequestId", "ref"] }],
-  shop: ["shop_placed", "shop_accepted", "shop_packed", "shop_out", "shop_delivered", "shop_cancelled", "shop_moved"].map((kind) => ({ kind, data: ["shopOrderId", "ref"] })),
+  shop: ["shop_placed", "shop_accepted", "shop_packed", "shop_out", "shop_delivered", "shop_cancelled", "shop_moved", "shop_failed"].map((kind) => ({ kind, data: ["shopOrderId", "ref"] })),
 };

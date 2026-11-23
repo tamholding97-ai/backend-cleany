@@ -10,7 +10,11 @@ import {
   deliveryLabel,
   distanceFee,
   distanceKm,
+  FAIL_REASONS,
+  liveArrival,
   nextDayWindow,
+  orderStage,
+  orderStages,
   paymentOnCancel,
   paymentOnDeliver,
   readShopSettings,
@@ -30,6 +34,8 @@ import {
 } from "../src/shop";
 
 const at = (iso: string) => new Date(iso);
+/** The steps there were before Mart step 4 */
+const three = (s: { pickUp: boolean; onTheWay: boolean; deliver: boolean }) => ({ pickUp: s.pickUp, onTheWay: s.onTheWay, deliver: s.deliver });
 
 test("shop settings: nothing saved is the defaults; bad values fall back; closed days kept tidy", () => {
   assert.deepEqual(readShopSettings(null), SHOP_DEFAULTS);
@@ -101,7 +107,9 @@ test("a new order waits to be accepted; who may cancel it when; the Team app's t
   assert.equal(SHOP_NEXT.placed, "confirmed");
   const all = ["placed", "confirmed", "packed", "out_for_delivery", "delivered", "cancelled"];
   assert.deepEqual(all.filter(customerCanCancel), ["placed", "confirmed"]);
-  assert.deepEqual(all.filter(companyCanReject), ["placed", "confirmed"]);
+  // Mart step 4: the shop rejects it until its driver picks it up (a ready order too)
+  assert.deepEqual(all.filter((s) => companyCanReject(s)), ["placed", "confirmed", "packed"]);
+  assert.equal(companyCanReject("packed", true), false);
   assert.deepEqual(all.filter(teamCanCancel), ["placed", "confirmed", "packed", "out_for_delivery"]);
   assert.deepEqual(all.map(shopOrderTab), ["new", "current", "current", "current", "past", "past"]);
   assert.equal(trackOrder({ status: "placed", deliveryType: "window", day: "2026-11-19", slot: "w14", outAt: null, deliveredAt: null }, at("2026-11-19T06:00:00Z")).phase, "waiting");
@@ -110,12 +118,12 @@ test("a new order waits to be accepted; who may cancel it when; the Team app's t
 test("the delivery's steps in the Team app, the customer's timeline and the receipt", () => {
   assert.deepEqual(shopWindow("w14"), { from: "14:00", to: "18:00" });
   assert.equal(shopWindow(null), null);
-  assert.deepEqual(deliverySteps({ status: "placed", deliveryType: "window", pickedUp: false }), { pickUp: false, onTheWay: false, deliver: false });
-  assert.deepEqual(deliverySteps({ status: "confirmed", deliveryType: "window", pickedUp: false }), { pickUp: true, onTheWay: true, deliver: true });
-  assert.deepEqual(deliverySteps({ status: "packed", deliveryType: "window", pickedUp: true }), { pickUp: false, onTheWay: true, deliver: true });
-  assert.deepEqual(deliverySteps({ status: "out_for_delivery", deliveryType: "window", pickedUp: true }), { pickUp: false, onTheWay: false, deliver: true });
-  assert.deepEqual(deliverySteps({ status: "confirmed", deliveryType: "visit", pickedUp: false }), { pickUp: true, onTheWay: false, deliver: true });
-  assert.deepEqual(deliverySteps({ status: "delivered", deliveryType: "window", pickedUp: true }), { pickUp: false, onTheWay: false, deliver: false });
+  assert.deepEqual(three(deliverySteps({ status: "placed", deliveryType: "window", pickedUp: false })), { pickUp: false, onTheWay: false, deliver: false });
+  assert.deepEqual(three(deliverySteps({ status: "confirmed", deliveryType: "window", pickedUp: false })), { pickUp: true, onTheWay: true, deliver: true });
+  assert.deepEqual(three(deliverySteps({ status: "packed", deliveryType: "window", pickedUp: true })), { pickUp: false, onTheWay: true, deliver: true });
+  assert.deepEqual(three(deliverySteps({ status: "out_for_delivery", deliveryType: "window", pickedUp: true })), { pickUp: false, onTheWay: false, deliver: true });
+  assert.deepEqual(three(deliverySteps({ status: "confirmed", deliveryType: "visit", pickedUp: false })), { pickUp: true, onTheWay: false, deliver: true });
+  assert.deepEqual(three(deliverySteps({ status: "delivered", deliveryType: "window", pickedUp: true })), { pickUp: false, onTheWay: false, deliver: false });
 
   const times = { placed: "2026-11-19T06:00:00.000Z", accepted: "2026-11-19T06:10:00.000Z", packed: null, out: null, delivered: null, cancelled: null };
   const steps = shopSteps({ status: "confirmed", deliveryType: "window", times });
@@ -172,4 +180,57 @@ test("Mart step 3: an order delivered now: its words, and its tracking against t
   assert.deepEqual([driving.phase, driving.eta, driving.etaMin, driving.late], ["driving", "2026-11-22T10:50:00.000Z", 10, false]);
   const late = trackOrder({ ...base, status: "confirmed", outAt: null }, at("2026-11-22T11:05:00Z"));
   assert.deepEqual([late.phase, late.late, late.etaMin], ["waiting", true, 15]);
+});
+
+// ---------------------------------------------------------------- Cleany Mart, step 4
+
+test("Mart step 4: the stages by who does them, a failed delivery back at the shop, the driver's steps and the live arrival", () => {
+  const t0 = { placed: "2026-11-23T08:00:00.000Z", accepted: null, packed: null, assigned: null, pickedUp: null, out: null, arrived: null, delivered: null, failed: null, cancelled: null };
+  const stage = (status: string, extra: Partial<typeof t0> = {}, hasDriver = false, cancelledBy: string | null = null, deliveryType = "now") =>
+    orderStage({ status, deliveryType, hasDriver, cancelledBy, times: { ...t0, ...extra } });
+  assert.equal(stage("placed"), "new");
+  assert.equal(stage("confirmed", { accepted: "a" }), "accepted");
+  assert.equal(stage("packed", { accepted: "a", packed: "b" }), "ready");
+  assert.equal(stage("packed", { packed: "b", assigned: "c" }, true), "driver_assigned");
+  // A driver given before it's ready: that's the furthest step done
+  assert.equal(stage("confirmed", { assigned: "c" }, true), "driver_assigned");
+  assert.equal(stage("packed", { pickedUp: "d" }, true), "picked_up");
+  assert.equal(stage("out_for_delivery", { out: "e" }, true), "on_the_way");
+  assert.equal(stage("out_for_delivery", { out: "e", arrived: "f" }, true), "arrived");
+  assert.equal(stage("out_for_delivery", { out: "e" }, false, null, "visit"), "with_team");
+  assert.equal(stage("delivered"), "delivered");
+  assert.equal(stage("packed", { packed: "b", failed: "g" }), "failed");
+  assert.equal(stage("packed", { packed: "b", failed: "g", assigned: "h" }, true), "driver_assigned");
+  assert.equal(stage("cancelled", {}, false, "company"), "rejected");
+  assert.equal(stage("cancelled", {}, false, "customer"), "cancelled");
+
+  const full = { ...t0, accepted: "2026-11-23T08:02:00.000Z", packed: "2026-11-23T08:10:00.000Z", assigned: "2026-11-23T08:05:00.000Z" };
+  const ready = orderStages({ status: "packed", deliveryType: "now", hasDriver: true, times: full });
+  assert.deepEqual(ready.map((s) => [s.key, s.done]), [["new", true], ["accepted", true], ["ready", true], ["driver_assigned", true], ["picked_up", false], ["on_the_way", false], ["delivered", false]]);
+  assert.equal(ready.find((s) => s.current)?.key, "driver_assigned");
+  assert.equal(ready[2].label.ar, "جاهز للاستلام");
+  // An older order delivered before step 4: every step done, even without its time
+  assert.ok(orderStages({ status: "delivered", deliveryType: "window", hasDriver: true, times: { ...t0, delivered: "z" } }).every((s) => s.done));
+  const arrived = orderStages({ status: "out_for_delivery", deliveryType: "now", hasDriver: true, times: { ...full, pickedUp: "x", out: "y", arrived: "w" } });
+  assert.deepEqual(arrived.slice(-2).map((s) => [s.key, s.done, s.current]), [["arrived", true, true], ["delivered", false, false]]);
+  const failed = orderStages({ status: "packed", deliveryType: "now", hasDriver: false, times: { ...full, failed: "2026-11-23T08:40:00.000Z" } });
+  assert.deepEqual(failed.map((s) => s.key), ["new", "accepted", "ready", "failed"]);
+  assert.equal(failed.at(-1)?.current, true);
+  assert.deepEqual(orderStages({ status: "cancelled", deliveryType: "now", hasDriver: false, cancelledBy: "company", times: { ...t0, cancelled: "c" } }).map((s) => s.key), ["new", "rejected"]);
+  assert.deepEqual(orderStages({ status: "confirmed", deliveryType: "visit", hasDriver: false, times: { ...t0, accepted: "a" } }).map((s) => s.key), ["new", "accepted", "ready", "with_team", "delivered"]);
+
+  // The driver: the photo before delivered, the failure while it's under way, arrived once on the way
+  const out = deliverySteps({ status: "out_for_delivery", deliveryType: "now", pickedUp: true });
+  assert.deepEqual([out.arrive, out.photo, out.fail, out.deliver, out.needsPhoto], [true, true, true, true, true]);
+  assert.equal(deliverySteps({ status: "out_for_delivery", deliveryType: "now", pickedUp: true, arrived: true, photos: 1 }).needsPhoto, false);
+  const before = deliverySteps({ status: "packed", deliveryType: "window", pickedUp: false });
+  assert.deepEqual([before.photo, before.fail, before.arrive], [false, false, false]);
+  const visit = deliverySteps({ status: "confirmed", deliveryType: "visit", pickedUp: false });
+  assert.deepEqual([visit.needsPhoto, visit.fail, visit.photo], [false, false, false]);
+  assert.deepEqual(FAIL_REASONS, ["no_answer", "wrong_address", "refused", "no_access", "other"]);
+
+  // 5 km at 30 km/h is 10 minutes, then 2 at the door; at the door, a minute or two
+  assert.deepEqual([liveArrival(5), liveArrival(0), liveArrival(0.2)], [12, 2, 3]);
+  const n = shopNotice("shop_failed", { ref: "CS-1", why: { en: "The customer didn't answer", ar: "لم يرد العميل" } });
+  assert.deepEqual([n.title.en, n.body.en], ["We couldn't deliver your order", "CS-1: The customer didn't answer. The shop will contact you."]);
 });

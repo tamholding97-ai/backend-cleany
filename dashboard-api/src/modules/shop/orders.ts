@@ -1,7 +1,9 @@
 import { z } from "zod";
 import { paymentOnDeliver, SHOP_NEXT, shopNotice, SLOT_IDS, teamCanCancel, type ShopOrderStatus } from "@cleany/rules/shop";
 import { bookingFileFor, fileResponse } from "@cleany/server/booking-files";
-import { acceptShopOrder, cancelShopOrder, presentShopOrder, SHOP_ORDER_SELECT, shopDeliveryPhotos, shopOrderEvents, shopOrderItems, type ShopOrderRow } from "@cleany/server/shop";
+import { liveTicket } from "@cleany/server/live";
+import { acceptShopOrder, cancelShopOrder, liveOfRows, presentShopOrder, SHOP_ORDER_SELECT, shopDeliveryPhotos, shopOrderEvents, shopOrderItems, type ShopOrderRow } from "@cleany/server/shop";
+import { env } from "@/config/env";
 import { audit } from "@/lib/audit";
 import { db, queryOne, queryRows, withTransaction } from "@/lib/db";
 import { AppError } from "@/lib/errors";
@@ -14,8 +16,10 @@ import { notifyMember } from "@/modules/notifications/notifications.service";
 // (accepted → packed → out for delivery with a driver → delivered, cash or card collected), or cancelled with the stock
 // back and an online payment refunded. Orders coming with a visit show the visit, so the team takes them. Cleany's own
 // company runs the same orders in the Team app (it accepts them and gives each delivery to a team member: `staff`).
-// The customer is told at each step (the app's bell, push and email). Every shop's orders are here (C170: `store`
-// filters them); a partner shop's company runs its own in the Team app the same way.
+// The customer is told when it's accepted, on its way and delivered (the app's bell, push and email; Mart step 4: not
+// when it's ready). Every shop's orders are here (C170: `store` filters them); a partner shop's company runs its own in
+// its dashboard and the Team app (accept or reject, ready for pickup, its driver; the driver's steps, the delivery
+// photo, a failed delivery), and the order's `stage`, `stages`, `failed`, `proof` and `live` show where it is.
 
 const blank = (v: unknown) => (v === "" || v === null ? undefined : v);
 const UUID = /^[0-9a-f-]{36}$/i;
@@ -84,10 +88,12 @@ export const listRoute = route(
 async function load(id: string) {
   const r = UUID.test(id) ? await queryOne<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE o.id = $1`, [id]) : null;
   if (!r) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
-  const [items, events, photos] = await Promise.all([shopOrderItems(db, [r.id]), shopOrderEvents(db, r.id), shopDeliveryPhotos(db, r.id)]);
+  const [items, events, photos, live] = await Promise.all([shopOrderItems(db, [r.id]), shopOrderEvents(db, r.id), shopDeliveryPhotos(db, r.id), liveOfRows(db, [r])]);
   const o = presentShopOrder(r);
   return {
     ...o,
+    /** Where its driver is now, while it's under way (the Team app; null otherwise) */
+    live: live.get(r.id) ?? null,
     items: items.get(r.id) ?? [],
     // The photos taken when it was delivered (the Team app)
     deliveryPhotos: photos.map((f) => ({ ...f, url: `/api/v1/shop/orders/${r.id}/files/${f.id}` })),
@@ -157,8 +163,9 @@ export const statusRoute = route<{ id: string }>(
       await tx.query(`INSERT INTO shop_order_events (order_id, kind, status, note, actor_type, actor_id) VALUES ($1, 'status', $2, $3, 'admin', $4)`, [cur.id, b.status, b.note || null, user.id]);
     });
     const data = { shopOrderId: cur.id, ref: cur.ref };
-    const kind = ({ confirmed: "shop_accepted", packed: "shop_packed", out_for_delivery: "shop_out", delivered: "shop_delivered" } as const)[b.status];
-    await tell(cur.customer.id, kind, { ref: cur.ref, visit }, data);
+    // Mart step 4: told when it's accepted, on its way and delivered (not when it's ready)
+    const kind = ({ confirmed: "shop_accepted", packed: null, out_for_delivery: "shop_out", delivered: "shop_delivered" } as const)[b.status];
+    if (kind) await tell(cur.customer.id, kind, { ref: cur.ref, visit }, data);
     await audit(req, user.id, { action: "shop_order.status", entityType: "shop_order", entityId: cur.id, summary: `${cur.ref} → ${b.status}${b.status === "delivered" && !b.collected ? " (not collected)" : ""}` });
     return ok(await load(cur.id));
   },
@@ -179,3 +186,9 @@ export const cancelRoute = route<{ id: string }>(
   },
   { permission: "shopOrders.manage" },
 );
+
+// GET /api/v1/shop/live -> { url, path, ticket, expiresIn, rooms, events }: a ticket for the live service (Mart step 4), to
+// hear every shop order change (`order`) and where the drivers of the deliveries under way are (`position`) · LIVE_OFF
+export const liveRoute = route(async ({ user }) => ok(await liveTicket({ secret: env().LIVE_SECRET, url: env().LIVE_URL }, ["cleany"], `admin:${user.id}`)), {
+  permission: "shopOrders.manage",
+});

@@ -28,6 +28,11 @@ const schema = z.object({
   DB_POOL_MAX: z.preprocess(blankToUndefined, z.coerce.number().int().min(2).max(100).default(10)),
   // Signs company logins' tokens: 32+ random characters, NOT the other APIs' secrets
   JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 characters"),
+  // Cleany Mart step 4: the live service (realtime/, Socket.IO). LIVE_SECRET is the same in the three APIs and the
+  // service (none: no live updates, the apps ask every few seconds); LIVE_URL is where the apps connect (this API's
+  // public address when nginx sends /socket.io/ to the service; none: http://localhost:4330)
+  LIVE_SECRET: z.preprocess(blankToUndefined, z.string().min(32, "LIVE_SECRET must be at least 32 characters").optional()),
+  LIVE_URL: z.preprocess(blankToUndefined, z.string().url().optional()),
   ACCESS_TOKEN_MINUTES: z.preprocess(blankToUndefined, z.coerce.number().int().min(1).max(24 * 60).default(15)),
   REFRESH_TOKEN_DAYS: z.preprocess(blankToUndefined, z.coerce.number().int().min(1).max(365).default(30)),
   // Outgoing email: the sign-up codes, password links and invitations

@@ -463,6 +463,22 @@ companies' shops, each with its own categories and products. One shop per basket
 - **Cleany's review** (delivery 2): a product waiting for Cleany's review, or hidden by Cleany, isn't listed or shown
   (`PRODUCT_NOT_FOUND`) and leaves baskets, like a product switched off.
 
+- **The order's steps** (delivery 4): every order has `stage` (new · accepted · ready · driver_assigned · picked_up ·
+  on_the_way · arrived · with_team · delivered · failed · rejected · cancelled), `stageLabel` (in words) and `stages`
+  (the timeline by stage: each `{ key, label, at, done, current }`; use it instead of `steps`). The customer is told
+  when it's accepted (`shop_accepted`), on its way (`shop_out`) and delivered (`shop_delivered`); also when it's
+  rejected or cancelled, moved, or its delivery failed (`shop_failed`: `failed { at, reason, reasonText }` on the
+  order, the shop contacts them and sends it again or cancels it).
+- **The driver and the live map** (delivery 4): `driver { name, phone, plate }` once the shop chose them; `phone` only
+  while it's under way (picked up until delivered): a Call button. `live` on the order and on
+  `GET /shop/orders/{id}/track`: where the driver is (`{ position { lat, lng, heading, speedKmh, at }, km, etaMin, eta
+  }`), null when it isn't under way or no position came in the last 10 minutes (then `tracking`'s estimate).
+- **Live updates** (delivery 4): `GET /shop/live` → `{ url, path, ticket, expiresIn, rooms, events }`. Connect with
+  socket.io-client 4 within 2 minutes: `io(url, { path, auth: { ticket } })` (pass `auth` as a function that asks for a
+  new ticket: each reconnection needs one). Events: `order { id, ref, status, at }` (ask the order again) and
+  `position { lat, lng, heading, speedKmh, at, orders: [{ id, km, etaMin, eta }] }` (move the driver's pin). `LIVE_OFF`
+  (or no connection): ask `GET /shop/orders/{id}/track` every 10 seconds while it's under way.
+
 ## 5. The Partner app
 
 ### 5.1 The admin: a normal service
@@ -594,8 +610,9 @@ Firebase is connected (B1).
 `data.bookingId` opens the order (`GET /orders/{id}`) for the admin and the job (`GET /staff/jobs/{id}`) for the
 employee. A notice can outlive what it's about (a job taken off them): show the job's own answer then.
 
-**Cleany Shop** (Cleany's own company and its team only; `data.shopOrderId` opens the order: `GET /shop/orders/{id}`
-for the admin, `GET /staff/deliveries/{id}` for the employee):
+**Cleany Mart's shop orders** (the company that runs the shop, Cleany's or a partner's, and its team;
+`data.shopOrderId` opens the order: `GET /shop/orders/{id}` for the admin, `GET /staff/deliveries/{id}` for the
+employee):
 
 | Who | `kind` | When | `data` |
 | --- | --- | --- | --- |
@@ -603,77 +620,118 @@ for the admin, `GET /staff/deliveries/{id}` for the employee):
 | | `shop_cancelled` | The customer (or Cleany's team) cancelled it | `shopOrderId`, `ref` |
 | | `shop_moved` | The visit it was coming with was cancelled: it goes out in a delivery window now, so choose who delivers it | `shopOrderId`, `ref` |
 | | `shop_unpaid` | Delivered, but the payment wasn't collected: it's still owed | `shopOrderId`, `ref` |
+| | `shop_failed` | The delivery failed (the reason is in the text): it's back, ready for pickup, with no driver: give it to a driver again or reject it | `shopOrderId`, `ref` |
 | Employee (`GET /staff/notices`) | `delivery_assigned` | A delivery given to them | `shopOrderId`, `ref`, `day`, `slot` |
 | | `delivery_removed` | The office gave it to someone else | `shopOrderId`, `ref`, `day`, `slot` |
 | | `delivery_cancelled` | It won't go out | `shopOrderId`, `ref`, `day`, `slot` |
 
-The customer's bell (App API, `GET /notifications`) has the shop's own kinds: `shop_placed`, **`shop_accepted`**
-(new), `shop_packed`, `shop_out`, `shop_delivered`, `shop_cancelled` (with the reason when Cleany rejected it),
-`shop_moved`; `data.shopOrderId` opens the order (`GET /shop/orders/{id}`).
+The customer's bell (App API, `GET /notifications`) has the shop's own kinds: `shop_placed`, **`shop_accepted`**,
+`shop_out`, `shop_delivered`, `shop_cancelled` (with the reason when the shop rejected it), `shop_moved` and
+**`shop_failed`** (Mart step 4: the delivery failed, the shop will contact them); `shop_packed` isn't sent any more
+(older ones stay in the bell). `data.shopOrderId` opens the order (`GET /shop/orders/{id}`). Every notice is pushed at
+once (Mart step 4), not within the minute.
 
-### 5.6 Cleany Shop: the admin of Cleany's own company
+### 5.6 Cleany Mart: the shop's admin (its owner or manager)
 
-Only logins of **Cleany's own company** (`ops@cleany.qa`) run the shop's orders; a partner's login gets
-`CLEANY_ONLY` (show the Shop menu to Cleany's company only: `GET /me` → `company.kind` is `cleany`). The drivers
-are Cleany team members with employee IDs.
+The logins of the company that runs a shop (Cleany's own for Cleany's shop, `ops@cleany.qa`; a partner for its own,
+e.g. `ops@sidra.qa` for Sidra Mart) run its orders; a company without a shop gets `NO_SHOP` (`GET /me` →
+`company.shop`). The drivers are the company's team members with employee IDs. The company's dashboard has the same
+page (Shop orders). Mart step 4, who does what:
 
-1. `GET /shop/orders?tab=new|current|past` (+ `q`: the reference, the customer's name or phone; `day`: the delivery
-   day; `page`, `pageSize`) → `orders[]` and `counts { new, current, past }`. Your **New** = `new` (waiting to be
-   accepted, oldest first); **Current** = `current` (accepted, packed or on the way, soonest delivery first);
-   **History** = `past` (delivered or cancelled, latest first). Each row: `ref`, `status`, `customer { name, phone }`
-   (the number to call for this order), `area`, `delivery { type, day, slot, label { en, ar }, visit }`, `itemCount`,
-   `total`, `payment { method, status }`, `driver` (the team member, or null), `createdAt`.
+| Step | Who | Call |
+| --- | --- | --- |
+| Accept, or reject (with the reason the customer reads) | the shop | `POST /shop/orders/{id}/accept`, `…/reject` |
+| Ready for pickup | the shop | `POST /shop/orders/{id}/ready` |
+| Driver assigned | the shop | `POST /shop/orders/{id}/assign { staffId }` |
+| Picked up, on the way, (arrived), the photo, delivered, or failed | the driver | section 5.7 |
+
+1. `GET /shop/orders?tab=new|preparing|ready|out|current|past` (+ `q`: the reference, the customer's name or phone;
+   `day`: the delivery day; `store`, `branch`, `page`, `pageSize`) → `orders[]` and `counts { new, preparing, ready,
+   out, current, past }`. Your **New** = `new` (waiting to be accepted, oldest first); **Current** = `current`
+   (accepted, ready or on the way, soonest delivery first; inside it **preparing** = accepted, **ready** = ready for
+   pickup (a failed delivery back at the shop too), **out** = picked up or on the way); **History** = `past`
+   (delivered or cancelled, latest first). Each row: `ref`, `status`, **`stage`** (the finer step: section 4.13),
+   `failed`, `customer { name, phone }` (the number to call for this order), `area`, `delivery { type, day, slot,
+   label { en, ar }, visit }`, `itemCount`, `total`, `payment { method, status }`, `driver` (the team member, or
+   null), `createdAt`.
 2. `GET /shop/orders/{id}` → the order: the customer (with `email`), the `address` (zone, street, building, unit,
    floor, notes, map link, area), the customer's `notes`, `items[]` (both languages, size, price, qty, total and the
    product's `photo { small, medium, large }`), `subtotal`, `fee`, `total`, `payment`, the delivery day and time,
    `driver`, `times` (placed, accepted, packed, picked up, out, delivered, cancelled), `cancel { at, by, reason }`,
    `deliveryPhotos[]` (the driver's photos when it was delivered: load each `url` with the admin's token, `GET
-   /shop/orders/{id}/files/{fileId}`), the timeline `events[]` (`kind`: status · driver · picked_up · payment · moved
-   · note; `by { type, name }`) and **`can { accept, reject, assign }`**. Every step below answers the order as it is
-   after it. `delivery.window { from, to }`: the delivery time's hours.
+   /shop/orders/{id}/files/{fileId}`), the timeline `events[]` (`kind`: status · driver · picked_up · arrived · failed
+   · payment · moved · note; `by { type, name }`) and **`can { accept, reject, ready, assign, collect }`**. Every step
+   below answers the order as it is after it. `delivery.window { from, to }`: the delivery time's hours. Mart step 4:
+   `stage`, `stages` (the timeline by stage, labels in both languages), `failed` (the last failed delivery: `{ at,
+   reason, reasonText, note, count }`), `proof` (where the delivery photo was taken: `{ lat, lng, distanceM }` from the
+   address's pin) and `live` (where its driver is now, while it's under way: `{ position, km, etaMin, eta }`).
 3. **Accept:** `POST /shop/orders/{id}/accept` (`placed` → `confirmed`; the customer gets `shop_accepted`).
    `WRONG_STEP` once it isn't new.
-4. **Reject:** `POST /shop/orders/{id}/reject { reason }` (new or accepted, until it's packed): it's cancelled, the
-   stock goes back, anything paid online is refunded (on delivery: nothing to collect), and the customer's
-   notification carries the reason, so write it for them (1–500 characters). Its driver is told it won't go out.
-   `TOO_LATE` once it's packed, delivered or cancelled.
-5. **The driver:** `GET /shop/orders/{id}/candidates` → `window` and `members[]`: every active team member, with hints
-   for the delivery's window: `onShift`, `jobs` (their jobs and site visits then), `deliveries` (the ones they have
-   in it already), `appLogin` (can see it in the Team app) and `current`. Then `POST /shop/orders/{id}/assign
-   { staffId }` (after accepting, until it's on its way; choosing someone else takes it from the one before). They
-   get `delivery_assigned`; the one before `delivery_removed`. An order coming with the customer's visit
-   (`delivery.type: visit`) goes with the visit's team: no driver (`VISIT_DELIVERY`, and `can.assign` is false).
-6. Picked up, on the way and delivered (with photos and the payment) are the driver's steps in the Team app
-   (section 5.7); the admin follows them in Current (`status`, `times`, `events`). Delivered without the money, the
-   admin gets `shop_unpaid`.
+4. **Ready for pickup** (Mart step 4, optional): `POST /shop/orders/{id}/ready` (`confirmed` → `packed`, `stage:
+   ready`; the customer isn't told). A driver picking it up marks it ready if the shop didn't.
+5. **Reject:** `POST /shop/orders/{id}/reject { reason }` (new, accepted or ready, until its driver picks it up): it's
+   cancelled, the stock goes back, anything paid online is refunded (on delivery: nothing to collect), and the
+   customer's notification carries the reason, so write it for them (1–500 characters). Its driver is told it won't go
+   out. `TOO_LATE` once its driver picked it up, or it's delivered.
+6. **The driver:** `GET /shop/orders/{id}/candidates` → `window` (with `from` and `to`: a delivery now goes out from now
+   until the end of its arrival time) and `members[]`: every active team member, with hints: `onShift`, `jobs` (their
+   jobs and site visits then), `deliveries` (the ones they have then already), `appLogin` (can see it in the Team app)
+   and `current`. Then `POST /shop/orders/{id}/assign { staffId }` (after accepting, until the driver picks it up;
+   choosing someone else takes it from the one before). They get `delivery_assigned`; the one before
+   `delivery_removed`. An order coming with the customer's visit (`delivery.type: visit`) goes with the visit's team:
+   no driver (`VISIT_DELIVERY`, and `can.assign` is false).
+7. Picked up, on the way, arrived, the photo and delivered, or a failed delivery, are the driver's steps in the Team app
+   (section 5.7); the admin follows them (`stage`, `times`, `events`, `live`). Delivered without the money, the admin
+   gets `shop_unpaid`. **A failed delivery** comes back ready for pickup with no driver (`stage: failed`, the tab
+   ready, `shop_failed` in the bell): give it to a driver again (`assign`) or reject it.
+8. **Live** (Mart step 4): `GET /shop/live` → a ticket for the live service (Socket.IO): every change of the company's
+   orders (`order`) and where its drivers are (`position`); without it ask the list every 30 seconds. Section 4.13.
 
-### 5.7 Cleany Shop: the driver and the visit's team (the employee)
+### 5.7 Cleany Mart: the driver and the visit's team (the employee)
 
 The team member the admin gave the delivery to sees it in **My jobs**; an order coming with the customer's visit is
 on that visit's job for its team.
 
 - **My jobs** (`GET /staff/jobs`) has deliveries as rows with **`kind: delivery`**: `shopOrderId` (open it with
   `GET /staff/deliveries/{shopOrderId}`), `bookingId` null, `ref` (CS-…), `status`, `start` and `end` (the delivery
-  time), `doneAt` (delivered), `customer.name`, `area`, `address`, and `delivery { itemCount, total, payment { method,
-  status }, window { from, to } }`; `category` is null and `services` empty. Active: accepted, packed or on the way;
+  time; a delivery now: from when it was placed to the end of its arrival time), `doneAt` (delivered), `customer.name`,
+  `area`, `address`, and `delivery { store, type, stage, itemCount, total, payment { method, status }, window { from, to
+  } }`; `category` is null and `services` empty. Active: accepted, ready or on the way;
   Past: delivered. A delivery given to someone else or cancelled leaves the list (`delivery_removed`,
   `delivery_cancelled`). A job's row has `shopOrders`: how many shop orders come with that visit, still to hand over.
-- `GET /staff/deliveries/{id}` → the delivery: `role` (`driver`, or `visit_team` for an order coming with their visit),
-  `customer { name, phone }` (the number to call), `address`, the customer's `notes`, `delivery` (day, time, label,
-  `window`), `items[]` (both languages, size, qty, price, the product's `photo`), `subtotal`, `fee`, `total`,
-  `payment` (collect the total when `status` is `due`; nothing when it's `paid` online), `times`, `deliveryPhotos[]`
-  and **`can { pickUp, onTheWay, deliver }`**. Anyone else gets `SHOP_ORDER_NOT_FOUND`.
-- Steps (each answers the delivery as it is after it; each optional but the last):
-  - `POST /staff/deliveries/{id}/picked-up`: collected from Cleany (packed then, if it wasn't; the customer gets
-    `shop_packed`).
+- `GET /staff/deliveries/{id}` → the delivery: `role` (`driver`, `visit_team` for an order coming with their visit, or
+  `was_driver`: it failed with them, readable for 15 minutes, no step open), `customer { name, phone }` (the number to
+  call), `address`, the customer's `notes`, `delivery` (day, time, label, `window`), `items[]` (both languages, size,
+  qty, price, the product's `photo`), `subtotal`, `fee`, `total`, `payment` (collect the total when `status` is `due`;
+  nothing when it's `paid` online), `times`, `deliveryPhotos[]`, `stage`, `stages`, `failed`, `failReasons` (the
+  choices for failed: `{ key, name { en, ar }, noteRequired }`) and **`can { pickUp, onTheWay, arrive, photo,
+  deliver, fail, needsPhoto, collect }`**. Anyone else gets `SHOP_ORDER_NOT_FOUND`.
+- Steps (each answers the delivery as it is after it):
+  - `POST /staff/deliveries/{id}/picked-up`: collected from the shop (ready then, if it wasn't). From here until it's
+    delivered, send the phone's position (below).
   - `POST /staff/deliveries/{id}/on-the-way` (not with a visit): `out_for_delivery`; the customer gets `shop_out` and
-    tracks it with the driver's name.
+    follows it on the map, with the driver's name and phone.
+  - `POST /staff/deliveries/{id}/arrived` (optional, not with a visit): at the door (`stage: arrived`).
+  - **The delivery photo** (Mart step 4): `POST /staff/deliveries/{id}/photo` as `multipart/form-data` with 1–4
+    `photos` and `lat`, `lng` (where the phone is; without them its last position). Open the camera only. A driver's
+    delivery is refused without it (`PHOTO_REQUIRED`); the visit's team needs none.
   - `POST /staff/deliveries/{id}/delivered`: no body, JSON `{ collected?, method? }`, or `multipart/form-data` with the
-    same fields and up to 4 `photos` (JPG, PNG or WebP, 10 MB each; send iPhone photos as JPEG). Paid on delivery:
-    `collected` (true by default) marks the money taken; `false` leaves it owed and tells the admin (`shop_unpaid`).
-    `method` (`cash` · `card_on_delivery`) when the customer paid another way than they chose. The customer gets
-    `shop_delivered`.
+    same fields, `lat`, `lng` and up to 4 `photos` (JPG, PNG or WebP, 10 MB each; send iPhone photos as JPEG). Paid on
+    delivery: `collected` (true by default) marks the money taken; `false` leaves it owed and tells the admin
+    (`shop_unpaid`). `method` (`cash` · `card_on_delivery`) when the customer paid another way than they chose. The
+    customer gets `shop_delivered`.
+  - **Failed** (Mart step 4): `POST /staff/deliveries/{id}/failed { reason, note? }` (picked up or on the way; `reason`:
+    no_answer · wrong_address · refused · no_access · other, `note` needed with other): it goes back to the shop,
+    ready for pickup, with no driver; the customer (`shop_failed`) and the shop are told. Take it back to the shop.
   - `GET /staff/deliveries/{id}/files/{fileId}`: a delivery photo, with the employee's token.
+- **Where the driver is** (Mart step 4): `POST /staff/position { lat, lng, heading?, speedKmh?, accuracyM?, at? }`
+  every `every` seconds (5) while a delivery is under way, also in the background (send the ones taken offline with
+  their `at`, up to an hour old) → `{ tracking, every, orders: [{ id, ref, km, etaMin }], kept }`. `tracking: false`:
+  nothing is under way: stop until the next pickup. The customer of each delivery, its shop and Cleany's team see it.
+  For the stores: Google Play's background location declaration and prominent disclosure, Apple's "Always" location
+  reason, and the Privacy policy.
+- **Live** (Mart step 4): `GET /staff/live` → a ticket for the live service: hear when their deliveries change
+  (`order`: given to them, taken off, cancelled); without it, refresh My jobs every so often.
 - **With the visit:** `GET /staff/jobs/{bookingId}` → **`shopOrders[]`** `{ id, ref, status, itemCount, total,
   payment, pickedUp, can }`: the team brings them and hands them over with the same steps (no `on-the-way`). `can`
   is all false until Cleany's company accepts the order. The admin's order (`GET /orders/{id}`) lists them too.
@@ -746,8 +804,10 @@ The customer's sample bookings:
 
 The jobs to start now begin half an hour after the data is loaded (Start opens an hour before). Unread notices: the new
 orders (and Cleany's new rating) for both admins, and each employee's new job (and site visit).
-For a shop order, place one in the customer app with the test customer (cash or card on delivery): it shows in the
-Team app's New tab for `ops@cleany.qa`.
+For a shop order, place one in the customer app with the test customer (cash or card on delivery): a Cleany Shop
+order shows in the Team app's New tab for `ops@cleany.qa`; a **Sidra Mart** order for `ops@sidra.qa`, who accepts it,
+marks it ready and gives it to `E1001` or `E1002` (Sidra's drivers), who pick it up, send their position, take the
+delivery photo and deliver it in the Team app (Mart step 4).
 
 ## 8. What changed
 
@@ -998,6 +1058,18 @@ the shop's; one switched off, or hidden by Cleany, takes its products out of the
 categories (`/shop/categories`: add, change, order, photo, remove; `/shop/store-categories` is gone), branches'
 `radiusKm`, orders' `delivery.eta` and `distanceKm`, the new `now` delivery type. The sample shop "Sidra Mart" has its
 own categories, delivers now within 15 km of its Al Sadd branch, and charges QAR 12 up to 3 km, then QAR 2 a km.
+
+### Cleany Mart, delivery 4: the order's steps by who does them, the delivery photo, live tracking (23 November)
+
+The App API (§4.13): every order's `stage`, `stageLabel`, `stages` and `failed`; `driver.phone` while it's under way;
+`live` (where the driver is) on the order and `/track`; `GET /shop/live` (the live service's ticket); the new
+notice `shop_failed`, and `shop_packed` isn't sent any more. The Companies API: the shop's steps (§5.6:
+`POST /shop/orders/{id}/ready`, rejecting until the driver picks it up, a driver for a delivery now, the tabs
+preparing / ready / out, `stage`, `stages`, `failed`, `proof`, `live`, `GET /shop/live`) and the driver's (§5.7:
+`POST /staff/deliveries/{id}/arrived`, `…/photo`, `…/failed`, delivered refused without the photo (`PHOTO_REQUIRED`),
+`POST /staff/position`, `GET /staff/live`, `role: was_driver`, `failReasons`, My jobs' `delivery.stage`). Notices are
+pushed at once. The live service is new on the server (`deploy/hostinger/README.md`); until it's set up, `GET
+/shop/live` answers `LIVE_OFF` and the apps ask as before.
 
 ## 9. What comes next
 

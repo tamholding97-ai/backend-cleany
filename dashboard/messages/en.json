@@ -1537,7 +1537,8 @@
         "reports": "Reports",
         "users": "Users",
         "documents": "Documents & agreement",
-        "hours": "Working hours"
+        "hours": "Working hours",
+        "shopOrders": "Shop orders"
       }
     },
     "roles": {
@@ -4636,7 +4637,7 @@
       "fromShop": "From {name}",
       "orderFee": "Cleany's fee {amount}",
       "title": "Shop orders",
-      "description": "Orders by delivery day and time: accept them, pack them, send them with a driver and mark them delivered. Cleany's company runs the same orders in the Team app, and orders coming with a visit go with Cleany's team.",
+      "description": "Every shop's orders, by delivery day and time. Each shop's company runs its own in its dashboard and the Team app (accept, ready for pickup, the driver); you can follow them as they move, move one on yourselves or cancel it.",
       "tabsLabel": "Orders",
       "tabs": {
         "to_accept": "To accept",
@@ -4689,7 +4690,7 @@
       "statuses": {
         "placed": "Waiting to be accepted",
         "confirmed": "Accepted",
-        "packed": "Packed",
+        "packed": "Ready for pickup",
         "out_for_delivery": "On the way",
         "delivered": "Delivered",
         "cancelled": "Cancelled"
@@ -4728,16 +4729,18 @@
       "timeline": "Timeline",
       "eventKinds": {
         "moved": "Delivery moved",
-        "driver": "Driver changed",
+        "driver": "Driver assigned",
         "note": "Note",
-        "picked_up": "Picked up"
+        "picked_up": "Picked up",
+        "arrived": "Driver at the door",
+        "failed": "Delivery failed"
       },
       "deliveryPhotos": "Photos when delivered",
       "deliveryPhoto": "Delivery photo {n}",
       "actors": {
         "customer": "customer",
         "system": "automatic",
-        "company_user": "Team app",
+        "company_user": "the shop",
         "staff": "driver"
       }
     },
@@ -4926,6 +4929,84 @@
       "withinKm": "within {km} km",
       "bigBrand": "Big brand",
       "bigBrandHint": "Shown in the app's \"Big brands near you\" row on the Mart page."
+    },
+    "stage": {
+      "new": "New",
+      "accepted": "Accepted",
+      "ready": "Ready for pickup",
+      "driver_assigned": "Driver assigned",
+      "picked_up": "Picked up",
+      "on_the_way": "On the way",
+      "arrived": "Driver at the door",
+      "with_team": "With the visit's team",
+      "delivered": "Delivered",
+      "failed": "Delivery failed",
+      "rejected": "Rejected",
+      "cancelled": "Cancelled"
+    },
+    "live": {
+      "title": "Where the driver is",
+      "away": "{km} km away · about {min} min",
+      "updated": "updated {when}",
+      "map": "Open on the map",
+      "connected": "Live",
+      "offline": "Updates every minute",
+      "proof": "Photo taken {m} m from the address.",
+      "proofNoPin": "Photo taken where the map shows (the address has no pin).",
+      "failed": "Delivery failed: {reason}",
+      "failedCount": "{count, plural, one {once} other {# times}}",
+      "failedHint": "It's back with you, ready for pickup: give it to a driver again, or reject it."
+    },
+    "failReasons": {
+      "no_answer": "The customer didn't answer",
+      "wrong_address": "The address is wrong or incomplete",
+      "refused": "The customer refused the order",
+      "no_access": "The driver couldn't reach the address",
+      "other": "Another reason"
+    },
+    "companyOrders": {
+      "title": "Shop orders",
+      "description": "Your shop's orders as they come in: accept or reject them, mark them ready for pickup and give each one to a driver. The drivers' steps come from the Team app.",
+      "tabs": {
+        "new": "New",
+        "preparing": "Preparing",
+        "ready": "Ready for pickup",
+        "out": "On the way",
+        "past": "Done"
+      },
+      "empty": {
+        "new": "No new orders.",
+        "preparing": "Nothing being prepared.",
+        "ready": "Nothing waiting for pickup.",
+        "out": "Nothing on the way.",
+        "past": "No delivered or cancelled orders yet."
+      },
+      "liveOn": "Live: changes show as they happen",
+      "liveOff": "Refreshes every half minute",
+      "driver": "Driver",
+      "noDriver": "No driver yet",
+      "visitTeam": "With the visit's team",
+      "failedBefore": "{count, plural, one {Failed once before} other {Failed # times before}}",
+      "fromBranch": "From {name}",
+      "accept": "Accept",
+      "acceptedDone": "Accepted: the customer is told.",
+      "ready": "Ready for pickup",
+      "readyDone": "Marked ready for pickup.",
+      "assign": "Give it to a driver",
+      "changeDriver": "Change the driver",
+      "chooseDriver": "Choose a team member",
+      "onShift": "on shift",
+      "deliveries": "{count, plural, one {# delivery} other {# deliveries}} then",
+      "noApp": "no Team app sign-in",
+      "give": "Give it",
+      "assignedDone": "The driver has it in the Team app.",
+      "collect": "Cash collected",
+      "collectedDone": "Payment recorded.",
+      "reject": "Reject the order",
+      "rejectReason": "Why (the customer sees it)",
+      "rejectHint": "The stock goes back, and the customer is told why.",
+      "rejectedDone": "Rejected: the customer is told.",
+      "search": "Reference, name or phone"
     }
   },
   "appSearch": {

@@ -3,6 +3,29 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## Cleany Mart, delivery 4 (23 November)
+
+The order's steps by who does them, as decided on 22 November, and Adnan's tracking list. README §4.13 (the customer),
+§5.6 (the shop), §5.7 (the driver).
+
+| Item | Done |
+| --- | --- |
+| Accepted or rejected (the shop) | `POST /shop/orders/{id}/accept`, `…/reject { reason }` (until the driver picks it up) |
+| Ready for pickup (the shop) | `POST /shop/orders/{id}/ready`; the tabs `preparing`, `ready`, `out` |
+| Driver assigned (the shop) | `POST /shop/orders/{id}/assign` (a delivery now too); `GET …/candidates` |
+| Picked up, on the way, delivered (the driver) | `POST /staff/deliveries/{id}/picked-up`, `…/on-the-way`, `…/arrived` (optional), `…/delivered` |
+| The order's stage in the apps | Every order's `stage`, `stageLabel` (App API), `stages` (the timeline by stage) |
+| Notices: accepted, on the way, delivered | `shop_accepted`, `shop_out`, `shop_delivered`, pushed at once (`shop_packed` isn't sent any more) |
+| Live GPS and real-time status (Socket.IO) | `GET /shop/live` (customer, shop), `GET /staff/live` (driver): a ticket for the live service; events `order` and `position`; the driver's phone sends `POST /staff/position` every 5 seconds while a delivery is under way |
+| Where the driver is, without the socket | `live { position, km, etaMin, eta }` on the order and `GET /shop/orders/{id}/track` |
+| The driver's number only during delivery | `driver.phone` while it's under way (picked up until delivered) |
+| The delivery photo | `POST /staff/deliveries/{id}/photo` (with where the phone is); delivered answers `PHOTO_REQUIRED` without it; the shop sees how far from the address it was taken (`proof.distanceM`) |
+| A failed delivery | `POST /staff/deliveries/{id}/failed { reason, note? }`: back at the shop, ready, no driver; `shop_failed` to the customer and the shop; `failed` on the order |
+| The shop's web page | Company dashboard → Shop orders (live) |
+
+Next: company users' roles by branch, invitations, drivers' details; the shop's sign-up form and its profile and
+delivery settings; then returns and reports; then card payments and settlements.
+
 ## Cleany Mart, delivery 3 (22 November)
 
 From your app flow ("Cleaning Items Shop – App Screens & User Flow") and the decisions of 22 November.

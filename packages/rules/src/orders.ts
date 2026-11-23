@@ -194,7 +194,7 @@ export function staffNotice(kind: StaffNoticeKind, v: { ref: string; when?: { en
       return { kind, title: { en: "Quotation declined", ar: "رُفض عرض السعر" }, body: { en: `${v.ref}: the customer declined the quotation; the request is closed.`, ar: `${v.ref}: رفض العميل عرض السعر، وأُغلق الطلب.` } };
     // Cleany Shop's deliveries (Cleany's own team)
     case "delivery_assigned":
-      return { kind, title: { en: "New delivery", ar: "توصيل جديد" }, body: { en: `${v.ref}${at.en}: a Cleany Shop order to deliver.`, ar: `${v.ref}${at.ar}: طلب من متجر كليني لتوصيله.` } };
+      return { kind, title: { en: "New delivery", ar: "توصيل جديد" }, body: { en: `${v.ref}${at.en}: a shop order to deliver.`, ar: `${v.ref}${at.ar}: طلب من المتجر لتوصيله.` } };
     case "delivery_removed":
       return { kind, title: { en: "A delivery taken off your list", ar: "أُزيل توصيل من قائمتك" }, body: { en: `${v.ref}: the office gave it to someone else.`, ar: `${v.ref}: أسنده المكتب إلى شخص آخر.` } };
     case "delivery_cancelled":

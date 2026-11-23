@@ -60,6 +60,9 @@ const ERRORS: Record<string, Text> = {
   // The partner program
   NOT_A_PARTNER: { en: "Cleany's own company doesn't apply to the partner program.", ar: "شركة كليني نفسها لا تقدّم طلب انضمام إلى برنامج الشركاء." },
   WRONG_STEP: { en: "This step isn't open for this order now.", ar: "هذه الخطوة غير متاحة لهذا الطلب الآن." },
+  // Cleany Mart step 4: the driver's delivery photo, the live service
+  PHOTO_REQUIRED: { en: "Take the delivery photo first.", ar: "التقط صورة التوصيل أولًا." },
+  LIVE_OFF: { en: "Live updates aren't on yet: check the order every few seconds instead.", ar: "التحديثات المباشرة غير مفعّلة بعد: تحقّق من الطلب كل بضع ثوانٍ بدلًا من ذلك." },
   NO_CANCEL_REQUEST: { en: "There's no cancellation request waiting: refresh the page.", ar: "لا يوجد طلب إلغاء بانتظار الرد: حدّث الصفحة." },
   TX_NOT_FOUND: { en: "This transaction doesn't exist.", ar: "هذه العملية غير موجودة." },
   NO_RECEIPT: { en: "Only a successful transaction has a receipt.", ar: "الإيصال متاح للعمليات الناجحة فقط." },

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { START_OPENS_MINUTES } from "@cleany/rules/orders";
-import { SHOP_SLOTS, shopWindow } from "@cleany/rules/shop";
+import { orderStage, SHOP_SLOTS, shopWindow } from "@cleany/rules/shop";
+import { stageOf } from "@cleany/server/shop";
 import { db } from "@/lib/db";
 import { ok } from "@/lib/response";
 import { parseQuery, staffRoute } from "@/middleware/route";
@@ -45,7 +46,9 @@ const MY_JOBS = `
     LEFT JOIN service_areas ar ON ar.key = b.area_key
    WHERE v.staff_id = $1 AND b.company_id = $2 AND (v.status = 'done' OR (v.status = 'scheduled' AND b.status = 'visit_scheduled'))
   UNION ALL
-  SELECT o.id, o.ref, 'delivery', o.status, ${windowAt("from")}, ${windowAt("to")}, o.delivered_at,
+  SELECT o.id, o.ref, 'delivery', o.status,
+         -- Delivered now (Mart step 3): from when it was placed to the end of the arrival time it was given
+         COALESCE(${windowAt("from")}, o.created_at), COALESCE(${windowAt("to")}, o.created_at + make_interval(mins => COALESCE(o.eta_max, 60))), o.delivered_at,
          NULL, NULL, NULL, m.name, o.address,
          o.area_key, ar.name_en, ar.name_ar,
          CASE WHEN o.status = 'delivered' THEN 'past' ELSE 'active' END,
@@ -54,6 +57,19 @@ const MY_JOBS = `
     JOIN members m ON m.id = o.member_id
     LEFT JOIN service_areas ar ON ar.key = o.area_key
    WHERE o.staff_id = $1 AND o.delivery_type <> 'visit' AND o.status IN ('confirmed', 'packed', 'out_for_delivery', 'delivered')`;
+
+type DeliveryRow = Parameters<typeof stageOf>[0] & {
+  id: string;
+  slot: string | null;
+  total: string;
+  pay_method: string;
+  payment_status: string;
+  items: number;
+  phone: string | null;
+  store_key: string;
+  store_en: string;
+  store_ar: string;
+};
 
 interface Row {
   id: string;
@@ -117,15 +133,17 @@ export const jobsRoute = staffRoute(
         : new Map<string, number>(),
       deliveryIds.length
         ? db
-            .query<{ id: string; slot: string | null; total: string; pay_method: string; payment_status: string; items: number; delivery_type: string; phone: string | null; store_key: string; store_en: string; store_ar: string }>(
+            .query<DeliveryRow>(
               `SELECT o.id, o.delivery_slot AS slot, o.total, o.pay_method, o.payment_status, o.delivery_type, o.store_key, s.name_en AS store_en, s.name_ar AS store_ar,
+                      o.status, o.cancelled_by, o.staff_id, o.driver_id, o.created_at, o.accepted_at, o.packed_at, o.assigned_at, o.picked_up_at, o.out_at, o.arrived_at,
+                      o.delivered_at, o.failed_at, o.cancelled_at,
                       COALESCE(NULLIF(o.contact_phone, ''), (SELECT m.phone FROM members m WHERE m.id = o.member_id)) AS phone,
                       (SELECT COALESCE(sum(i.qty), 0)::int FROM shop_order_items i WHERE i.order_id = o.id) AS items
                  FROM shop_orders o JOIN shop_stores s ON s.key = o.store_key WHERE o.id = ANY($1::uuid[])`,
               [deliveryIds],
             )
             .then((r) => new Map(r.rows.map((x) => [x.id, x])))
-        : new Map<string, { id: string; slot: string | null; total: string; pay_method: string; payment_status: string; items: number; delivery_type: string; phone: string | null; store_key: string; store_en: string; store_ar: string }>(),
+        : new Map<string, DeliveryRow>(),
     ]);
     const total = Number(rows.rows[0]?.total ?? 0);
     return ok({
@@ -160,7 +178,18 @@ export const jobsRoute = staffRoute(
           /** A job: the shop orders coming with the visit, still to hand over (on the job: `shopOrders`) */
           shopOrders: r.kind === "job" ? (shop.get(r.id) ?? 0) : 0,
           /** A delivery: what to bring and collect, and the delivery time's hours */
-          delivery: d ? { store: { id: d.store_key, nameEn: d.store_en, nameAr: d.store_ar || d.store_en }, type: d.delivery_type, itemCount: d.items, total: Number(d.total), payment: { method: d.pay_method, status: d.payment_status }, window: shopWindow(d.slot) } : null,
+          delivery: d
+            ? {
+                store: { id: d.store_key, nameEn: d.store_en, nameAr: d.store_ar || d.store_en },
+                type: d.delivery_type,
+                /** Mart step 4: the finer step (ready, driver_assigned, picked_up, on_the_way, arrived, delivered…) */
+                stage: orderStage(stageOf(d)),
+                itemCount: d.items,
+                total: Number(d.total),
+                payment: { method: d.pay_method, status: d.payment_status },
+                window: shopWindow(d.slot),
+              }
+            : null,
           /** A delivery's row has the phone to call (the order's contact number, else the customer's); a job's: GET /staff/jobs/{id} */
           customer: { name: r.contact_name, phone: d?.phone ?? null },
           area: r.area_key ? { key: r.area_key, nameEn: r.area_en, nameAr: r.area_ar } : null,

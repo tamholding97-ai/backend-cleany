@@ -46,6 +46,7 @@ cp dashboard/.env.example dashboard/.env.production
 cp dashboard-api/.env.example dashboard-api/.env.production
 cp mobile-api/.env.example mobile-api/.env.production
 cp partner-api/.env.example partner-api/.env.production
+cp realtime/.env.example realtime/.env.production
 chmod 600 */.env.production
 ```
 
@@ -90,6 +91,11 @@ Fill them in (`nano dashboard-api/.env.production`, etc.):
 | | `MAIL_CATCHER_URL` | empty (only for the tests) |
 | | `API_DOCS` | `off` unless you want Swagger public |
 | | `MEDIA_BASE_URL` | the same `https://api.cleany.qa/media` |
+| `dashboard-api`, `mobile-api` and `partner-api` | `LIVE_SECRET` | the live service's secret: one `openssl rand -base64 48`, **the same** in the three APIs and `realtime/.env.production` |
+| `dashboard-api/.env.production` | `LIVE_URL` | `https://api.cleany.qa` (the dashboard connects to the live service there) |
+| `mobile-api/.env.production` | `LIVE_URL` | `https://app-api.cleany.qa` |
+| `partner-api/.env.production` | `LIVE_URL` | `https://partner-api.cleany.qa` |
+| `realtime/.env.production` (the live service) | `DATABASE_URL`, `LIVE_SECRET` | the same database, and the same `LIVE_SECRET` as the APIs |
 | `dashboard-api` and `partner-api` | `PDF_BROWSER` | empty: the Chromium installed by `setup-server.sh` prints the signed agreements as PDF and is found by itself (set its path only if it lives elsewhere; check with `which chromium chromium-browser`) |
 
 Never commit these files or the Firebase key.
@@ -145,6 +151,18 @@ su - cleany && cd ~/cleany && bash deploy/hostinger/deploy.sh main
   customers):** `psql "$(grep '^DATABASE_URL=' mobile-api/.env.production | cut -d= -f2-)" -v ON_ERROR_STOP=1 -1 -f database/seeds/demo/006_app_testing_demo.sql`.
   Run it again any time to make the sample bookings and unread notices again with fresh dates; it also gives the test
   accounts their password back (`docs/mobile/README.md` lists the accounts).
+
+**After the update of 23 November (Cleany Mart, delivery 4: the order steps and live tracking),** once:
+
+- The live service: `cp realtime/.env.example realtime/.env.production && chmod 600 realtime/.env.production`, then set
+  `DATABASE_URL` and `LIVE_SECRET` (`openssl rand -base64 48`). Put the same `LIVE_SECRET`, and each API's `LIVE_URL`
+  (the table above), in the three APIs' `.env.production`. Then `pm2 startOrReload deploy/hostinger/ecosystem.config.cjs --update-env && pm2 save`
+  (`pm2 status` shows `cleany-realtime`).
+- nginx (as root; certbot changed the live file): in `/etc/nginx/sites-available/cleany`, in the 443 blocks of
+  `api.cleany.qa`, `app-api.cleany.qa` and `partner-api.cleany.qa`, add the `location /socket.io/ { … }` block from
+  `deploy/hostinger/nginx.conf` above `location /api/v1/auth/`; then `nginx -t && systemctl reload nginx`.
+- Check: `https://app-api.cleany.qa/socket.io/health` answers `{"success":true,…}`. Without the live service the apps
+  still work: `GET /shop/live` answers `LIVE_OFF` and they ask for the order every few seconds.
 
 Each deploy backs up the database to `~/backups` (kept 14 days) before migrating. To restore one: `pg_restore --clean -d "$DATABASE_URL" ~/backups/<file>.dump`. Copy backups off the server now and then (Hostinger's VPS backups cover the whole disk weekly).
 

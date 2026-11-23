@@ -1261,6 +1261,193 @@ describe("[m3] Cleany Mart: the shops near the customer, a branch's own stock, d
   });
 });
 
+describe("[m4] Cleany Mart: the order's steps by who does them, the delivery photo, a failed delivery, the driver's number and where they are", () => {
+  const shop = (method, path, opts) => call(method, `/api/v1/shop${path}`, opts);
+  // Sidra's drivers (the sample data: E1001, E1002; password cleany123)
+  const MARIA = "5a1d0000-0000-4000-8002-000000000001";
+  const JOY = "5a1d0000-0000-4000-8002-000000000002";
+  const S = (id, path = "") => `/api/v1/shop/orders/${id}${path}`;
+  const D = (id, path = "") => `/api/v1/staff/deliveries/${id}${path}`;
+  // About 4 km from Sidra's branch in Al Sadd (25.2849, 51.4925)
+  const HOME = { lat: 25.2867, lng: 51.5333 };
+  let sidra, maria, joy, token, addressId, order;
+  /** A driver's Team app sign-in (the company turns it on, with a password) */
+  const staffLogin = async (staffId) => {
+    const on = data(await company("POST", `/api/v1/team/${staffId}/login`, { token: sidra, body: { password: "cleany123" } }));
+    return data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: on.employeeId, password: "cleany123" } })).accessToken;
+  };
+  const kinds = async () => data(await call("GET", "/api/v1/notifications", { token })).items.map((n) => n.kind);
+  const isOpen = async () => data(await shop("GET", "/stores")).find((s) => s.id === "sidra-mart").open;
+  /** The delivery photo (multipart), with where the phone is */
+  const photo = async (id, staffToken, fields = {}) => {
+    const form = new FormData();
+    for (const [k, v] of Object.entries(fields)) form.set(k, String(v));
+    form.append("photos", new Blob([png(640, 480)], { type: "image/png" }), "door.png");
+    const res = await fetch(`${PARTNER_API_URL}${D(id, "/photo")}`, { method: "POST", headers: { Authorization: `Bearer ${staffToken}` }, body: form });
+    return { status: res.status, body: await res.json() };
+  };
+  /** A new Sidra Mart order from the customer's basket, delivered in a day window */
+  const newOrder = async () => {
+    const dish = data(await shop("GET", "?store=sidra-mart")).products.find((p) => p.name === "Dishwashing Liquid, Lemon");
+    data(await shop("POST", "/cart", { token, body: { productId: dish.id, qty: 3, store: "sidra-mart", replace: true } }));
+    return data(await shop("POST", "/orders", { token, body: { delivery: { type: "standard" }, addressId, payMethod: "cash", store: "sidra-mart" } }), 201);
+  };
+
+  test("[m4a] the shop: accepted, ready for pickup, its driver given; the stages and tabs; the customer told only when it's accepted", async (t) => {
+    sidra = await companyLogin("ops@sidra.qa");
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Mart Steps Customer", phone, password: PASSWORD, acceptedLegal: legal } }));
+    token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    addressId = data(await call("POST", "/api/v1/addresses", { token, body: { label: "Home", area: "al_sadd", street: "Steps St", building: "4", ...HOME } }), 201).id;
+    if (!(await isOpen())) return t.skip("Sidra's shop is closed now");
+    order = await newOrder();
+    assert.deepEqual([order.stage, order.stageLabel, order.failed, order.live], ["new", "Order placed", null, null]);
+    assert.deepEqual(order.stages.map((s) => s.key), ["new", "accepted", "ready", "driver_assigned", "picked_up", "on_the_way", "delivered"]);
+    let o = data(await company("GET", S(order.id), { token: sidra }));
+    assert.deepEqual([o.stage, o.can], ["new", { accept: true, reject: true, ready: false, assign: false, collect: false }]);
+    expectError(await company("POST", S(order.id, "/ready"), { token: sidra }), 400, "WRONG_STEP");
+    o = data(await company("POST", S(order.id, "/accept"), { token: sidra }));
+    assert.deepEqual([o.stage, o.can.ready, o.can.assign], ["accepted", true, true]);
+    o = data(await company("POST", S(order.id, "/ready"), { token: sidra }));
+    assert.deepEqual([o.status, o.stage, o.can.ready, o.can.reject], ["packed", "ready", false, true], "a ready order can still be rejected");
+    assert.equal(data(await company("POST", S(order.id, "/ready"), { token: sidra })).stage, "ready", "sent again: the order as it is");
+    const ready = data(await company("GET", "/api/v1/shop/orders?tab=ready&store=sidra-mart&pageSize=50", { token: sidra }));
+    assert.ok(ready.orders.some((x) => x.id === order.id && x.stage === "ready"));
+    assert.ok(["new", "preparing", "ready", "out", "current", "past"].every((k) => typeof ready.counts[k] === "number"));
+    assert.ok(ready.counts.current >= ready.counts.preparing + ready.counts.ready);
+    const who = data(await company("GET", S(order.id, "/candidates"), { token: sidra }));
+    assert.ok(who.members.some((m) => m.id === MARIA) && who.window.from < who.window.to);
+    o = data(await company("POST", S(order.id, "/assign"), { token: sidra, body: { staffId: MARIA } }));
+    assert.deepEqual([o.stage, o.driver.id, Boolean(o.times.assigned)], ["driver_assigned", MARIA, true]);
+    assert.equal(o.stages.find((s) => s.current).label.ar, "تم تعيين السائق");
+    const mine = data(await shop("GET", `/orders/${order.id}`, { token }));
+    assert.deepEqual([mine.stage, mine.driver.name, mine.driver.phone], ["driver_assigned", "Maria Santos", null], "the driver's number only once it's under way");
+    const told = await kinds();
+    assert.ok(told.includes("shop_accepted") && !told.includes("shop_packed"));
+  });
+
+  test("[m4b] the driver: picked up, where they are (the customer sees their number and the map), on the way, arrived, the photo first, delivered", async (t) => {
+    if (!order) return t.skip("no order: Sidra's shop was closed");
+    maria = await staffLogin(MARIA);
+    let d = data(await company("GET", D(order.id), { token: maria }));
+    assert.deepEqual([d.role, d.stage, d.can.pickUp, d.can.fail, d.can.needsPhoto], ["driver", "driver_assigned", true, false, true]);
+    assert.deepEqual(d.failReasons.map((r) => [r.key, r.noteRequired]), [["no_answer", false], ["wrong_address", false], ["refused", false], ["no_access", false], ["other", true]]);
+    const row = data(await company("GET", "/api/v1/staff/jobs?tab=active&pageSize=100", { token: maria })).items.find((r) => r.shopOrderId === order.id);
+    assert.equal(row.delivery.stage, "driver_assigned");
+    // Nothing under way yet: the position isn't kept
+    assert.equal(data(await company("POST", "/api/v1/staff/position", { token: maria, body: { lat: 25.285, lng: 51.493 } })).tracking, false);
+    d = data(await company("POST", D(order.id, "/picked-up"), { token: maria }));
+    assert.deepEqual([d.stage, d.can.photo, d.can.fail, d.can.onTheWay], ["picked_up", true, true, true]);
+    expectError(await company("POST", S(order.id, "/assign"), { token: sidra, body: { staffId: JOY } }), 400, "WRONG_STEP");
+    expectError(await company("POST", S(order.id, "/reject"), { token: sidra, body: { reason: "E2E" } }), 400, "TOO_LATE");
+    // About 2 km from the address
+    const pos = data(await company("POST", "/api/v1/staff/position", { token: maria, body: { lat: 25.29, lng: 51.513, heading: 90, speedKmh: 28, accuracyM: 8, at: new Date().toISOString() } }));
+    assert.deepEqual([pos.tracking, pos.every], [true, 5]);
+    const here = pos.orders.find((x) => x.id === order.id);
+    assert.ok(here.km > 1 && here.km < 3 && here.etaMin >= 3, JSON.stringify(here));
+    const track = data(await shop("GET", `/orders/${order.id}/track`, { token }));
+    assert.deepEqual([track.stage, track.driver.phone, track.live.position.lat, track.live.km, track.live.etaMin], ["picked_up", "+974 5512 1001", 25.29, here.km, here.etaMin]);
+    assert.equal(data(await company("GET", S(order.id), { token: sidra })).live.position.heading, 90, "the shop sees where its driver is");
+    d = data(await company("POST", D(order.id, "/on-the-way"), { token: maria }));
+    assert.equal(d.stage, "on_the_way");
+    d = data(await company("POST", D(order.id, "/arrived"), { token: maria }));
+    assert.deepEqual([d.stage, d.can.arrive], ["arrived", false]);
+    assert.equal(data(await shop("GET", `/orders/${order.id}`, { token })).stageLabel, "Driver at your door");
+    expectError(await company("POST", D(order.id, "/delivered"), { token: maria }), 400, "PHOTO_REQUIRED");
+    // The photo, taken some 30 metres from the address's pin
+    d = data(await photo(order.id, maria, { lat: 25.2869, lng: 51.5336 }));
+    assert.deepEqual([d.deliveryPhotos.length, d.can.needsPhoto], [1, false]);
+    d = data(await company("POST", D(order.id, "/delivered"), { token: maria }));
+    assert.deepEqual([d.status, d.stage, d.payment.status], ["delivered", "delivered", "collected"]);
+    const theirs = data(await company("GET", S(order.id), { token: sidra }));
+    assert.ok(theirs.proof.distanceM >= 0 && theirs.proof.distanceM < 100, JSON.stringify(theirs.proof));
+    assert.equal(theirs.live, null);
+    const done = data(await shop("GET", `/orders/${order.id}`, { token }));
+    assert.deepEqual([done.stage, done.driver.phone, done.live, done.stages.every((s) => s.done)], ["delivered", null, null, true]);
+    const told = await kinds();
+    assert.ok(told.includes("shop_out") && told.includes("shop_delivered"));
+    assert.equal(data(await company("POST", "/api/v1/staff/position", { token: maria, body: { lat: 25.29, lng: 51.52, at: new Date().toISOString() } })).tracking, false, "delivered: not kept any more");
+  });
+
+  test("[m4c] a failed delivery: back at the shop with no driver, the customer and the shop told; given to a driver again, then rejected", async (t) => {
+    if (!order || !(await isOpen())) return t.skip("Sidra's shop is closed now");
+    joy = await staffLogin(JOY);
+    const o2 = await newOrder();
+    data(await company("POST", S(o2.id, "/accept"), { token: sidra }));
+    data(await company("POST", S(o2.id, "/assign"), { token: sidra, body: { staffId: JOY } }));
+    expectError(await company("POST", D(o2.id, "/failed"), { token: joy, body: { reason: "no_answer" } }), 400, "WRONG_STEP");
+    data(await company("POST", D(o2.id, "/picked-up"), { token: joy }));
+    expectError(await company("POST", D(o2.id, "/failed"), { token: joy, body: { reason: "other" } }), 400, "VALIDATION_ERROR");
+    let d = data(await company("POST", D(o2.id, "/failed"), { token: joy, body: { reason: "no_answer", note: "Rang twice" } }));
+    assert.deepEqual([d.role, d.stage, d.status, d.can.pickUp, d.failed.reason], ["was_driver", "failed", "packed", false, "no_answer"]);
+    assert.equal(data(await company("POST", D(o2.id, "/failed"), { token: joy, body: { reason: "no_answer" } })).stage, "failed", "sent twice: as it is");
+    const s = data(await company("GET", S(o2.id), { token: sidra }));
+    assert.deepEqual([s.stage, s.driver, s.failed.count, s.failed.note, s.can.assign, s.can.reject], ["failed", null, 1, "Rang twice", true, true]);
+    assert.ok(data(await company("GET", "/api/v1/shop/orders?tab=ready&store=sidra-mart&pageSize=50", { token: sidra })).orders.some((x) => x.id === o2.id && x.stage === "failed"));
+    assert.ok(data(await company("GET", "/api/v1/notices", { token: sidra })).notices.some((n) => n.kind === "shop_failed" && n.data.shopOrderId === o2.id));
+    const mine = data(await shop("GET", `/orders/${o2.id}`, { token }));
+    assert.deepEqual([mine.stage, mine.failed.reasonText, mine.stages.at(-1).key, mine.driver], ["failed", "The customer didn't answer", "failed", null]);
+    assert.ok((await kinds()).includes("shop_failed"));
+    d = data(await company("POST", S(o2.id, "/assign"), { token: sidra, body: { staffId: JOY } }));
+    assert.deepEqual([d.stage, d.failed.count], ["driver_assigned", 1]);
+    const rejected = data(await company("POST", S(o2.id, "/reject"), { token: sidra, body: { reason: "E2E: we couldn't reach you" } }));
+    assert.deepEqual([rejected.status, rejected.stage], ["cancelled", "rejected"]);
+    assert.equal(data(await shop("GET", `/orders/${o2.id}`, { token })).stageLabel, "Rejected by the shop");
+  });
+
+  test("[m4d] the live service: each one's ticket; the customer hears their order change and where its driver is, the shop its driver", async (t) => {
+    const mine = await shop("GET", "/live", { token });
+    if (mine.body.code === "LIVE_OFF") {
+      expectError(await company("GET", "/api/v1/shop/live", { token: sidra }), 200, "LIVE_OFF");
+      return t.skip("the live service isn't set up here (LIVE_SECRET)");
+    }
+    const ticket = data(mine);
+    assert.deepEqual([ticket.path, ticket.rooms.length, ticket.rooms[0].startsWith("member:"), ticket.events, ticket.expiresIn], ["/socket.io", 1, true, ["order", "position"], 120]);
+    const theirs = data(await company("GET", "/api/v1/shop/live", { token: sidra }));
+    assert.match(theirs.rooms[0], /^company:/);
+    maria ??= await staffLogin(MARIA);
+    assert.deepEqual(data(await company("GET", "/api/v1/staff/live", { token: maria })).rooms, [`staff:${MARIA}`]);
+    if (!(await isOpen())) return t.skip("Sidra's shop is closed now");
+    const { io } = await import("socket.io-client");
+    const connect = (tk) =>
+      new Promise((resolve, reject) => {
+        const s = io(tk.url, { path: tk.path, auth: { ticket: tk.ticket }, transports: ["websocket"], reconnection: false });
+        s.on("ready", () => resolve(s));
+        s.on("connect_error", (e) => reject(new Error(`the live service at ${tk.url}: ${e.message}`)));
+      });
+    const customer = await connect(ticket);
+    const company_ = await connect(theirs);
+    const heard = { order: [], position: [], shop: [] };
+    customer.on("order", (m) => heard.order.push(m));
+    customer.on("position", (m) => heard.position.push(m));
+    company_.on("position", (m) => heard.shop.push(m));
+    const until = async (check, what) => {
+      for (let i = 0; i < 40 && !check(); i++) await new Promise((r) => setTimeout(r, 100));
+      assert.ok(check(), what);
+    };
+    try {
+      const o3 = await newOrder();
+      await until(() => heard.order.some((m) => m.id === o3.id && m.status === "placed"), "the customer hears the new order");
+      data(await company("POST", S(o3.id, "/accept"), { token: sidra }));
+      data(await company("POST", S(o3.id, "/assign"), { token: sidra, body: { staffId: MARIA } }));
+      data(await company("POST", D(o3.id, "/picked-up"), { token: maria }));
+      await until(() => heard.order.filter((m) => m.id === o3.id).length >= 3, "each step heard");
+      data(await company("POST", "/api/v1/staff/position", { token: maria, body: { lat: 25.291, lng: 51.51, at: new Date().toISOString() } }));
+      await until(() => heard.position.some((p) => p.orders.some((x) => x.id === o3.id)), "the customer hears where the driver is");
+      const p = heard.position.find((x) => x.orders.some((y) => y.id === o3.id));
+      assert.deepEqual([p.lat, p.staffId, p.orders.length, typeof p.orders[0].etaMin], [25.291, undefined, 1, "number"]);
+      await until(() => heard.shop.some((x) => x.staffId === MARIA), "the shop hears its driver");
+      // Put back: the delivery failed, and the shop rejects it (the stock back)
+      data(await company("POST", D(o3.id, "/failed"), { token: maria, body: { reason: "other", note: "E2E" } }));
+      data(await company("POST", S(o3.id, "/reject"), { token: sidra, body: { reason: "E2E" } }));
+    } finally {
+      customer.close();
+      company_.close();
+    }
+  });
+});
+
 describe("Search: everything in one box, recent and trending searches, recently viewed, companies near you", () => {
   test("search all kinds in English and Arabic (letter forms don't matter); one kind a page at a time", async () => {
     const all = data(await call("GET", "/api/v1/search?q=clean"));
@@ -1377,7 +1564,8 @@ describe("Cleany Shop: Cleany's team packs the order, sends it with a driver and
     const done = data(await step({ status: "delivered" }));
     assert.deepEqual([done.status, done.payment.status, done.next, done.events.filter((e) => e.kind === "status").map((e) => e.status)], ["delivered", "collected", null, ["placed", "confirmed", "packed", "out_for_delivery", "delivered"]]);
     const kinds = data(await call("GET", "/api/v1/notifications", { token })).items.map((n) => n.kind);
-    for (const k of ["shop_placed", "shop_accepted", "shop_packed", "shop_out", "shop_delivered"]) assert.ok(kinds.includes(k), k);
+    for (const k of ["shop_placed", "shop_accepted", "shop_out", "shop_delivered"]) assert.ok(kinds.includes(k), k);
+    assert.ok(!kinds.includes("shop_packed"), "Mart step 4: not told when it's ready");
     data(await admin("DELETE", `/api/v1/shop/drivers/${driver.id}`, { token: adminToken }));
   });
 });
@@ -1957,12 +2145,12 @@ describe("[step3a] Cleany Shop in the Team app: Cleany's company accepts or reje
 
   test("[step3a] the order's details; accepted (the customer told); then given to Ana, then to Rahul", async () => {
     const one = data(await company("GET", S(), { token: cleany }));
-    assert.deepEqual(one.can, { accept: true, reject: true, assign: false, collect: false });
+    assert.deepEqual(one.can, { accept: true, reject: true, ready: false, assign: false, collect: false });
     assert.deepEqual([one.items.length, one.items[0].qty, "photo" in one.items[0], one.address.street, one.customer.email, one.events[0].status], [1, 2, true, "Team App St", null, "placed"]);
     expectError(await company("POST", S("/assign"), { token: cleany, body: { staffId: ANA } }), 400, "WRONG_STEP");
 
     const accepted = data(await company("POST", S("/accept"), { token: cleany }));
-    assert.deepEqual([accepted.status, accepted.tab, accepted.can], ["confirmed", "current", { accept: false, reject: true, assign: true, collect: false }]);
+    assert.deepEqual([accepted.status, accepted.tab, accepted.can], ["confirmed", "current", { accept: false, reject: true, ready: true, assign: true, collect: false }]);
     assert.ok(accepted.times.accepted);
     assert.deepEqual(accepted.events.at(-1).by, { type: "company_user", name: accepted.events.at(-1).by.name });
     // Sent again (a retry): the order as it is, nothing done twice
@@ -1998,7 +2186,7 @@ describe("[step3a] Cleany Shop in the Team app: Cleany's company accepts or reje
     expectError(await company("POST", S("/reject"), { token: cleany, body: { reason: " " } }), 400, "VALIDATION_ERROR");
     const reason = "Sorry, this product just ran out of stock.";
     const rejected = data(await company("POST", S("/reject"), { token: cleany, body: { reason } }));
-    assert.deepEqual([rejected.status, rejected.tab, rejected.cancel.by, rejected.cancel.reason, rejected.payment.status, rejected.can], ["cancelled", "past", "company", reason, "void", { accept: false, reject: false, assign: false, collect: false }]);
+    assert.deepEqual([rejected.status, rejected.tab, rejected.cancel.by, rejected.cancel.reason, rejected.payment.status, rejected.can], ["cancelled", "past", "company", reason, "void", { accept: false, reject: false, ready: false, assign: false, collect: false }]);
     expectError(await company("POST", S("/reject"), { token: cleany, body: { reason } }), 400, "ALREADY_CANCELLED");
     expectError(await company("POST", S("/assign"), { token: cleany, body: { staffId: ANA } }), 400, "WRONG_STEP");
     const told = data(await call("GET", "/api/v1/notifications", { token })).items.find((n) => n.kind === "shop_cancelled");
@@ -2079,7 +2267,12 @@ describe("[step3b] Cleany Shop's deliveries: the driver's steps, the visit's tea
     assert.ok(row.start && row.end && new Date(row.end) > new Date(row.start));
 
     let d = data(await company("GET", D(order.id), { token: ana }));
-    assert.deepEqual([d.role, d.status, d.customer.name, d.can], ["driver", "confirmed", "Shop Deliveries", { pickUp: true, onTheWay: true, deliver: true, collect: false }]);
+    assert.deepEqual([d.role, d.status, d.customer.name, d.can], [
+      "driver",
+      "confirmed",
+      "Shop Deliveries",
+      { pickUp: true, onTheWay: true, arrive: false, photo: false, deliver: true, fail: false, needsPhoto: true, collect: false },
+    ]);
     assert.equal(d.address.street, "Driver Lane");
     expectError(await company("GET", D(order.id), { token: rahul }), 200, "SHOP_ORDER_NOT_FOUND");
     expectError(await company("POST", D(order.id, "/picked-up"), { token: rahul }), 400, "SHOP_ORDER_NOT_FOUND");
@@ -2087,12 +2280,13 @@ describe("[step3b] Cleany Shop's deliveries: the driver's steps, the visit's tea
     d = data(await company("POST", D(order.id, "/picked-up"), { token: ana }));
     assert.deepEqual([d.status, d.can.pickUp, Boolean(d.times.pickedUp)], ["packed", false, true]);
     assert.equal(data(await company("POST", D(order.id, "/picked-up"), { token: ana })).status, "packed", "sent again: the delivery as it is");
-    assert.ok((await kinds()).includes("shop_packed"));
+    assert.ok(!(await kinds()).includes("shop_packed"), "Mart step 4: the customer isn't told at pickup");
 
     d = data(await company("POST", D(order.id, "/on-the-way"), { token: ana }));
-    assert.deepEqual([d.status, d.can], ["out_for_delivery", { pickUp: false, onTheWay: false, deliver: true, collect: false }]);
+    assert.deepEqual([d.status, d.can], ["out_for_delivery", { pickUp: false, onTheWay: false, arrive: true, photo: true, deliver: true, fail: true, needsPhoto: true, collect: false }]);
     const track = data(await call("GET", `/api/v1/shop/orders/${order.id}/track`, { token }));
-    assert.deepEqual([track.tracking.phase, track.driver], ["driving", { name: "Ana Reyes", phone: null, plate: null }]);
+    // Mart step 4: the driver's phone while it's under way
+    assert.deepEqual([track.tracking.phase, track.driver, track.stage], ["driving", { name: "Ana Reyes", phone: "+974 5500 0201", plate: null }, "on_the_way"]);
     assert.equal(track.steps.find((x) => x.current).key, "out_for_delivery");
     expectError(await call("GET", `/api/v1/shop/orders/${order.id}/receipt`, { token }), 200, "SHOP_RECEIPT_NOT_READY");
 
@@ -2134,6 +2328,11 @@ describe("[step3b] Cleany Shop's deliveries: the driver's steps, the visit's tea
 
   test("[step3b] delivered without the money: it stays owed and Cleany's company is told", async () => {
     const o = await newOrder({ type: "standard" }, RAHUL);
+    expectError(await company("POST", D(o.id, "/delivered"), { token: rahul, body: { collected: false } }), 400, "PHOTO_REQUIRED");
+    data(await company("POST", D(o.id, "/picked-up"), { token: rahul }));
+    const form = new FormData();
+    form.append("photos", new Blob([png(640, 480)], { type: "image/png" }), "door.png");
+    data({ status: 200, body: await (await fetch(`${PARTNER_API_URL}${D(o.id, "/photo")}`, { method: "POST", headers: { Authorization: `Bearer ${rahul}` }, body: form })).json() });
     const d = data(await company("POST", D(o.id, "/delivered"), { token: rahul, body: { collected: false } }));
     assert.deepEqual([d.status, d.payment.status, Boolean(d.times.packed)], ["delivered", "due", true]);
     const bell = data(await company("GET", "/api/v1/notices", { token: cleany })).notices;

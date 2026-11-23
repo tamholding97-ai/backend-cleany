@@ -1,0 +1,21 @@
+{
+  "name": "realtime",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cleany's live service (Cleany Mart step 4): Socket.IO next to the APIs, relaying the shop orders' changes and the drivers' positions from the database",
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/server.mjs",
+    "start": "node src/server.mjs",
+    "check": "node --check src/server.mjs && node --check src/live.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "jose": "^6.0.12",
+    "pg": "^8.16.3",
+    "socket.io": "^4.8.3"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.3"
+  }
+}

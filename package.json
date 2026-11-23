@@ -9,7 +9,8 @@
     "dashboard",
     "dashboard-api",
     "mobile-api",
-    "partner-api"
+    "partner-api",
+    "realtime"
   ],
   "scripts": {
     "dev:website": "npm run dev -w website",
@@ -30,6 +31,8 @@
     "build:partner": "npm run build -w partner-api",
     "typecheck:partner": "npm run typecheck -w partner-api",
     "test:partner": "npm run test -w partner-api",
+    "dev:live": "npm run dev -w realtime",
+    "test:live": "npm run test -w realtime",
     "check": "node scripts/check.mjs",
     "db:migrate": "npm run db:migrate -w database",
     "db:rollback": "npm run db:rollback -w database",

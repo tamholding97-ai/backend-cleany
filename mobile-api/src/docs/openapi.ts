@@ -166,6 +166,19 @@ const ok = (description: string, schema: object, example?: object) => ({
 });
 
 // A shop order's timeline for the customer (GET /shop/orders… `steps`), on its way
+// Cleany Mart step 4: an order's stage, its timeline by stage, and where its driver is (while it's under way)
+const SHOP_STAGES_EXAMPLE = [
+  { key: "new", label: "Order placed", at: "…", done: true, current: false },
+  { key: "accepted", label: "Accepted", at: "…", done: true, current: false },
+  { key: "ready", label: "Ready for pickup", at: "…", done: true, current: false },
+  { key: "driver_assigned", label: "Driver assigned", at: "…", done: true, current: false },
+  { key: "picked_up", label: "Picked up", at: "…", done: true, current: false },
+  { key: "on_the_way", label: "On the way", at: "…", done: true, current: true },
+  { key: "delivered", label: "Delivered", at: null, done: false, current: false },
+];
+const SHOP_LIVE_EXAMPLE = { position: { lat: 25.29, lng: 51.513, heading: 90, speedKmh: 28, at: "…" }, km: 2.06, etaMin: 7, eta: "…" };
+const SHOP_STAGE_FIELDS = { stage: "on_the_way", stageLabel: "On the way", stages: SHOP_STAGES_EXAMPLE, failed: null, live: SHOP_LIVE_EXAMPLE };
+
 const SHOP_STEPS_EXAMPLE = [
   { key: "placed", label: "Order placed", at: "…", done: true, current: false },
   { key: "confirmed", label: "Accepted", at: "…", done: true, current: false },
@@ -2739,14 +2752,15 @@ export const openApiSpec = {
           "`store { id, name, logo }`: the shop it's from (one list across every shop). `status`: `placed` (waiting for the shop's company to accept it) → `confirmed` (accepted: being prepared) → `packed` → `out_for_delivery` → `delivered`, or `cancelled` (by the customer until it's packed, " +
           "or by Cleany: the reason is in the notification): the full list, the first status included. `statusLabel`: the status in words in the request's language (With your team for an order coming with a visit); show it for any status the app doesn't know. `can.cancel` while it's placed or confirmed; `can.receipt` once it's delivered or paid online. `counts { active, past }` for the tabs' badges " +
           "(`active=true` still works: the same as `tab=active`). `steps`: the timeline (placed → accepted → packed → on the way, \"With your team\" for an order coming with a visit → delivered; " +
-          "a cancelled order ends with `cancelled`), each with its time, `done` and the `current` one. `delivery.window`: the delivery time's hours. Cleany Mart step 3: `delivery.type` now (as soon as possible: `delivery.eta { min, max }`, the arrival time it was given in minutes from when it was placed, `label` \"As soon as possible (35–50 min)\", no `slot`; `tracking.eta` counts down to it) · window · standard · visit; `delivery.distanceKm`: km from its branch (null: not known). `driver` once Cleany has chosen who brings it (accepted or packed, on its way, delivered): a Cleany team " +
-          "member by name only (`phone` and `plate` null: call Cleany). `cancel { by: you · cleany, reason, at }` on a cancelled order (Cleany's reason is written for the customer). `tracking.late`: the delivery time has ended and it isn't delivered (on its way: a new `eta` / `etaMin`, 15 minutes ahead, each time it's read). `times.pickedUp`: when the driver picked it up. `summary { items: [{ productId, name, qty }] (the first three), more }`: " +
+          "a cancelled order ends with `cancelled`), each with its time, `done` and the `current` one. `delivery.window`: the delivery time's hours. Cleany Mart step 3: `delivery.type` now (as soon as possible: `delivery.eta { min, max }`, the arrival time it was given in minutes from when it was placed, `label` \"As soon as possible (35–50 min)\", no `slot`; `tracking.eta` counts down to it) · window · standard · visit; `delivery.distanceKm`: km from its branch (null: not known). `driver` once the shop has chosen who brings it (accepted or ready, on its way, delivered): its name, and (Mart step 4) its `phone` only while it's under way (picked up until delivered; `plate` null). " +
+          "Mart step 4: `stage` (new · accepted · ready · driver_assigned · picked_up · on_the_way · arrived · with_team · delivered · failed · rejected · cancelled) and `stageLabel` in words, `stages` (the timeline by stage: use it instead of `steps`), " +
+          "`failed { at, reason, reasonText }` (the last failed delivery: the shop contacts the customer, then sends it again or cancels it; null: none), `live` (where its driver is now while it's under way: `{ position { lat, lng, heading, speedKmh, at }, km, etaMin, eta }`, null otherwise; live updates: GET /shop/live). `cancel { by: you · cleany, reason, at }` on a cancelled order (Cleany's reason is written for the customer). `tracking.late`: the delivery time has ended and it isn't delivered (on its way: a new `eta` / `etaMin`, 15 minutes ahead, each time it's read). `times.pickedUp`: when the driver picked it up. `summary { items: [{ productId, name, qty }] (the first three), more }`: " +
           "what's in it, for the row. `payment { method, status, amount, paidAt, refundedAt, cardBrand, cardLast4, txn, receiptNo }`: method cash · card_on_delivery · online; " +
           "status due · collected (paid on delivery) · paid (online) · refunded · void (cancelled before paying); the card and transaction come with the card gateway. `mapUrl`: the " +
           "delivery address on a map (null without a pin).",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "tab", in: "query", schema: { type: "string", enum: ["active", "past"] } }, { name: "active", in: "query", schema: { type: "boolean" } }, { name: "status", in: "query", schema: {type: "string",enum: ["placed","confirmed","packed","out_for_delivery","delivered","cancelled"]} }, { name: "page", in: "query", schema: { type: "integer" } }, { name: "pageSize", in: "query", schema: { type: "integer" } }],
-        responses: { 200: ok("A page of orders", { type: "object" }, { items: [{ id: "…", ref: "CS-2026-0141", store: { id: "cleany", name: "Cleany Shop", logo: null }, status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", eta: null, distanceKm: 3.4, window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null, late: false }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false } }], total: 1, page: 1, pageSize: 20, pages: 1, counts: { active: 1, past: 4 } }) },
+        responses: { 200: ok("A page of orders", { type: "object" }, { items: [{ id: "…", ref: "CS-2026-0141", store: { id: "cleany", name: "Cleany Shop", logo: null }, status: "out_for_delivery", ...SHOP_STAGE_FIELDS, delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", eta: null, distanceKm: 3.4, window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null, late: false }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false } }], total: 1, page: 1, pageSize: 20, pages: 1, counts: { active: 1, past: 4 } }) },
       },
       post: {
         tags: ["Cleany Shop"],
@@ -2755,7 +2769,7 @@ export const openApiSpec = {
         security: [{ bearerAuth: [] }],
         requestBody: jsonBody({ type: "object", required: ["delivery", "payMethod"] }, { delivery: { type: "window", day: "2026-11-21", slot: "w14" }, addressId: "…", payMethod: "cash", expectTotal: 46, store: "cleany" }),
         responses: {
-          201: ok("The order", { type: "object" }, { id: "…", ref: "CS-2026-0141", store: { id: "cleany", name: "Cleany Shop", logo: null }, status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", eta: null, distanceKm: 3.4, window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null, late: false }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false } }),
+          201: ok("The order", { type: "object" }, { id: "…", ref: "CS-2026-0141", store: { id: "cleany", name: "Cleany Shop", logo: null }, status: "out_for_delivery", ...SHOP_STAGE_FIELDS, delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", eta: null, distanceKm: 3.4, window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null, late: false }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false } }),
           400: errors(400, [["CARD_PAYMENT_OFF", "card_on_delivery: cash only until the card gateway (values.shopPaymentMethods)"], ["CART_EMPTY", "Nothing in the cart"], ["OUT_OF_STOCK", "data: { items: [{ id, left }] }"], ["MAX_QTY", "data: { items: [{ id, max }] }: over a product's limit per order (lowered since it was put in the basket)"], ["WINDOW_CLOSED", "That time isn't open"], ["NO_DELIVERY_TIME", "Nothing free in two weeks"], ["VISIT_UNAVAILABLE", "Not a visit that can bring it"], ["ADDRESS_REQUIRED", "No addressId"], ["AREA_NOT_FOUND", "An area Cleany doesn't serve"], ["PRICE_CHANGED", "data: { total, subtotal, fee }"], ["ONLINE_PAYMENT_OFF", "Online payment isn't on yet"], ["SHOP_CLOSED", "The Shop is off"], ["STORE_CLOSED", "The shop is outside its hours or off: details.opensAt"], ["NOT_DELIVERED_HERE", "None of the shop's branches delivers to the address (GET /shop/stores?addressId=…: deliversHere)"], ["NOW_UNAVAILABLE", "Delivered now: the shop doesn't, or its branch that delivers there is closed (choose a delivery time)"], ["STORE_NOT_FOUND", "The shop isn't in the app any more (suspended or closed)"], ["BELOW_MIN_ORDER", "Under the shop's minimum: details { minOrder, subtotal }"], ["STORE_NOT_FOUND", "The cart's shop was removed"]]),
           409: errors(409, [["CART_OTHER_STORE", "`store` isn't the cart's shop: details.store"]]),
         },
@@ -2770,17 +2784,33 @@ export const openApiSpec = {
           "goes out in a delivery window) · driver (given to a driver); by you · cleany · driver · system. SHOP_ORDER_NOT_FOUND: not this customer's.",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
-        responses: { 200: ok("The order", { type: "object" }, { ...{ id: "…", ref: "CS-2026-0141", status: "out_for_delivery", delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", eta: null, distanceKm: 3.4, window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null, late: false }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false } }, items: [{ productId: "…", name: "All-Purpose Degreaser", size: "750 ml", price: 18, qty: 2, total: 36, photo: null }], deliveryPhotos: [] }) },
+        responses: { 200: ok("The order", { type: "object" }, { ...{ id: "…", ref: "CS-2026-0141", status: "out_for_delivery", ...SHOP_STAGE_FIELDS, delivery: { type: "window", day: "2026-11-21", slot: "w14", label: "Sat 21 Nov, 2 PM–6 PM", eta: null, distanceKm: 3.4, window: { from: "14:00", to: "18:00" }, visit: null }, address: { street: "Al Sadd St", area: { key: "al_sadd", name: "Al Sadd" } }, itemCount: 2, subtotal: 36, fee: 10, total: 46, payment: { method: "cash", status: "due" }, driver: { name: "Ana Reyes", phone: null, plate: null }, tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null, late: false }, times: { placed: "…", accepted: "…", packed: "…", pickedUp: "…", out: "…", delivered: null, cancelled: null }, steps: SHOP_STEPS_EXAMPLE, can: { cancel: false, buyAgain: false, receipt: false } }, items: [{ productId: "…", name: "All-Purpose Degreaser", size: "750 ml", price: 18, qty: 2, total: 36, photo: null }], deliveryPhotos: [] }) },
       },
     },
     "/api/v1/shop/orders/{id}/track": {
       get: {
         tags: ["Cleany Shop"],
-        summary: "Where the order is: waiting (`leaves`) · driving (`eta`, `etaMin`, `progress`, the driver) · visit · delivered (`at`) · cancelled; ask again every few seconds while driving",
-        description: "The arrival is estimated (there's no live position of the driver); `mapUrl`: the delivery address on a map (null without a pin).",
+        summary: "Where the order is: waiting (`leaves`) · driving (`eta`, `etaMin`, `progress`, the driver) · visit · delivered (`at`) · cancelled; ask again every few seconds while driving (when not connected to the live service)",
+        description:
+          "Mart step 4: `stage`, `stageLabel`, `stages`, `failed`, and `live`: where its driver is now (from their phone, while it's under way: `{ position { lat, lng, heading, speedKmh, at }, km, etaMin, eta }`; null when it isn't, or no position came in the last 10 minutes: then `tracking`'s estimate). " +
+          "`driver.phone`: the driver's number, only while it's under way. `mapUrl`: the delivery address on a map (null without a pin). Live updates without asking: GET /shop/live.",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
-        responses: { 200: ok("The tracking", { type: "object" }, { status: "out_for_delivery", tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null, late: false }, driver: { name: "Ana Reyes", phone: null, plate: null }, steps: SHOP_STEPS_EXAMPLE, mapUrl: "https://www.google.com/maps?q=25.2854,51.531" }) },
+        responses: { 200: ok("The tracking", { type: "object" }, { status: "out_for_delivery", stage: "on_the_way", stageLabel: "On the way", tracking: { phase: "driving", progress: 0.5, eta: "…", etaMin: 30, leaves: null, at: null, late: false }, live: SHOP_LIVE_EXAMPLE, driver: { name: "Ana Reyes", phone: "+974 5500 0201", plate: null }, steps: SHOP_STEPS_EXAMPLE, stages: SHOP_STAGES_EXAMPLE, failed: null, mapUrl: "https://www.google.com/maps?q=25.2854,51.531" }) },
+      },
+    },
+    "/api/v1/shop/live": {
+      get: {
+        tags: ["Cleany Shop"],
+        summary: "A ticket for the live service (Socket.IO, Cleany Mart step 4): hear the customer's orders change and, while one is under way, where its driver is",
+        description:
+          "Connect within 2 minutes (socket.io-client 4): `io(url, { path, auth: { ticket } })`; each reconnection needs a new ticket (pass `auth` as a function that asks for one). Events: " +
+          "`order { id, ref, status, at }` (a step of one of the customer's orders: ask GET /shop/orders/{id} again) and `position { lat, lng, heading, speedKmh, at, orders: [{ id, km, etaMin, eta }] }` (where the driver of their delivery under way is). " +
+          "LIVE_OFF: the live service isn't set up: ask GET /shop/orders/{id}/track every few seconds instead.",
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: ok("The ticket", { type: "object" }, { url: "https://app-api.cleany.qa", path: "/socket.io", ticket: "eyJ…", expiresIn: 120, rooms: ["member:…"], events: ["order", "position"] }),
+        },
       },
     },
     "/api/v1/shop/orders/{id}/receipt": {

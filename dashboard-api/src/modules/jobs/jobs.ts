@@ -1,3 +1,4 @@
+import pg from "pg";
 import { lowBalanceNotices } from "@cleany/server/wallet-history";
 import { followVisits } from "@cleany/server/shop";
 import { trimSearchHistory } from "@/modules/app-content/search-settings";
@@ -112,6 +113,15 @@ export const JOBS: Job[] = [
     },
   },
   {
+    name: "driver-positions-cleanup",
+    description: "Deletes the drivers' positions older than 30 days (Cleany Mart: kept while a delivery was under way)",
+    everyMinutes: 24 * 60,
+    run: async () => {
+      const r = await db.query(`DELETE FROM shop_driver_positions WHERE recorded_at < now() - interval '30 days'`);
+      return { deleted: r.rowCount ?? 0 };
+    },
+  },
+  {
     name: "error-log-cleanup",
     description: "Deletes error logs older than ERROR_LOG_RETENTION_DAYS (off when 0)",
     everyMinutes: 24 * 60,
@@ -164,7 +174,7 @@ export async function runJob(job: Job, trigger: "schedule" | "manual") {
   });
 }
 
-const state = globalThis as unknown as { jobsTimer?: NodeJS.Timeout };
+const state = globalThis as unknown as { jobsTimer?: NodeJS.Timeout; pushListener?: pg.Client | null; pushSoon?: Map<string, NodeJS.Timeout> };
 
 /** Checks every minute which jobs are due (started once per process, from instrumentation). */
 export function startJobs() {
@@ -176,6 +186,72 @@ export function startJobs() {
   state.jobsTimer = setInterval(tick, 60_000);
   state.jobsTimer.unref();
   console.info(`[jobs] ${JOBS.length} jobs scheduled: ${JOBS.map((j) => j.name).join(", ")}`);
+  listenForNotices();
+}
+
+// ---------------------------------------------------------------- pushes sent at once (Cleany Mart step 4)
+
+/** The notices' tables and the job that pushes them */
+const PUSH_JOB: Record<string, string> = { notifications: "push-new", company_notices: "partner-push", staff_notices: "partner-push" };
+
+/**
+ * Runs a push job now, outside its minute (a new notice): under the same lock as its scheduled runs, without a job_runs
+ * row. Busy (a scheduled run has it): tried again a few seconds later.
+ */
+async function pushNow(name: string, tries = 3): Promise<void> {
+  const job = byName(name);
+  if (!job) return;
+  const ran = await withTransaction(async (tx) => {
+    const lock = await queryOne<{ ok: boolean }>(`SELECT pg_try_advisory_xact_lock(hashtext('job:' || $1)) AS ok`, [job.name], tx);
+    if (!lock?.ok) return false;
+    await job.run();
+    return true;
+  });
+  if (!ran && tries > 1) setTimeout(() => void pushNow(name, tries - 1).catch(() => {}), 3000).unref();
+}
+
+/**
+ * Hears the database's NOTIFY cleany_push (a trigger on each new notice: migration 038) and pushes the new notices
+ * within a second or two, instead of waiting for the minute's run (which still sends any missed here). Reconnects when
+ * the connection drops.
+ */
+function listenForNotices() {
+  if (state.pushListener !== undefined) return;
+  state.pushListener = null;
+  state.pushSoon = new Map();
+  const connect = async () => {
+    const client = new pg.Client({ connectionString: env().DATABASE_URL });
+    const retry = () => {
+      if (state.pushListener !== client) return;
+      state.pushListener = null;
+      client.end().catch(() => {});
+      setTimeout(() => void connect(), 10_000).unref();
+    };
+    client.on("error", retry);
+    client.on("end", retry);
+    client.on("notification", (n) => {
+      const name = PUSH_JOB[n.payload ?? ""];
+      if (!name || state.pushSoon!.has(name)) return;
+      // A second gathers the notices of one step (the customer's, the company's, the driver's) into one run
+      state.pushSoon!.set(
+        name,
+        setTimeout(() => {
+          state.pushSoon!.delete(name);
+          void pushNow(name).catch((e) => console.error(`[jobs] ${name} now:`, (e as Error).message));
+        }, 1000),
+      );
+    });
+    try {
+      await client.connect();
+      await client.query("LISTEN cleany_push");
+      state.pushListener = client;
+    } catch (e) {
+      console.error("[jobs] push listener:", (e as Error).message);
+      client.end().catch(() => {});
+      setTimeout(() => void connect(), 10_000).unref();
+    }
+  };
+  void connect();
 }
 
 // ---------------------------------------------------------------- routes (super admin)

@@ -5,6 +5,7 @@
 //   dashboard-api      type check
 //   mobile-api         type check (the App API)
 //   partner-api        type check (the Companies API)
+//   realtime           syntax check (the live service, Socket.IO; its tests need the database: npm run test:live)
 // `npm run check -- --build` also builds each app (what the server does on deploy).
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -19,6 +20,7 @@ const steps = [
   ["dashboard-api", "typecheck"],
   ["mobile-api", "typecheck"],
   ["partner-api", "typecheck"],
+  ["realtime", "check"],
   ...(build ? APPS.map((app) => [app, "build"]) : []),
 ].filter(([app]) => existsSync(new URL(`../${app}/package.json`, import.meta.url)));
 

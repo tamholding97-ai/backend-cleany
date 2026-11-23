@@ -122,6 +122,8 @@ REQUEST_NOT_FOUND: { en: "This request doesn't exist.", ar: "هذا الطلب �
   PRICE_CHANGED: { en: "The total has changed: check it and place the order again.", ar: "تغيّر الإجمالي: راجعه ثم قدّم الطلب مجددًا." },
   ONLINE_PAYMENT_OFF: { en: "Online payment isn't available yet: pay by card or cash on delivery.", ar: "الدفع الإلكتروني غير متاح بعد: ادفع بالبطاقة أو نقدًا عند التوصيل." },
   SHOP_ORDER_NOT_FOUND: { en: "This order doesn't exist.", ar: "هذا الطلب غير موجود." },
+  // Cleany Mart step 4: the live service isn't set up (the app asks /track every few seconds)
+  LIVE_OFF: { en: "Live updates aren't on yet: we'll check your order every few seconds.", ar: "التحديثات المباشرة غير مفعّلة بعد: سنتحقق من طلبك كل بضع ثوانٍ." },
   CARD_PAYMENT_OFF: { en: "Card payment isn't available yet. Please pay in cash.", ar: "الدفع بالبطاقة غير متاح بعد. يُرجى الدفع نقدًا." },
   ALREADY_CANCELLED: { en: "This order is already cancelled.", ar: "هذا الطلب ملغى بالفعل." },
   TOO_LATE: { en: "It's packed already, so it can't be cancelled.", ar: "تم تجهيز الطلب، لذا لا يمكن إلغاؤه." },

@@ -18,6 +18,19 @@ const app = (name, dir, port) => ({
   time: true,
 });
 
+// The live service (Cleany Mart step 4: Socket.IO; nginx sends each API's /socket.io/ to it): plain Node, no build.
+// It starts once realtime/.env.production exists (DATABASE_URL and LIVE_SECRET: README.md).
+const live = {
+  name: "cleany-realtime",
+  cwd: `${root}/realtime`,
+  script: `${root}/realtime/src/server.mjs`,
+  instances: 1, // one only: every socket must hear every database message
+  exec_mode: "fork",
+  env: { NODE_ENV: "production", PORT: "4300" },
+  max_memory_restart: "300M",
+  time: true,
+};
+
 module.exports = {
   apps: [
     app("cleany-website", "website", 3001), // cleany.qa
@@ -25,5 +38,7 @@ module.exports = {
     app("cleany-dashboard-api", "dashboard-api", 4000), // api.cleany.qa
     app("cleany-mobile-api", "mobile-api", 4100), // app-api.cleany.qa (the App API)
     app("cleany-partner-api", "partner-api", 4200), // partner-api.cleany.qa (the Companies API)
-  ].filter((a) => existsSync(`${a.cwd}/package.json`)),
+  ]
+    .filter((a) => existsSync(`${a.cwd}/package.json`))
+    .concat(existsSync(`${live.cwd}/.env.production`) ? [live] : []),
 };
