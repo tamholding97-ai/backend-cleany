@@ -1159,6 +1159,33 @@ describe("[d74] the change log: the team's changes to a shop, with its company; 
   });
 });
 
+describe("[d75] Buy X, get Y free: the team sets it on a product; a price before the offer, from a form or an imported file, ends it", () => {
+  test("[d75] the offer on a product, its words, one offer at a time, an import's price before the offer", async () => {
+    const cats = data(await call("GET", "/api/v1/shop/categories", { token }));
+    const stamp = unique();
+    const made = data(await call("POST", "/api/v1/shop/products", { token, body: { category: cats[0].key, nameEn: `E2E Offer ${stamp}`, sku: `OF1-${stamp}`, price: 10, offer: { buy: 2, get: 1 } } }), 201);
+    try {
+      assert.deepEqual([made.wasPrice, made.offer.buy, made.offer.get, made.offer.on, made.offer.text.ar], [null, 2, 1, true, "اشترِ 2 واحصل على 1 مجانًا"]);
+      expectError(await call("POST", "/api/v1/shop/products", { token, body: { category: cats[0].key, nameEn: `E2E Both ${stamp}`, price: 10, wasPrice: 12, offer: { buy: 1, get: 1 } } }), 400, "VALIDATION_ERROR");
+      expectError(await call("PATCH", `/api/v1/shop/products/${made.id}`, { token, body: { offer: { buy: 1, get: 0 } } }), 400, "VALIDATION_ERROR");
+      const listed = data(await call("GET", `/api/v1/shop/products?q=OF1-${stamp}`, { token })).items[0];
+      assert.deepEqual([listed.offer.buy, listed.offer.get, listed.offer.text.en], [2, 1, "Buy 2, get 1 free"]);
+      // An imported file's price before the offer ends Buy X get Y
+      const form = new FormData();
+      form.append("file", new Blob([[`sku,price,was_price`, `OF1-${stamp},10,12`].join("\n")], { type: "text/csv" }), "p.csv");
+      const res = await fetch(`${API_URL}/api/v1/shop/products/import?store=cleany&apply=true`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
+      assert.equal(data({ status: res.status, body: await res.json() }).applied, true);
+      const after = data(await call("GET", `/api/v1/shop/products/${made.id}`, { token }));
+      assert.deepEqual([after.wasPrice, after.offer], [12, null]);
+      // And Buy X get Y back ends the price before the offer
+      const again = data(await call("PATCH", `/api/v1/shop/products/${made.id}`, { token, body: { offer: { buy: 1, get: 1, to: "2099-12-31" } } }));
+      assert.deepEqual([again.wasPrice, again.offer.to, again.offer.on], [null, "2099-12-31", true]);
+    } finally {
+      await call("DELETE", `/api/v1/shop/products/${made.id}`, { token });
+    }
+  });
+});
+
 /** A real PNG (a diagonal line), for the pictures */
 function png(width, height) {
   const crcTable = Array.from({ length: 256 }, (_, n) => {

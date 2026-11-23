@@ -5,7 +5,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { AlertCircle, Boxes, FileUp, FolderTree, MapPin, Package, Pencil, Plus, ShieldCheck, Star, Store, Trash2, Truck } from "lucide-react";
 import { toast } from "sonner";
-import { PRODUCT_UNIT_NAMES, PRODUCT_UNITS } from "@cleany/rules/shop";
+import { buyGetText, PRODUCT_UNIT_NAMES, PRODUCT_UNITS } from "@cleany/rules/shop";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -42,6 +42,7 @@ import { GalleryEditor, ImportDialog, ModerateDialog, ReviewBadges, ReviewNote, 
 // categories (mart-categories.js), in both dashboards: a product's category is one of its shop's.
 // Step 2 (mart-products.js): a product's brand, unit, SKU, barcode, warnings, safety data sheet and limit per order; its
 // sizes and packs; more photos; each branch's stock; importing a file; Cleany's review (approve, turn down, hide).
+// Delivery 7 part 5: Buy X, get Y free (from and to a day; one offer at a time: not with a price before the offer).
 
 const TABS = ["all", "low", "out", "inactive"];
 /** The main dashboard: a shop's new products waiting for Cleany, and the ones Cleany hid; a company: both in one tab */
@@ -244,6 +245,14 @@ function Products({ api }) {
                     <Td className="text-end tabular-nums">
                       {p.wasPrice && <span className="text-muted me-1.5 text-[12px] line-through">{money(p.wasPrice)}</span>}
                       {money(p.price)}
+                      {p.offer && (
+                        <span className="mt-1 flex justify-end">
+                          <Badge tone={p.offer.on ? "brand" : "neutral"}>
+                            {pick(locale, p.offer.text.en, p.offer.text.ar)}
+                            {!p.offer.on && ` · ${t("offer.notOn")}`}
+                          </Badge>
+                        </span>
+                      )}
                     </Td>
                     <Td>
                       <Badge tone={STOCK_TONE[p.stockState]} dot>
@@ -343,6 +352,12 @@ function ProductDialog({ api, martApi, item, sizeOf, stores, defaultStore, onAdd
     warningEn: from?.warningEn ?? "",
     warningAr: from?.warningAr ?? "",
     sdsUrl: from?.sdsUrl ?? "",
+    // Delivery 7 part 5: Buy X, get Y free
+    offerOn: Boolean(item?.offer),
+    offerBuy: String(item?.offer?.buy ?? 1),
+    offerGet: String(item?.offer?.get ?? 1),
+    offerFrom: item?.offer?.from ?? "",
+    offerTo: item?.offer?.to ?? "",
   }));
   const [photo, setPhoto] = useState({});
   const set = (k) => (e) => setV((x) => ({ ...x, [k]: e.target.value }));
@@ -366,7 +381,9 @@ function ProductDialog({ api, martApi, item, sizeOf, stores, defaultStore, onAdd
         sizeEn: v.sizeEn.trim(),
         sizeAr: v.sizeAr.trim(),
         price: Number(v.price),
-        wasPrice: v.wasPrice.trim() === "" ? null : Number(v.wasPrice),
+        // One offer at a time: Buy X get Y, or a price before the offer
+        wasPrice: v.offerOn || v.wasPrice.trim() === "" ? null : Number(v.wasPrice),
+        offer: v.offerOn ? { buy: Number(v.offerBuy), get: Number(v.offerGet), from: v.offerFrom || null, to: v.offerTo || null } : null,
         lowStock: Number(v.lowStock) || 0,
         descEn: v.descEn.trim(),
         descAr: v.descAr.trim(),
@@ -397,11 +414,14 @@ function ProductDialog({ api, martApi, item, sizeOf, stores, defaultStore, onAdd
   });
   const remove = useMutation({ mutationFn: () => api.service.removeProduct(item.id), onSuccess: () => done(t("deleted")), onError: (err) => toast.error(errorMessage(err)) });
   const limit = v.maxPerOrder.trim();
+  const upTo10 = (x) => Number.isInteger(Number(x)) && Number(x) >= 1 && Number(x) <= 10;
+  const offerReady = !v.offerOn || (upTo10(v.offerBuy) && upTo10(v.offerGet) && (!v.offerFrom || !v.offerTo || v.offerFrom <= v.offerTo));
   const ready =
     v.nameEn.trim() &&
     category &&
     Number(v.price) > 0 &&
-    (v.wasPrice.trim() === "" || Number(v.wasPrice) > Number(v.price)) &&
+    (v.offerOn || v.wasPrice.trim() === "" || Number(v.wasPrice) > Number(v.price)) &&
+    offerReady &&
     (v.sdsUrl.trim() === "" || /^https:\/\/\S+$/i.test(v.sdsUrl.trim())) &&
     (limit === "" || (Number.isInteger(Number(limit)) && Number(limit) >= 1 && Number(limit) <= 999)) &&
     /^[0-9A-Za-z-]*$/.test(v.barcode.trim());
@@ -507,8 +527,8 @@ function ProductDialog({ api, martApi, item, sizeOf, stores, defaultStore, onAdd
           <Field label={t("priceQar")} htmlFor="sp-price">
             <Input id="sp-price" type="number" min="0.5" step="0.5" inputMode="decimal" value={v.price} onChange={set("price")} />
           </Field>
-          <Field label={t("wasPrice")} htmlFor="sp-was" hint={t("wasPriceHint")}>
-            <Input id="sp-was" type="number" min="0.5" step="0.5" inputMode="decimal" value={v.wasPrice} onChange={set("wasPrice")} />
+          <Field label={t("wasPrice")} htmlFor="sp-was" hint={v.offerOn ? t("offer.notWithWas") : t("wasPriceHint")}>
+            <Input id="sp-was" type="number" min="0.5" step="0.5" inputMode="decimal" value={v.offerOn ? "" : v.wasPrice} onChange={set("wasPrice")} disabled={v.offerOn} />
           </Field>
           {!item && (
             <Field label={t("openingStock")} htmlFor="sp-stock">
@@ -519,6 +539,7 @@ function ProductDialog({ api, martApi, item, sizeOf, stores, defaultStore, onAdd
             <Input id="sp-low" type="number" min="0" step="1" inputMode="numeric" value={v.lowStock} onChange={set("lowStock")} />
           </Field>
         </div>
+        <OfferFields v={v} setV={setV} set={set} />
         <div className="grid gap-3 md:grid-cols-2">
           <Field label={t("descEn")} htmlFor="sp-descEn">
             {area("descEn", "ltr")}
@@ -585,6 +606,45 @@ function ProductDialog({ api, martApi, item, sizeOf, stores, defaultStore, onAdd
       </form>
       {confirmDialog}
     </Dialog>
+  );
+}
+
+/** Buy X, get Y free (delivery 7 part 5): on or off, X and Y, from and to a day (both optional), and how it reads */
+function OfferFields({ v, setV, set }) {
+  const t = useTranslations("shop.products.offer");
+  const locale = useLocale();
+  const buy = Number(v.offerBuy);
+  const get = Number(v.offerGet);
+  const preview = buyGetText({ buy, get })[locale === "ar" ? "ar" : "en"];
+  return (
+    <div className="border-line rounded-lg border p-3">
+      <div className="text-ink flex items-center gap-2 text-[13px]">
+        <Switch checked={v.offerOn} onChange={(on) => setV((x) => ({ ...x, offerOn: on }))} label={t("title")} />
+        <span className="font-medium">{t("title")}</span>
+      </div>
+      <p className="text-muted mt-1 text-[12.5px]">{t("hint")}</p>
+      {v.offerOn && (
+        <div className="mt-3 grid gap-3 sm:grid-cols-4">
+          <Field label={t("buy")} htmlFor="sp-ob">
+            <Input id="sp-ob" type="number" min="1" max="10" step="1" inputMode="numeric" value={v.offerBuy} onChange={set("offerBuy")} />
+          </Field>
+          <Field label={t("get")} htmlFor="sp-og">
+            <Input id="sp-og" type="number" min="1" max="10" step="1" inputMode="numeric" value={v.offerGet} onChange={set("offerGet")} />
+          </Field>
+          <Field label={t("from")} htmlFor="sp-of" hint={t("fromHint")}>
+            <Input id="sp-of" type="date" value={v.offerFrom} max={v.offerTo || undefined} onChange={set("offerFrom")} />
+          </Field>
+          <Field label={t("to")} htmlFor="sp-ot" hint={t("toHint")}>
+            <Input id="sp-ot" type="date" value={v.offerTo} min={v.offerFrom || undefined} onChange={set("offerTo")} />
+          </Field>
+          {buy >= 1 && get >= 1 && buy <= 10 && get <= 10 && (
+            <p className="text-ink text-[13px] sm:col-span-4">
+              {t("preview")}: <span className="font-medium">{preview}</span> · {t("example", { pay: buy, take: buy + get })}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 

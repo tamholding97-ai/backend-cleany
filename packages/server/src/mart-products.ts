@@ -1,6 +1,7 @@
 import { inflateRawSync } from "node:zlib";
 import { z } from "zod";
-import { PRODUCT_UNIT_NAMES, PRODUCT_UNITS, type ProductUnit } from "@cleany/rules/shop";
+import { buyGetText, OFFER_MAX, offerOn, PRODUCT_UNIT_NAMES, PRODUCT_UNITS, type ProductUnit } from "@cleany/rules/shop";
+import { qatarDay } from "@cleany/rules/team";
 import type { Queryable } from "./db";
 import { AppError } from "./errors";
 import { createCategory } from "./mart";
@@ -12,12 +13,15 @@ import { adjustStock, moveStock } from "./shop";
 // applied. Shared by the Companies API (a partner's own shops) and the Dashboard API (any shop).
 
 const UUID = /^[0-9a-f-]{36}$/i;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const realDay = (v: string) => !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v;
 
 // ---------------------------------------------------------------- the details
 
 /** The details' columns, for a SELECT over shop_products `p` */
 export const MART_PRODUCT_COLUMNS = `p.group_id, p.sku, p.barcode, p.brand_en, p.brand_ar, p.unit, p.warning_en, p.warning_ar, p.sds_url, p.max_per_order,
-       p.review_status, p.review_note, p.cleany_hidden, p.hidden_note`;
+       p.review_status, p.review_note, p.cleany_hidden, p.hidden_note,
+       p.offer_buy, p.offer_get, to_char(p.offer_from, 'YYYY-MM-DD') AS offer_from, to_char(p.offer_to, 'YYYY-MM-DD') AS offer_to`;
 export interface MartProductRow {
   group_id: string | null;
   sku: string;
@@ -33,6 +37,17 @@ export interface MartProductRow {
   review_note: string;
   cleany_hidden: boolean;
   hidden_note: string;
+  offer_buy: number | null;
+  offer_get: number | null;
+  offer_from: string | null;
+  offer_to: string | null;
+}
+
+/** A product's Buy X get Y (delivery 7 part 5) as the dashboards read it: `on` today, its words; null: none */
+export function presentOffer(r: Pick<MartProductRow, "offer_buy" | "offer_get" | "offer_from" | "offer_to">, today = qatarDay(new Date())) {
+  if (!r.offer_buy || !r.offer_get) return null;
+  const o = { buy: r.offer_buy, get: r.offer_get, from: r.offer_from, to: r.offer_to };
+  return { ...o, on: offerOn(o, today), text: buyGetText(o) };
 }
 
 export const presentMartProduct = (r: MartProductRow) => ({
@@ -53,6 +68,8 @@ export const presentMartProduct = (r: MartProductRow) => ({
   review: { status: r.review_status, note: r.review_note || null },
   /** Hidden from the app by Cleany (`note`: why) */
   cleanyHidden: { hidden: r.cleany_hidden, note: r.hidden_note || null },
+  /** Buy X, get Y free (delivery 7 part 5): { buy, get, from, to, on (today), text }; null: none */
+  offer: presentOffer(r),
 });
 
 const https = z
@@ -75,10 +92,34 @@ export const martProductFields = {
   warningAr: z.string().trim().max(1000).default(""),
   sdsUrl: https.default(""),
   maxPerOrder: z.number().int().min(1).max(999).nullable().default(null),
+  /** Buy X, get Y free (delivery 7 part 5), from and to a day (Qatar; none: from now, until it's taken off); null: none */
+  offer: z
+    .object({
+      buy: z.number().int().min(1).max(OFFER_MAX),
+      get: z.number().int().min(1).max(OFFER_MAX),
+      from: z.string().regex(DAY, "A day: YYYY-MM-DD").refine(realDay, "A day: YYYY-MM-DD").nullable().default(null),
+      to: z.string().regex(DAY, "A day: YYYY-MM-DD").refine(realDay, "A day: YYYY-MM-DD").nullable().default(null),
+    })
+    .refine((o) => !o.from || !o.to || o.from <= o.to, { message: "On or after the first day", path: ["to"] })
+    .nullable()
+    .default(null),
 };
+export type OfferInput = { buy: number; get: number; from: string | null; to: string | null } | null;
+
+/**
+ * One offer at a time (delivery 7 part 5): Buy X get Y ends a price before the offer, and a price before the offer
+ * ends Buy X get Y; both at once: VALIDATION_ERROR. The columns to clear (left out when given already).
+ */
+export function oneOffer(b: { wasPrice?: number | null; offer?: OfferInput }): Array<[string, unknown]> {
+  if (b.offer && b.wasPrice) throw new AppError("VALIDATION_ERROR", "One offer at a time: a price before the offer, or Buy X get Y free", 400, { field: "offer" });
+  if (b.offer && b.wasPrice === undefined) return [["was_price", null]];
+  if (b.wasPrice && b.offer === undefined) return OFFER_COLUMNS.map((c) => [c, null]);
+  return [];
+}
+const OFFER_COLUMNS = ["offer_buy", "offer_get", "offer_from", "offer_to"];
 
 /** The details' columns and values to write (left out when not given) */
-export const martProductColumns = (b: Partial<{ sku: string; barcode: string; brandEn: string; brandAr: string; unit: string; warningEn: string; warningAr: string; sdsUrl: string; maxPerOrder: number | null }>): Array<[string, unknown]> => [
+export const martProductColumns = (b: Partial<{ sku: string; barcode: string; brandEn: string; brandAr: string; unit: string; warningEn: string; warningAr: string; sdsUrl: string; maxPerOrder: number | null; offer: OfferInput }>): Array<[string, unknown]> => [
   ["sku", b.sku],
   ["barcode", b.barcode],
   ["brand_en", b.brandEn],
@@ -88,6 +129,10 @@ export const martProductColumns = (b: Partial<{ sku: string; barcode: string; br
   ["warning_ar", b.warningAr],
   ["sds_url", b.sdsUrl],
   ["max_per_order", b.maxPerOrder],
+  ["offer_buy", b.offer === undefined ? undefined : (b.offer?.buy ?? null)],
+  ["offer_get", b.offer === undefined ? undefined : (b.offer?.get ?? null)],
+  ["offer_from", b.offer === undefined ? undefined : (b.offer?.from ?? null)],
+  ["offer_to", b.offer === undefined ? undefined : (b.offer?.to ?? null)],
 ];
 
 /** An SKU is the shop's own: SKU_TAKEN when another of its products has it */
@@ -424,6 +469,8 @@ export async function importProducts(tx: Queryable, file: Buffer, ctx: ImportCon
     const price = money("price", "price");
     const was = money("was_price", "was_price");
     if (was !== undefined && price !== undefined && was <= price) err("was_price: higher than the price");
+    // One offer at a time (delivery 7 part 5): a price before the offer ends a Buy X get Y
+    if (was !== undefined) for (const c of OFFER_COLUMNS) values[c] = null;
     const whole = (k: Column, col: string, min: number, max: number) => {
       if (!has(k)) return undefined;
       const n = num(get(k));

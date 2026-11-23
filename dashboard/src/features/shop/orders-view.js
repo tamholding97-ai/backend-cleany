@@ -295,8 +295,12 @@ function OrderDialog({ id, onClose, live }) {
                 <tr key={i.productId}>
                   <Td>
                     {pick(locale, i.nameEn, i.nameAr)} <span className="text-muted text-[12px]">{pick(locale, i.sizeEn, i.sizeAr)}</span>
+                    {i.offer && <span className="text-muted block text-[12px]">{pick(locale, i.offer.text.en, i.offer.text.ar)}</span>}
                   </Td>
-                  <Td className="text-end tabular-nums">{i.qty}</Td>
+                  <Td className="text-end tabular-nums">
+                    {i.qty}
+                    {i.free > 0 && <span className="text-success block text-[12px]">{t("freeUnits", { count: i.free })}</span>}
+                  </Td>
                   <Td className="text-end tabular-nums">{money(i.price)}</Td>
                   <Td className="text-end tabular-nums">{money(i.total)}</Td>
                 </tr>

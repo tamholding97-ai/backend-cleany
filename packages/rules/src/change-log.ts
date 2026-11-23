@@ -6,7 +6,7 @@
 
 import { ROLE_TEXT, VEHICLE_TEXT } from "./company-roles";
 import type { Bilingual } from "./kits";
-import { PRODUCT_UNIT_NAMES } from "./shop";
+import { buyGetText, PRODUCT_UNIT_NAMES } from "./shop";
 
 const both = (en: string, ar: string): Bilingual => ({ en, ar });
 
@@ -114,8 +114,8 @@ export function changeActionText(action: string): Bilingual {
 /**
  * How a value reads: text · long (a description: shortened) · money (QAR) · number · pct · km · minutes · bool (yes/no)
  * · on (on/off) · date · time · list (words) · names (a name in both languages, or a list of them) · role · vehicle ·
- * unit · status · reason (of a stock change) · shift ({ days, from, to }: the days by name) · fact (said once, no
- * before: a stock change's reason, its note)
+ * unit · status · reason (of a stock change) · shift ({ days, from, to }: the days by name) · offer ({ buy, get, from,
+ * to }: Buy X, get Y free) · fact (said once, no before: a stock change's reason, its note)
  */
 export type ChangeFieldKind =
   | "text"
@@ -137,6 +137,7 @@ export type ChangeFieldKind =
   | "status"
   | "reason"
   | "shift"
+  | "offer"
   | "fact";
 
 const f = (en: string, ar: string, kind: ChangeFieldKind = "text") => ({ label: both(en, ar), kind });
@@ -168,6 +169,7 @@ export const CHANGE_FIELDS: Record<string, { label: Bilingual; kind: ChangeField
   // a product
   price: f("Price", "السعر", "money"),
   wasPrice: f("Price before the offer", "السعر قبل العرض", "money"),
+  offer: f("Buy X, get Y free", "اشترِ X واحصل على Y مجانًا", "offer"),
   category: f("Category", "الفئة", "names"),
   subcategory: f("Subcategory", "الفئة الفرعية", "names"),
   sku: f("SKU", "رمز المنتج"),
@@ -335,6 +337,19 @@ export function changeValueText(field: string, value: unknown, lang: "en" | "ar"
       const days = (s.days ?? []).map((d) => DAY_TEXT[d]?.[lang] ?? d).join(lang === "ar" ? "، " : ", ");
       // The hours kept left to right in Arabic too (an isolate: "08:00–16:00", not "16:00–08:00")
       return `${days} · \u2066${s.from ?? "?"}–${s.to ?? "?"}\u2069`;
+    }
+    case "offer": {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return named(value);
+      const o = value as { buy: number; get: number; from?: string | null; to?: string | null };
+      const when =
+        o.from && o.to
+          ? lang === "ar" ? ` · من ${o.from} إلى ${o.to}` : ` · from ${o.from} to ${o.to}`
+          : o.from
+            ? lang === "ar" ? ` · من ${o.from}` : ` · from ${o.from}`
+            : o.to
+              ? lang === "ar" ? ` · حتى ${o.to}` : ` · until ${o.to}`
+              : "";
+      return `${buyGetText(o)[lang]}${when}`;
     }
     case "long": {
       const s = named(value);

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   arrivalMinutes,
+  buyGetText,
   cartTotals,
   companyCanReject,
   customerCanCancel,
@@ -10,6 +11,9 @@ import {
   deliveryLabel,
   distanceFee,
   distanceKm,
+  freeUnits,
+  lineAmount,
+  offerOn,
   FAIL_REASONS,
   liveArrival,
   nextDayWindow,
@@ -248,4 +252,38 @@ test("Mart step 5: what each company role may do; a driver's licence", async () 
   assert.deepEqual([branchesRequired("branch_manager"), branchesRequired("orders")], [true, false]);
   assert.deepEqual([licenceState("2026-11-01", "2026-11-23"), licenceState("2026-12-10", "2026-11-23"), licenceState("2027-06-01", "2026-11-23"), licenceState(null, "2026-11-23")], ["expired", "expiring", "valid", null]);
   assert.equal(normalizeInviteCode(" ab3d-ef9h "), "AB3DEF9H");
+});
+
+test("Buy X, get Y free: the free units, how many more come free, the line's cost, the days it's on, the cart's discount", () => {
+  const b1g1 = { buy: 1, get: 1 };
+  assert.deepEqual([1, 2, 3, 4, 5].map((q) => freeUnits(q, b1g1)), [
+    { free: 0, addFree: 1 },
+    { free: 1, addFree: 0 },
+    { free: 1, addFree: 1 },
+    { free: 2, addFree: 0 },
+    { free: 2, addFree: 1 },
+  ]);
+  const b2g1 = { buy: 2, get: 1 };
+  assert.deepEqual([1, 2, 3, 5, 6].map((q) => freeUnits(q, b2g1).free), [0, 0, 1, 1, 2]);
+  assert.deepEqual([1, 2, 3].map((q) => freeUnits(q, b2g1).addFree), [0, 1, 0]);
+  // Buy 1 get 2: past the one bought, the next two are free as they come
+  assert.deepEqual([1, 2, 3, 4].map((q) => freeUnits(q, { buy: 1, get: 2 })), [
+    { free: 0, addFree: 2 },
+    { free: 1, addFree: 1 },
+    { free: 2, addFree: 0 },
+    { free: 2, addFree: 2 },
+  ]);
+  assert.deepEqual(freeUnits(4, null), { free: 0, addFree: 0 });
+  assert.deepEqual(lineAmount({ price: 12.5, qty: 3, offer: b1g1 }), { free: 1, addFree: 1, total: 25 });
+  assert.deepEqual(buyGetText(b2g1), { en: "Buy 2, get 1 free", ar: "اشترِ 2 واحصل على 1 مجانًا" });
+  // Its days, both counted; none: always
+  assert.equal(offerOn({ ...b1g1, from: "2026-12-01", to: "2026-12-31" }, "2026-11-30"), false);
+  assert.equal(offerOn({ ...b1g1, from: "2026-12-01", to: "2026-12-31" }, "2026-12-01"), true);
+  assert.equal(offerOn({ ...b1g1, from: "2026-12-01", to: "2026-12-31" }, "2026-12-31"), true);
+  assert.equal(offerOn({ ...b1g1, from: null, to: "2026-12-31" }, "2027-01-01"), false);
+  assert.equal(offerOn({ ...b1g1 }, "2030-06-01"), true);
+  assert.equal(offerOn(null, "2026-12-01"), false);
+  // The cart: the free units' value is the discount, next to a price before an offer
+  const t = cartTotals([{ price: 10, qty: 4, offer: b1g1 }, { price: 8, qty: 1, wasPrice: 10 }], "window", SHOP_DEFAULTS);
+  assert.deepEqual([t.count, t.subtotal, t.subtotalBefore, t.discount], [5, 28, 50, 22]);
 });

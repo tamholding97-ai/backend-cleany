@@ -54,7 +54,15 @@ export function shopReceiptHtml(r: Receipt) {
   <div><h2>Delivery · التوصيل</h2><div>${e(r.delivery.label.en)}</div><div class="muted">${e(r.delivery.deliveredAt ? `Delivered ${date(r.delivery.deliveredAt)}` : "")}</div><div class="muted">${e(place)}</div></div>
 </div>
 <table>
-  ${r.items.map((i) => row(`${i.nameEn} · ${i.sizeEn} × ${i.qty}`, i.nameAr, money(i.total))).join("\n  ")}
+  ${r.items
+    .map((i) =>
+      row(
+        `${i.nameEn}${i.sizeEn ? ` · ${i.sizeEn}` : ""} × ${i.qty}${i.free ? ` (${i.free} free: ${i.offer?.en ?? ""})` : ""}`,
+        `${i.nameAr}${i.free ? ` (${i.free} مجانًا)` : ""}`,
+        money(i.total),
+      ),
+    )
+    .join("\n  ")}
   ${row("Subtotal", "المجموع الفرعي", money(r.money.subtotal))}
   ${row("Delivery", "التوصيل", r.money.fee ? money(r.money.fee) : "Free · مجاني")}
   ${row("Total", "الإجمالي", money(r.money.total), true)}

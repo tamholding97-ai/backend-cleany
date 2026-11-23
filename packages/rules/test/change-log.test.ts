@@ -69,6 +69,9 @@ test("values read as people say them", () => {
   assert.equal(changeValueText("shift", { days: ["sun", "mon"], from: "08:00", to: "16:00" }, "en"), "Sun, Mon · \u206608:00–16:00\u2069");
   assert.equal(changeValueText("shift", { days: ["fri"], from: "13:00", to: "20:00" }, "ar"), "الجمعة · \u206613:00–20:00\u2069");
   assert.equal(changeValueText("skills", [{ en: "Regular cleaning", ar: "تنظيف دوري" }], "en"), "Regular cleaning");
+  assert.equal(changeValueText("offer", { buy: 2, get: 1, from: null, to: null }, "en"), "Buy 2, get 1 free");
+  assert.equal(changeValueText("offer", { buy: 1, get: 1, from: "2026-12-01", to: "2026-12-31" }, "en"), "Buy 1, get 1 free · from 2026-12-01 to 2026-12-31");
+  assert.equal(changeValueText("offer", { buy: 1, get: 1, from: null, to: "2026-12-31" }, "ar"), "اشترِ 1 واحصل على 1 مجانًا · حتى 2026-12-31");
   // Something unexpected reads as its data, never "[object Object]"
   assert.equal(changeValueText("somethingNew", { a: 1 }, "en"), '{"a":1}');
 });

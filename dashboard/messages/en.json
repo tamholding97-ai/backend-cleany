@@ -4942,7 +4942,21 @@
         }
       },
       "noCategories": "This shop has no categories yet: add them in Categories.",
-      "categoryOff": "off"
+      "categoryOff": "off",
+      "offer": {
+        "title": "Buy X, get Y free",
+        "hint": "Every X + Y of this product in a basket, Y are free. One offer at a time: it replaces the price before the offer.",
+        "buy": "Buy (X)",
+        "get": "Get free (Y)",
+        "from": "From",
+        "fromHint": "Empty: from now",
+        "to": "To (last day)",
+        "toHint": "Empty: until you switch it off",
+        "preview": "The app shows",
+        "example": "{take} in a basket, pays for {pay}",
+        "notOn": "not on today",
+        "notWithWas": "Off while Buy X, get Y free is on (one offer at a time)."
+      }
     },
     "orders": {
       "shop": "Shop",
@@ -5057,7 +5071,8 @@
         "system": "automatic",
         "company_user": "the shop",
         "staff": "driver"
-      }
+      },
+      "freeUnits": "{count} free"
     },
     "delivery": {
       "shop": "Shop",

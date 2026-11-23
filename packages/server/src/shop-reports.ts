@@ -565,7 +565,8 @@ export async function shopReportOrders(q: Queryable, query: ShopReportQuery & { 
       `SELECT o.id, o.ref, o.created_at, o.delivered_at, o.cancelled_at, o.status, o.store_key, st.name_en AS store_en, st.name_ar AS store_ar,
               b.name_en AS branch_en, b.name_ar AS branch_ar, s.name AS driver, s.name_ar AS driver_ar, o.pay_method, o.payment_status,
               (SELECT COALESCE(sum(i.qty), 0) FROM shop_order_items i WHERE i.order_id = o.id) AS items, o.subtotal, o.fee, o.total,
-              (SELECT COALESCE(sum((i.list_price - i.price) * i.qty), 0) FROM shop_order_items i WHERE i.order_id = o.id AND i.list_price > i.price) AS discount,
+              (SELECT COALESCE(sum(CASE WHEN i.list_price > i.price THEN (i.list_price - i.price) * i.qty ELSE 0 END + i.free_qty * i.price), 0)
+                 FROM shop_order_items i WHERE i.order_id = o.id) AS discount,
               (SELECT COALESCE(-sum(t.amount), 0) FROM wallet_tx t WHERE t.shop_order_id = o.id AND t.status = 'successful' AND t.kind IN ('order_fee', 'refund')) AS cleany_fee,
               (SELECT COALESCE(sum(r.refund_amount), 0) FROM shop_returns r WHERE r.order_id = o.id AND r.status = 'refunded') AS refunded
          FROM shop_orders o JOIN shop_stores st ON st.key = o.store_key

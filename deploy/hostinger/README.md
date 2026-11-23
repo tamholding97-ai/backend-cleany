@@ -194,6 +194,9 @@ company and shop it's about; the entries already there get their company where t
 are recorded from then on. The log is kept for good: on a busy shop it grows by a few thousand rows a month, which
 PostgreSQL handles easily (the backups grow with it).
 
+**After Cleany Mart's delivery 7, part 5 (Buy X, get Y free):** nothing to set. The deploy runs the migration
+(`045_mart_offers`); no product has the offer until a shop (or your team) sets it on the product form.
+
 Each deploy backs up the database to `~/backups` (kept 14 days) before migrating. To restore one: `pg_restore --clean -d "$DATABASE_URL" ~/backups/<file>.dump`. Copy backups off the server now and then (Hostinger's VPS backups cover the whole disk weekly).
 
 ## Database load

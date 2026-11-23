@@ -3,6 +3,21 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## Cleany Mart, delivery 7, part 5 (23 November)
+
+Buy X, get Y free. README §4.13 ("Buy X, get Y free") and §5.6 (item 13).
+
+| Item | Done |
+| --- | --- |
+| A "Buy 1 Get 1" badge | Products' `offer { buy, get, until, label }` (on today) in the shop's lists, search and the product page (each size its own) |
+| The basket counts it | Each cart line's `free` (units free now), `addFree` ("Add 1 more, it's free") and `total`; the free units' value is in `discount` |
+| The order keeps it | Its items' `free` and `offer`, on the order, the shop's order and the receipt, even if the offer ends before delivery |
+| Returns | A returned unit gives back what it cost (the line's total shared among its units) |
+| Shops set it | `offer { buy, get, from?, to? }` on a product (Companies API and the dashboards); one offer at a time, not with a price before the offer |
+
+Delivery 7's row-level security is set aside for now; next, card payments and settlements once the card gateway is
+chosen.
+
 ## Cleany Mart, delivery 7, part 4 (23 November)
 
 The change log. README §5.6 (item 12).
@@ -13,8 +28,6 @@ The change log. README §5.6 (item 12).
 | Before and after | Each entry's `changes`: each field's name in English and Arabic, its value before and after; never passwords or codes |
 | Cleany's changes | Cleany's team's changes to the company's shops are in it too, as "Cleany" |
 | Filters | `q`, `area`, `by` (a person, or `cleany`), `store`, `from`, `to`, a page at a time; `people` lists who appears |
-
-Next in delivery 7: the database's row-level security; then card payments and settlements.
 
 ## Cleany Mart, delivery 7, part 3 (23 November)
 

@@ -487,7 +487,13 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
    settings, logins and roles, team members, Team app sign-ins and invitations, drivers), who, when, which shop, each
    field before → after, never passwords or codes, kept for good; Cleany's team's changes to a shop in the same log, as
    "Cleany" for the company; Change log for the owner and managers, the company page's Change log and System → Audit
-   log's Who and Company filters for Cleany's team. Next part: the database's row-level security.
+   log's Who and Company filters for Cleany's team. **Part 5 done (23 November):** Buy X, get Y free: a shop sets it
+   on a product (X and Y from 1 to 10, from and to a day or until it's taken off); every X + Y units in a basket, Y
+   are free (the cart says how many and "Add 1 more, it's free"); one offer at a time (not with a price before the
+   offer); the order keeps it, returns give back what the units cost, the reports count the free units as discounts;
+   the product form, a badge in the lists and "2 free" on order lines in both dashboards. The database's row-level
+   security is set aside (it needs the deploy's backup command changed, or a separate database login); the website's
+   application form keeps no expiry date (the company or Cleany's team adds it).
 8. With the card gateway: card payments (Cleany collects and settles with each company), balances owed to shops,
    payouts; a staging server.
 

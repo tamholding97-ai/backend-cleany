@@ -491,8 +491,16 @@ companies' shops, each with its own categories and products. One shop per basket
   `GET /shop/search` and the app's search: `sizes` (how many; 1: this one only) and `priceFrom` (the lowest, "from
   QAR 12"; null: one size). The one listed matches the filters (in stock first). On the product page,
   `GET /shop/products/{id}` → `variants`: its sizes in the shop's order, this one too (`current: true`), each
-  `{ id, size, price, wasPrice, stock, current }`; empty: one size. Tapping another loads that one. Each size has its
-  own price, stock and basket line.
+  `{ id, size, price, wasPrice, offer, stock, current }`; empty: one size. Tapping another loads that one. Each size has its
+  own price, offer, stock and basket line.
+- **Buy X, get Y free** (delivery 7, part 5): a product can have `offer { buy, get, until, label }` (on today; `label`
+  "Buy 1, get 1 free" in the app's language for a badge on its card and page; `until` its last day, null: none set).
+  A product has one offer at a time: `offer` or `wasPrice`, never both. In the cart (`GET|POST /shop/cart`,
+  `POST /shop/quote`), every buy + get units of it, get are free: each line's `free` (the units free now: "1 free"),
+  `addFree` (how many more can be added free now: "Add 1 more, it's free"; 0: none) and `total` (what the line costs:
+  units − free, at its price); the free units' value is in `discount`. The order keeps them (`items[].free`,
+  `items[].offer`: its words) even if the offer ends before delivery; the receipt shows them. A return gives back what
+  the units cost: the line's total shared among its units (Buy 1 get 1 at QAR 10: QAR 5 a unit).
 - **A product's details** (delivery 2): every product has `brand` (empty: none), `unit` (`key`: piece · bottle · can ·
   bag · box · carton · pack · set · roll · litre · kg · metre; `name` in the app's language) and `maxPerOrder` (its own
   limit, or the shop's `settings.maxPerProduct`: keep the quantity stepper to it and the stock). The product page also
@@ -698,7 +706,8 @@ same page (Shop orders). Mart step 4, who does what:
    null), `createdAt`.
 2. `GET /shop/orders/{id}` → the order: the customer (with `email`), the `address` (zone, street, building, unit,
    floor, notes, map link, area), the customer's `notes`, `items[]` (both languages, size, price, qty, total and the
-   product's `photo { small, medium, large }`), `subtotal`, `fee`, `total`, `payment`, the delivery day and time,
+   product's `photo { small, medium, large }`; delivery 7 part 5: `free`, the units free with a Buy X get Y, and
+   `offer { buy, get, text { en, ar } }`: show "2 free" on the line), `subtotal`, `fee`, `total`, `payment`, the delivery day and time,
    `driver`, `times` (placed, accepted, packed, picked up, out, delivered, cancelled), `cancel { at, by, reason }`,
    `deliveryPhotos[]` (the driver's photos when it was delivered: load each `url` with the admin's token, `GET
    /shop/orders/{id}/files/{fileId}`), the timeline `events[]` (`kind`: status · driver · picked_up · arrived · failed
@@ -769,6 +778,12 @@ same page (Shop orders). Mart step 4, who does what:
    changes to the shops show as `by.label` "Cleany" (no name). A value's `kind` says how to read it (money, number,
    on/off, yes/no, a role, names…); `before` is null for something added and for what's said once (a stock change's
    reason). Never passwords or codes.
+13. **Buy X, get Y free** (delivery 7, part 5; whoever manages the products; in the company dashboard already, optional
+   in the app): a product's `offer { buy, get, from, to, on, text { en, ar } }` (`on`: today; null: none). Set it with
+   `POST /shop/products` or `PATCH /shop/products/{id}` `{ offer: { buy, get, from?, to? } }` (1 to 10 each; days
+   YYYY-MM-DD, Qatar, both counted; none: from now, until it's taken off) and take it off with `{ offer: null }`. One
+   offer at a time: it ends `wasPrice`, a `wasPrice` ends it (both at once: `VALIDATION_ERROR`); an imported file's
+   price before the offer ends it too.
 
 ### 5.7 Cleany Mart: the driver and the visit's team (the employee)
 
@@ -1205,6 +1220,12 @@ an offer (the reports' discounts); nothing else changes in the customer app or t
 The Companies API (§5.6 item 12): `GET /change-log` for owners and managers (who changed what, each field before and
 after; Cleany's team's changes as "Cleany"). The Companies API's changes are recorded as they're made; their answers
 don't change. Nothing changes in the customer app or the App API.
+
+### Cleany Mart, delivery 7, part 5: Buy X, get Y free (23 November)
+
+The App API (§4.13, "Buy X, get Y free"): products' `offer`, the cart's lines' `free` and `addFree`, the order's and the
+receipt's items' `free` and `offer`; returns give back what the units cost. The Companies API: a product's `offer`
+(§5.6). Nothing else changes for the customer app.
 
 ## 9. What comes next
 

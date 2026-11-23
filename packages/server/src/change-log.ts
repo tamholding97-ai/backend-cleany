@@ -24,7 +24,10 @@ const SNAPSHOT_SQL: Record<Exclude<SnapshotType, "shop_settings">, string> = {
   shop_product: `
     SELECT p.store_key AS "_store", ${STORE_COMPANY("s")} AS "_company", concat_ws(' · ', p.name_en, NULLIF(p.size_en, '')) AS "_name",
            p.name_en AS "nameEn", NULLIF(p.name_ar, '') AS "nameAr", NULLIF(p.size_en, '') AS "sizeEn", NULLIF(p.size_ar, '') AS "sizeAr",
-           p.price::float AS price, p.was_price::float AS "wasPrice", ${NAMES("c")} AS category,
+           p.price::float AS price, p.was_price::float AS "wasPrice",
+           CASE WHEN p.offer_buy IS NULL THEN NULL ELSE jsonb_build_object('buy', p.offer_buy, 'get', p.offer_get,
+             'from', to_char(p.offer_from, 'YYYY-MM-DD'), 'to', to_char(p.offer_to, 'YYYY-MM-DD')) END AS offer,
+           ${NAMES("c")} AS category,
            CASE WHEN sc.id IS NULL THEN NULL ELSE ${NAMES("sc")} END AS subcategory,
            NULLIF(p.sku, '') AS sku, NULLIF(p.barcode, '') AS barcode, NULLIF(p.brand_en, '') AS "brandEn", NULLIF(p.brand_ar, '') AS "brandAr", p.unit,
            NULLIF(p.sds_url, '') AS "sdsUrl", p.max_per_order AS "maxPerOrder", p.low_stock AS "lowStock", p.best_seller AS "bestSeller",

@@ -2029,6 +2029,44 @@ describe("[d74] the change log: who changed what, each field before and after, n
   });
 });
 
+describe("[d75] Buy X, get Y free on a product: its days, one offer at a time, in the change log", () => {
+  const name = `E2E Offer ${randomUUID().slice(0, 6)}`;
+  let owner, product;
+  before(async () => {
+    owner = await signIn("ops@sidra.qa");
+    const [category] = data(await call("GET", "/api/v1/shop/categories?store=sidra-mart", { token: owner }));
+    product = data(
+      await call("POST", "/api/v1/shop/products", { token: owner, body: { store: "sidra-mart", category: category.key, nameEn: name, price: 10, offer: { buy: 2, get: 1, from: "2030-01-01", to: "2030-01-31" } } }),
+      201,
+    );
+  });
+  after(async () => {
+    if (product) await call("DELETE", `/api/v1/shop/products/${product.id}`, { token: owner });
+  });
+
+  test("the offer's days (not on before them), its checks, a price before the offer ending it and back, each change in the change log", async () => {
+    assert.deepEqual([product.offer.buy, product.offer.get, product.offer.from, product.offer.to, product.offer.on, product.offer.text.en], [2, 1, "2030-01-01", "2030-01-31", false, "Buy 2, get 1 free"]);
+    const patch = (body) => call("PATCH", `/api/v1/shop/products/${product.id}`, { token: owner, body });
+    expectError(await patch({ offer: { buy: 1, get: 1, from: "2030-02-01", to: "2030-01-01" } }), 400, "VALIDATION_ERROR");
+    expectError(await patch({ offer: { buy: 11, get: 1 } }), 400, "VALIDATION_ERROR");
+    expectError(await patch({ offer: { buy: 1, get: 1, to: "2030-02-30" } }), 400, "VALIDATION_ERROR");
+    // A price before the offer ends it; Buy 1 get 1 (from now, until taken off) ends the price before the offer
+    const was = data(await patch({ wasPrice: 12 }));
+    assert.deepEqual([was.wasPrice, was.offer], [12, null]);
+    const on = data(await patch({ offer: { buy: 1, get: 1 } }));
+    assert.deepEqual([on.wasPrice, on.offer.on, on.offer.from, on.offer.to], [null, true, null, null]);
+    // The change log: each change of the offer, before and after
+    const log = data(await call("GET", `/api/v1/change-log?${new URLSearchParams({ q: name, area: "products" })}`, { token: owner })).items;
+    const offer = (e) => e.changes.find((c) => c.field === "offer");
+    assert.deepEqual(log.map((e) => e.action), ["shop_product.update", "shop_product.update", "shop_product.create"]);
+    assert.deepEqual([offer(log[0]).kind, offer(log[0]).label.en, offer(log[0]).before, offer(log[0]).after], ["offer", "Buy X, get Y free", null, { buy: 1, get: 1, from: null, to: null }]);
+    assert.deepEqual([offer(log[1]).before, offer(log[1]).after], [{ buy: 2, get: 1, from: "2030-01-01", to: "2030-01-31" }, null]);
+    assert.deepEqual(log[1].changes.find((c) => c.field === "wasPrice").after, 12);
+    assert.deepEqual(log[0].changes.find((c) => c.field === "wasPrice").after, null);
+    assert.deepEqual(offer(log[2]).after, { buy: 2, get: 1, from: "2030-01-01", to: "2030-01-31" });
+  });
+});
+
 /** CRC-32 (a zip's entries) */
 function crc32(buf) {
   let c = 0xffffffff;

@@ -181,8 +181,8 @@ export function wholeOrder(ordered: Map<string, number>, returned: Map<string, n
 }
 
 /** The money back: the items' price, and the order's delivery fee when the whole order comes back with it */
-export function returnRefund(v: { items: Array<{ price: number; qty: number }>; deliveryFee: number; wholeOrder: boolean }) {
-  const items = round2(v.items.reduce((s, i) => s + i.price * i.qty, 0));
+export function returnRefund(v: { items: Array<{ price: number; qty: number; total?: number }>; deliveryFee: number; wholeOrder: boolean }) {
+  const items = round2(v.items.reduce((s, i) => s + (i.total ?? i.price * i.qty), 0));
   const fee = v.wholeOrder ? round2(Math.max(0, v.deliveryFee)) : 0;
   return { items, fee, total: round2(items + fee) };
 }
@@ -332,4 +332,15 @@ export function returnStaffNotice(kind: ReturnStaffKind, v: { ref: string; amoun
     case "return_cancelled":
       return { kind, title: both("A return was cancelled", "أُلغي مرتجع"), body: both(`${v.ref}: the customer cancelled it; nothing to collect.`, `${v.ref}: ألغاه العميل؛ لا شيء لاستلامه.`) };
   }
+}
+
+/**
+ * What `qty` units of an order's line give back (Mart delivery 7 part 5): what they cost, the line's paid total shared
+ * among its units (Buy 1 get 1 at QAR 10: QAR 5 a unit), so the line's returns never come to more than was paid
+ * (`before`: its units already given back)
+ */
+export function returnShare(line: { total: number; qty: number }, before: number, qty: number) {
+  if (line.qty <= 0 || qty <= 0) return 0;
+  const upTo = (n: number) => round2((line.total * Math.min(n, line.qty)) / line.qty);
+  return round2(upTo(before + qty) - upTo(before));
 }

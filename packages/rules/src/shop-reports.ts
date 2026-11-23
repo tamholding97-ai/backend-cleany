@@ -94,8 +94,8 @@ export const SHOP_REPORT_DEFINITIONS: Record<ShopReportMeasure, { label: Bilingu
   discounts: {
     label: both("Discounts", "الخصومات"),
     text: both(
-      "What offers took off those products. Orders placed before 23 November 2026 kept no price before an offer, so they show none.",
-      "ما خصمته العروض من تلك المنتجات. الطلبات التي وصلت قبل 23 نوفمبر 2026 لم يُحفظ فيها السعر قبل العرض، فلا يظهر لها خصم.",
+      "What offers took off those products: a lower price, and the units free with Buy X, get Y free. Orders placed before 23 November 2026 kept no price before an offer, so they show none.",
+      "ما خصمته العروض من تلك المنتجات: السعر المخفّض، والوحدات المجانية مع عرض اشترِ واحصل مجانًا. الطلبات التي وصلت قبل 23 نوفمبر 2026 لم يُحفظ فيها السعر قبل العرض، فلا يظهر لها خصم.",
     ),
   },
   returns: {

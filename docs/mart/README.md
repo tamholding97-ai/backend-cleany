@@ -18,7 +18,7 @@ Workflow (EN-AR)".
 | The shops list | Every shop in the app, open ones first and closed ones at the bottom; with the customer's location, the ones that deliver there nearest first and the ones that don't at the end; without a location, all of them (Qatar). Cleany's own shop stays the banner at the top. |
 | Delivery fee | By distance: the shop's fee covers so many km from the branch, each km more (or part of one) adds so much (both per shop; 0 a km: the same fee anywhere). Free delivery from an amount, as before. |
 | Delivered now | "Arriving in 20–40 mins", for shops that turn it on (Cleany's own shop keeps its delivery windows). The arrival time: the branch's preparation, the drive at 30 km/h, 10 minutes at the door; the order keeps it. |
-| Prices | One price per shop (not per branch); offers as a price before the offer. "Buy 1 Get 1" comes later. |
+| Prices | One price per shop (not per branch); an offer is a price before the offer, or Buy X, get Y free (delivery 7, done): one at a time on a product. |
 | Order steps (delivery 4, done) | The shop (owner or manager) accepts or rejects, marks it ready for pickup and assigns the driver; the driver picks it up, is on the way, arrives (optional), takes the delivery photo and delivers it. The customer is told when it's accepted, on its way and delivered (not when it's ready). |
 | A failed delivery (delivery 4, done) | The driver marks it failed with a reason (no answer, wrong address, refused, couldn't reach the address, other with a note): it goes back to the shop, ready for pickup, with no driver; the customer and the shop are told; the shop gives it to a driver again or rejects it (until a driver picks it up). |
 | The delivery photo (delivery 4, done) | Needed before a driver's delivery is marked delivered (not for an order coming with a visit); the shop sees how far from the address's pin it was taken. The app opens the camera only. |
@@ -33,15 +33,16 @@ Workflow (EN-AR)".
 | Returns and refunds (delivery 7, done) | Within the shop's return days after delivery (7 by default; each shop sets its own, 0 to 30, 0: none in the app), the customer asks to return some or all of an order's items for a problem only: damaged, wrong item, missing or expired, with photos (none for a missing item). The shop accepts or rejects it with a reason; a customer who disagrees takes it to Cleany within 3 days, and Cleany's team decides (final). |
 | The refund (delivery 7, done) | Cash, given by the shop's driver when the items are collected (or the shop marks it refunded itself); each return keeps its refund method, so card or Cleany credit can come later. The items' price, and the delivery fee when the whole order comes back. Cleany's fee on the returned items goes back to the shop's wallet; the shop chooses which items go back in stock. |
 | A shop's documents (delivery 6, done) | Optional: the CR certificate and the municipality's trade licence (a new document kind), added with the shop or later from the company's page. |
-| Documents that expire (delivery 7, done) | The CR certificate and the trade licence carry their last valid day, entered whenever one is added (the website's application form doesn't ask it yet: there it's optional). The company is reminded 30 and 7 days before and on that day, in its bell and by email; from the next day the document shows Expired. Nothing changes in the app by itself: Cleany's team decides (it can suspend the company). One sent before the dates came in shows Date missing until the company (once) or Cleany's team adds it. |
+| Documents that expire (delivery 7, done) | The CR certificate and the trade licence carry their last valid day, entered whenever one is added (the website's application form doesn't ask it, decided 23 November: the company or Cleany's team adds it). The company is reminded 30 and 7 days before and on that day, in its bell and by email; from the next day the document shows Expired. Nothing changes in the app by itself: Cleany's team decides (it can suspend the company). One sent before the dates came in shows Date missing until the company (once) or Cleany's team adds it. |
 | Renewals (delivery 7, done) | The company sends the renewed one from Documents & agreement with its new date; the one in force stays until Cleany's team approves it (Partners → Documents, or the company's page; the team can correct the date). Rejected, the company reads why and sends it again. |
 | Drivers' licences (delivery 7, done) | A driver whose licence has expired can't be given deliveries or return pickups (greyed out in the lists, refused by the server); the company is reminded of each driver's licence 30 and 7 days before and on its last day. |
 | The shop's reports (delivery 7, done) | A page for the shop's company (Shop reports: its owner, managers and accounts) and for Cleany's team (Cleany Shop → Shop reports: every shop or one, with a row per shop). A period (today to this year, or chosen dates) against the one before; filters: the shop, branch, payment method, driver. An order counts as a sale on the day it's delivered, a refund comes off on the day it's paid; orders placed count by the day they were placed, with their status today. Orders keep each item's price before an offer from 23 November 2026, so the discounts show from then. Every number says how it's counted, on the page and in the files. Downloads: Excel (everything: every order, products, branches, drivers, returns, low stock) and PDF (the summary), in the dashboard's language. |
 | The change log (delivery 7, done) | Every change a shop company's logins make is recorded: products (added, changed, removed, photos, imports), prices and offers, stock (each change with its reason), categories and subcategories, branches, the shop's profile and delivery settings, logins and roles, team members, Team app sign-ins and invitations, drivers. Each entry says who, when, which shop, what, and each field before → after; never passwords or codes; kept for good, never edited. Cleany's team's changes to a shop go in the same log, and the company reads them as "Cleany". The owner and managers read it (Change log); Cleany's team on the company's page (Change log) and in System → Audit log (by who and by company). Order and return steps keep their own timelines. |
+| Buy X, get Y free (delivery 7, done) | A shop sets it on a product (X and Y from 1 to 10), from and to a day or until it's taken off: every X + Y units in a basket, Y are free; the cart says how many are free and "Add 1 more, it's free". One offer at a time: it ends a price before the offer, and the other way round. Stock and the limit per order count every unit; Cleany's fee is on what the customer pays; the order keeps the offer and its free units even if it ends before delivery; a returned unit gives back what it cost (the line's total shared among its units); the reports count the free units' value as discounts. |
 | Products | Live straight away; Cleany can hide any product; a "review new products" switch per shop. |
 | Baskets | One shop per basket (already so since C170). |
 | Joining | The partner application that exists today for cleaning companies; a shop is added by Cleany (delivery 6). |
-| Later | A staging server, and the database's own row-level security, in the plan's later deliveries. |
+| Later | A staging server, and the database's own row-level security (set aside on 23 November: it needs the deploy's backup command changed, or a separate database login), in the plan's later deliveries. |
 
 The section's name, "Cleany Mart", is a text in the dashboard (Customer app → Home & pop-up → texts), not code.
 
@@ -194,9 +195,16 @@ Delivery 7, part 4 (migration `044_change_log`):
   `company_id` (the company it's about) and `store_key` (the shop), with an index by company and time. The entries
   already there get their company and shop where they name a company or a shop (Cleany's own shop: Cleany's company).
 
+Delivery 7, part 5 (migration `045_mart_offers`):
+
+- `shop_products.offer_buy`, `offer_get` (1 to 10), `offer_from`, `offer_to` (Qatar days; none: from now, until it's
+  taken off): Buy X, get Y free; one offer at a time (not with `was_price`: a check in the database).
+- `shop_order_items.free_qty` (the units free), `offer_buy`, `offer_get` (the offer the order kept).
+
 Planned (each with its own migration):
 
-- Next (delivery 7): the database's row-level security.
+- Set aside (23 November): the database's row-level security (it needs the deploy's backup and restore commands
+  changed, or a separate database login for the Companies API).
 - Then: card payments and the shops' settlements; a staging server.
 
 ## Order steps (delivery 4, done)
@@ -512,7 +520,7 @@ online), `driver`. What counts where (also in each report's `definitions`):
 | --- | --- |
 | Orders placed | Placed in the period, whatever happened since, by their status today (new · preparing · ready for pickup · out for delivery · delivered · cancelled or rejected; and how many were returned, some or all) |
 | Gross sales | The products of the orders delivered in the period, at their price before any offer (no delivery fees) |
-| Discounts | What offers took off those products (orders placed from 23 November 2026 on) |
+| Discounts | What offers took off those products: a lower price, and the units free with Buy X, get Y free (orders placed from 23 November 2026 on) |
 | Returns | The products refunded in the period, at the price paid (returns marked refunded on a day of the period) |
 | Net sales | Gross sales − discounts − returns |
 | Delivery fees | Of the orders delivered in the period, less the ones refunded with a whole order's return in the period |
@@ -572,6 +580,25 @@ The dashboards: Change log (a company's owner and managers: search; area, who, f
 before → after), Partners → a company → Change log, and System → Audit log's Who and Company filters (the companies'
 entries with their company).
 
+## API: delivery 7, part 5: Buy X, get Y free (done)
+
+The rules: `@cleany/rules/shop` (`offerOn` by the Qatar day, `freeUnits`: every buy + get units, get are free, and in a
+set begun past its buy units those past them; `addFree`: how many more come free now; `lineAmount`; `cartTotals` with
+the free units in the discount; `buyGetText`) and `@cleany/rules/returns` (`returnShare`: what returned units cost, the
+line's total shared among its units so its returns never come to more than it cost).
+
+The Companies API and the Dashboard API: a product's `offer { buy, get, from?, to? }` on `POST /shop/products` and
+`PATCH /shop/products/{id}` (`null` takes it off); one offer at a time (`VALIDATION_ERROR` for both at once; each ends
+the other; an import's `was_price` ends it); products show `offer { buy, get, from, to, on, text }`; the change log
+records it. Orders' items have `free` and `offer` on both APIs and in the Team app's deliveries.
+
+The App API: products' `offer { buy, get, until, label }` (on today; each size its own); the cart's and quote's lines
+`free`, `addFree` and `total`, the free units in `discount`; checkout keeps the offer on the order's items
+(`free_qty`); the customer's order and the receipt show them; returns give back what the units cost.
+
+The dashboards: the product form's Buy X, get Y free (on or off, X and Y, from and to, how it reads; the price before
+the offer off while it's on), a badge in the product lists (greyed out when it isn't on today), "2 free" on order lines.
+
 ## For the app team
 
 - The Mart page from `GET /shop/mart`; a shop's page from `GET /shop?store=…` (its categories, then subcategories,
@@ -618,6 +645,9 @@ entries with their company).
 - Delivery 7, part 4, the Team app (optional): the change log for owners and managers from `GET /change-log` (each
   entry's `actionText`, `by` and `changes` with each field's `label`, `before` and `after`; Cleany's team reads as
   "Cleany"). A member's own switch in the Team app (a driver's Available) isn't in it.
+- Delivery 7, part 5, the customer app: a "Buy 1, get 1 free" badge from a product's `offer.label`; on the cart's
+  lines, `free` ("1 free") and `addFree` ("Add 1 more, it's free"); the order's and receipt's items' `free`. The Team
+  app: order lines' `free` ("2 free"), and the offer on the product form if it edits products.
 
 ## For the design team
 
@@ -637,7 +667,8 @@ delivery 6 (Add shop with a new company, its documents and first branch; the com
 agreement; the agreement's annex; Getting started for a shop) and delivery 7 (Shop orders → Returns on both
 dashboards, the return's dialog with the customer's photos, what goes back in stock and Cleany's decision; the days to
 ask for a return; Partners → Documents and the company's documents with their dates and renewals; Shop reports on both
-dashboards; the company's Change log, the company page's Change log and the audit log's Who and Company filters); more
+dashboards; the company's Change log, the company page's Change log and the audit log's Who and Company filters; Buy
+X, get Y free on the product form, its badge, "2 free" on order lines); more
 screens with each delivery. The customer app's return form and return screen, and the Team
 app's returns and pickups, are the app team's. The Team app's invitation screen and the driver's Available switch are the app team's.
 
@@ -648,5 +679,4 @@ arrival times), the SMS provider (invitations by SMS), the Cleany Mart annex's f
 approves it: `packages/rules/src/partner-kit.json` → `mart_annex`, then `draft: false`; its fee clause could add that
 Cleany's fee on returned and refunded items goes back to the wallet, as delivery 7 does), which documents become required
 for shops under Qatar's rules (and whether an expired one should suspend a company by itself: for now Cleany's team
-decides), the website's application form asking the CR certificate's and trade licence's dates (optional there for
-now), the commission and payout terms, and whether Cleany's own drivers deliver for shops.
+decides), the commission and payout terms, and whether Cleany's own drivers deliver for shops.

@@ -1,5 +1,6 @@
 import { staffNotice, type StaffNoticeKind } from "@cleany/rules/orders";
 import {
+  buyGetText,
   companyCanReject,
   customerCanCancel,
   deliverySteps,
@@ -462,15 +463,56 @@ export function presentShopOrder(r: ShopOrderRow, now = new Date()) {
 }
 
 export async function shopOrderItems(q: Queryable, orderIds: string[]) {
-  const { rows } = await q.query<{ order_id: string; product_id: string; category_key: string | null; name_en: string; name_ar: string; size_en: string; size_ar: string; price: string; qty: number; total: string }>(
-    `SELECT i.order_id, i.product_id, p.category_key, i.name_en, i.name_ar, i.size_en, i.size_ar, i.price, i.qty, i.total
+  const { rows } = await q.query<{
+    order_id: string;
+    product_id: string;
+    category_key: string | null;
+    name_en: string;
+    name_ar: string;
+    size_en: string;
+    size_ar: string;
+    price: string;
+    qty: number;
+    total: string;
+    free_qty: number;
+    offer_buy: number | null;
+    offer_get: number | null;
+  }>(
+    `SELECT i.order_id, i.product_id, p.category_key, i.name_en, i.name_ar, i.size_en, i.size_ar, i.price, i.qty, i.total, i.free_qty, i.offer_buy, i.offer_get
        FROM shop_order_items i LEFT JOIN shop_products p ON p.id = i.product_id WHERE i.order_id = ANY($1::uuid[]) ORDER BY i.name_en`,
     [orderIds],
   );
-  const out = new Map<string, Array<{ productId: string; category: string | null; nameEn: string; nameAr: string; sizeEn: string; sizeAr: string; price: number; qty: number; total: number }>>();
+  type Item = {
+    productId: string;
+    category: string | null;
+    nameEn: string;
+    nameAr: string;
+    sizeEn: string;
+    sizeAr: string;
+    price: number;
+    qty: number;
+    total: number;
+    /** Mart delivery 7 part 5: the units free with a Buy X get Y (0: none), and the offer ("Buy 1, get 1 free") */
+    free: number;
+    offer: { buy: number; get: number; text: { en: string; ar: string } } | null;
+  };
+  const out = new Map<string, Item[]>();
   for (const r of rows) {
     const list = out.get(r.order_id) ?? [];
-    list.push({ productId: r.product_id, category: r.category_key, nameEn: r.name_en, nameAr: r.name_ar, sizeEn: r.size_en, sizeAr: r.size_ar, price: Number(r.price), qty: r.qty, total: Number(r.total) });
+    const offer = r.offer_buy && r.offer_get ? { buy: r.offer_buy, get: r.offer_get, text: buyGetText({ buy: r.offer_buy, get: r.offer_get }) } : null;
+    list.push({
+      productId: r.product_id,
+      category: r.category_key,
+      nameEn: r.name_en,
+      nameAr: r.name_ar,
+      sizeEn: r.size_en,
+      sizeAr: r.size_ar,
+      price: Number(r.price),
+      qty: r.qty,
+      total: Number(r.total),
+      free: r.free_qty,
+      offer,
+    });
     out.set(r.order_id, list);
   }
   return out;

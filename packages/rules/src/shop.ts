@@ -80,6 +80,46 @@ export const stockState = (stock: number, low: number): StockState => (stock <= 
 
 export const STOCK_REASONS = ["count", "received", "damaged"] as const;
 
+// ---------------------------------------------------------------- Buy X, get Y free (Mart delivery 7 part 5)
+
+/** X and Y go up to this */
+export const OFFER_MAX = 10;
+/** A product's "Buy X, get Y free", from and to a day (Qatar, both counted; none: from now, until it's taken off) */
+export interface BuyGet {
+  buy: number;
+  get: number;
+  from?: string | null;
+  to?: string | null;
+}
+
+/** Is the offer on, on this Qatar day? */
+export function offerOn(o: BuyGet | null | undefined, today: string): o is BuyGet {
+  if (!o || !(o.buy >= 1) || !(o.get >= 1)) return false;
+  if (o.from && today < o.from) return false;
+  if (o.to && today > o.to) return false;
+  return true;
+}
+
+/**
+ * The units free among `qty` (every buy + get units, get are free; in a set begun past its buy units, those past
+ * them), and how many more the customer can add free now ("Add 1 more, it's free")
+ */
+export function freeUnits(qty: number, o: Pick<BuyGet, "buy" | "get"> | null | undefined) {
+  if (!o || !(o.buy >= 1) || !(o.get >= 1) || qty <= 0) return { free: 0, addFree: 0 };
+  const set = o.buy + o.get;
+  const rest = qty % set;
+  return { free: Math.floor(qty / set) * o.get + Math.max(0, rest - o.buy), addFree: rest >= o.buy ? set - rest : 0 };
+}
+
+/** "Buy 2, get 1 free" */
+export const buyGetText = (o: Pick<BuyGet, "buy" | "get">) => ({ en: `Buy ${o.buy}, get ${o.get} free`, ar: `اشترِ ${o.buy} واحصل على ${o.get} مجانًا` });
+
+/** A line's units, the free ones and what it costs: (units − free) × price */
+export function lineAmount(l: { price: number; qty: number; offer?: Pick<BuyGet, "buy" | "get"> | null }) {
+  const { free, addFree } = freeUnits(l.qty, l.offer);
+  return { free, addFree, total: round2((l.qty - free) * l.price) };
+}
+
 // ---------------------------------------------------------------- the cart and the fee
 
 /** now (Mart step 3: as soon as possible, from the nearest open branch) · window (a chosen day and time) · standard (free, in 2-3 days) · visit */
@@ -103,10 +143,16 @@ export function deliveryFee(subtotal: number, type: DeliveryType | null, s: Shop
 
 /**
  * The cart's totals with a delivery (or, before one is chosen, a chosen day and time's): `km` from the branch it goes
- * out from (the fee by distance). A line's `wasPrice` (before an offer) makes the discount.
+ * out from (the fee by distance). A line's `wasPrice` (before an offer) or its Buy X get Y `offer` (on today: the
+ * caller checks offerOn) makes the discount.
  */
-export function cartTotals(lines: Array<{ price: number; qty: number; wasPrice?: number | null }>, type: DeliveryType | null, s: ShopSettings, km: number | null = null) {
-  const subtotal = round2(lines.reduce((sum, l) => sum + l.price * l.qty, 0));
+export function cartTotals(
+  lines: Array<{ price: number; qty: number; wasPrice?: number | null; offer?: Pick<BuyGet, "buy" | "get"> | null }>,
+  type: DeliveryType | null,
+  s: ShopSettings,
+  km: number | null = null,
+) {
+  const subtotal = round2(lines.reduce((sum, l) => sum + lineAmount(l).total, 0));
   const before = round2(lines.reduce((sum, l) => sum + (l.wasPrice && l.wasPrice > l.price ? l.wasPrice : l.price) * l.qty, 0));
   const fee = deliveryFee(subtotal, type ?? "window", s, km);
   const t = type ?? "window";

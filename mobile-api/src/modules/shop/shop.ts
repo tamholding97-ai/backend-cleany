@@ -4,6 +4,7 @@ import { addDays, qatarDay } from "@cleany/rules/team";
 import {
   arrivalMinutes,
   belowMinOrder,
+  buyGetText,
   cartTotals,
   CLEANY_STORE,
   customerCanCancel,
@@ -13,6 +14,8 @@ import {
   distanceFee,
   CLOSES_BEFORE_MS,
   maxPerOrder,
+  lineAmount,
+  offerOn,
   PAY_METHODS,
   PRODUCT_UNIT_NAMES,
   paymentOnPlace,
@@ -328,6 +331,11 @@ export interface ProductRow {
   warning_ar: string;
   sds_url: string;
   max_per_order: number | null;
+  // Mart delivery 7 part 5: Buy X, get Y free
+  offer_buy: number | null;
+  offer_get: number | null;
+  offer_from: string | null;
+  offer_to: string | null;
   /** For a list's order: the category's, the product's, the shop's, when it was added */
   cat_order: number;
   shelf_order: number;
@@ -355,6 +363,7 @@ const productColumns = (stock: string) => `p.id, p.category_key, p.name_en, p.na
                          p.was_price, p.store_key, st.id AS store_id, st.name_en AS store_en, st.name_ar AS store_ar,
                          sub.id AS subcategory_id, sub.name_en AS sub_en, sub.name_ar AS sub_ar,
                          p.group_id, p.brand_en, p.brand_ar, p.unit, p.warning_en, p.warning_ar, p.sds_url, p.max_per_order,
+                         p.offer_buy, p.offer_get, to_char(p.offer_from, 'YYYY-MM-DD') AS offer_from, to_char(p.offer_to, 'YYYY-MM-DD') AS offer_to,
                          c.sort_order AS cat_order, p.sort_order AS shelf_order, st.sort_order AS store_order, p.created_at`;
 
 /**
@@ -411,6 +420,18 @@ async function shopLimits(storeKeys: string[]) {
   return new Map(keys.map((k, i) => [k, all[i].maxPerProduct]));
 }
 
+/** A product's Buy X get Y when it's on today (Mart delivery 7 part 5); null: none */
+export function activeOffer(r: Pick<ProductRow, "offer_buy" | "offer_get" | "offer_from" | "offer_to">, today = qatarDay(new Date())) {
+  const o = r.offer_buy && r.offer_get ? { buy: r.offer_buy, get: r.offer_get, from: r.offer_from, to: r.offer_to } : null;
+  return offerOn(o, today) ? o : null;
+}
+
+/** The offer as the app shows it: { buy, get, until (its last day; null: none set), label ("Buy 1, get 1 free") } */
+export function offerView(r: Pick<ProductRow, "offer_buy" | "offer_get" | "offer_from" | "offer_to">, locale: Locale) {
+  const o = activeOffer(r);
+  return o ? { buy: o.buy, get: o.get, until: o.to ?? null, label: buyGetText(o)[locale] } : null;
+}
+
 export async function presentProducts(rows: ProductRow[], locale: Locale, full = false) {
   const [pics, logos, sizes, limits] = await Promise.all([
     picturesFor("shop_product", rows.map((r) => r.id)),
@@ -433,6 +454,11 @@ export async function presentProducts(rows: ProductRow[], locale: Locale, full =
       price: Number(r.price),
       /** The price before a discount (struck through, "−20%"); null when it isn't on offer */
       wasPrice: was !== null && was > Number(r.price) ? was : null,
+      /**
+       * Buy X, get Y free, on today (Mart delivery 7 part 5): { buy, get, until, label } for the badge ("Buy 1, get 1
+       * free"); every buy + get units in the basket, get are free. null: none (one offer at a time: not with wasPrice)
+       */
+      offer: offerView(r, locale),
       /** Its shop */
       store: briefStore({ id: r.store_id, key: r.store_key, name_en: r.store_en, name_ar: r.store_ar }, locale, logoOf(logos, r.store_id)),
       /** in · low ("Only 3 left": `left`) · out; `count`: how many there are */
@@ -607,6 +633,8 @@ export const productRoute = publicRoute<{ id: string }>(
                 size: pick(locale, v.size_en, v.size_ar),
                 price: Number(v.price),
                 wasPrice: was !== null && was > Number(v.price) ? was : null,
+                /** This size's Buy X get Y (each size has its own; null: none) */
+                offer: offerView(v, locale),
                 stock: { state, left: state === "in" ? null : v.stock, count: Math.max(0, v.stock) },
                 current: v.id === r.id,
               };
@@ -695,8 +723,9 @@ async function cartStore(id: string | null, q: Queryable = db) {
   return (await queryOne<{ key: string }>(`SELECT p.store_key AS key FROM shop_cart_lines l JOIN shop_products p ON p.id = l.product_id WHERE l.cart_id = $1 ORDER BY l.added_at LIMIT 1`, [id], q))?.key ?? null;
 }
 
-/** The lines as the cart's totals take them (with the price before an offer, for the discount) */
-const totalsLines = (lines: LineRow[]) => lines.map((l) => ({ price: Number(l.price), qty: l.qty, wasPrice: l.was_price === null ? null : Number(l.was_price) }));
+/** The lines as the cart's totals take them (with the price before an offer, or a Buy X get Y on today, for the discount) */
+const totalsLines = (lines: LineRow[]) =>
+  lines.map((l) => ({ price: Number(l.price), qty: l.qty, wasPrice: l.was_price === null ? null : Number(l.was_price), offer: activeOffer(l) }));
 
 /**
  * Where an order from the basket would go out from (Mart step 3): with a location, the branch that delivers there
@@ -727,7 +756,11 @@ async function cartView(id: string | null, locale: Locale, type: DeliveryType | 
   const lines = place.branch && store ? await cartLines(id, db, false, new Map([[store.key, place.branch.id]])) : first;
   const [products, logos] = await Promise.all([presentProducts(lines, locale), store ? storePictures([store]) : null]);
   return {
-    lines: lines.map((l, i) => ({ ...products[i], qty: l.qty, total: Math.round(Number(l.price) * l.qty * 100) / 100, short: l.qty > l.stock })),
+    lines: lines.map((l, i) => {
+      // Buy X get Y (Mart delivery 7 part 5): the units free, what the line costs, how many more can be added free
+      const a = lineAmount({ price: Number(l.price), qty: l.qty, offer: activeOffer(l) });
+      return { ...products[i], qty: l.qty, free: a.free, addFree: a.addFree, total: a.total, short: l.qty > l.stock };
+    }),
     ...cartTotals(totalsLines(lines), type, settings, place.km),
     /** The basket's products must reach this to order (null: no minimum) */
     minOrder: store && Number(store.min_order) > 0 ? Number(store.min_order) : null,
@@ -767,7 +800,7 @@ const EMPTY_CART = {
   eta: null,
 };
 
-// GET /api/v1/shop/cart?addressId|lat&lng|area (signed in, or a guest with X-Device-Id) -> { lines: [{ …product, qty, total, short }], count, subtotal,
+// GET /api/v1/shop/cart?addressId|lat&lng|area (signed in, or a guest with X-Device-Id) -> { lines: [{ …product, qty, free, addFree, total, short }], count, subtotal,
 //   subtotalBefore, discount, fee, feeBefore, total, freeOver, freeAll, toFree, minOrder, store, deliversHere, branch, distanceKm, eta }
 //   With a location (the address chosen, or changed: Mart step 3): the branch the order would go out from, its stock (`short` lines), the fee by its
 //   distance and the arrival time; `deliversHere` false when the shop doesn't deliver there (the app asks before emptying the basket)
@@ -1108,6 +1141,9 @@ async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = 
               size: pick(locale, i.sizeEn, i.sizeAr),
               price: i.price,
               qty: i.qty,
+              /** Mart delivery 7 part 5: the units free with its Buy X get Y ("1 free"), and the offer's words; 0 / null: none */
+              free: i.free,
+              offer: i.offer ? i.offer.text[locale] : null,
               total: i.total,
               photo: pics?.get(i.productId)?.photo ?? null,
               returnable: returnLines?.get(o.id)?.find((l) => l.productId === i.productId)?.left ?? 0,
@@ -1270,11 +1306,15 @@ export const placeRoute = route(async ({ req, member, locale }) =>
       );
       const id = row!.id;
       for (const l of lines) {
-        // Delivery 7: the price before an offer, kept for the shop's reports (its discounts)
+        // Delivery 7: the price before an offer, kept for the shop's reports (its discounts); part 5: a Buy X get Y
+        // on today, kept with the units it made free (the order keeps them if the offer ends before it's delivered)
         const listPrice = l.was_price !== null && Number(l.was_price) > Number(l.price) ? l.was_price : null;
+        const offer = activeOffer(l);
+        const a = lineAmount({ price: Number(l.price), qty: l.qty, offer });
         await tx.query(
-          `INSERT INTO shop_order_items (order_id, product_id, name_en, name_ar, size_en, size_ar, price, qty, total, list_price) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-          [id, l.id, l.name_en, l.name_ar, l.size_en, l.size_ar, l.price, l.qty, Math.round(Number(l.price) * l.qty * 100) / 100, listPrice],
+          `INSERT INTO shop_order_items (order_id, product_id, name_en, name_ar, size_en, size_ar, price, qty, total, list_price, free_qty, offer_buy, offer_get)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+          [id, l.id, l.name_en, l.name_ar, l.size_en, l.size_ar, l.price, l.qty, a.total, listPrice, a.free, a.free ? offer!.buy : null, a.free ? offer!.get : null],
         );
         await moveStock(tx, l.id, -l.qty, "order", { orderId: id });
       }
@@ -1366,7 +1406,8 @@ export async function shopReceipt(id: string, memberId: string) {
     customer: { name: o.customer.name, phone: o.contactPhone || o.customer.phone },
     address: o.address,
     delivery: { type: o.delivery.type, day: o.delivery.day, label: o.delivery.label, window: o.delivery.window, deliveredAt: o.times.delivered },
-    items: (items.get(r.id) ?? []).map((i) => ({ nameEn: i.nameEn, nameAr: i.nameAr, sizeEn: i.sizeEn, sizeAr: i.sizeAr, price: i.price, qty: i.qty, total: i.total })),
+    // Mart delivery 7 part 5: `free` units with a Buy X get Y (`offer`: its words in English and Arabic)
+    items: (items.get(r.id) ?? []).map((i) => ({ nameEn: i.nameEn, nameAr: i.nameAr, sizeEn: i.sizeEn, sizeAr: i.sizeAr, price: i.price, qty: i.qty, free: i.free, offer: i.offer?.text ?? null, total: i.total })),
     money: { subtotal: o.subtotal, fee: o.fee, total: o.total, currency: "QAR" },
     payment: o.payment,
     paid: settled ? o.total : 0,

@@ -3365,3 +3365,90 @@ describe("[m8] Cleany Mart's shop reports: an order with an offer, delivered and
     assert.deepEqual(teamOrders.orders.find((o) => o.id === order.id), listed);
   });
 });
+
+describe("[m9] Cleany Mart's Buy X, get Y free: the badge, the basket's free units, the order, returns of what the units cost, the reports' discounts", () => {
+  const MARIA = "5a1d0000-0000-4000-8002-000000000001";
+  const shop = (method, path, opts) => call(method, `/api/v1/shop${path}`, opts);
+  const today = () => new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+  const r2 = (v) => Math.round((v + Number.EPSILON) * 100) / 100;
+  let sidra, dish, wasBefore;
+  const report = async () => data(await company("GET", `/api/v1/shop/reports?from=${today()}&to=${today()}`, { token: sidra }));
+
+  after(async () => {
+    if (sidra && dish) await company("PATCH", `/api/v1/shop/products/${dish.id}`, { token: sidra, body: { offer: null, wasPrice: wasBefore ?? null } });
+    if (sidra) await company("PATCH", "/api/v1/shop/stores/sidra-mart", { token: sidra, body: { opensAt: "07:00", closesAt: "23:00" } });
+  });
+
+  test("[m9a] Buy 1 get 1: one offer at a time, the app's badge, every second one free in the basket, kept on the order and its receipt, the discounts in the reports", async () => {
+    sidra = await companyLogin("ops@sidra.qa");
+    data(await company("PATCH", "/api/v1/shop/stores/sidra-mart", { token: sidra, body: { opensAt: null, closesAt: null } }));
+    dish = data(await shop("GET", "?store=sidra-mart")).products.find((p) => p.name === "Dishwashing Liquid, Lemon");
+    const own = data(await company("GET", `/api/v1/shop/products/${dish.id}`, { token: sidra }));
+    wasBefore = own.wasPrice;
+    const price = own.price;
+    // One offer at a time: both at once refused; Buy 1 get 1 ends the price before the offer
+    expectError(await company("PATCH", `/api/v1/shop/products/${dish.id}`, { token: sidra, body: { wasPrice: r2(price + 2), offer: { buy: 1, get: 1 } } }), 400, "VALIDATION_ERROR");
+    const set = data(await company("PATCH", `/api/v1/shop/products/${dish.id}`, { token: sidra, body: { offer: { buy: 1, get: 1 } } }));
+    assert.deepEqual([set.wasPrice, set.offer.buy, set.offer.get, set.offer.on, set.offer.text.en], [null, 1, 1, true, "Buy 1, get 1 free"]);
+    // The app's badge
+    const card = data(await shop("GET", "?store=sidra-mart")).products.find((p) => p.id === dish.id);
+    assert.deepEqual([card.wasPrice, card.offer], [null, { buy: 1, get: 1, until: null, label: "Buy 1, get 1 free" }]);
+    assert.equal(data(await shop("GET", "?store=sidra-mart", { lang: "ar" })).products.find((p) => p.id === dish.id).offer.label, "اشترِ 1 واحصل على 1 مجانًا");
+    const before = await report();
+
+    // A customer: one in the basket ("Add 1 more, it's free"), then enough for Sidra Mart's smallest order (QAR 30)
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Offer Customer", phone, password: PASSWORD, acceptedLegal: legal } }));
+    const token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    const addressId = data(await call("POST", "/api/v1/addresses", { token, body: { label: "Home", area: "al_sadd", street: "Offer St" } }), 201).id;
+    let cart = data(await shop("POST", "/cart", { token, body: { productId: dish.id, qty: 1, store: "sidra-mart", replace: true } }));
+    assert.deepEqual([cart.lines[0].free, cart.lines[0].addFree, cart.lines[0].total, cart.discount], [0, 1, price, 0]);
+    const QTY = 2 * Math.ceil(30 / price);
+    cart = data(await shop("POST", "/cart", { token, body: { productId: dish.id, qty: QTY, store: "sidra-mart", replace: true } }));
+    const paid = r2((price * QTY) / 2);
+    assert.deepEqual([cart.lines[0].free, cart.lines[0].addFree, cart.lines[0].total], [QTY / 2, 0, paid]);
+    assert.deepEqual([cart.subtotal, cart.subtotalBefore, cart.discount, cart.count], [paid, r2(price * QTY), paid, QTY], "the free units are the discount");
+    const day = data(await shop("GET", "/delivery?store=sidra-mart", { token })).days.find((d) => d.slots.some((s) => s.open));
+    const order = data(await shop("POST", "/orders", { token, body: { delivery: { type: "window", day: day.day, slot: day.slots.find((s) => s.open).id }, addressId, payMethod: "cash", store: "sidra-mart" } }), 201);
+    assert.equal(order.subtotal, paid);
+    let mine = data(await shop("GET", `/orders/${order.id}`, { token }));
+    assert.deepEqual([mine.items[0].qty, mine.items[0].free, mine.items[0].offer, mine.items[0].total], [QTY, QTY / 2, "Buy 1, get 1 free", paid]);
+    // The shop sees the free units; Sidra delivers, Maria collects the cash
+    const seen = data(await company("GET", `/api/v1/shop/orders/${order.id}`, { token: sidra }));
+    assert.deepEqual([seen.items[0].free, seen.items[0].offer.text.en], [QTY / 2, "Buy 1, get 1 free"]);
+    data(await company("POST", `/api/v1/shop/orders/${order.id}/accept`, { token: sidra }));
+    data(await company("POST", `/api/v1/shop/orders/${order.id}/assign`, { token: sidra, body: { staffId: MARIA } }));
+    const on = data(await company("POST", `/api/v1/team/${MARIA}/login`, { token: sidra, body: { password: "sidra123" } }));
+    const maria = data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: on.employeeId, password: "sidra123" } })).accessToken;
+    data(await company("POST", `/api/v1/staff/deliveries/${order.id}/picked-up`, { token: maria }));
+    const form = new FormData();
+    form.set("collected", "true");
+    form.append("photos", new Blob([png(640, 480)], { type: "image/png" }), "door.png");
+    const res = await fetch(`${PARTNER_API_URL}/api/v1/staff/deliveries/${order.id}/delivered`, { method: "POST", headers: { Authorization: `Bearer ${maria}` }, body: form });
+    assert.equal(data({ status: res.status, body: await res.json() }).status, "delivered");
+    const receipt = data(await shop("GET", `/orders/${order.id}/receipt`, { token }));
+    assert.deepEqual([receipt.items[0].free, receipt.items[0].offer.en, receipt.items[0].total], [QTY / 2, "Buy 1, get 1 free", paid]);
+    const html = await fetch(receipt.htmlUrl.startsWith("http") ? receipt.htmlUrl : `${API_URL}${receipt.htmlUrl}`).then((r) => r.text());
+    assert.match(html, new RegExp(`${QTY / 2} free`));
+
+    // The reports: sales at the price before the offer, the free units' value as discounts
+    const now = await report();
+    const d = (k) => r2(now.cards[k].now - before.cards[k].now);
+    assert.deepEqual([d("grossSales"), d("discounts"), d("netSales")], [r2(price * QTY), paid, paid]);
+    const listed = data(await company("GET", `/api/v1/shop/reports/orders?from=${today()}&to=${today()}&status=delivered&pageSize=100`, { token: sidra })).orders.find((o) => o.id === order.id);
+    assert.deepEqual([listed.subtotal, listed.discount], [paid, paid]);
+
+    // Returns give back what the units cost: one now (half the price), the rest later (with the delivery fee): never
+    // more than was paid
+    const first = data(await shop("POST", `/orders/${order.id}/returns`, { token, body: { reason: "missing", items: [{ productId: dish.id, qty: 1 }] } }), 201);
+    const share = r2(paid / QTY);
+    assert.deepEqual([first.refund.items, first.refund.deliveryFee, first.refund.total], [share, 0, share]);
+    data(await company("POST", `/api/v1/shop/returns/${first.id}/accept`, { token: sidra, body: { restock: [] } }));
+    assert.equal(data(await company("POST", `/api/v1/shop/returns/${first.id}/refunded`, { token: sidra, body: {} })).status, "refunded");
+    const rest = data(await shop("POST", `/orders/${order.id}/returns`, { token, body: { reason: "missing", items: [{ productId: dish.id, qty: QTY - 1 }] } }), 201);
+    assert.deepEqual([rest.refund.items, rest.refund.deliveryFee], [r2(paid - share), order.fee], "the rest of what was paid, and the delivery fee: the whole order is back");
+    mine = data(await shop("GET", `/orders/${order.id}`, { token }));
+    assert.equal(mine.items[0].returnable, 0);
+  });
+});

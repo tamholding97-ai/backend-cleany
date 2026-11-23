@@ -15,6 +15,7 @@ import {
   returnNeedsPhoto,
   returnNotice,
   returnRefund,
+  returnShare,
   returnStaffNotice,
   shopCanCollect,
   shopCanDecide,
@@ -220,8 +221,8 @@ const TAKEN = `(r.status IN ('requested', 'accepted', 'escalated', 'refunded') O
 
 /** An order's items with how many were refunded, how many are taken (refunded, under way or refused by Cleany) and how many can still be returned */
 export async function orderReturnLines(q: Queryable, orderId: string, exceptReturnId: string | null = null) {
-  const { rows } = await q.query<{ product_id: string; name_en: string; name_ar: string; size_en: string; size_ar: string; price: string; qty: number; taken: number; refunded: number }>(
-    `SELECT i.product_id, i.name_en, i.name_ar, i.size_en, i.size_ar, i.price, i.qty,
+  const { rows } = await q.query<{ product_id: string; name_en: string; name_ar: string; size_en: string; size_ar: string; price: string; qty: number; total: string; taken: number; refunded: number }>(
+    `SELECT i.product_id, i.name_en, i.name_ar, i.size_en, i.size_ar, i.price, i.qty, i.total,
             COALESCE((SELECT sum(ri.qty) FROM shop_return_items ri JOIN shop_returns r ON r.id = ri.return_id
                        WHERE r.order_id = i.order_id AND ri.product_id = i.product_id AND ${TAKEN} AND r.id IS DISTINCT FROM $2::uuid), 0)::int AS taken,
             COALESCE((SELECT sum(ri.qty) FROM shop_return_items ri JOIN shop_returns r ON r.id = ri.return_id
@@ -237,6 +238,9 @@ export async function orderReturnLines(q: Queryable, orderId: string, exceptRetu
     sizeAr: r.size_ar || r.size_en,
     price: Number(r.price),
     qty: r.qty,
+    /** What the line cost (with a Buy X get Y, less than price × qty) and its units in returns already */
+    lineTotal: Number(r.total),
+    taken: r.taken,
     refunded: r.refunded,
     left: Math.max(0, r.qty - r.taken),
   }));
@@ -462,7 +466,10 @@ export async function createReturn(tx: Queryable, v: NewReturn, now = new Date()
     const line = lines.find((l) => l.productId === productId);
     if (!line) throw new AppError("RETURN_ITEMS", "An item you chose isn't in this order", 400, { productId });
     if (qty < 1 || qty > line.left) throw new AppError("RETURN_ITEMS", line.left ? `Up to ${line.left} of ${line.nameEn} can be returned` : `${line.nameEn} can't be returned again`, 400, { productId, left: line.left });
-    chosen.push({ ...line, qty });
+    // What these units cost (Mart delivery 7 part 5): the line's paid total shared among its units (Buy 1 get 1 at QAR
+    // 10: QAR 5 each), its returns never more than it cost
+    const total = returnShare({ total: line.lineTotal, qty: line.qty }, line.taken, qty);
+    chosen.push({ ...line, qty, price: round2(total / qty), total });
   }
   if (returnNeedsPhoto(v.reason) && !v.photos.length) throw new AppError("RETURN_PHOTO_REQUIRED", "Add a photo of the problem");
   // The delivery fee comes back too when this brings the whole order back
@@ -478,7 +485,7 @@ export async function createReturn(tx: Queryable, v: NewReturn, now = new Date()
   for (const i of chosen)
     await tx.query(
       `INSERT INTO shop_return_items (return_id, product_id, name_en, name_ar, size_en, size_ar, price, qty, total, restock) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-      [r.id, i.productId, i.nameEn, i.nameAr, i.sizeEn, i.sizeAr, i.price, i.qty, round2(i.price * i.qty), restockByDefault(v.reason)],
+      [r.id, i.productId, i.nameEn, i.nameAr, i.sizeEn, i.sizeAr, i.price, i.qty, i.total, restockByDefault(v.reason)],
     );
   if (v.photos.length) await addJobPhotos(tx, r.id, "return_photo", v.photos, v.putPrivate, "shop_return");
   const brief: Brief = { id: r.id, ref: r.ref, order_id: o.id, order_ref: o.ref, member_id: v.memberId, refund_amount: money.total, reason: v.reason };

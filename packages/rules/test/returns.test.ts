@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  returnShare,
   canEscalate,
   customerCanCancelReturn,
   escalateUntil,
@@ -146,4 +147,17 @@ test("the notices, in both languages", () => {
   assert.match(returnStaffNotice("return_assigned", v).body.en, /collect the items and give the customer QAR 25\.00 in cash/);
   for (const n of [accepted, rejected, returnStaffNotice("return_cancelled", v), returnCompanyNotice("shop_return_failed", { ...v, why: { en: "no answer", ar: "لا رد" } })])
     assert.ok(n.title.en && n.title.ar && n.body.en && n.body.ar);
+});
+
+test("a return gives back what its units cost (Buy X get Y): the line's total shared, never more than it cost", () => {
+  // Buy 1 get 1, 2 at QAR 11 a unit: QAR 11 paid, 5.50 a unit
+  assert.equal(returnShare({ total: 11, qty: 2 }, 0, 1), 5.5);
+  assert.equal(returnShare({ total: 11, qty: 2 }, 1, 1), 5.5);
+  // Buy 2 get 1, 3 at QAR 10: QAR 20 paid; one by one, the cents come out right
+  const parts = [0, 1, 2].map((before) => returnShare({ total: 20, qty: 3 }, before, 1));
+  assert.deepEqual(parts, [6.67, 6.66, 6.67]);
+  assert.equal(Math.round(parts.reduce((a, b) => a + b, 0) * 100) / 100, 20);
+  // Without an offer: the price of each
+  assert.equal(returnShare({ total: 36, qty: 3 }, 1, 2), 24);
+  assert.equal(returnShare({ total: 36, qty: 3 }, 3, 1), 0, "none left");
 });

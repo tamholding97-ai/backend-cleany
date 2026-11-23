@@ -10,6 +10,7 @@ import {
   leaveGroup,
   MART_PRODUCT_COLUMNS,
   martProductColumns,
+  oneOffer,
   martProductFields,
   presentMartProduct,
   siblingsOf,
@@ -257,6 +258,7 @@ export const createRoute = route(
     await checkProductSubcategory(db, b.store, b.category, b.subcategory);
     await checkSku(db, b.store, b.sku);
     checkWasPrice(b.price, b.wasPrice);
+    oneOffer(b);
     const id = await withTransaction(async (tx) => {
       const group = b.variantOf ? await joinGroup(tx, b.store, b.variantOf) : null;
       const extra = martProductColumns(b);
@@ -288,7 +290,8 @@ export const updateRoute = route<{ id: string }>(
     // Another category: its subcategory goes unless a new one comes with it
     const subcategory = b.subcategory !== undefined ? b.subcategory : category !== cur.category.key ? null : undefined;
     await checkProductSubcategory(db, cur.store.key, category, subcategory);
-    checkWasPrice(b.price ?? cur.price, b.wasPrice === undefined ? (b.price === undefined ? undefined : cur.wasPrice) : b.wasPrice);
+    // One offer at a time (delivery 7 part 5): Buy X get Y ends the price before the offer (nothing to check it against)
+    checkWasPrice(b.price ?? cur.price, b.offer ? null : b.wasPrice === undefined ? (b.price === undefined ? undefined : cur.wasPrice) : b.wasPrice);
     const cols: Array<[string, unknown]> = [
       ["was_price", b.wasPrice],
       ["category_key", b.category],
@@ -309,6 +312,7 @@ export const updateRoute = route<{ id: string }>(
       ["sort_order", b.sortOrder],
       ["is_active", b.active],
       ...martProductColumns(b),
+      ...oneOffer(b),
     ];
     const set = cols.filter(([, v]) => v !== undefined);
     await withTransaction(async (tx) => {
