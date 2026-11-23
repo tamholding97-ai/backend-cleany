@@ -105,6 +105,37 @@ test("[live] an order's change reaches its customer, its company, its drivers an
   assert.deepEqual([pC[0].staffId, pC[0].orders.length, pT[0].orders.length], [staff, 2, 2]);
 });
 
+test("[live] a branch's logins hear that branch's orders, and its drivers with that branch's deliveries only (Mart step 5)", async () => {
+  const [company, branch, elsewhere, staff] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+  const [mine, theirs] = await Promise.all([join(await ticket([`branch:${branch}`])), join(await ticket([`branch:${elsewhere}`]))]);
+  const heard = Promise.all([mine, theirs].map((x) => hear(x.s, "order")));
+  const id = randomUUID();
+  await db.query(`SELECT pg_notify('cleany_live', $1)`, [JSON.stringify({ t: "order", id, ref: "CS-BRANCH", status: "confirmed", company, branch, at: "2026-11-23T09:00:00Z" })]);
+  const [toMine, toTheirs] = await heard;
+  assert.deepEqual(toMine.map((m) => m.id), [id]);
+  assert.equal(toTheirs.length, 0, "another branch hears nothing");
+
+  const where = Promise.all([mine, theirs].map((x) => hear(x.s, "position")));
+  const [one, two] = [randomUUID(), randomUUID()];
+  await db.query(`SELECT pg_notify('cleany_live', $1)`, [
+    JSON.stringify({
+      t: "position",
+      staff,
+      company,
+      lat: 25.3,
+      lng: 51.5,
+      at: "2026-11-23T09:01:00Z",
+      orders: [
+        { id: one, member: randomUUID(), branch, km: 1, etaMin: 4 },
+        { id: two, member: randomUUID(), branch: elsewhere, km: 3, etaMin: 8 },
+      ],
+    }),
+  ]);
+  const [pMine, pTheirs] = await where;
+  assert.deepEqual(pMine.map((p) => [p.staffId, p.orders.map((o) => o.id)]), [[staff, [one]]]);
+  assert.deepEqual(pTheirs.map((p) => p.orders.map((o) => o.id)), [[two]]);
+});
+
 test("[live] the database's trigger tells of an order's change (migration 038)", async () => {
   const { rows } = await db.query(`SELECT id, member_id FROM shop_orders WHERE failed_at IS NULL ORDER BY created_at DESC LIMIT 1`);
   if (!rows.length) return; // a database without orders: nothing to change

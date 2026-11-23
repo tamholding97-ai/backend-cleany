@@ -1543,7 +1543,11 @@
     },
     "roles": {
       "owner": "Owner",
-      "manager": "Manager"
+      "manager": "Manager",
+      "branch_manager": "Branch manager",
+      "products": "Products",
+      "orders": "Orders",
+      "accounts": "Accounts"
     },
     "auth": {
       "email": "Email",
@@ -1609,6 +1613,22 @@
         "openApplication": "Open my application",
         "invalidTitle": "This link isn't valid any more",
         "invalid": "It was used already, replaced by a newer one, cancelled, or it ran out after 3 days. Ask Cleany's team to send a new one."
+      },
+      "join": {
+        "title": "Join your team",
+        "subtitle": "Choose your password for the Cleany Team app",
+        "who": "{company} invited {name} to the Cleany Team app.",
+        "employeeId": "Employee ID",
+        "password": "Your password",
+        "confirm": "Type it again",
+        "submit": "Set my password",
+        "doneTitle": "Your password is set",
+        "done": "Open the Cleany Team app and sign in with your employee ID {id} and this password.",
+        "invalidTitle": "This invitation doesn't work",
+        "invalid": "It has expired or was already used. Ask your company for a new one.",
+        "code": "Invitation code",
+        "codeHint": "As it was sent to you, e.g. ABCD-EF23.",
+        "check": "Continue"
       }
     },
     "validation": {
@@ -1617,7 +1637,9 @@
     "forbidden": {
       "title": "Only the owner can open this page",
       "description": "Ask your company's owner.",
-      "ownerOnly": "Ask your company's owner: only the owner manages the logins and the wallet's money."
+      "ownerOnly": "Ask your company's owner: only the owner manages the logins.",
+      "roleTitle": "Your role doesn't open this page",
+      "role": "You sign in as {role}. Ask your company's owner if you need this page."
     },
     "errors": {
       "UNKNOWN_ERROR": "Something went wrong. Try again in a moment.",
@@ -1720,7 +1742,14 @@
       "NO_CANCEL_REQUEST": "There's no cancellation request waiting: refresh the page.",
       "TX_NOT_FOUND": "This transaction doesn't exist.",
       "NO_RECEIPT": "Only a successful transaction has a receipt.",
-      "NO_WALLET": "Cleany's own company has no wallet."
+      "NO_WALLET": "Cleany's own company has no wallet.",
+      "NOT_ALLOWED": "Your role doesn't do this. Ask your company's owner.",
+      "BRANCH_NOT_YOURS": "This branch isn't one of yours.",
+      "BRANCHES_REQUIRED": "Choose at least one branch for a branch manager.",
+      "BRANCH_NOT_FOUND": "This branch isn't your shop's.",
+      "INVITE_INVALID": "This invitation has expired or was already used. Ask your company for a new one.",
+      "NOT_A_DRIVER": "This team member isn't a driver.",
+      "STAFF_INACTIVE": "Make this team member active first."
     },
     "unnamed": "Your company",
     "partnerStatus": {
@@ -2211,7 +2240,7 @@
     },
     "users": {
       "title": "Users",
-      "description": "Your company's logins: owners do everything; managers everything but the wallet's money and the logins. The same logins sign in to the Team app.",
+      "description": "Your company's logins and what each one does: owners everything; the others what their role says. The same logins sign in to the Team app.",
       "invite": "Invite a colleague",
       "loadFailed": "The logins couldn't be loaded.",
       "person": "Person",
@@ -2221,7 +2250,11 @@
       "you": "(you)",
       "roles": {
         "owner": "Owner",
-        "manager": "Manager"
+        "manager": "Manager",
+        "branch_manager": "Branch manager",
+        "products": "Products",
+        "orders": "Orders",
+        "accounts": "Accounts"
       },
       "statuses": {
         "invited": "Invited",
@@ -2256,10 +2289,22 @@
       "email": "Email",
       "roleHint": {
         "owner": "Everything, including the wallet's money and the logins.",
-        "manager": "Everything but the wallet's money and the logins."
+        "manager": "Everything but the wallet's money and the logins.",
+        "branch_manager": "The shop orders, stock and drivers of its branches.",
+        "products": "Products, categories and stock.",
+        "orders": "The shop orders and their drivers: every branch, or the ones you tick.",
+        "accounts": "The wallet (adding funds, moving money) and the reports."
       },
       "inviteInvalid": "Enter their name and a valid email address.",
-      "send": "Send the invitation"
+      "send": "Send the invitation",
+      "branches": "Branches",
+      "branchesHintManager": "The branches they manage: one at least.",
+      "branchesHintOrders": "None ticked: every branch.",
+      "noBranches": "Your shop has no branches yet: add them in Shop → Branches.",
+      "branchesRequired": "Tick at least one branch for a branch manager.",
+      "allBranches": "Every branch",
+      "changeRole": "Change role",
+      "roleTitle": "{name}'s role"
     },
     "wallet": {
       "title": "Wallet",
@@ -2311,7 +2356,8 @@
           "TOO_MANY_PENDING": "{count} transfers are waiting for Cleany: wait until they're checked before sending another.",
           "OWNER_ONLY": "Only your company's owner adds funds.",
           "METHOD_UNAVAILABLE": "Bank transfers aren't available right now.",
-          "WALLET_NOT_NEEDED": "No wallet needed."
+          "WALLET_NOT_NEEDED": "No wallet needed.",
+          "NOT_ALLOWED": "Your role doesn't add funds: your company's owner or its accounts login does."
         }
       },
       "transfers": {
@@ -3732,7 +3778,46 @@
       "shownOnce": "The password is shown only now. If it's lost, set a new one.",
       "copy": "Copy",
       "copied": "Copied",
-      "done": "Done"
+      "done": "Done",
+      "invite": "Invite link",
+      "inviteAgain": "New invite link",
+      "waiting": "Invitation sent {sent}: waiting (until {until})",
+      "withdraw": "Withdraw",
+      "withdrawTitle": "Withdraw the invitation?",
+      "withdrawText": "Its link stops working.",
+      "withdrawn": "Invitation withdrawn",
+      "sendLink": "Send this link to {name}: they choose their own password with it",
+      "copyLink": "Copy link",
+      "codeText": "Or they type the code {code} in the Team app. Employee ID {id} · works until {until}, once.",
+      "whatsapp": "Send by WhatsApp",
+      "copyMessage": "Copy the message"
+    },
+    "driver": {
+      "title": "Driver",
+      "hint": "Make this member a driver of your shop: they come first when you give an order to someone.",
+      "hintOn": "Delivers your shop's orders.",
+      "isDriver": "Driver",
+      "vehicle": "Vehicle",
+      "plate": "Plate",
+      "licenceNo": "Licence number",
+      "licenceExpiry": "Licence expires",
+      "branches": "Delivers from",
+      "branchesHint": "None ticked: every branch.",
+      "branchesScoped": "Your company's owner or a manager chooses the branches.",
+      "available": "Available now",
+      "availableHint": "They switch this in the Team app too.",
+      "saved": "Driver details saved",
+      "vehicles": {
+        "car": "Car",
+        "van": "Van",
+        "motorbike": "Motorbike",
+        "bicycle": "Bicycle"
+      },
+      "licence": {
+        "expired": "Licence expired",
+        "expiring": "Licence expires soon",
+        "valid": "Licence valid"
+      }
     }
   },
   "workHours": {
@@ -4802,7 +4887,9 @@
       "feePerKm": "Each km more (QAR)",
       "feePerKmHint": "Or part of one. 0: the same fee at any distance.",
       "deliverNow": "Delivers now",
-      "deliverNowText": "\"Arriving in 20–40 min\": from the shop's branch that's open and nearest, while it's open."
+      "deliverNowText": "\"Arriving in 20–40 min\": from the shop's branch that's open and nearest, while it's open.",
+      "companyTitle": "Delivery",
+      "companyText": "Your delivery fee, free delivery, delivering now, how many orders a window takes and the days without delivery. New orders follow at once."
     },
     "mart": {
       "shop": "Shop",
@@ -4928,7 +5015,9 @@
       "radiusNeedsPin": "Set the branch's map pin first.",
       "withinKm": "within {km} km",
       "bigBrand": "Big brand",
-      "bigBrandHint": "Shown in the app's \"Big brands near you\" row on the Mart page."
+      "bigBrandHint": "Shown in the app's \"Big brands near you\" row on the Mart page.",
+      "profile": "Shop profile",
+      "delivery": "Delivery"
     },
     "stage": {
       "new": "New",
@@ -5006,7 +5095,40 @@
       "rejectReason": "Why (the customer sees it)",
       "rejectHint": "The stock goes back, and the customer is told why.",
       "rejectedDone": "Rejected: the customer is told.",
-      "search": "Reference, name or phone"
+      "search": "Reference, name or phone",
+      "notAvailable": "not available",
+      "otherBranch": "another branch",
+      "licenceExpired": "licence expired",
+      "driverTag": "driver"
+    },
+    "profile": {
+      "title": "Shop profile",
+      "text": "What the app shows of your shop. Changes show at once.",
+      "logo": "Logo",
+      "logoHint": "Square, at least 300 × 300.",
+      "cover": "Cover",
+      "coverHint": "Wide, e.g. 1200 × 400: the top of your shop's page.",
+      "nameEn": "Name (English)",
+      "nameAr": "Name (Arabic)",
+      "taglineEn": "Tagline (English)",
+      "taglineAr": "Tagline (Arabic)",
+      "promoEn": "Offer line (English)",
+      "promoAr": "Offer line (Arabic)",
+      "promoHint": "A short line on your card, e.g. 20% off this week.",
+      "tagsEn": "Tags (English)",
+      "tagsAr": "Tags (Arabic)",
+      "tagsHint": "Separated by commas, up to 8.",
+      "eta": "Delivery time (minutes)",
+      "etaMin": "Shortest",
+      "etaMax": "Longest",
+      "etaHint": "Both, or neither.",
+      "minOrder": "Smallest order (QAR)",
+      "hours": "Hours",
+      "opensAt": "Opens",
+      "closesAt": "Closes",
+      "hoursHint": "Both, or neither: open all day.",
+      "fee": "Cleany's fee on your products: {pct}% (Cleany sets it).",
+      "saved": "Shop profile saved"
     }
   },
   "appSearch": {

@@ -1,9 +1,10 @@
+import { roleAreas, ROLE_TEXT } from "@cleany/rules/company-roles";
 import { SERVICE_JOINS, SERVICE_SHOWS } from "@cleany/rules/catalog";
 import { activationChecklist, isVisible, type AccountStatus, type CompanyRole, type PartnerStatus } from "@cleany/rules/statuses";
 import { toNumber } from "@cleany/rules/money";
 import { WALLET_NOTICE_KINDS } from "@cleany/rules/partners";
 import { companyStores } from "@cleany/server/shop";
-import { db, queryOne } from "@/lib/db";
+import { db, queryOne, queryRows } from "@/lib/db";
 import { toIso } from "@/utils/validation";
 
 // The signed-in login and its company, as the dashboard's company pages and the Team app show them: who you
@@ -16,6 +17,7 @@ interface AccountRow {
   user_name_ar: string;
   phone: string | null;
   role: CompanyRole;
+  branch_ids: string[];
   user_lang: "en" | "ar";
   company_id: string;
   kind: "cleany" | "partner";
@@ -49,7 +51,7 @@ export const hiddenNoticeKinds = (req: Request) => (walletNoticesFor(req) ? [] :
 
 export async function loadAccount(userId: string, { walletNotices = false }: { walletNotices?: boolean } = {}) {
   const r = await queryOne<AccountRow>(
-    `SELECT u.id AS user_id, u.email, u.name, u.name_ar AS user_name_ar, u.phone, u.role, u.lang AS user_lang,
+    `SELECT u.id AS user_id, u.email, u.name, u.name_ar AS user_name_ar, u.phone, u.role, u.branch_ids, u.lang AS user_lang,
             c.id AS company_id, c.kind, c.ref, c.legal_name, c.name_en, c.name_ar, c.partner_status, c.partner_status_at,
             c.account_status, c.activated_at, c.suspended_at, c.suspend_reason, c.commission_pct, c.settlement_days,
             c.profile_status, c.wallet_balance, c.created_at AS company_created_at,
@@ -65,10 +67,31 @@ export async function loadAccount(userId: string, { walletNotices = false }: { w
   );
   if (!r) return null;
   const stores = await companyStores(db, r.company_id);
+  // Mart step 5: the branches the login covers (none: every branch)
+  const branches = r.branch_ids?.length
+    ? await queryRows<{ id: string; store_key: string; name_en: string; name_ar: string }>(
+        `SELECT id, store_key, name_en, name_ar FROM shop_branches WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL ORDER BY is_main DESC, sort_order, name_en`,
+        [r.branch_ids],
+      )
+    : [];
   const balance = toNumber(r.wallet_balance) ?? 0;
   const activationAmount = Number(r.activation_amount ?? 500);
   return {
-    user: { id: r.user_id, email: r.email, name: r.name, nameAr: r.user_name_ar, phone: r.phone, role: r.role, lang: r.user_lang },
+    user: {
+      id: r.user_id,
+      email: r.email,
+      name: r.name,
+      nameAr: r.user_name_ar,
+      phone: r.phone,
+      /** owner · manager · branch_manager · products · orders · accounts (Mart step 5) */
+      role: r.role,
+      roleName: { en: ROLE_TEXT[r.role]?.en ?? r.role, ar: ROLE_TEXT[r.role]?.ar ?? r.role },
+      /** The branches the login covers (empty: every branch) */
+      branches: branches.map((b) => ({ id: b.id, store: b.store_key, nameEn: b.name_en, nameAr: b.name_ar || b.name_en })),
+      /** What the role may use, area by area (show only these menus): @cleany/rules/company-roles */
+      can: roleAreas(r.role),
+      lang: r.user_lang,
+    },
     company: {
       id: r.company_id,
       kind: r.kind,

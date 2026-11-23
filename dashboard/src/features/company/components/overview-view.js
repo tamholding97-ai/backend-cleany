@@ -27,7 +27,7 @@ function Tile({ icon: Icon, label, value, sub }) {
 export function OverviewView() {
   const t = useTranslations("company");
   const locale = useLocale();
-  const { account, user } = useCompanyAuth();
+  const { account, user, allows } = useCompanyAuth();
   const { company, checklist, visible } = account;
   const name = (locale === "ar" ? company.nameAr || company.nameEn : company.nameEn) || t("unnamed");
 
@@ -53,7 +53,7 @@ export function OverviewView() {
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {/* Cleany's own company has no wallet and pays no order fee */}
-        {company.kind !== "cleany" && <Tile icon={Wallet} label={t("overview.balance")} value={formatMoney(company.balance, locale)} sub={account.pendingDeposits ? t("overview.pendingDeposits", { count: account.pendingDeposits }) : t("overview.balanceSub")} />}
+        {company.kind !== "cleany" && allows("walletView") && <Tile icon={Wallet} label={t("overview.balance")} value={formatMoney(company.balance, locale)} sub={account.pendingDeposits ? t("overview.pendingDeposits", { count: account.pendingDeposits }) : t("overview.balanceSub")} />}
         {company.kind !== "cleany" && <Tile icon={BadgePercent} label={t("overview.fee")} value={`${company.commissionPct}%`} sub={t("overview.feeSub")} />}
         <Tile icon={Bell} label={t("overview.notices")} value={account.unreadNotices} sub={t("overview.noticesSub")} />
       </div>

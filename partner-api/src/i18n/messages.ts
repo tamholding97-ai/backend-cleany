@@ -60,6 +60,12 @@ const ERRORS: Record<string, Text> = {
   // The partner program
   NOT_A_PARTNER: { en: "Cleany's own company doesn't apply to the partner program.", ar: "شركة كليني نفسها لا تقدّم طلب انضمام إلى برنامج الشركاء." },
   WRONG_STEP: { en: "This step isn't open for this order now.", ar: "هذه الخطوة غير متاحة لهذا الطلب الآن." },
+  // Cleany Mart step 5: roles, branches, invitations, drivers
+  NOT_ALLOWED: { en: "Your role in the company can't do this. Ask its owner.", ar: "دورك في الشركة لا يسمح بذلك. اطلب من مالكها." },
+  BRANCH_NOT_YOURS: { en: "This branch isn't one of yours.", ar: "هذا الفرع ليس من فروعك." },
+  BRANCHES_REQUIRED: { en: "Choose at least one branch for a branch manager.", ar: "اختر فرعًا واحدًا على الأقل لمدير الفرع." },
+  INVITE_INVALID: { en: "This invitation has expired or was already used. Ask your company for a new one.", ar: "انتهت صلاحية هذه الدعوة أو استُخدمت من قبل. اطلب دعوة جديدة من شركتك." },
+  NOT_A_DRIVER: { en: "Your company hasn't made you a driver.", ar: "لم تجعلك شركتك سائقًا بعد." },
   // Cleany Mart step 4: the driver's delivery photo, the live service
   PHOTO_REQUIRED: { en: "Take the delivery photo first.", ar: "التقط صورة التوصيل أولًا." },
   LIVE_OFF: { en: "Live updates aren't on yet: check the order every few seconds instead.", ar: "التحديثات المباشرة غير مفعّلة بعد: تحقّق من الطلب كل بضع ثوانٍ بدلًا من ذلك." },
@@ -78,6 +84,7 @@ const ERRORS: Record<string, Text> = {
   WRONG_EMPLOYEE_LOGIN: { en: "Wrong employee ID or password.", ar: "رقم الموظف أو كلمة المرور غير صحيحة." },
   STAFF_LOGIN_OFF: { en: "Your company has turned off your sign-in. Ask your manager.", ar: "أوقفت شركتك تسجيل دخولك. تواصل مع مديرك." },
   STAFF_NOT_FOUND: { en: "This team member doesn't exist.", ar: "عضو الفريق هذا غير موجود." },
+  STAFF_INACTIVE: { en: "Make this team member active first.", ar: "فعّل عضو الفريق هذا أولًا." },
   APPLICATION_LOCKED: { en: "Your application is with Cleany's team, so it can't be changed now.", ar: "طلبك لدى فريق كليني، لذا لا يمكن تعديله الآن." },
   APPLICATION_INCOMPLETE: { en: "Your application isn't complete yet. Fill in what's missing, then send it.", ar: "طلبك غير مكتمل بعد. أكمل البيانات الناقصة ثم أرسله." },
   CR_TAKEN: { en: "A company with this CR number has already applied. Contact Cleany if it's yours.", ar: "تقدّمت شركة بهذا الرقم في السجل التجاري من قبل. تواصل مع كليني إن كانت شركتك." },

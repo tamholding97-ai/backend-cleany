@@ -25,4 +25,16 @@ export const companyTeamService = {
   // The Team app sign-in for a member: { password? } (empty: one is made up) -> { employeeId, enabled, password (made up: shown once) }
   loginOn: ({ id, password }) => companyFetch(`/api/v1/team/${id}/login`, { method: "POST", body: password ? { password } : {} }),
   loginOff: (id) => companyFetch(`/api/v1/team/${id}/login`, { method: "DELETE" }),
+  // Cleany Mart step 5: an invitation to the Team app -> { employeeId, code, expiresAt, link: { en, ar }, message: { en, ar } }
+  invite: (id) => companyFetch(`/api/v1/team/${id}/invite`, { method: "POST" }),
+  cancelInvite: (id) => companyFetch(`/api/v1/team/${id}/invite`, { method: "DELETE" }),
+  // { id, isDriver, vehicle, plate, licenceNo, licenceExpiry, branches, available } -> the member
+  driver: ({ id, ...body }) => companyFetch(`/api/v1/team/${id}/driver`, { method: "PATCH", body }),
+};
+
+// The Team app's invitation page (signed out): { code } -> { employeeId, name, nameAr, company, expiresAt };
+// joining sets the member's password ({ code, password, signIn: false } -> { employeeId, signedIn: false })
+export const staffJoinService = {
+  invitation: (code) => companyFetch("/api/v1/staff/auth/join", { query: { code } }),
+  join: ({ code, password }) => companyFetch("/api/v1/staff/auth/join", { method: "POST", body: { code, password, signIn: false } }),
 };

@@ -164,6 +164,10 @@ su - cleany && cd ~/cleany && bash deploy/hostinger/deploy.sh main
 - Check: `https://app-api.cleany.qa/socket.io/health` answers `{"success":true,…}`. Without the live service the apps
   still work: `GET /shop/live` answers `LIVE_OFF` and they ask for the order every few seconds.
 
+**After Cleany Mart's delivery 5 (roles, the Team app's invitation, drivers):** nothing to set. The deploy runs the
+migration (`039_mart_roles_drivers`); the invitation links use the Companies API's `DASHBOARD_URL`, already set
+(`https://admin.cleany.qa`).
+
 Each deploy backs up the database to `~/backups` (kept 14 days) before migrating. To restore one: `pg_restore --clean -d "$DATABASE_URL" ~/backups/<file>.dump`. Copy backups off the server now and then (Hostinger's VPS backups cover the whole disk weekly).
 
 ## Database load

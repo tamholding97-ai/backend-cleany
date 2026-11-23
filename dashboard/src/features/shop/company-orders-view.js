@@ -313,11 +313,16 @@ function OrderDialog({ id, onClose, live }) {
                   <Field label={o.driver ? t("changeDriver") : t("assign")} htmlFor="co-driver" className="min-w-64">
                     <Select id="co-driver" value={staffId} onChange={(e) => setStaffId(e.target.value)}>
                       <option value="">{candidates.isPending ? tc("loading") : t("chooseDriver")}</option>
+                      {/* Mart step 5: the shop's drivers come first (available, for this branch), then the rest of the team */}
                       {(candidates.data?.members ?? [])
                         .filter((m) => !m.current)
                         .map((m) => (
                           <option key={m.id} value={m.id}>
                             {pick(locale, m.name, m.nameAr)}
+                            {m.driver?.isDriver ? ` · ${t("driverTag")}` : ""}
+                            {m.driver?.isDriver && !m.driver.available ? ` · ${t("notAvailable")}` : ""}
+                            {m.driver?.isDriver && !m.driver.servesBranch ? ` · ${t("otherBranch")}` : ""}
+                            {m.driver?.licence === "expired" ? ` · ${t("licenceExpired")}` : ""}
                             {m.onShift ? ` · ${t("onShift")}` : ""}
                             {m.deliveries ? ` · ${t("deliveries", { count: m.deliveries })}` : ""}
                             {m.appLogin ? "" : ` · ${t("noApp")}`}

@@ -78,4 +78,14 @@ export const companyShopService = {
   file: (url) => companyBlob(url),
   // A ticket for the live service (Socket.IO): its orders' changes and its drivers' positions
   live: () => companyFetch("/api/v1/shop/live"),
+
+  // Cleany Mart step 5: what the app shows of a shop (its names, lines, offer, tags, delivery time, smallest order,
+  // hours, logo and cover) and its delivery settings, changed by its company (live at once)
+  storeProfile: (key) => companyFetch(`/api/v1/shop/stores/${key}`),
+  saveStoreProfile: ({ key, ...body }) => companyFetch(`/api/v1/shop/stores/${key}`, { method: "PATCH", body }),
+  // { key, purpose: logo | cover, file } (a new one) or { key, purpose, remove: true } -> the profile
+  saveStorePicture: ({ key, purpose, file, remove }) => companyFetch(`/api/v1/shop/stores/${key}/${purpose}`, remove ? { method: "DELETE" } : { method: "POST", body: form(file) }),
+  // -> { store, settings, slots, days, updatedAt }
+  settings: (store) => companyFetch("/api/v1/shop/settings", { query: { store } }),
+  saveSettings: ({ store, ...body }) => companyFetch("/api/v1/shop/settings", { method: "PUT", query: { store }, body }),
 };

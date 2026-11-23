@@ -449,11 +449,16 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
    live service (`realtime/`: Socket.IO, tickets from each API, Postgres NOTIFY) with the drivers' positions (every 5
    seconds while a delivery is under way, kept 30 days) and the arrival time worked out again as they move (the maps
    provider for traffic later).
-5. Company users' roles by branch, invitations, drivers; the shop's version of the sign-up form; companies changing
-   their shop's profile and delivery settings.
-6. Returns and refunds, the change log, document expiry, the shop's reports (Excel and PDF), the database's row-level
+5. **Done (23 November):** who does what in a shop's company (six roles: owner, manager, branch manager, products,
+   orders, accounts; branch managers and orders logins kept to their branches' orders, live updates, stock and
+   drivers; checked by the Companies API on every call, the dashboard's menu by role), the Team app's invitation (a
+   link or code the company sends by WhatsApp or SMS; the member chooses their own password; the join page), drivers
+   (vehicle, plate, licence and expiry, branches, available now, first in the driver choice), companies changing
+   their shop's profile, logo, cover and delivery settings, live at once.
+6. The shop's version of the sign-up form.
+7. Returns and refunds, the change log, document expiry, the shop's reports (Excel and PDF), the database's row-level
    security.
-7. With the card gateway: card payments (Cleany collects and settles with each company), balances owed to shops,
+8. With the card gateway: card payments (Cleany collects and settles with each company), balances owed to shops,
    payouts; a staging server.
 
 ## Connections to choose (each has a stand-in until then)

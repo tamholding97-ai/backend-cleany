@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { canCollectLater, companyCanReject, nowLabel, SHOP_SLOTS, shopOrderTab, windowLabel } from "@cleany/rules/shop";
-import { hoursOn, qatarTime } from "@cleany/rules/team";
+import { licenceState } from "@cleany/rules/company-roles";
+import { hoursOn, qatarDay, qatarTime } from "@cleany/rules/team";
 import { bookingFileFor, fileResponse, type BookingFile } from "@cleany/server/booking-files";
 import { liveTicket } from "@cleany/server/live";
 import {
@@ -20,6 +21,7 @@ import {
   type ShopOrderRow,
 } from "@cleany/server/shop";
 import { availabilityInputs } from "@cleany/server/team";
+import type { AuthUser } from "@/modules/auth/auth.types";
 import { env } from "@/config/env";
 import { db, queryOne, queryRows, withTransaction } from "@/lib/db";
 import { AppError } from "@/lib/errors";
@@ -39,10 +41,16 @@ const UUID = /^[0-9a-f-]{36}$/i;
 const notFound = () => new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
 const shopOnly = { shopOnly: true } as const;
 
-/** One of the company's own orders (SHOP_ORDER_NOT_FOUND for another company's) */
-async function ownOrder(id: string, companyId: string) {
+/** Mart step 5: the branches a login covers (a branch manager's, an orders login's), or null: every branch */
+const branchScope = (user: AuthUser) => (user.branchIds.length ? user.branchIds : null);
+
+/** One of the company's own orders, of the login's branches (SHOP_ORDER_NOT_FOUND for another company's or branch's) */
+async function ownOrder(id: string, user: AuthUser) {
   const r = UUID.test(id)
-    ? await queryOne<{ id: string }>(`SELECT o.id FROM shop_orders o JOIN shop_stores ss ON ss.key = o.store_key WHERE o.id = $1 AND ${ORDER_COMPANY_SQL} = $2`, [id, companyId])
+    ? await queryOne<{ id: string }>(
+        `SELECT o.id FROM shop_orders o JOIN shop_stores ss ON ss.key = o.store_key WHERE o.id = $1 AND ${ORDER_COMPANY_SQL} = $2 AND ($3::uuid[] IS NULL OR o.branch_id = ANY($3))`,
+        [id, user.companyId, branchScope(user)],
+      )
     : null;
   if (!r) throw notFound();
   return r.id;
@@ -122,11 +130,12 @@ export const listRoute = route(
   async ({ req, user }) => {
     const q = parseQuery(req, listQuery);
     const like = q.q ? `%${q.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null;
-    const where = `${ORDER_COMPANY_SQL} = $3 AND ($4::text IS NULL OR o.store_key = $4) AND ($5::uuid IS NULL OR o.branch_id = $5)
+    // Mart step 5: a login kept to some branches sees their orders only ($6)
+    const where = `${ORDER_COMPANY_SQL} = $3 AND ($4::text IS NULL OR o.store_key = $4) AND ($5::uuid IS NULL OR o.branch_id = $5) AND ($6::uuid[] IS NULL OR o.branch_id = ANY($6))
       AND ($1::text IS NULL OR o.ref ILIKE $1 OR m.name ILIKE $1 OR m.phone ILIKE $1 OR o.contact_phone ILIKE $1) AND ($2::date IS NULL OR o.delivery_day = $2::date)`;
-    const values = [like, q.day ?? null, user.companyId, q.store ?? null, q.branch ?? null];
+    const values = [like, q.day ?? null, user.companyId, q.store ?? null, q.branch ?? null, branchScope(user)];
     const [rows, counts] = await Promise.all([
-      queryRows<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE ${where} AND ${TAB_SQL[q.tab]} ORDER BY ${ORDER_SQL[q.tab]} LIMIT $6 OFFSET $7`, [...values, q.pageSize, (q.page - 1) * q.pageSize]),
+      queryRows<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE ${where} AND ${TAB_SQL[q.tab]} ORDER BY ${ORDER_SQL[q.tab]} LIMIT $7 OFFSET $8`, [...values, q.pageSize, (q.page - 1) * q.pageSize]),
       queryOne<Record<Tab, number>>(
         `SELECT ${TABS.map((t) => `count(*) FILTER (WHERE ${TAB_SQL[t]})::int AS ${t}`).join(", ")}
            FROM shop_orders o JOIN shop_stores ss ON ss.key = o.store_key JOIN members m ON m.id = o.member_id WHERE ${where}`,
@@ -166,8 +175,10 @@ const canAssign = (o: { status: string; delivery: { type: string }; times: { pic
   o.delivery.type !== "visit" && (o.status === "confirmed" || o.status === "packed") && !o.times.pickedUp;
 
 /** The order with its items, the address, the timeline and what can be done now */
-async function detail(id: string, companyId: string) {
-  const r = UUID.test(id) ? await queryOne<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE o.id = $1 AND ${ORDER_COMPANY_SQL} = $2`, [id, companyId]) : null;
+async function detail(id: string, user: AuthUser) {
+  const r = UUID.test(id)
+    ? await queryOne<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE o.id = $1 AND ${ORDER_COMPANY_SQL} = $2 AND ($3::uuid[] IS NULL OR o.branch_id = ANY($3))`, [id, user.companyId, branchScope(user)])
+    : null;
   if (!r) throw notFound();
   const logos = await logosOf([r]);
   const [items, events, delivered, live] = await Promise.all([shopOrderItems(db, [r.id]), shopOrderEvents(db, r.id), shopDeliveryPhotos(db, r.id), liveOfRows(db, [r])]);
@@ -209,13 +220,13 @@ async function detail(id: string, companyId: string) {
 }
 
 // GET /api/v1/shop/orders/:id -> the order (items with photos, the address, the timeline `events`, `can`)
-export const detailRoute = route<{ id: string }>(async ({ params, user }) => ok(await detail(params.id, user.companyId)), shopOnly);
+export const detailRoute = route<{ id: string }>(async ({ params, user }) => ok(await detail(params.id, user)), shopOnly);
 
 // POST /api/v1/shop/orders/:id/accept -> the order (confirmed; the customer is told) · WRONG_STEP once it isn't new
 export const acceptRoute = route<{ id: string }>(async ({ params, user }) => {
-  await ownOrder(params.id, user.companyId);
+  await ownOrder(params.id, user);
   await withTransaction((tx) => acceptShopOrder(tx, params.id, { type: "company", id: user.id }));
-  return ok(await detail(params.id, user.companyId));
+  return ok(await detail(params.id, user));
 }, shopOnly);
 
 export const rejectBody = z.object({
@@ -226,32 +237,32 @@ export const rejectBody = z.object({
 // POST /api/v1/shop/orders/:id/ready -> the order (ready for pickup: packed; the customer isn't told) · WRONG_STEP before
 // it's accepted, or once cancelled
 export const readyRoute = route<{ id: string }>(async ({ params, user }) => {
-  await ownOrder(params.id, user.companyId);
+  await ownOrder(params.id, user);
   await withTransaction((tx) => readyShopOrder(tx, params.id, { type: "company", id: user.id }));
-  return ok(await detail(params.id, user.companyId));
+  return ok(await detail(params.id, user));
 }, shopOnly);
 
 // POST /api/v1/shop/orders/:id/reject { reason } -> the order (cancelled: the stock goes back, anything paid is refunded,
 // the customer is told why) · TOO_LATE once its driver picked it up (a ready order can still be rejected)
 export const rejectRoute = route<{ id: string }>(async ({ req, params, user }) => {
   const b = await parseBody(req, rejectBody);
-  await ownOrder(params.id, user.companyId);
+  await ownOrder(params.id, user);
   await withTransaction(async (tx) => {
     const c = await cancelShopOrder(tx, params.id, { type: "company", id: user.id }, b.reason);
     await noticeShopCustomer(tx, c.memberId, "shop_cancelled", { ref: c.ref, refund: c.refund, reason: b.reason }, c.id);
   });
-  return ok(await detail(params.id, user.companyId));
+  return ok(await detail(params.id, user));
 }, shopOnly);
 
 /**
  * When the order goes out, for giving it to someone: its delivery window, or (delivered now, Mart step 3) from now until
  * the end of the arrival time it was given. VISIT_DELIVERY: the visit's team brings it.
  */
-async function deliveryOf(id: string, companyId: string) {
-  await ownOrder(id, companyId);
+async function deliveryOf(id: string, user: AuthUser) {
+  await ownOrder(id, user);
   const r = UUID.test(id)
-    ? await queryOne<{ id: string; status: string; delivery_type: string; day: string; slot: string | null; staff_id: string | null; created_at: Date; eta_min: number | null; eta_max: number | null }>(
-        `SELECT id, status, delivery_type, to_char(delivery_day, 'YYYY-MM-DD') AS day, delivery_slot AS slot, staff_id, created_at, eta_min, eta_max FROM shop_orders WHERE id = $1`,
+    ? await queryOne<{ id: string; status: string; delivery_type: string; day: string; slot: string | null; staff_id: string | null; branch_id: string | null; created_at: Date; eta_min: number | null; eta_max: number | null }>(
+        `SELECT id, status, delivery_type, to_char(delivery_day, 'YYYY-MM-DD') AS day, delivery_slot AS slot, staff_id, branch_id, created_at, eta_min, eta_max FROM shop_orders WHERE id = $1`,
         [id],
       )
     : null;
@@ -271,17 +282,20 @@ async function deliveryOf(id: string, companyId: string) {
 const qatarClock = (d: Date) => new Date(d.getTime() + 3 * 3600_000).toISOString().slice(11, 16);
 
 // GET /api/v1/shop/orders/:id/candidates -> { window: { day, slot, label }, members: [{ id, name, nameAr, jobTitle, phone,
-// onShift, jobs, deliveries, appLogin, current }] } (anyone active can be chosen; the hints say who suits)
+// onShift, jobs, deliveries, appLogin, current, driver: { isDriver, available, servesBranch, vehicle, licence } }] }
+// (anyone active can be chosen; the hints say who suits: the shop's drivers first, Mart step 5)
 export const candidatesRoute = route<{ id: string }>(
   async ({ params, user }) => {
-    const o = await deliveryOf(params.id, user.companyId);
+    const o = await deliveryOf(params.id, user);
     const { start, end } = o;
     const from = qatarClock(start);
     const to = qatarClock(end);
     const [inputs, staff, deliveries] = await Promise.all([
       availabilityInputs(db, user.companyId, start, end),
-      queryRows<{ id: string; name: string; name_ar: string; job_title: string; job_title_ar: string; phone: string | null; app: boolean; login_id: string | null }>(
-        `SELECT id, name, name_ar, job_title, job_title_ar, phone, login_id, (login_enabled AND login_id IS NOT NULL) AS app FROM company_staff WHERE company_id = $1 AND status = 'active' ORDER BY name`,
+      queryRows<{ id: string; name: string; name_ar: string; job_title: string; job_title_ar: string; phone: string | null; app: boolean; login_id: string | null; is_driver: boolean; available: boolean; driver_branch_ids: string[]; vehicle: string | null; licence_expiry: string | null }>(
+        `SELECT id, name, name_ar, job_title, job_title_ar, phone, login_id, (login_enabled AND login_id IS NOT NULL) AS app,
+                is_driver, available, driver_branch_ids, vehicle, to_char(licence_expiry, 'YYYY-MM-DD') AS licence_expiry
+           FROM company_staff WHERE company_id = $1 AND status = 'active' ORDER BY name`,
         [user.companyId],
       ),
       // Their other deliveries at that time: the same window, or (delivered now) every one they have under way
@@ -295,6 +309,7 @@ export const candidatesRoute = route<{ id: string }>(
     ]);
     const members = new Map(inputs.members.map((m) => [m.id, m]));
     const taken = new Map(deliveries.map((d) => [d.staff_id, d.n]));
+    const today = qatarDay(new Date());
     const list = staff.map((s) => {
       const m = members.get(s.id);
       const hours = m ? hoursOn(m, o.day) : null;
@@ -315,9 +330,18 @@ export const candidatesRoute = route<{ id: string }>(
         // Can sign in to the Team app (to see the delivery there)
         appLogin: s.app,
         current: s.id === o.staff_id,
+        // Mart step 5: one of the shop's drivers, available now, delivering from the order's branch (none: every one), its licence
+        driver: {
+          isDriver: s.is_driver,
+          available: s.is_driver && s.available,
+          servesBranch: s.is_driver && (!s.driver_branch_ids?.length || !o.branch_id || s.driver_branch_ids.includes(o.branch_id)),
+          vehicle: s.is_driver ? s.vehicle : null,
+          licence: s.is_driver ? licenceState(s.licence_expiry, today) : null,
+        },
       };
     });
-    list.sort((a, b) => Number(b.onShift) - Number(a.onShift) || a.jobs - b.jobs || a.deliveries - b.deliveries || a.name.localeCompare(b.name));
+    const suits = (m: (typeof list)[number]) => Number(m.driver.available && m.driver.servesBranch) * 2 + Number(m.driver.isDriver);
+    list.sort((a, b) => suits(b) - suits(a) || Number(b.onShift) - Number(a.onShift) || a.jobs - b.jobs || a.deliveries - b.deliveries || a.name.localeCompare(b.name));
     return ok({ window: { day: o.day, slot: o.slot, label: o.label, from: start.toISOString(), to: end.toISOString() }, members: list });
   },
   { ...shopOnly, empty: { window: null, members: [] } },
@@ -329,7 +353,7 @@ export const assignBody = z.object({ staffId: z.string().uuid() });
 // taken from too) · WRONG_STEP (not accepted yet, or picked up already) · VISIT_DELIVERY · STAFF_NOT_FOUND
 export const assignRoute = route<{ id: string }>(async ({ req, params, user }) => {
   const b = await parseBody(req, assignBody);
-  await deliveryOf(params.id, user.companyId);
+  await deliveryOf(params.id, user);
   await withTransaction(async (tx) => {
     const { rows } = await tx.query<{ id: string; ref: string; status: string; day: string; slot: string | null; type: string; staff_id: string | null; picked_up_at: Date | null }>(
       `SELECT id, ref, status, to_char(delivery_day, 'YYYY-MM-DD') AS day, delivery_slot AS slot, delivery_type AS type, staff_id, picked_up_at FROM shop_orders WHERE id = $1 FOR UPDATE`,
@@ -347,7 +371,7 @@ export const assignRoute = route<{ id: string }>(async ({ req, params, user }) =
     await noticeShopStaff(tx, s.id, "delivery_assigned", o);
     if (o.staff_id) await noticeShopStaff(tx, o.staff_id, "delivery_removed", o);
   });
-  return ok(await detail(params.id, user.companyId));
+  return ok(await detail(params.id, user));
 }, shopOnly);
 
 export const paymentBody = z.object({ method: z.enum(["cash", "card_on_delivery"]).default("cash") });
@@ -355,14 +379,14 @@ export const paymentBody = z.object({ method: z.enum(["cash", "card_on_delivery"
 // POST /api/v1/shop/orders/:id/payment { method? } -> the order (the money of an order delivered without it, P54) · NOT_DUE
 export const paymentRoute = route<{ id: string }>(async ({ req, params, user }) => {
   const b = await parseBody(req, paymentBody);
-  await ownOrder(params.id, user.companyId);
+  await ownOrder(params.id, user);
   await withTransaction((tx) => collectShopPayment(tx, params.id, { type: "company", id: user.id }, b.method));
-  return ok(await detail(params.id, user.companyId));
+  return ok(await detail(params.id, user));
 }, shopOnly);
 
 // GET /api/v1/shop/orders/:id/files/:fileId -> a photo taken when it was delivered
 export const fileRoute = route<{ id: string; fileId: string }>(async ({ params, user }) => {
-  await ownOrder(params.id, user.companyId);
+  await ownOrder(params.id, user);
   const file = await bookingFileFor(db, params.id, params.fileId, "shop_order");
   const body = await getPrivate(file.storage_key);
   if (!body) throw new AppError("FILE_NOT_FOUND", "This file doesn't exist");
@@ -370,8 +394,15 @@ export const fileRoute = route<{ id: string; fileId: string }>(async ({ params, 
 }, shopOnly);
 
 // GET /api/v1/shop/live -> { url, path, ticket, expiresIn, rooms, events }: a ticket for the live service (Mart step 4),
-// to hear every change of the company's shops' orders (`order`) and where their drivers are (`position`) · LIVE_OFF
-export const liveRoute = route(async ({ user }) => ok(await liveTicket({ secret: env().LIVE_SECRET, url: env().LIVE_URL }, [`company:${user.companyId}`], `company_user:${user.id}`)), {
+// to hear every change of the company's shops' orders (`order`) and where their drivers are (`position`); a login kept to
+// some branches (Mart step 5) hears those branches only · LIVE_OFF
+export const liveRoute = route(
+  async ({ user }) => {
+    const scope = branchScope(user);
+    const rooms = scope ? scope.map((b) => `branch:${b}` as const) : [`company:${user.companyId}` as const];
+    return ok(await liveTicket({ secret: env().LIVE_SECRET, url: env().LIVE_URL }, rooms, `company_user:${user.id}`));
+  },
+  {
   ...shopOnly,
   empty: null,
 });

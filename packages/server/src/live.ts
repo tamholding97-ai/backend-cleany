@@ -13,7 +13,8 @@ export const LIVE_AUDIENCE = "cleany-live";
 export const TICKET_SECONDS = 120;
 export const LIVE_EVENTS = ["order", "position"] as const;
 
-export type LiveRoom = `member:${string}` | `company:${string}` | `staff:${string}` | "cleany";
+/** `branch:<id>`: a login kept to some of its company's branches (Mart step 5) hears those branches' orders and drivers */
+export type LiveRoom = `member:${string}` | `company:${string}` | `branch:${string}` | `staff:${string}` | "cleany";
 
 /**
  * A ticket for the live service, with where to connect (`url`, `path`). LIVE_OFF when the API has no LIVE_SECRET (the

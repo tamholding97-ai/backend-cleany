@@ -3,6 +3,21 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## Cleany Mart, delivery 5 (23 November)
+
+Who does what in a shop's company, the Team app's invitation, drivers, and the shop's own profile. README §3.2, §3.3,
+§5.6, §5.7.
+
+| Item | Done |
+| --- | --- |
+| Roles: owner, manager, branch manager, products, orders, accounts | `POST /users { role, branches? }`, `PATCH /users/{id}`; `GET /me` → `user.role`, `roleName`, `branches`, `can` (what the role opens); `NOT_ALLOWED` on every other call |
+| A branch manager's orders, stock and drivers | Its branches' shop orders only (list, order, live: `rooms: ["branch:…"]`); stock changes name one of its branches (`BRANCH_NOT_YOURS`); its drivers' details |
+| Invitations instead of a password the company sets | `POST /team/{id}/invite` → a link and code to send by WhatsApp or SMS; `GET|POST /staff/auth/join` (the member's own password, signed in); `INVITE_INVALID` |
+| Drivers: vehicle, plate, licence, branches, available | `PATCH /team/{id}/driver`; each member's `driver`; `GET /staff/me` → `driver`; `POST /staff/availability`; the candidates' `driver` hints (drivers first) |
+| The shop's profile and delivery settings (live at once) | `GET|PATCH /shop/stores/{key}`, `POST|DELETE …/logo`, `…/cover`; `GET|PUT /shop/settings` (company dashboard → Shop) |
+
+Next: the shop's sign-up form (delivery 6); then returns and reports; then card payments and settlements.
+
 ## Cleany Mart, delivery 4 (23 November)
 
 The order's steps by who does them, as decided on 22 November, and Adnan's tracking list. README §4.13 (the customer),
@@ -23,8 +38,8 @@ The order's steps by who does them, as decided on 22 November, and Adnan's track
 | A failed delivery | `POST /staff/deliveries/{id}/failed { reason, note? }`: back at the shop, ready, no driver; `shop_failed` to the customer and the shop; `failed` on the order |
 | The shop's web page | Company dashboard → Shop orders (live) |
 
-Next: company users' roles by branch, invitations, drivers' details; the shop's sign-up form and its profile and
-delivery settings; then returns and reports; then card payments and settlements.
+Next: company users' roles by branch, invitations, drivers' details, the shop's profile and delivery settings (delivery
+5, done).
 
 ## Cleany Mart, delivery 3 (22 November)
 

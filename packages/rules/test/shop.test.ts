@@ -234,3 +234,18 @@ test("Mart step 4: the stages by who does them, a failed delivery back at the sh
   const n = shopNotice("shop_failed", { ref: "CS-1", why: { en: "The customer didn't answer", ar: "لم يرد العميل" } });
   assert.deepEqual([n.title.en, n.body.en], ["We couldn't deliver your order", "CS-1: The customer didn't answer. The shop will contact you."]);
 });
+
+// ---------------------------------------------------------------- Cleany Mart, step 5
+
+test("Mart step 5: what each company role may do; a driver's licence", async () => {
+  const { roleCan, roleAreas, ROLE_AREAS, branchesRequired, licenceState, normalizeInviteCode } = await import("../src/company-roles");
+  assert.equal(Object.values(roleAreas("owner")).every(Boolean), true);
+  assert.deepEqual([roleCan("manager", "money"), roleCan("manager", "logins"), roleCan("manager", "shopSettings")], [false, false, true]);
+  assert.deepEqual([roleCan("branch_manager", "shopOrders"), roleCan("branch_manager", "catalogue"), roleCan("branch_manager", "stock"), roleCan("branch_manager", "bookings")], [true, false, true, false]);
+  assert.deepEqual([roleCan("products", "catalogue"), roleCan("products", "shopOrders"), roleCan("orders", "drivers"), roleCan("orders", "teamEdit")], [true, false, true, false]);
+  assert.deepEqual([roleCan("accounts", "money"), roleCan("accounts", "reports"), roleCan("accounts", "shopOrders"), roleCan("nobody", "shopView")], [true, true, false, false]);
+  assert.ok(Object.values(ROLE_AREAS).every((areas) => areas.length > 0));
+  assert.deepEqual([branchesRequired("branch_manager"), branchesRequired("orders")], [true, false]);
+  assert.deepEqual([licenceState("2026-11-01", "2026-11-23"), licenceState("2026-12-10", "2026-11-23"), licenceState("2027-06-01", "2026-11-23"), licenceState(null, "2026-11-23")], ["expired", "expiring", "valid", null]);
+  assert.equal(normalizeInviteCode(" ab3d-ef9h "), "AB3DEF9H");
+});

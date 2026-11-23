@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { type ZodType, type ZodTypeDef } from "zod";
 import type { Locale } from "@/config/constants";
 import { errorMessage, validationReason } from "@/i18n/messages";
+import { mayCall } from "@/middleware/areas";
 import { assertSupportedApp } from "@/lib/app-version";
 import { readClientInfo, type ClientInfo } from "@/lib/client-info";
 import { db } from "@/lib/db";
@@ -131,6 +132,8 @@ export function route<P extends Params = Params>(fn: (ctx: Context<P>) => Promis
       // A runaway loop or a stolen token can't hammer the API: 300 requests a minute per login
       if (hitRateLimit(`company-user:${user.id}`, 300, 60_000)) throw Errors.tooManyAttempts();
       if (options.ownerOnly && user.role !== "owner") throw Errors.ownerOnly();
+      // Mart step 5: the login's role may make this call (middleware/areas.ts)
+      if (!mayCall(user.role, req.method, new URL(req.url).pathname)) throw Errors.notAllowed();
       if (options.shopOnly && !(await companyStores(db, user.companyId)).length) throw Errors.noShop();
       // "Last active", for the company's Users page; never fails the request
       void db

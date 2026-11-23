@@ -17,5 +17,7 @@ export const Errors = {
   sessionEnded: () => new AppError("SESSION_ENDED", "Signed out: sign in again", 401),
   ownerOnly: () => new AppError("OWNER_ONLY", "Only the company's owner can do this"),
   noShop: () => new AppError("NO_SHOP", "Your company doesn't run a shop on Cleany"),
+  /** Mart step 5: the login's role can't make this call */
+  notAllowed: () => new AppError("NOT_ALLOWED", "Your role in the company can't do this"),
   wrongPassword: () => new AppError("WRONG_PASSWORD", "The current password isn't right"),
 };

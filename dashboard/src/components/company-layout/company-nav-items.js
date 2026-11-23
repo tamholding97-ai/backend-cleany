@@ -7,47 +7,49 @@ import { CalendarDays, Clock, ChartColumn, ClipboardList, FileText, KeyRound, La
 // `partnerOnly` -> not for Cleany's own company (it uses this dashboard for its team, hours, schedule and orders;
 //   its services, prices and profile are kept in the main dashboard, and it has no wallet or agreement)
 // `shopOnly` -> only a partner that runs a shop on Cleany (C170: its products and stock; Cleany's shop is kept in the main dashboard)
+// `area` -> what the login's role must open (Mart step 5: GET /me → user.can; a list: any of them). A page whose area
+//   the role doesn't open shows why not (company-app-shell.js); its calls answer NOT_ALLOWED.
 // Pages not built yet show "Coming soon" until their section is built.
 export const COMPANY_NAV_GROUPS = [
   {
     group: "main",
     items: [
-      { key: "gettingStarted", href: "/company/getting-started", icon: Rocket, untilActive: true, partnerOnly: true },
+      { key: "gettingStarted", href: "/company/getting-started", icon: Rocket, untilActive: true, partnerOnly: true, area: "company" },
       { key: "overview", href: "/company", icon: LayoutGrid },
     ],
   },
   {
     group: "work",
     items: [
-      { key: "orders", href: "/company/orders", icon: ClipboardList },
+      { key: "orders", href: "/company/orders", icon: ClipboardList, area: "bookings" },
       // Cleany Mart step 4: its shop's orders (accept, ready for pickup, the driver), for a company that runs a shop
-      { key: "shopOrders", href: "/company/shop-orders", icon: ShoppingBag, shopOnly: true },
-      { key: "schedule", href: "/company/schedule", icon: CalendarDays },
-      { key: "team", href: "/company/team", icon: UsersRound },
-      { key: "hours", href: "/company/hours", icon: Clock },
+      { key: "shopOrders", href: "/company/shop-orders", icon: ShoppingBag, shopOnly: true, area: "shopOrders" },
+      { key: "schedule", href: "/company/schedule", icon: CalendarDays, area: "bookings" },
+      { key: "team", href: "/company/team", icon: UsersRound, area: "team" },
+      { key: "hours", href: "/company/hours", icon: Clock, area: "bookings" },
     ],
   },
   {
     group: "company",
     items: [
-      { key: "services", href: "/company/services", icon: Sparkles, partnerOnly: true },
-      { key: "shop", href: "/company/shop", icon: Package, partnerOnly: true, shopOnly: true },
-      { key: "profile", href: "/company/profile", icon: Store, partnerOnly: true },
-      { key: "reviews", href: "/company/reviews", icon: Star },
+      { key: "services", href: "/company/services", icon: Sparkles, partnerOnly: true, area: "company" },
+      { key: "shop", href: "/company/shop", icon: Package, partnerOnly: true, shopOnly: true, area: ["catalogue", "stock", "shopSettings"] },
+      { key: "profile", href: "/company/profile", icon: Store, partnerOnly: true, area: "company" },
+      { key: "reviews", href: "/company/reviews", icon: Star, area: "bookings" },
     ],
   },
   {
     group: "money",
     items: [
-      { key: "wallet", href: "/company/wallet", icon: Wallet, partnerOnly: true },
-      { key: "reports", href: "/company/reports", icon: ChartColumn },
+      { key: "wallet", href: "/company/wallet", icon: Wallet, partnerOnly: true, area: "walletView" },
+      { key: "reports", href: "/company/reports", icon: ChartColumn, area: "reports" },
     ],
   },
   {
     group: "account",
     items: [
-      { key: "users", href: "/company/users", icon: UserCog, ownerOnly: true },
-      { key: "documents", href: "/company/documents", icon: FileText, partnerOnly: true },
+      { key: "users", href: "/company/users", icon: UserCog, ownerOnly: true, area: "logins" },
+      { key: "documents", href: "/company/documents", icon: FileText, partnerOnly: true, area: "company" },
       { key: "security", href: "/company/security", icon: KeyRound },
     ],
   },

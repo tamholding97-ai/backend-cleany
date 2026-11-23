@@ -1,9 +1,11 @@
 import { z } from "zod";
-import { COMPANY_ROLES } from "@cleany/rules/statuses";
+import { BRANCH_ROLES, branchesRequired, ROLE_TEXT, SHOP_ROLES } from "@cleany/rules/company-roles";
+import { COMPANY_ROLES, type CompanyRole } from "@cleany/rules/statuses";
+import { CLEANY_COMPANY_SQL, companyStores } from "@cleany/server/shop";
 import { bilingualMail } from "@cleany/server/mail-layout";
 import { APP_NAME } from "@/config/brand";
 import { env } from "@/config/env";
-import { isUniqueViolation, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
+import { db, isUniqueViolation, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { isMailConfigured, sendMail } from "@/lib/mailer";
 import { created, ok } from "@/lib/response";
@@ -14,17 +16,21 @@ import { INVITE_DAYS } from "@/modules/auth/auth.service";
 import { addEvent } from "@/modules/partner/events";
 import { email, personName, toIso } from "@/utils/validation";
 
-// The company's logins (Account -> Users), for its owner: invite colleagues by email as Owner or Manager (a
-// manager does everything but the wallet's money and the logins), change their role, suspend them for a while or
-// remove them. The invitation link (7 days, once) lets the colleague choose a name and a password; the same login
-// signs in to the Team app. A company always keeps at least one active owner, and nobody changes their own login here.
+// The company's logins (Account -> Users), for its owner: invite colleagues by email with a role, change their role,
+// suspend them for a while or remove them. The invitation link (7 days, once) lets the colleague choose a name and a
+// password; the same login signs in to the Team app. A company always keeps at least one active owner, and nobody
+// changes their own login here. Mart step 5, the roles (@cleany/rules/company-roles): owner · manager (everything but
+// the wallet's money and the logins) · and for a company that runs a shop branch_manager (the shop orders, stock and
+// drivers of its branches: `branches`, one at least) · products · orders (every branch, or the `branches` given) ·
+// accounts (the wallet and reports).
 
 interface UserRow {
   id: string;
   email: string;
   name: string;
   phone: string | null;
-  role: "owner" | "manager";
+  role: CompanyRole;
+  branches: Array<{ id: string; nameEn: string; nameAr: string }>;
   status: "invited" | "active" | "suspended" | "removed";
   last_active_at: Date | null;
   last_login_at: Date | null;
@@ -33,7 +39,9 @@ interface UserRow {
 }
 
 const USER_SELECT = `
-  SELECT u.id, u.email, u.name, u.phone, u.role, u.status, u.last_active_at, u.last_login_at, u.created_at, i.name AS invited_by_name
+  SELECT u.id, u.email, u.name, u.phone, u.role, u.status, u.last_active_at, u.last_login_at, u.created_at, i.name AS invited_by_name,
+         (SELECT COALESCE(json_agg(json_build_object('id', b.id, 'nameEn', b.name_en, 'nameAr', COALESCE(NULLIF(b.name_ar, ''), b.name_en)) ORDER BY b.is_main DESC, b.name_en), '[]')
+            FROM shop_branches b WHERE b.id = ANY(u.branch_ids) AND b.deleted_at IS NULL) AS branches
     FROM company_users u LEFT JOIN company_users i ON i.id = u.invited_by`;
 
 const present = (u: UserRow, me: AuthUser) => ({
@@ -42,6 +50,9 @@ const present = (u: UserRow, me: AuthUser) => ({
   name: u.name,
   phone: u.phone,
   role: u.role,
+  roleName: { en: ROLE_TEXT[u.role]?.en ?? u.role, ar: ROLE_TEXT[u.role]?.ar ?? u.role },
+  /** The branches it covers (a branch manager's, an orders login's; empty: every branch) */
+  branches: u.branches,
   /** invited (the link is out) · active · suspended */
   status: u.status,
   lastActiveAt: toIso(u.last_active_at ?? u.last_login_at),
@@ -69,7 +80,7 @@ async function sendInvite(user: AuthUser, invitee: { id: string; email: string; 
   const link = (lang: string) => `${env().DASHBOARD_URL.replace(/\/$/, "")}/${lang}/company/accept-invite?token=${encodeURIComponent(token)}`;
   const nameEn = company?.name_en || "your company";
   const nameAr = company?.name_ar || company?.name_en || "شركتك";
-  const roleAr = invitee.role === "owner" ? "مالك" : "مدير";
+  const role = ROLE_TEXT[invitee.role as CompanyRole] ?? ROLE_TEXT.manager;
   await sendMail(
     bilingualMail(
       `${user.name || user.email} invited you to ${nameEn} on ${APP_NAME.en} · دعوة إلى ${APP_NAME.ar}`,
@@ -77,13 +88,13 @@ async function sendInvite(user: AuthUser, invitee: { id: string; email: string; 
       {
         en: {
           title: `Join ${nameEn} on ${APP_NAME.en}`,
-          lines: [`${user.name || user.email} invited you to the company's account on ${APP_NAME.en} as ${invitee.role === "owner" ? "an owner" : "a manager"}. Choose your password to start.`],
+          lines: [`${user.name || user.email} invited you to the company's account on ${APP_NAME.en} (${role.en}: ${role.aboutEn.toLowerCase()}). Choose your password to start.`],
           link: { href: link("en"), label: "Accept the invitation" },
           foot: `The link works for ${INVITE_DAYS} days, once. If you weren't expecting it, you can ignore this email.`,
         },
         ar: {
           title: `انضم إلى ${nameAr} في ${APP_NAME.ar}`,
-          lines: [`دعاك ${user.name || user.email} إلى حساب الشركة في ${APP_NAME.ar} بصفة ${roleAr}. اختر كلمة المرور للبدء.`],
+          lines: [`دعاك ${user.name || user.email} إلى حساب الشركة في ${APP_NAME.ar} بصفة ${role.ar} (${role.aboutAr}). اختر كلمة المرور للبدء.`],
           link: { href: link("ar"), label: "قبول الدعوة" },
           foot: `الرابط صالح لمدة ${INVITE_DAYS} أيام ولمرة واحدة. إذا لم تكن تتوقع هذه الرسالة، يمكنك تجاهلها.`,
         },
@@ -96,22 +107,44 @@ async function sendInvite(user: AuthUser, invitee: { id: string; email: string; 
   return { devLink: link(user.lang) };
 }
 
-const inviteBody = z.object({ email, name: personName, role: z.enum(COMPANY_ROLES) });
+/** The branches a login with this role covers: the company's own shops' branches (BRANCH_NOT_FOUND), one at least for
+ *  a branch manager (BRANCHES_REQUIRED); none for the other roles. A shop's role needs a company that runs a shop. */
+async function branchesFor(user: AuthUser, role: CompanyRole, ids: string[] | undefined, q: Queryable = db) {
+  if (SHOP_ROLES.includes(role) && !(await companyStores(q, user.companyId)).length) throw new AppError("NO_SHOP", "Your company doesn't run a shop on Cleany");
+  if (!BRANCH_ROLES.includes(role)) return [];
+  const list = [...new Set(ids ?? [])];
+  if (list.length) {
+    const found = await queryRows<{ id: string }>(
+      `SELECT b.id FROM shop_branches b JOIN shop_stores s ON s.key = b.store_key
+        WHERE b.id = ANY($1::uuid[]) AND b.deleted_at IS NULL AND s.deleted_at IS NULL AND COALESCE(s.company_id, ${CLEANY_COMPANY_SQL}) = $2`,
+      [list, user.companyId],
+      q,
+    );
+    if (found.length !== list.length) throw new AppError("BRANCH_NOT_FOUND", "Choose the company's own branches");
+  }
+  if (branchesRequired(role) && !list.length) throw new AppError("BRANCHES_REQUIRED", "Choose at least one branch for a branch manager");
+  return list;
+}
 
-// POST /api/v1/users { email, name, role } (the owner) -> 201 { user, devLink? }: the colleague gets the invitation by email
+const branchIds = z.array(z.string().uuid()).max(50);
+const inviteBody = z.object({ email, name: personName, role: z.enum(COMPANY_ROLES), branches: branchIds.optional() });
+
+// POST /api/v1/users { email, name, role, branches? } (the owner) -> 201 { user, devLink? }: the colleague gets the invitation by email
+//   · NO_SHOP (a shop's role for a company without a shop) · BRANCHES_REQUIRED · BRANCH_NOT_FOUND
 export const inviteRoute = route(
   async ({ req, user }) => {
     const body = await parseBody(req, inviteBody);
+    const branches = await branchesFor(user, body.role, body.branches);
     let invitee: UserRow;
     try {
       invitee = await withTransaction(async (tx) => {
         const row = await queryOne<{ id: string }>(
-          `INSERT INTO company_users (company_id, email, name, role, status, invited_by, lang)
-           VALUES ($1, lower($2), $3, $4, 'invited', $5, $6) RETURNING id`,
-          [user.companyId, body.email, body.name, body.role, user.id, user.lang],
+          `INSERT INTO company_users (company_id, email, name, role, branch_ids, status, invited_by, lang)
+           VALUES ($1, lower($2), $3, $4, $5::uuid[], 'invited', $6, $7) RETURNING id`,
+          [user.companyId, body.email, body.name, body.role, branches, user.id, user.lang],
           tx,
         );
-        await addEvent(tx, user, { companyId: user.companyId, kind: "user_invited", data: { email: body.email, role: body.role } });
+        await addEvent(tx, user, { companyId: user.companyId, kind: "user_invited", data: { email: body.email, role: body.role, branches } });
         return (await queryOne<UserRow>(`${USER_SELECT} WHERE u.id = $1`, [row!.id], tx))!;
       });
     } catch (error) {
@@ -155,20 +188,28 @@ export const resendRoute = route<{ id: string }>(
 );
 
 const updateBody = z
-  .object({ role: z.enum(COMPANY_ROLES), status: z.enum(["active", "suspended"]) })
+  .object({ role: z.enum(COMPANY_ROLES), branches: branchIds, status: z.enum(["active", "suspended"]) })
   .partial()
-  .refine((b) => b.role !== undefined || b.status !== undefined, "Nothing to change");
+  .refine((b) => b.role !== undefined || b.status !== undefined || b.branches !== undefined, "Nothing to change");
 
-// PATCH /api/v1/users/:id { role?, status? (active · suspended) } (the owner) -> { user }. Suspending signs them out everywhere.
+// PATCH /api/v1/users/:id { role?, branches?, status? (active · suspended) } (the owner) -> { user }. Suspending signs them out
+// everywhere. A new role keeps the branches given (or the ones it had, if the role has branches).
 export const updateRoute = route<{ id: string }>(
   async ({ req, params, user }) => {
     const body = await parseBody(req, updateBody);
     const row = await withTransaction(async (tx) => {
       const u = await findColleague(user, params.id, tx, true);
       if (body.status && u.status === "invited") throw new AppError("NOT_ACCEPTED", "This colleague hasn't accepted the invitation yet");
-      const losesOwner = u.role === "owner" && u.status === "active" && (body.role === "manager" || body.status === "suspended");
+      const losesOwner = u.role === "owner" && u.status === "active" && ((body.role !== undefined && body.role !== "owner") || body.status === "suspended");
       if (losesOwner) await assertAnotherOwner(user, u.id, tx);
-      await tx.query(`UPDATE company_users SET role = COALESCE($2, role), status = COALESCE($3, status) WHERE id = $1`, [u.id, body.role ?? null, body.status ?? null]);
+      const role = body.role ?? u.role;
+      const branches = body.role !== undefined || body.branches !== undefined ? await branchesFor(user, role, body.branches ?? u.branches.map((b) => b.id), tx) : null;
+      await tx.query(`UPDATE company_users SET role = COALESCE($2, role), status = COALESCE($3, status), branch_ids = COALESCE($4::uuid[], branch_ids) WHERE id = $1`, [
+        u.id,
+        body.role ?? null,
+        body.status ?? null,
+        branches,
+      ]);
       if (body.status === "suspended") await revokeAllSessions(u.id, "account_blocked", null, tx);
       return (await queryOne<UserRow>(`${USER_SELECT} WHERE u.id = $1`, [u.id], tx))!;
     });

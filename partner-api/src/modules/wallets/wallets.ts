@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { roleCan } from "@cleany/rules/company-roles";
 import { categoryOpen } from "@cleany/rules/catalog";
 import { queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
 import { AppError } from "@/lib/errors";
@@ -62,8 +63,8 @@ async function loadWallets(user: AuthUser, q?: Queryable) {
     })),
     /** Bank transfers waiting for Cleany to confirm them (not in any balance yet) */
     pendingDeposits: { count: pending?.count ?? 0, amount: Number(pending?.amount ?? 0) },
-    /** Only the owner moves money */
-    canMove: company.kind !== "cleany" && user.role === "owner",
+    /** The owner and the accounts role move money (Mart step 5) */
+    canMove: company.kind !== "cleany" && roleCan(user.role, "money"),
   };
 }
 
@@ -121,5 +122,6 @@ export const moveRoute = route(
     });
     return ok({ move, wallets: await loadWallets(user) });
   },
-  { ownerOnly: true },
+  // Mart step 5: the wallet's money is the owner's and the accounts role's (middleware/areas.ts: money)
+  {},
 );

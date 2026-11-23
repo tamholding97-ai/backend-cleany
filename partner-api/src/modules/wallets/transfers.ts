@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { roleCan } from "@cleany/rules/company-roles";
 import { companyNotice, depositProblem, MAX_DEPOSIT, type WalletSettings } from "@cleany/rules/partners";
 import type { PartnerStatus } from "@cleany/rules/statuses";
 import { queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
@@ -75,7 +76,7 @@ function cantSend(user: AuthUser, c: { kind: string; partner_status: PartnerStat
   if (c.account_status === "suspended") return "COMPANY_SUSPENDED" as const;
   if (!s.methods.includes("bank_transfer")) return "METHOD_UNAVAILABLE" as const;
   if (pending >= s.maxPendingTransfers) return "TOO_MANY_PENDING" as const;
-  if (user.role !== "owner") return "OWNER_ONLY" as const;
+  if (!roleCan(user.role, "money")) return "NOT_ALLOWED" as const;
   return null;
 }
 
@@ -105,7 +106,7 @@ async function loadTransfers(user: AuthUser) {
       bank: settings.bank,
     },
     canSend: reason === null,
-    /** Why not: DEPOSITS_NOT_YET (before the application is approved) · COMPANY_SUSPENDED · TOO_MANY_PENDING · OWNER_ONLY… */
+    /** Why not: DEPOSITS_NOT_YET (before the application is approved) · COMPANY_SUSPENDED · TOO_MANY_PENDING · NOT_ALLOWED (a role without the wallet's money)… */
     cantSend: reason,
     pending,
     transfers: rows.map((r) => {
@@ -190,5 +191,6 @@ export const createRoute = route(
     const view = await loadTransfers(user);
     return created({ transfer: view.transfers.find((t) => t.id === out.transfer.id), ...view });
   },
-  { ownerOnly: true },
+  // Mart step 5: the wallet's money is the owner's and the accounts role's (middleware/areas.ts: money)
+  {},
 );

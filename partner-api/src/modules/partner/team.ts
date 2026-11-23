@@ -2,7 +2,11 @@ import { z } from "zod";
 import { availableMembers } from "@cleany/rules/team";
 import {
   availabilityInputs,
+  cancelStaffInvite,
   createMember,
+  createStaffInvite,
+  driverBody,
+  updateDriver,
   disableStaffLogin,
   setStaffLogin,
   staffLoginBody,
@@ -16,7 +20,9 @@ import {
   updateMember,
 } from "@cleany/server/team";
 import { loadWorkHours, saveWorkHours, workHoursBody } from "@cleany/server/work-hours";
-import { db, withTransaction } from "@/lib/db";
+import { INVITE_DAYS } from "@cleany/rules/company-roles";
+import { env } from "@/config/env";
+import { db, queryOne, withTransaction } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { created, ok } from "@/lib/response";
 import { parseBody, parseQuery, route } from "@/middleware/route";
@@ -89,3 +95,41 @@ export const loginOnRoute = route<{ id: string }>(async ({ req, params, user }) 
 
 // DELETE /api/v1/team/:id/login -> { employeeId, enabled: false } (turned off; the member's sign-ins end)
 export const loginOffRoute = route<{ id: string }>(async ({ params, user }) => ok(await disableStaffLogin(db, user.companyId, params.id)));
+
+// ---------------------------------------------------------------- Mart step 5: an invitation to the Team app, a driver's details
+
+// POST /api/v1/team/:id/invite -> { employeeId, code, expiresAt, link: { en, ar }, message: { en, ar } }: a link (or its
+// code) for the company to send the member by WhatsApp or SMS; with it the member chooses their own password (7 days,
+// once) and signs in to the Team app. A new one ends the last; setting a password here or turning the sign-in off too.
+// · STAFF_NOT_FOUND · STAFF_INACTIVE
+export const inviteRoute = route<{ id: string }>(async ({ params, user }) => {
+  const i = await withTransaction((q) => createStaffInvite(q, user.companyId, params.id, user.id));
+  const c = await queryOne<{ en: string; ar: string }>(
+    `SELECT COALESCE(NULLIF(name_en, ''), legal_name) AS en, COALESCE(NULLIF(name_ar, ''), NULLIF(name_en, ''), legal_name) AS ar FROM companies WHERE id = $1`,
+    [user.companyId],
+  );
+  const base = env().DASHBOARD_URL.replace(/\/$/, "");
+  const link = { en: `${base}/en/company/join?code=${i.code}`, ar: `${base}/ar/company/join?code=${i.code}` };
+  return ok({
+    employeeId: i.employeeId,
+    code: i.code,
+    expiresAt: i.expiresAt,
+    link,
+    /** Ready to send (the dashboard opens WhatsApp with it) */
+    message: {
+      en: `Hello ${i.name}, ${c?.en ?? "your company"} has added you to the Cleany Team app. Choose your password here: ${link.en}\nOr enter the code ${i.code} in the Team app.\nYour employee ID: ${i.employeeId}. The invitation works for ${INVITE_DAYS} days.`,
+      ar: `مرحبًا ${i.nameAr}، أضافتك ${c?.ar ?? "شركتك"} إلى تطبيق الفريق من كليني. اختر كلمة المرور من هنا: ${link.ar}\nأو أدخل الرمز ${i.code} في تطبيق الفريق.\nرقمك الوظيفي: ${i.employeeId}. تعمل الدعوة لمدة ${INVITE_DAYS} أيام.`,
+    },
+  });
+});
+
+// DELETE /api/v1/team/:id/invite -> { ok, cancelled } (the link stops working) · STAFF_NOT_FOUND
+export const cancelInviteRoute = route<{ id: string }>(async ({ params, user }) => ok(await cancelStaffInvite(db, user.companyId, params.id)));
+
+// PATCH /api/v1/team/:id/driver { isDriver?, vehicle?, plate?, licenceNo?, licenceExpiry?, branches?, available? } -> the member
+// (its `driver`) · BRANCH_NOT_FOUND · a branch manager: its own drivers' vehicle, plate, licence and availability only
+// (NOT_ALLOWED for isDriver and branches · BRANCH_NOT_YOURS)
+export const driverRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const body = await parseBody(req, driverBody);
+  return ok(await withTransaction((q) => updateDriver(q, user.companyId, params.id, body, user.branchIds.length ? user.branchIds : null)));
+});

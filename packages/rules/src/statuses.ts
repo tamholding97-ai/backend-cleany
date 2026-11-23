@@ -92,7 +92,11 @@ export const ACCOUNT_STATUSES = ["pending", "active", "suspended"] as const;
 export type AccountStatus = (typeof ACCOUNT_STATUSES)[number];
 
 /** A company's logins: the owner (everything) and managers (everything but the wallet's money and the logins) */
-export const COMPANY_ROLES = ["owner", "manager"] as const;
+/**
+ * A company login's role (Cleany Mart step 5: what each may do is in company-roles.ts): owner · manager · and, for a
+ * company that runs a shop, branch_manager · products · orders · accounts
+ */
+export const COMPANY_ROLES = ["owner", "manager", "branch_manager", "products", "orders", "accounts"] as const;
 export type CompanyRole = (typeof COMPANY_ROLES)[number];
 
 const AT_LEAST = (status: PartnerStatus, from: PartnerStatus) =>

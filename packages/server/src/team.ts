@@ -1,7 +1,9 @@
+import { createHash, randomInt } from "node:crypto";
 import { z } from "zod";
+import { INVITE_ALPHABET, INVITE_DAYS, licenceState, normalizeInviteCode, VEHICLES, type Vehicle } from "@cleany/rules/company-roles";
 import { DAY_KEYS, type DayKey } from "@cleany/rules/settings";
 import { readBooking, type WindowKey } from "@cleany/rules/settings";
-import { addDays, dayKey, isDay, openHours, qatarTime, shiftOn, shiftValid, type Busy, type Hold, type Member, type Shift } from "@cleany/rules/team";
+import { addDays, dayKey, isDay, openHours, qatarDay, qatarTime, shiftOn, shiftValid, type Busy, type Hold, type Member, type Shift } from "@cleany/rules/team";
 import { workHoursOf } from "./work-hours";
 import type { Queryable } from "./db";
 import { AppError } from "./errors";
@@ -84,10 +86,22 @@ interface StaffRow {
   login_id: string | null;
   login_enabled: boolean;
   last_login_at: Date | null;
+  is_driver: boolean;
+  vehicle: Vehicle | null;
+  plate: string;
+  licence_no: string;
+  licence_expiry: string | null;
+  driver_branch_ids: string[];
+  available: boolean;
+  available_at: Date | null;
+  invite: { createdAt: string; expiresAt: string; usedAt: string | null } | null;
 }
 
 const STAFF_COLUMNS = `id, name, name_ar, phone, job_title, job_title_ar, skills, shift, ARRAY(SELECT to_char(d, 'YYYY-MM-DD') FROM unnest(days_off) d ORDER BY d) AS days_off,
-  status, notes, created_at, login_id, login_enabled, last_login_at`;
+  status, notes, created_at, login_id, login_enabled, last_login_at,
+  is_driver, vehicle, plate, licence_no, to_char(licence_expiry, 'YYYY-MM-DD') AS licence_expiry, driver_branch_ids, available, available_at,
+  (SELECT json_build_object('createdAt', i.created_at, 'expiresAt', i.expires_at, 'usedAt', i.used_at) FROM staff_invites i
+    WHERE i.staff_id = company_staff.id AND i.cancelled_at IS NULL ORDER BY i.created_at DESC LIMIT 1) AS invite`;
 
 const shiftOf = (r: StaffRow) => ({
   days: r.shift?.days ?? [],
@@ -113,7 +127,32 @@ export const presentMember = (r: StaffRow) => ({
   notes: r.notes,
   /** The Team app sign-in: the employee ID (E1001…), on or off, and the last sign-in */
   login: { employeeId: r.login_id, enabled: r.login_enabled, lastLoginAt: r.last_login_at ? r.last_login_at.toISOString() : null },
+  /** Mart step 5: the last Team app invitation (waiting, used or expired); null: none, or cancelled */
+  invite: inviteOf(r.invite),
+  /** Mart step 5: a driver of the company's shop (its details are kept when it stops driving) */
+  driver: driverOf(r),
   createdAt: r.created_at.toISOString(),
+});
+
+const iso = (v: string | null) => (v ? new Date(v).toISOString() : null);
+
+function inviteOf(i: StaffRow["invite"]) {
+  if (!i) return null;
+  const status = i.usedAt ? "used" : new Date(i.expiresAt) <= new Date() ? "expired" : "waiting";
+  return { status: status as "waiting" | "used" | "expired", sentAt: iso(i.createdAt)!, expiresAt: iso(i.expiresAt)!, usedAt: iso(i.usedAt) };
+}
+
+/** A member's driver details: in what, its plate and licence (and whether it's still valid), the branches it delivers from (none: every one), available now */
+export const driverOf = (r: Pick<StaffRow, "is_driver" | "vehicle" | "plate" | "licence_no" | "licence_expiry" | "driver_branch_ids" | "available" | "available_at">) => ({
+  isDriver: r.is_driver,
+  vehicle: r.vehicle,
+  plate: r.plate,
+  licenceNo: r.licence_no,
+  licenceExpiry: r.licence_expiry,
+  licence: licenceState(r.licence_expiry, qatarDay(new Date())),
+  branches: r.driver_branch_ids ?? [],
+  available: r.available,
+  availableAt: r.available_at ? r.available_at.toISOString() : null,
 });
 export type TeamMember = ReturnType<typeof presentMember>;
 
@@ -259,6 +298,7 @@ export async function removeMember(q: Queryable, companyId: string, id: string) 
   const { rows } = await q.query(`${UPCOMING} LIMIT 1`, [m.id]);
   if (rows.length) throw new AppError("STAFF_HAS_JOBS", "This team member has jobs to come: give them to someone else first");
   await q.query(`UPDATE company_staff SET status = 'removed' WHERE id = $1`, [m.id]);
+  await cancelInvites(q, m.id);
   return { ok: true };
 }
 
@@ -411,6 +451,7 @@ export async function setStaffLogin(q: Queryable, companyId: string, id: string,
     [r.id, loginId, await hashPassword(password)],
   );
   await q.query(`UPDATE staff_sessions SET revoked_at = now(), revoked_reason = 'password_changed' WHERE staff_id = $1 AND revoked_at IS NULL`, [r.id]);
+  await cancelInvites(q, r.id);
   return { employeeId: loginId, enabled: true, password: body.password ? null : password };
 }
 
@@ -421,5 +462,146 @@ export async function disableStaffLogin(q: Queryable, companyId: string, id: str
     : null;
   if (!r) throw new AppError("STAFF_NOT_FOUND", "This team member doesn't exist");
   await q.query(`UPDATE staff_sessions SET revoked_at = now(), revoked_reason = 'login_disabled' WHERE staff_id = $1 AND revoked_at IS NULL`, [r.id]);
+  await cancelInvites(q, r.id);
   return { employeeId: r.login_id, enabled: false, password: null };
+}
+
+// ---------------------------------------------------------------- Mart step 5: a member's invitation to the Team app
+
+/** Ends a member's open invitations (a new one, a password set by the company, the sign-in turned off, the member removed) */
+const cancelInvites = (q: Queryable, staffId: string) =>
+  q.query(`UPDATE staff_invites SET cancelled_at = now() WHERE staff_id = $1 AND used_at IS NULL AND cancelled_at IS NULL`, [staffId]);
+
+export const inviteCodeHash = (code: string) => createHash("sha256").update(normalizeInviteCode(code)).digest("hex");
+
+/** 8 letters and digits, shown as ABCD-EF23 */
+export function newInviteCode() {
+  const c = Array.from({ length: 8 }, () => INVITE_ALPHABET[randomInt(INVITE_ALPHABET.length)]).join("");
+  return `${c.slice(0, 4)}-${c.slice(4)}`;
+}
+
+/**
+ * A new invitation for a member to sign in to the Team app: a code (in a link) the company shares by WhatsApp or SMS;
+ * the member chooses their own password with it (INVITE_DAYS days, once). The employee ID is given now if it wasn't;
+ * the member's older invitations end. -> { employeeId, code, expiresAt, name, phone }
+ */
+export async function createStaffInvite(q: Queryable, companyId: string, id: string, by: string | null) {
+  const r = /^[0-9a-f-]{36}$/i.test(id)
+    ? (
+        await q.query<{ id: string; login_id: string | null; status: string; name: string; name_ar: string; phone: string | null }>(
+          `SELECT id, login_id, status, name, name_ar, phone FROM company_staff WHERE id = $1 AND company_id = $2 AND status <> 'removed' FOR UPDATE`,
+          [id, companyId],
+        )
+      ).rows[0]
+    : null;
+  if (!r) throw new AppError("STAFF_NOT_FOUND", "This team member doesn't exist");
+  if (r.status !== "active") throw new AppError("STAFF_INACTIVE", "Make this member active first");
+  const loginId = r.login_id ?? (await q.query<{ id: string }>(`SELECT 'E' || nextval('staff_login_seq') AS id`)).rows[0].id;
+  if (!r.login_id) await q.query(`UPDATE company_staff SET login_id = $2 WHERE id = $1`, [r.id, loginId]);
+  await cancelInvites(q, r.id);
+  const code = newInviteCode();
+  const { rows } = await q.query<{ expires_at: Date }>(
+    `INSERT INTO staff_invites (staff_id, company_id, code_hash, created_by, expires_at) VALUES ($1, $2, $3, $4, now() + make_interval(days => $5)) RETURNING expires_at`,
+    [r.id, companyId, inviteCodeHash(code), by, INVITE_DAYS],
+  );
+  return { employeeId: loginId, code, expiresAt: rows[0].expires_at.toISOString(), name: r.name, nameAr: r.name_ar || r.name, phone: r.phone };
+}
+
+/** Ends a member's waiting invitation (the link stops working) */
+export async function cancelStaffInvite(q: Queryable, companyId: string, id: string) {
+  const r = /^[0-9a-f-]{36}$/i.test(id)
+    ? (await q.query<{ id: string }>(`SELECT id FROM company_staff WHERE id = $1 AND company_id = $2 AND status <> 'removed'`, [id, companyId])).rows[0]
+    : null;
+  if (!r) throw new AppError("STAFF_NOT_FOUND", "This team member doesn't exist");
+  const { rowCount } = await cancelInvites(q, r.id);
+  return { ok: true, cancelled: (rowCount ?? 0) > 0 };
+}
+
+export type StaffInvite = { inviteId: string; staffId: string; employeeId: string; name: string; nameAr: string; companyEn: string; companyAr: string; kind: string; partnerStatus: string; expiresAt: Date };
+
+/** A waiting invitation by its code (null: wrong, used, expired, ended, or the member or company gone) */
+export async function findStaffInvite(q: Queryable, code: string, lock = false): Promise<StaffInvite | null> {
+  if (normalizeInviteCode(code).length !== 8) return null;
+  const { rows } = await q.query<{ invite_id: string; staff_id: string; login_id: string; name: string; name_ar: string; company_en: string; company_ar: string; kind: string; partner_status: string; expires_at: Date }>(
+    `SELECT i.id AS invite_id, s.id AS staff_id, s.login_id, s.name, s.name_ar, COALESCE(NULLIF(c.name_en, ''), c.legal_name) AS company_en, c.name_ar AS company_ar,
+            c.kind, c.partner_status, i.expires_at
+       FROM staff_invites i JOIN company_staff s ON s.id = i.staff_id JOIN companies c ON c.id = i.company_id AND c.deleted_at IS NULL
+      WHERE i.code_hash = $1 AND i.used_at IS NULL AND i.cancelled_at IS NULL AND i.expires_at > now() AND s.status = 'active' AND s.login_id IS NOT NULL
+      ${lock ? "FOR UPDATE OF i, s" : ""}`,
+    [inviteCodeHash(code)],
+  );
+  const r = rows[0];
+  return r
+    ? { inviteId: r.invite_id, staffId: r.staff_id, employeeId: r.login_id, name: r.name, nameAr: r.name_ar || r.name, companyEn: r.company_en, companyAr: r.company_ar || r.company_en, kind: r.kind, partnerStatus: r.partner_status, expiresAt: r.expires_at }
+    : null;
+}
+
+/** Uses an invitation: the member's password is set, its sign-in turned on, other sign-ins ended */
+export async function acceptStaffInvite(q: Queryable, invite: StaffInvite, password: string) {
+  await q.query(
+    `UPDATE company_staff SET password_hash = $2, login_enabled = true, failed_logins = 0, locked_until = NULL, last_login_at = now() WHERE id = $1`,
+    [invite.staffId, await hashPassword(password)],
+  );
+  await q.query(`UPDATE staff_invites SET used_at = now() WHERE id = $1`, [invite.inviteId]);
+  await q.query(`UPDATE staff_sessions SET revoked_at = now(), revoked_reason = 'password_changed' WHERE staff_id = $1 AND revoked_at IS NULL`, [invite.staffId]);
+}
+
+// ---------------------------------------------------------------- Mart step 5: a driver's details
+
+export const driverBody = z
+  .object({
+    /** Delivers the shop's orders (the driver list when giving an order to someone) */
+    isDriver: z.boolean().optional(),
+    vehicle: z.enum(VEHICLES).nullable().optional(),
+    plate: z.string().trim().max(20).optional(),
+    licenceNo: z.string().trim().max(40).optional(),
+    licenceExpiry: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD").nullable().optional(),
+    /** The branches it delivers from; none: every branch */
+    branches: z.array(z.string().uuid()).max(50).optional(),
+    /** Available now (the Team app's switch) */
+    available: z.boolean().optional(),
+  })
+  .refine((b) => Object.values(b).some((v) => v !== undefined), { message: "Nothing to change" });
+
+/**
+ * Changes a member's driver details. `scope`: the branches of a login kept to some (a branch manager): it keeps its own
+ * drivers' details up to date (a driver of one of its branches, or of every branch), and who drives for which branch
+ * stays the owner's or a manager's call (NOT_ALLOWED for isDriver and branches). -> the member
+ */
+export async function updateDriver(q: Queryable, companyId: string, id: string, body: z.infer<typeof driverBody>, scope: string[] | null) {
+  const cur = await loadMember(q, companyId, id, true);
+  if (scope) {
+    if (body.isDriver !== undefined || body.branches !== undefined) throw new AppError("NOT_ALLOWED", "Who drives for which branch is the owner's or a manager's call");
+    const theirs = cur.driver_branch_ids ?? [];
+    if (!cur.is_driver || (theirs.length && !theirs.some((b) => scope.includes(b)))) throw new AppError("BRANCH_NOT_YOURS", "This driver doesn't deliver for your branches");
+  }
+  if (body.branches?.length) {
+    const ids = [...new Set(body.branches)];
+    const { rows } = await q.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM shop_branches b JOIN shop_stores s ON s.key = b.store_key
+        WHERE b.id = ANY($1::uuid[]) AND b.deleted_at IS NULL AND COALESCE(s.company_id, (SELECT id FROM companies WHERE kind = 'cleany' AND deleted_at IS NULL LIMIT 1)) = $2`,
+      [ids, companyId],
+    );
+    if (rows[0].n !== ids.length) throw new AppError("BRANCH_NOT_FOUND", "One of these branches isn't your shop's");
+    body = { ...body, branches: ids };
+  }
+  const sets: string[] = [];
+  const values: unknown[] = [cur.id];
+  const set = (col: string, v: unknown, cast = "") => {
+    values.push(v);
+    sets.push(`${col} = $${values.length}${cast}`);
+  };
+  if (body.isDriver !== undefined) set("is_driver", body.isDriver);
+  if (body.vehicle !== undefined) set("vehicle", body.vehicle);
+  if (body.plate !== undefined) set("plate", body.plate.toUpperCase());
+  if (body.licenceNo !== undefined) set("licence_no", body.licenceNo);
+  if (body.licenceExpiry !== undefined) set("licence_expiry", body.licenceExpiry, "::date");
+  if (body.branches !== undefined) set("driver_branch_ids", body.branches, "::uuid[]");
+  if (body.available !== undefined && body.available !== cur.available) {
+    set("available", body.available);
+    sets.push("available_at = now()");
+  }
+  if (!sets.length) return presentMember(cur);
+  const { rows } = await q.query<StaffRow>(`UPDATE company_staff SET ${sets.join(", ")} WHERE id = $1 RETURNING ${STAFF_COLUMNS}`, values);
+  return presentMember(rows[0]);
 }

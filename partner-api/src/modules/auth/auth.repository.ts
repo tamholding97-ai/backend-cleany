@@ -37,6 +37,7 @@ export async function findAuthUser(id: string, sessionFamily: string): Promise<A
     email: string;
     name: string;
     role: AuthUser["role"];
+    branch_ids: string[];
     status: AuthUser["status"];
     lang: AuthUser["lang"];
     session_active: boolean;
@@ -44,7 +45,7 @@ export async function findAuthUser(id: string, sessionFamily: string): Promise<A
     partner_status: AuthUser["partnerStatus"];
     account_status: AuthUser["accountStatus"];
   }>(
-    `SELECT u.id, u.company_id, u.email, u.name, u.role, u.status, u.lang, c.kind, c.partner_status, c.account_status,
+    `SELECT u.id, u.company_id, u.email, u.name, u.role, u.branch_ids, u.status, u.lang, c.kind, c.partner_status, c.account_status,
             EXISTS (SELECT 1 FROM company_user_sessions s
                      WHERE s.family_id = $2 AND s.company_user_id = u.id AND s.revoked_at IS NULL AND s.expires_at > now()) AS session_active
        FROM company_users u
@@ -59,6 +60,7 @@ export async function findAuthUser(id: string, sessionFamily: string): Promise<A
     email: row.email,
     name: row.name,
     role: row.role,
+    branchIds: row.branch_ids ?? [],
     status: row.status,
     lang: row.lang,
     sessionFamily,

@@ -17,7 +17,7 @@ import {
   sendFinalQuote,
   type OrderActor,
 } from "@cleany/server/orders";
-import { scheduleQuery, teamSchedule } from "@cleany/server/team";
+import { acceptStaffInvite, driverOf, findStaffInvite, scheduleQuery, teamSchedule } from "@cleany/server/team";
 import { LOGIN_LOCK_MINUTES, LOGIN_MAX_FAILURES } from "@/config/constants";
 import { env } from "@/config/env";
 import { db, queryOne, withTransaction, type Queryable } from "@/lib/db";
@@ -73,11 +73,14 @@ async function newSession(q: Queryable, staffId: string, familyId: string, ctx: 
   return { id: row.id, tokens: { accessToken: access.token, expiresIn: access.expiresIn, refreshToken: token, refreshExpiresAt: row.expires_at.toISOString() } };
 }
 
-/** The member as the Team app shows them: who they are and their company */
+type MeRow = { id: string; login_id: string; name: string; name_ar: string; job_title: string; job_title_ar: string; phone: string | null; lang: string; company_id: string; company_en: string; company_ar: string; kind: string } & Parameters<typeof driverOf>[0];
+
+/** The member as the Team app shows them: who they are, their company, and (a driver) their driver details */
 async function me(staffId: string) {
-  const r = await queryOne<{ id: string; login_id: string; name: string; name_ar: string; job_title: string; job_title_ar: string; phone: string | null; lang: string; company_id: string; company_en: string; company_ar: string; kind: string }>(
+  const r = await queryOne<MeRow>(
     `SELECT s.id, s.login_id, s.name, s.name_ar, s.job_title, s.job_title_ar, s.phone, s.lang, c.id AS company_id,
-            COALESCE(NULLIF(c.name_en, ''), c.legal_name) AS company_en, c.name_ar AS company_ar, c.kind
+            COALESCE(NULLIF(c.name_en, ''), c.legal_name) AS company_en, c.name_ar AS company_ar, c.kind,
+            s.is_driver, s.vehicle, s.plate, s.licence_no, to_char(s.licence_expiry, 'YYYY-MM-DD') AS licence_expiry, s.driver_branch_ids, s.available, s.available_at
        FROM company_staff s JOIN companies c ON c.id = s.company_id WHERE s.id = $1`,
     [staffId],
   );
@@ -92,6 +95,8 @@ async function me(staffId: string) {
     phone: r.phone,
     lang: r.lang,
     company: { id: r.company_id, nameEn: r.company_en, nameAr: r.company_ar || r.company_en, kind: r.kind },
+    /** Mart step 5: a driver of the company's shop (null: not one); `available` is the app's switch (POST /staff/availability) */
+    driver: r.is_driver ? driverOf(r) : null,
   };
 }
 
@@ -126,6 +131,47 @@ export const loginRoute = publicRoute(async (ctx) => {
   await db.query(`UPDATE company_staff SET failed_logins = 0, locked_until = NULL, last_login_at = now() WHERE id = $1`, [row.id]);
   const session = await newSession(db, row.id, randomUUID(), ctx);
   return ok({ ...session.tokens, staff: await me(row.id) });
+});
+
+// ---------------------------------------------------------------- Mart step 5: joining by the company's invitation
+
+export const joinQuery = z.object({ code: z.string().trim().min(8).max(20) });
+export const joinBody = z.object({
+  code: z.string().trim().min(8).max(20),
+  /** 8–200 characters with a letter and a number (WEAK_PASSWORD) */
+  password,
+  /** false (the web page): only set the password; the member then signs in to the app */
+  signIn: z.boolean().default(true),
+});
+
+const joinLimited = (ip: string | null) => hitRateLimit(`staff-join:ip:${ip}`, 20, 15 * 60_000);
+const notValid = () => new AppError("INVITE_INVALID", "This invitation has expired or was already used: ask your company for a new one");
+
+// GET /api/v1/staff/auth/join?code= -> { employeeId, name, nameAr, company: { nameEn, nameAr }, expiresAt } (the invitation's
+// page: who it's for) · INVITE_INVALID
+export const joinInfoRoute = publicRoute(async (ctx) => {
+  if (joinLimited(ctx.ip)) throw Errors.tooManyAttempts();
+  const q = parseQuery(ctx.req, joinQuery);
+  const i = await findStaffInvite(db, q.code);
+  if (!i) throw notValid();
+  return ok({ employeeId: i.employeeId, name: i.name, nameAr: i.nameAr, company: { nameEn: i.companyEn, nameAr: i.companyAr }, expiresAt: i.expiresAt.toISOString() });
+});
+
+// POST /api/v1/staff/auth/join { code, password, signIn? } -> as signing in ({ accessToken, …, staff }, with `employeeId`),
+// or { employeeId, signedIn: false } (signIn: false): the member's own password is set and their sign-in turned on; the
+// invitation is used · INVITE_INVALID · WEAK_PASSWORD · COMPANY_DECLINED
+export const joinRoute = publicRoute(async (ctx) => {
+  if (joinLimited(ctx.ip)) throw Errors.tooManyAttempts();
+  const body = await parseBody(ctx.req, joinBody, { password: "WEAK_PASSWORD" });
+  const result = await withTransaction(async (q) => {
+    const i = await findStaffInvite(q, body.code, true);
+    if (!i) throw notValid();
+    if (i.kind === "partner" && !canSignIn(i.partnerStatus as PartnerStatus)) throw new AppError("COMPANY_DECLINED", "Your company can't use Cleany now");
+    await acceptStaffInvite(q, i, body.password);
+    return { employeeId: i.employeeId, staffId: i.staffId, session: body.signIn ? await newSession(q, i.staffId, randomUUID(), ctx) : null };
+  });
+  if (!result.session) return ok({ employeeId: result.employeeId, signedIn: false });
+  return ok({ ...result.session.tokens, employeeId: result.employeeId, signedIn: true, staff: await me(result.staffId) });
 });
 
 // POST /api/v1/staff/auth/refresh { refreshToken } -> new tokens (the refresh token is replaced; reusing an old one ends the sign-in)
@@ -171,6 +217,20 @@ export const logoutRoute = staffRoute(async ({ staff }) => {
 
 // GET /api/v1/staff/me -> { id, employeeId, name, nameAr, jobTitle, phone, lang, company }
 export const meRoute = staffRoute(async ({ staff }) => ok(await me(staff.id)));
+
+export const availabilityBody = z.object({ available: z.boolean() });
+
+// POST /api/v1/staff/availability { available } -> the member, as GET /staff/me (Mart step 5: a driver says whether it
+// can take deliveries now; the shop sees it when giving an order to someone) · NOT_A_DRIVER
+export const availabilityRoute = staffRoute(async ({ req, staff }) => {
+  const body = await parseBody(req, availabilityBody);
+  const r = await queryOne<{ id: string }>(
+    `UPDATE company_staff SET available = $2, available_at = CASE WHEN available IS DISTINCT FROM $2 THEN now() ELSE available_at END WHERE id = $1 AND is_driver RETURNING id`,
+    [staff.id, body.available],
+  );
+  if (!r) throw new AppError("NOT_A_DRIVER", "Your company hasn't made you a driver");
+  return ok(await me(staff.id));
+});
 
 // PUT /api/v1/staff/me/password { currentPassword, newPassword } -> { ok } (other sign-ins end)
 export const passwordRoute = staffRoute(async ({ req, staff }) => {

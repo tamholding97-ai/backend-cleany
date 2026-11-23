@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
-import { AlertCircle, Boxes, FileUp, FolderTree, MapPin, Package, Pencil, Plus, ShieldCheck, Star, Trash2 } from "lucide-react";
+import { AlertCircle, Boxes, FileUp, FolderTree, MapPin, Package, Pencil, Plus, ShieldCheck, Star, Store, Trash2, Truck } from "lucide-react";
 import { toast } from "sonner";
 import { PRODUCT_UNIT_NAMES, PRODUCT_UNITS } from "@cleany/rules/shop";
 import { PageHeader } from "@/components/layout/page-header";
@@ -22,11 +22,13 @@ import { StatusTabs } from "@/components/ui/status-tabs";
 import { Switch } from "@/components/ui/switch";
 import { Table, Td, Th } from "@/components/ui/table";
 import { useAuth } from "@/features/auth/auth-provider";
+import { useCompanyAuth } from "@/features/company-auth/company-auth-provider";
 import { useErrorMessage } from "@/hooks/use-error-message";
 import { cn } from "@/lib/cn";
 import { savePicture } from "@/services/attachments.service";
 import { companyShopService } from "@/services/company-shop.service";
 import { shopService } from "@/services/shop.service";
+import { CompanyDeliveryDialog, ShopProfileDialog } from "./company-shop-settings";
 import { CategoriesDialog, useShopCategories } from "./mart-categories";
 import { BranchesDialog, StoreStatusBanner } from "./mart-dialogs";
 import { GalleryEditor, ImportDialog, ModerateDialog, ReviewBadges, ReviewNote, SizesPanel } from "./mart-products";
@@ -64,10 +66,16 @@ export function ProductsView() {
 
 /** A partner shop's company dashboard → Shop: its own shops' products (the Companies API) */
 export function CompanyProductsView() {
+  const { allows, user } = useCompanyAuth();
   const api = {
     key: "companyShop",
     admin: false,
-    manage: true,
+    // Mart step 5, by the login's role: the products (catalogue), their stock (a branch manager: its branches'), the shop's
+    // profile, branches and delivery settings
+    manage: allows("catalogue"),
+    stock: allows(["catalogue", "stock"]),
+    settings: allows("shopSettings"),
+    myBranches: user?.branches?.length ? user.branches.map((b) => b.id) : null,
     service: companyShopService,
     stores: companyShopService.stores,
     savePhoto: ({ id, current, choice }) => (choice?.file ? companyShopService.uploadPhoto({ id, file: choice.file }) : choice?.remove && current ? companyShopService.removePhoto(id) : null),
@@ -111,26 +119,40 @@ function Products({ api }) {
         title={t("title")}
         description={api.admin ? t("description") : t("companyDescription")}
         actions={
-          manage && (
+          (manage || api.settings) && (
             <>
-              <Button variant="secondary" onClick={() => setMartOpen("categories")}>
-                <FolderTree className="size-4" aria-hidden />
-                {tm("categories")}
-              </Button>
-              {!api.admin && (
-                <Button variant="secondary" onClick={() => setMartOpen("branches")}>
-                  <MapPin className="size-4" aria-hidden />
-                  {tm("branches")}
-                </Button>
+              {api.settings && (
+                <>
+                  <Button variant="secondary" onClick={() => setMartOpen("profile")}>
+                    <Store className="size-4" aria-hidden />
+                    {tm("profile")}
+                  </Button>
+                  <Button variant="secondary" onClick={() => setMartOpen("delivery")}>
+                    <Truck className="size-4" aria-hidden />
+                    {tm("delivery")}
+                  </Button>
+                  <Button variant="secondary" onClick={() => setMartOpen("branches")}>
+                    <MapPin className="size-4" aria-hidden />
+                    {tm("branches")}
+                  </Button>
+                </>
               )}
-              <Button variant="secondary" onClick={() => setMartOpen("import")}>
-                <FileUp className="size-4" aria-hidden />
-                {t("import.button")}
-              </Button>
-              <Button onClick={() => setEditing("new")}>
-                <Plus className="size-4" aria-hidden />
-                {t("add")}
-              </Button>
+              {manage && (
+                <>
+                  <Button variant="secondary" onClick={() => setMartOpen("categories")}>
+                    <FolderTree className="size-4" aria-hidden />
+                    {tm("categories")}
+                  </Button>
+                  <Button variant="secondary" onClick={() => setMartOpen("import")}>
+                    <FileUp className="size-4" aria-hidden />
+                    {t("import.button")}
+                  </Button>
+                  <Button onClick={() => setEditing("new")}>
+                    <Plus className="size-4" aria-hidden />
+                    {t("add")}
+                  </Button>
+                </>
+              )}
             </>
           )
         }
@@ -268,7 +290,9 @@ function Products({ api }) {
           onClose={() => setEditing(null)}
         />
       )}
-      {stockFor && <StockDialog api={api} product={stockFor} manage={manage} onClose={() => setStockFor(null)} />}
+      {stockFor && <StockDialog api={api} product={stockFor} manage={api.stock ?? manage} onClose={() => setStockFor(null)} />}
+      {martOpen === "profile" && <ShopProfileDialog stores={stores.data ?? []} initialStore={store || undefined} onClose={() => setMartOpen(null)} />}
+      {martOpen === "delivery" && <CompanyDeliveryDialog stores={stores.data ?? []} initialStore={store || undefined} onClose={() => setMartOpen(null)} />}
       {martOpen === "branches" && <BranchesDialog api={martApi} stores={stores.data ?? []} initialStore={store || undefined} onClose={() => setMartOpen(null)} />}
       {martOpen === "categories" && <CategoriesDialog api={martApi} stores={stores.data ?? []} initialStore={store || (api.admin ? "cleany" : undefined)} admin={api.admin} onClose={() => setMartOpen(null)} />}
       {martOpen === "import" && <ImportDialog api={api} stores={stores.data ?? []} initialStore={store || undefined} onClose={() => setMartOpen(null)} />}
@@ -573,9 +597,11 @@ function StockDialog({ api, product, manage, onClose }) {
   const queryClient = useQueryClient();
   const { data, isPending } = useQuery({ queryKey: [api.key, "product", product.id], queryFn: () => api.service.product(product.id) });
   const [v, setV] = useState({ reason: "received", qty: "", note: "", branch: "" });
-  // A shop with branches keeps each one's stock (the main one unless another is chosen)
-  const branches = data?.branches ?? [];
-  const branch = v.branch || branches.find((b) => b.main)?.id || "";
+  // A shop with branches keeps each one's stock (the main one unless another is chosen); a branch manager changes its
+  // own branches' only (Mart step 5)
+  const all = data?.branches ?? [];
+  const branches = api.myBranches ? all.filter((b) => api.myBranches.includes(b.id)) : all;
+  const branch = v.branch || (api.myBranches ? branches[0]?.id : branches.find((b) => b.main)?.id) || "";
   const save = useMutation({
     mutationFn: () => api.service.moveStock({ id: product.id, reason: v.reason, qty: Number(v.qty), note: v.note.trim(), ...(branch ? { branch } : {}) }),
     onSuccess: (fresh) => {
@@ -595,9 +621,9 @@ function StockDialog({ api, product, manage, onClose }) {
           {t("nowInStock")} <span className="font-semibold tabular-nums">{p.stock}</span>
           <span className="text-muted text-[13px]"> · {t("lowFrom", { count: p.lowStock })}</span>
         </p>
-        {branches.length > 1 && (
+        {all.length > 1 && (
           <ul className="flex flex-wrap gap-2" aria-label={t("branchStock")}>
-            {branches.map((b) => (
+            {all.map((b) => (
               <li key={b.id} className={cn("bg-paper text-ink rounded-lg px-2.5 py-1 text-[13px]", !b.active && "opacity-60")}>
                 {b.main ? t("mainBranch", { name: pick(locale, b.nameEn, b.nameAr) }) : pick(locale, b.nameEn, b.nameAr)}
                 <span className="ms-1.5 font-semibold tabular-nums">{b.stock}</span>
@@ -607,7 +633,7 @@ function StockDialog({ api, product, manage, onClose }) {
         )}
         {manage && (
           <form noValidate className="grid gap-3 sm:grid-cols-[1fr_110px]" onSubmit={(e) => (e.preventDefault(), ready && save.mutate())}>
-            {branches.length > 1 && (
+            {(branches.length > 1 || (api.myBranches && branches.length > 0)) && (
               <Field label={t("branch")} htmlFor="st-branch" className="sm:col-span-2">
                 <Select id="st-branch" value={branch} onChange={(e) => setV((x) => ({ ...x, branch: e.target.value }))}>
                   {branches.map((b) => (

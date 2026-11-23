@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { CLEANY_STORE, readShopSettings, STORE_KEY, STORE_STATUSES, storeHours, type StoreStatus } from "@cleany/rules/shop";
 import { storeReadiness } from "@cleany/server/mart";
+import { checkStoreTimes, STORE_PROFILE_FIELDS } from "@cleany/server/shop-profile";
 import { shopOpen, STORE_SELECT, type StoreRow } from "@cleany/server/shop";
 import { audit } from "@/lib/audit";
 import { db, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
@@ -118,24 +119,9 @@ export const listRoute = route(async () => ok(await present(await queryRows<Row>
 // GET /api/v1/shop/stores/:key -> the shop
 export const detailRoute = route<{ key: string }>(async ({ params }) => ok(await one(params.key)), { permission: "shop.view" });
 
-const text = (max: number) => z.string().trim().max(max);
-const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "A time like 08:00");
-const tags = z.array(z.string().trim().min(1).max(24)).max(8);
 const fields = {
-  nameEn: text(80).min(1, "Write the English name"),
-  nameAr: text(80).default(""),
-  taglineEn: text(120).default(""),
-  taglineAr: text(120).default(""),
-  promoEn: text(40).default(""),
-  promoAr: text(40).default(""),
-  tagsEn: tags.default([]),
-  tagsAr: tags.default([]),
-  etaMin: z.number().int().min(0).max(1440).nullable().default(null),
-  etaMax: z.number().int().min(0).max(1440).nullable().default(null),
-  minOrder: z.number().min(0).max(100_000).default(0),
+  ...STORE_PROFILE_FIELDS,
   commissionPct: z.number().min(0).max(100).optional(),
-  opensAt: time.nullable().default(null),
-  closesAt: time.nullable().default(null),
   sortOrder: z.number().int().min(0).max(10_000).default(0),
   /** Its new products wait for Cleany's review before they show */
   reviewProducts: z.boolean().default(false),
@@ -159,12 +145,7 @@ const createBody = z.object({
 });
 const patchBody = z.object({ companyId: z.string().uuid(), ...fields }).partial().extend(statusFields);
 
-function check(v: { etaMin?: number | null; etaMax?: number | null; opensAt?: string | null; closesAt?: string | null }) {
-  if ((v.etaMin === null) !== (v.etaMax === null)) throw new AppError("VALIDATION_ERROR", "etaMax: Give both delivery times, or neither");
-  if (v.etaMin != null && v.etaMax != null && v.etaMax < v.etaMin) throw new AppError("VALIDATION_ERROR", "etaMax: At least the shortest time");
-  if ((v.opensAt === null) !== (v.closesAt === null)) throw new AppError("VALIDATION_ERROR", "closesAt: Give both hours, or neither (all day)");
-  if (v.opensAt && v.opensAt === v.closesAt) throw new AppError("VALIDATION_ERROR", "closesAt: Different from the opening time");
-}
+const check = checkStoreTimes;
 
 /** A partner company that can run a shop (COMPANY_NOT_FOUND otherwise); its commission is the shop's first one */
 async function partnerCompany(id: string) {

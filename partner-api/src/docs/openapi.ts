@@ -14,7 +14,11 @@ import {
   siteVisitBody,
   unableBody,
 } from "@cleany/server/orders";
-import { memberCreateBody, memberUpdateBody, staffLoginBody as teamLoginBody } from "@cleany/server/team";
+import { driverBody, memberCreateBody, memberUpdateBody, staffLoginBody as teamLoginBody } from "@cleany/server/team";
+import { shopSettingsBody, storeProfileBody } from "@cleany/server/shop-profile";
+import { COMPANY_ROLES } from "@cleany/rules/statuses";
+import { roleCan, ROLE_TEXT } from "@cleany/rules/company-roles";
+import { areasOf } from "@/middleware/areas";
 import { workHoursBody } from "@cleany/server/work-hours";
 import { branchCreateBody, branchPatchBody, categoryCreateBody, categoryOrderBody, categoryPatchBody, subcategoryCreateBody, subcategoryPatchBody } from "@cleany/server/mart";
 import { APP_NAME } from "@/config/brand";
@@ -24,7 +28,7 @@ import { replyBody } from "@/modules/partner/reviews";
 import { assignBody as shopAssignBody, rejectBody as shopRejectBody } from "@/modules/shop/orders";
 import { createBody as productCreateBody, patchBody as productPatchBody, stockBody as productStockBody } from "@/modules/shop/products";
 import { failedBody, positionBody } from "@/modules/staff/deliveries";
-import { issueBody, loginBody as staffLoginBody, passwordBody as staffPasswordBody, refreshBody as staffRefreshBody } from "@/modules/staff/staff";
+import { availabilityBody, issueBody, joinBody, loginBody as staffLoginBody, passwordBody as staffPasswordBody, refreshBody as staffRefreshBody } from "@/modules/staff/staff";
 
 /** The bodies whose schema is the server's own rules (every limit: maxLength, minimum, maximum, patterns) */
 const RULES: Record<string, ZodTypeAny> = {
@@ -70,6 +74,11 @@ const RULES: Record<string, ZodTypeAny> = {
   "post /api/v1/shop/products": productCreateBody,
   "patch /api/v1/shop/products/{id}": productPatchBody,
   "post /api/v1/shop/products/{id}/stock": productStockBody,
+  "patch /api/v1/team/{id}/driver": driverBody,
+  "post /api/v1/staff/auth/join": joinBody,
+  "post /api/v1/staff/availability": availabilityBody,
+  "patch /api/v1/shop/stores/{key}": storeProfileBody,
+  "put /api/v1/shop/settings": shopSettingsBody,
 };
 
 type Method = "get" | "post" | "put" | "patch" | "delete";
@@ -209,7 +218,18 @@ const TOKENS_EXAMPLE = {
 };
 
 const ME_EXAMPLE = {
-  user: { id: "…", email: "ops@sidra.qa", name: "Hamad Al Kuwari", nameAr: "حمد الكواري", phone: "+97455120001", role: "owner", lang: "en" },
+  user: {
+    id: "…",
+    email: "ops@sidra.qa",
+    name: "Hamad Al Kuwari",
+    nameAr: "حمد الكواري",
+    phone: "+97455120001",
+    role: "owner",
+    roleName: { en: "Owner", ar: "مالك" },
+    branches: [],
+    can: { bookings: true, team: true, teamEdit: true, drivers: true, shopView: true, shopOrders: true, catalogue: true, stock: true, shopSettings: true, walletView: true, money: true, reports: true, company: true, logins: true },
+    lang: "en",
+  },
   company: {
     id: "…",
     kind: "partner",
@@ -785,7 +805,7 @@ const ROUTES: RouteDoc[] = [
     method: "post",
     path: "/api/v1/wallets/move",
     tag: "Wallets",
-    access: "owner",
+    access: "signedIn",
     summary: "Move money between the main wallet and a category (or between two categories)",
     body: { from: "main", to: "office_cleaning", amount: 25, note: "Opening office cleaning" },
     description: "Two rows in the ledger (out of one wallet, into the other) with the same move id. Only the money already in the wallet can move (bank transfers waiting for Cleany can't).",
@@ -987,7 +1007,7 @@ const ROUTES: RouteDoc[] = [
     method: "post",
     path: "/api/v1/wallets/transfers",
     tag: "Wallets",
-    access: "owner",
+    access: "signedIn",
     status: 201,
     summary: "Send a bank transfer: it waits until Cleany confirms it against the bank account",
     multipart: { amount: "QAR, at least the smallest amount", reference: "the bank's reference (or the slip)", note: "optional", slip: "a photo or PDF of the transfer (or the reference)" },
@@ -1007,7 +1027,15 @@ const ROUTES: RouteDoc[] = [
     tag: "Users",
     access: "owner",
     summary: "The company's logins",
-    example: { users: [{ id: "…", email: "desk@sidra.qa", name: "Reem Haddad", role: "manager", status: "active", lastActiveAt: "…", invitedBy: "Hamad Al Kuwari", you: false }] },
+    description:
+      "`role` (Mart step 5): owner (everything) · manager (everything but the wallet's money and the logins) · branch_manager (the shop orders, stock and drivers of its `branches`) · " +
+      "products (products, categories and stock) · orders (the shop orders and their drivers: every branch, or its `branches`) · accounts (the wallet and reports). `roleName`: its name in both languages.",
+    example: {
+      users: [
+        { id: "…", email: "desk@sidra.qa", name: "Reem Haddad", role: "manager", roleName: { en: "Manager", ar: "مدير" }, branches: [], status: "active", lastActiveAt: "…", invitedBy: "Hamad Al Kuwari", you: false },
+        { id: "…", email: "sadd@sidra.qa", name: "Ali Hassan", role: "branch_manager", roleName: { en: "Branch manager", ar: "مدير فرع" }, branches: [{ id: "…", store: "sidra-mart", nameEn: "Al Sadd", nameAr: "السد" }], status: "active", lastActiveAt: "…", invitedBy: "Hamad Al Kuwari", you: false },
+      ],
+    },
   },
   {
     method: "post",
@@ -1015,22 +1043,34 @@ const ROUTES: RouteDoc[] = [
     tag: "Users",
     access: "owner",
     status: 201,
-    summary: "Invite a colleague by email, as owner or manager (the link works 7 days, once)",
-    body: { email: "desk@company.qa", name: "Reem Haddad", role: "manager" },
-    example: { user: { id: "…", email: "desk@company.qa", status: "invited" } },
-    errors: [["EMAIL_TAKEN", "This email already has a company login"]],
+    summary: "Invite a colleague by email, with a role (the link works 7 days, once)",
+    description:
+      "`role`: owner · manager · branch_manager · products · orders · accounts (GET /users says what each does). `branches`: the shop's branches a branch manager covers (one at least) or an orders login " +
+      "keeps to (none: every branch); left out for the other roles. The shop's roles need a company that runs a shop.",
+    body: { email: "sadd@company.qa", name: "Ali Hassan", role: "branch_manager", branches: ["…"] },
+    example: { user: { id: "…", email: "sadd@company.qa", role: "branch_manager", branches: [{ id: "…", store: "sidra-mart", nameEn: "Al Sadd", nameAr: "السد" }], status: "invited" } },
+    errors: [
+      ["EMAIL_TAKEN", "This email already has a company login"],
+      ["NO_SHOP", "A shop's role for a company without a shop"],
+      ["BRANCHES_REQUIRED", "A branch manager without a branch"],
+      ["BRANCH_NOT_FOUND", "A branch that isn't the company's"],
+    ],
   },
   {
     method: "patch",
     path: "/api/v1/users/{id}",
     tag: "Users",
     access: "owner",
-    summary: "Change a colleague's role, or suspend / reactivate them (suspending signs them out)",
-    body: { role: "owner", status: "active" },
+    summary: "Change a colleague's role or branches, or suspend / reactivate them (suspending signs them out)",
+    description: "A new role keeps the `branches` given, or the ones it had when the new role has branches (a branch manager, an orders login).",
+    body: { role: "branch_manager", branches: ["…"], status: "active" },
     example: { user: "…" },
     errors: [
       ["NOT_YOURSELF", "Your own login"],
       ["LAST_OWNER", "The company would have no active owner"],
+      ["NO_SHOP", "A shop's role for a company without a shop"],
+      ["BRANCHES_REQUIRED", "A branch manager without a branch"],
+      ["BRANCH_NOT_FOUND", "A branch that isn't the company's"],
     ],
   },
   { method: "delete", path: "/api/v1/users/{id}", tag: "Users", access: "owner", summary: "Remove a colleague's login (or withdraw an invitation)", example: { id: "…" }, errors: [["LAST_OWNER", "The company would have no active owner"]] },
@@ -1066,10 +1106,10 @@ const ROUTES: RouteDoc[] = [
     tag: "Team & schedule",
     access: "signedIn",
     summary: "The company's team (not the removed), the services they can be trained for (its categories'; Cleany's: all), and the services it sells that nobody active is trained for",
-    description: "Each member's `jobsToday`: their jobs and site visits today (Qatar), done or still to come. `jobTitleAr`: the job title in Arabic (empty: show `jobTitle`). `login`: the Team app sign-in, `{ employeeId, enabled, lastLoginAt }`: `employeeId` is E and digits (E1001), given by POST /team/{id}/login and kept for the member; null until a sign-in is turned on. **Search and pages** (a big team): `q` (a name in English or Arabic, the employee ID, phone or job title; spaces ignored), `page`, `pageSize` (1–200); without `pageSize` the whole team. `total`, `pages`: the matches. `uncovered` always counts the whole team.",
+    description: "Each member's `jobsToday`: their jobs and site visits today (Qatar), done or still to come. `jobTitleAr`: the job title in Arabic (empty: show `jobTitle`). `login`: the Team app sign-in, `{ employeeId, enabled, lastLoginAt }`: `employeeId` is E and digits (E1001), given by POST /team/{id}/login (or an invitation) and kept for the member; null until then. `invite` (Mart step 5): the last Team app invitation, `{ status: waiting · used · expired, sentAt, expiresAt, usedAt }`, or null. `driver` (Mart step 5): `{ isDriver, vehicle (car · van · motorbike · bicycle), plate, licenceNo, licenceExpiry, licence (valid · expiring: within 30 days · expired · null: not given), branches (the branches it delivers from; none: every one), available (its switch in the Team app), availableAt }`. **Search and pages** (a big team): `q` (a name in English or Arabic, the employee ID, phone or job title; spaces ignored), `page`, `pageSize` (1–200); without `pageSize` the whole team. `total`, `pages`: the matches. `uncovered` always counts the whole team.",
     query: ["q", "page", "pageSize"],
     example: {
-      members: [{ id: "…", name: "Maria Santos", nameAr: "ماريا سانتوس", phone: "+97455121001", jobTitle: "Team leader", skills: ["res_regular", "deep_home"], shift: { days: ["sat", "sun", "mon", "tue", "wed", "thu"], from: "08:00", to: "17:00", hours: { thu: { from: "08:00", to: "13:00" } }, dates: { "2026-11-20": { from: "14:00", to: "19:00" } } }, daysOff: ["2026-12-01"], status: "active", notes: "", jobsToday: 2 }],
+      members: [{ id: "…", name: "Maria Santos", nameAr: "ماريا سانتوس", phone: "+97455121001", jobTitle: "Team leader", skills: ["res_regular", "deep_home"], shift: { days: ["sat", "sun", "mon", "tue", "wed", "thu"], from: "08:00", to: "17:00", hours: { thu: { from: "08:00", to: "13:00" } }, dates: { "2026-11-20": { from: "14:00", to: "19:00" } } }, daysOff: ["2026-12-01"], status: "active", notes: "", login: { employeeId: "E1001", enabled: true, lastLoginAt: "…" }, invite: { status: "used", sentAt: "…", expiresAt: "…", usedAt: "…" }, driver: { isDriver: true, vehicle: "car", plate: "123456", licenceNo: "QL-29801", licenceExpiry: "2028-03-31", licence: "valid", branches: [], available: true, availableAt: null }, jobsToday: 2 }],
       services: [{ key: "res_regular", categoryKey: "residential_cleaning", nameEn: "Regular home cleaning", nameAr: "…", categoryEn: "Residential Cleaning", categoryAr: "…" }],
       days: ["sat", "sun", "mon", "tue", "wed", "thu", "fri"],
       uncovered: [{ key: "deep_upholstery", nameEn: "Sofas, carpets and mattresses" }],
@@ -1338,10 +1378,16 @@ const ROUTES: RouteDoc[] = [
   // ---------------------------------------------------------------- the Team app's employee sign-in
   {"method":"post","path":"/api/v1/team/{id}/login","tag":"Team & schedule","access":"signedIn","summary":"Turn on a member's Team app sign-in: an employee ID (E1001…, kept) and a password (given, or made up and answered once)","description":"A new password signs the member out of the app.","body":{"password":"Team-pass-123"},"example":{"employeeId":"E1001","enabled":true,"password":null},"errors":[["STAFF_NOT_FOUND","Not this company's"]]},
   {"method":"delete","path":"/api/v1/team/{id}/login","tag":"Team & schedule","access":"signedIn","summary":"Turn off a member's Team app sign-in (signed out at once; the employee ID is kept)","example":{"employeeId":"E1001","enabled":false,"password":null},"errors":[["STAFF_NOT_FOUND","Not this company's"]]},
+  {"method":"post","path":"/api/v1/team/{id}/invite","tag":"Team & schedule","access":"signedIn","summary":"Invite a member to the Team app: a link (or its code) to send them by WhatsApp or SMS; they choose their own password with it","description":"Mart step 5. The link opens the dashboard's join page (`link.en` / `link.ar`); the code (ABCD-EF23) can be typed in the Team app instead (POST /staff/auth/join). It works 7 days, once. The member's employee ID is given now if it wasn't. A new invitation ends the last one; so do setting a password here (POST /team/{id}/login), turning the sign-in off and removing the member. `message`: ready to send, in each language (the dashboard opens WhatsApp with it).","example":{"employeeId":"E1007","code":"K7PM-4RXT","expiresAt":"2026-11-30T09:00:00.000Z","link":{"en":"https://admin.cleany.qa/en/company/join?code=K7PM-4RXT","ar":"https://admin.cleany.qa/ar/company/join?code=K7PM-4RXT"},"message":{"en":"Hello Rashid, Sidra Cleaning has added you to the Cleany Team app. Choose your password here: https://admin.cleany.qa/en/company/join?code=K7PM-4RXT\nOr enter the code K7PM-4RXT in the Team app.\nYour employee ID: E1007. The invitation works for 7 days.","ar":"…"}},"errors":[["STAFF_NOT_FOUND","Not this company's"],["STAFF_INACTIVE","The member is inactive: make them active first"]]},
+  {"method":"delete","path":"/api/v1/team/{id}/invite","tag":"Team & schedule","access":"signedIn","summary":"Withdraw the member's waiting invitation (its link stops working)","example":{"ok":true,"cancelled":true},"errors":[["STAFF_NOT_FOUND","Not this company's"]]},
+  {"method":"patch","path":"/api/v1/team/{id}/driver","tag":"Team & schedule","access":"signedIn","summary":"A member's driver details (Mart step 5): a driver of the shop, in what, its plate and licence, the branches it delivers from, available now","description":"Any of the fields. `branches`: the company's shops' branches (none: every branch). A driver comes first when giving a shop order to someone (GET /shop/orders/{id}/candidates). A **branch manager** keeps its own drivers' details (a driver of one of its branches, or of every branch): the vehicle, plate, licence and availability; who drives, and for which branch, is the owner's or a manager's call (NOT_ALLOWED). Answers the member (its `driver`).","body":{"isDriver":true,"vehicle":"car","plate":"123456","licenceNo":"QL-29801","licenceExpiry":"2028-03-31","branches":["…"],"available":true},"example":"the member, as in GET /team","errors":[["STAFF_NOT_FOUND","Not this company's"],["BRANCH_NOT_FOUND","A branch that isn't the company's"],["BRANCH_NOT_YOURS","A branch manager: a driver of other branches only"]]},
   {"method":"post","path":"/api/v1/staff/auth/login","tag":"Team app: employees","access":"public","summary":"A team member signs in with the employee ID and password their company set","body":{"employeeId":"E1001","password":"Team-pass-123"},"example":{"accessToken":"…","expiresIn":900,"refreshToken":"…","refreshExpiresAt":"2026-12-11T10:00:00.000Z","staff":{"id":"…","employeeId":"E1001","name":"Grace Wanjiru","company":{"nameEn":"Sidra Cleaning"}}},"errors":[["WRONG_EMPLOYEE_LOGIN","Wrong employee ID or password"],["STAFF_LOGIN_OFF","The company turned the sign-in off, or the member is inactive"],["TOO_MANY_ATTEMPTS","Too many tries: wait 15 minutes"]]},
+  {"method":"get","path":"/api/v1/staff/auth/join","tag":"Team app: employees","access":"public","summary":"An invitation by its code (Mart step 5): who it's for, from which company","description":"`code`: as sent (ABCD-EF23; spaces, dashes and small letters are fine). The dashboard's join page and the Team app show it before the member chooses a password.","query":["code"],"example":{"employeeId":"E1007","name":"Rashid","nameAr":"راشد","company":{"nameEn":"Sidra Cleaning","nameAr":"سدرة"},"expiresAt":"2026-11-30T09:00:00.000Z"},"errors":[["INVITE_INVALID","Wrong, used, expired or withdrawn: the company sends a new one"],["TOO_MANY_ATTEMPTS","Too many tries: wait 15 minutes"]]},
+  {"method":"post","path":"/api/v1/staff/auth/join","tag":"Team app: employees","access":"public","summary":"Join with an invitation: the member chooses their password, their sign-in is turned on, and (the Team app) they're signed in","description":"Answers as POST /staff/auth/login (tokens and `staff`) with `employeeId` and `signedIn: true`; with `signIn: false` (the dashboard's join page) only `{ employeeId, signedIn: false }`: the member then signs in to the Team app with the employee ID and that password. The invitation is used (once).","body":{"code":"K7PM-4RXT","password":"Team-pass-123","signIn":true},"example":{"accessToken":"…","expiresIn":900,"refreshToken":"…","refreshExpiresAt":"…","employeeId":"E1007","signedIn":true,"staff":"as GET /staff/me"},"errors":[["INVITE_INVALID","Wrong, used, expired or withdrawn"],["WEAK_PASSWORD","8–200 characters with a letter and a number"],["COMPANY_DECLINED","The company can't use Cleany now"],["TOO_MANY_ATTEMPTS","Too many tries: wait 15 minutes"]]},
   {"method":"post","path":"/api/v1/staff/auth/refresh","tag":"Team app: employees","access":"public","summary":"New tokens for the refresh token (replaced each time; reusing an old one ends the sign-in: 401 SESSION_ENDED)","body":{"refreshToken":"…"}},
   {"method":"post","path":"/api/v1/staff/auth/logout","tag":"Team app: employees","access":"staff","summary":"Sign out (this sign-in)"},
-  {"method":"get","path":"/api/v1/staff/me","tag":"Team app: employees","access":"staff","summary":"The signed-in member and their company","example":{"id":"…","employeeId":"E1001","name":"Grace Wanjiru","nameAr":"غريس وانجيرو","jobTitle":"Cleaner","jobTitleAr":"عاملة نظافة","phone":null,"lang":"en","company":{"id":"…","nameEn":"Sidra Cleaning","nameAr":"سدرة","kind":"partner"}}},
+  {"method":"get","path":"/api/v1/staff/me","tag":"Team app: employees","access":"staff","summary":"The signed-in member and their company","example":{"id":"…","employeeId":"E1001","name":"Grace Wanjiru","nameAr":"غريس وانجيرو","jobTitle":"Cleaner","jobTitleAr":"عاملة نظافة","phone":null,"lang":"en","company":{"id":"…","nameEn":"Sidra Cleaning","nameAr":"سدرة","kind":"partner"},"driver":{"isDriver":true,"vehicle":"car","plate":"123456","licenceNo":"QL-29801","licenceExpiry":"2028-03-31","licence":"valid","branches":[],"available":true,"availableAt":null}},"description":"`driver` (Mart step 5): the member's driver details when the company made them a driver (null otherwise); `available` is their switch (POST /staff/availability)."},
+  {"method":"post","path":"/api/v1/staff/availability","tag":"Team app: employees","access":"staff","summary":"A driver's switch (Mart step 5): can take deliveries now, or not","description":"The shop sees it when giving an order to someone (its drivers available now come first). Answers the member as GET /staff/me.","body":{"available":false},"example":"the member, as GET /staff/me","errors":[["NOT_A_DRIVER","The company hasn't made them a driver"]]},
   {"method":"put","path":"/api/v1/staff/me/password","tag":"Team app: employees","access":"staff","summary":"Change the member's own password (their other sign-ins end)","body":{"currentPassword":"Team-pass-123","newPassword":"New-pass-456"},"errors":[["WRONG_PASSWORD","The current password isn't right"],["WEAK_PASSWORD","8–200 characters with a letter and a number"]]},
   {"method":"get","path":"/api/v1/staff/schedule","tag":"Team app: employees","access":"staff","summary":"The member's own days: shift (or off) and their jobs and site visits, in order","description":"Query: `from` (YYYY-MM-DD, default today in Qatar), `days` (1–31, default 7).","query":["from","days"],"example":{"from":"2026-11-12","today":"2026-11-12","open":[],"days":[{"day":"2026-11-12","shift":{"from":"08:00","to":"17:00"},"items":[{"kind":"job","bookingId":"…","ref":"CLN-40012","status":"assigned","start":"…","end":"…"}]}]}},
   {"method":"get","path":"/api/v1/staff/jobs/{id}","tag":"Team app: employees","access":"staff","summary":"One of the member's jobs (the booking id): the visit, customer, address, services, payment, the customer's photos and videos, and the steps open to them","description":"`role`: `work` (assigned to the job) or `site_visit` (the inspection before a quotation). No order fee, no customer email and no internal timeline. `order.answers`: the booking form's answers; `files`: the customer's photos and videos (GET each `url` with the member's token). `can.start` is true from `assigned`: On the way and Arrived are optional. A site visit (`role: site_visit`): `can.inspect`, then `can.sendFinal` (the final quotation, with `quoteRules` for its preview). `shopOrders`: Cleany Shop orders the customer asked to come with this visit (Cleany's own visits): bring them and hand them over with GET /staff/deliveries/{id} and its steps (`can` once Cleany's company accepted them). Another job answers ORDER_NOT_FOUND.","example":JOB_EXAMPLE,"errors":[["ORDER_NOT_FOUND","Not one of the member's jobs"]]},
@@ -1362,6 +1408,14 @@ const ROUTES: RouteDoc[] = [
   {"method":"post","path":"/api/v1/staff/jobs/{id}/issue","tag":"Team app: employees","access":"staff","summary":"Report an issue to the office (the order's timeline and the company's bell)","body":{"note":"The customer isn't home"},"example":{"ok":true}},
   // ---------------------------------------------------------------- a partner shop's products and stock (the company dashboard → Shop, C170)
   {"method":"get","path":"/api/v1/shop/stores","tag":"Shop: Cleany Mart","access":"shop","summary":"The company's shops and where each stands: setup · active · suspended · closed","description":"Cleany makes a shop active (in the customer app) once nothing is `missing` from `readiness`: company (onboarded and active), branch (one on), products (one on, in stock), logo. `live`: in the app now. Suspended or closed: out of the app, no new orders, the open ones go on (`statusReason`: why). Each change comes to the bell (kind `shop_status`).","example":[{"key":"sidra-mart","nameEn":"Sidra Mart","nameAr":"سدرة مارت","status":"setup","statusReason":null,"statusAt":"…","live":false,"readiness":{"ready":false,"missing":["branch","logo"],"checks":{"company":true,"branch":false,"products":true,"logo":false}},"branches":0,"products":5}]},
+  {"method":"get","path":"/api/v1/shop/stores/{key}","tag":"Shop: Cleany Mart","access":"shop","summary":"A shop's profile as its company edits it (Mart step 5): what the app shows of it","description":"`commissionPct`: Cleany's fee on its products (Cleany's team sets it, with its place in the list, the review of its products, big brand and its status).","example":{"key":"sidra-mart","nameEn":"Sidra Mart","nameAr":"سدرة مارت","taglineEn":"Cleaning supplies, delivered fast","taglineAr":"مستلزمات التنظيف بتوصيل سريع","promoEn":"Up to 20% off","promoAr":"خصم حتى 20%","tagsEn":["Cleaning","Fast"],"tagsAr":["تنظيف","سريع"],"etaMin":30,"etaMax":60,"minOrder":20,"opensAt":"07:00","closesAt":"23:00","commissionPct":12,"status":"active","live":true,"logo":{"small":"…","medium":"…","large":"…"},"cover":null,"updatedAt":"…"},"errors":[["STORE_NOT_FOUND","Not one of the company's shops"]]},
+  {"method":"patch","path":"/api/v1/shop/stores/{key}","tag":"Shop: Cleany Mart","access":"shop","summary":"Change the shop's profile: the app shows it at once","description":"Any of: the names, taglines, promo line, tags (up to 8, each up to 24 characters), the delivery time in minutes (`etaMin` and `etaMax`: both or neither), the smallest order, the hours (`opensAt` and `closesAt`: both or neither: all day). Answers the profile.","body":{"promoEn":"20% off this week","promoAr":"خصم 20% هذا الأسبوع","etaMin":30,"etaMax":45},"example":"the profile, as GET","errors":[["STORE_NOT_FOUND","Not one of the company's shops"]]},
+  {"method":"post","path":"/api/v1/shop/stores/{key}/logo","tag":"Shop: Cleany Mart","access":"shop","summary":"The shop's logo (replaces the last; a logo is needed before Cleany can make a shop active)","multipart":{"file":"JPG, PNG or WebP, up to 10 MB (square)"},"example":"the profile","errors":[["STORE_NOT_FOUND","Not one of the company's shops"]]},
+  {"method":"delete","path":"/api/v1/shop/stores/{key}/logo","tag":"Shop: Cleany Mart","access":"shop","summary":"Remove the shop's logo","example":"the profile","errors":[["PICTURE_NOT_FOUND","There's no logo"]]},
+  {"method":"post","path":"/api/v1/shop/stores/{key}/cover","tag":"Shop: Cleany Mart","access":"shop","summary":"The shop's cover: the wide picture at the top of its page in the app (replaces the last)","multipart":{"file":"JPG, PNG or WebP, up to 10 MB (wide, e.g. 1200 × 400)"},"example":"the profile","errors":[["STORE_NOT_FOUND","Not one of the company's shops"]]},
+  {"method":"delete","path":"/api/v1/shop/stores/{key}/cover","tag":"Shop: Cleany Mart","access":"shop","summary":"Remove the shop's cover","example":"the profile","errors":[["PICTURE_NOT_FOUND","There's no cover"]]},
+  {"method":"get","path":"/api/v1/shop/settings","tag":"Shop: Cleany Mart","access":"shop","summary":"The shop's delivery settings (Mart step 5), with the next 7 days' windows","description":"`store`: one of the company's shops (none: its first). `fee` (QAR) covers `feeBaseKm` from the branch, each km more adds `feePerKm`; `deliverNow`: it delivers now too; free from `freeOver` (or `freeAll`); `standardDays`: \"free in N days\"; `maxPerProduct`: the most of one product in an order; `capacity`: orders per window (0: no limit); `closedDays`: days without delivery.","query":["store"],"example":{"store":"sidra-mart","settings":{"fee":10,"feeBaseKm":3,"feePerKm":0,"deliverNow":true,"freeOver":150,"freeAll":false,"standardDays":2,"maxPerProduct":10,"capacity":20,"closedDays":["2026-12-18"]},"slots":"the delivery windows","days":"the next 7 days: each window open or why not, with its orders","updatedAt":"…"},"errors":[["STORE_NOT_FOUND","Not one of the company's shops"]]},
+  {"method":"put","path":"/api/v1/shop/settings","tag":"Shop: Cleany Mart","access":"shop","summary":"Save the shop's delivery settings: new orders follow at once (the ones placed keep theirs)","description":"All the fields (as GET answers them); past closed days drop off. Answers as GET.","query":["store"],"body":{"fee":10,"feeBaseKm":3,"feePerKm":0,"deliverNow":true,"freeOver":150,"freeAll":false,"standardDays":2,"maxPerProduct":10,"capacity":20,"closedDays":["2026-12-18"]},"example":"as GET","errors":[["STORE_NOT_FOUND","Not one of the company's shops"]]},
   {"method":"get","path":"/api/v1/shop/areas","tag":"Shop: Cleany Mart","access":"shop","summary":"The areas Cleany serves (a branch's area and delivery zones)","example":[{"key":"al_sadd","nameEn":"Al Sadd","nameAr":"السد"}]},
   {"method":"get","path":"/api/v1/shop/branches","tag":"Shop: Cleany Mart","access":"shop","summary":"A shop's branches, the main one first","description":"`store`: one of the company's shops (none: its first). An order goes out from the first branch that's on (the main one, then in order) whose `zones` cover the address's area (no zones: every area); the order carries it (`branch`). A shop without branches delivers to every area. `prepMinutes`: to get an order ready. `radiusKm` (Mart step 3): the branch delivers within so many km of its map pin (null: no limit). An order goes out from the branch that delivers to the address (its zones and radius), is open, is nearest and has everything in stock.","query":["store"],"example":[{"id":"…","store":"sidra-mart","nameEn":"Al Sadd","nameAr":"السد","area":{"key":"al_sadd","nameEn":"Al Sadd","nameAr":"السد"},"address":"Al Sadd Street","location":{"lat":25.2849,"lng":51.4925},"phone":"+97444001234","zones":[],"radiusKm":15,"opensAt":"07:00","closesAt":"23:00","openNow":true,"prepMinutes":20,"main":true,"sortOrder":0,"active":true,"openOrders":0,"orders":12,"createdAt":"…","updatedAt":"…"}]},
   {"method":"post","path":"/api/v1/shop/branches","tag":"Shop: Cleany Mart","access":"shop","summary":"Add a branch (a shop's first one is its main one)","description":"`area`: the area it's in; `zones`: the areas it delivers to (keys from GET /shop/areas; empty: every area); `location`: its map pin, in Qatar; `phone`: +974 and 8 digits; `opensAt` / `closesAt`: both or neither (all day). `radiusKm` (Mart step 3): it delivers within so many km of its pin (0.5–100; needs `location`; null: no limit, its zones decide).","body":{"store":"sidra-mart","nameEn":"Al Sadd","nameAr":"السد","area":"al_sadd","address":"Al Sadd Street","location":{"lat":25.2849,"lng":51.4925},"phone":"+974 4400 1234","zones":[],"radiusKm":8,"opensAt":"07:00","closesAt":"23:00","prepMinutes":20},"example":{"id":"…","store":"sidra-mart","nameEn":"Al Sadd","nameAr":"السد","area":{"key":"al_sadd","nameEn":"Al Sadd","nameAr":"السد"},"address":"Al Sadd Street","location":{"lat":25.2849,"lng":51.4925},"phone":"+97444001234","zones":[],"radiusKm":8,"opensAt":"07:00","closesAt":"23:00","openNow":true,"prepMinutes":20,"main":true,"sortOrder":0,"active":true,"openOrders":0,"orders":12,"createdAt":"…","updatedAt":"…"},"errors":[["STORE_NOT_FOUND","Not one of the company's shops"],["AREA_NOT_FOUND","Not an area Cleany serves (`details.areas`)"],["VALIDATION_ERROR","A radius without the map pin (`location`)"]]},
@@ -1382,7 +1436,7 @@ const ROUTES: RouteDoc[] = [
   {"method":"get","path":"/api/v1/shop/products/{id}","tag":"Shop: products","access":"shop","summary":"One product with its last 30 stock changes (`moves`: an order, a cancelled order, a count, a delivery, damage, an import, a transfer from a removed branch; `by`: the login, or Cleany), its other sizes and packs (`variants`) and each branch's stock (`branches`)","example":{"id":"…","store":{"key":"lulu","nameEn":"Lulu Hypermarket","nameAr":"لولو"},"category":{"key":"kitchen_care","nameEn":"Kitchen Care","nameAr":"العناية بالمطبخ"},"subcategory":null,"nameEn":"Dishwashing Liquid, Lemon","nameAr":"سائل غسيل الأطباق، ليمون","sizeEn":"1.5 L","sizeAr":"1.5 لتر","price":11,"wasPrice":null,"stock":90,"lowStock":5,"stockState":"in","descEn":"…","descAr":"…","howEn":"","howAr":"","searchWords":"dish","bestSeller":true,"sortOrder":1,"active":true,"sold":12,"photo":{"small":"…","medium":"…","large":"…"},"gallery":[{"id":"…","small":"…","medium":"…","large":"…"}],"group":"…","sku":"LULU-DISH-15","barcode":"6281234567890","brandEn":"Fairy","brandAr":"فيري","unit":"bottle","warningEn":"Keep away from children.","warningAr":"يحفظ بعيدًا عن الأطفال.","sdsUrl":null,"maxPerOrder":null,"review":{"status":"approved","note":null},"cleanyHidden":{"hidden":false,"note":null},"createdAt":"…","updatedAt":"…","moves":[{"id":"…","change":24,"stockAfter":90,"reason":"received","order":null,"note":"Delivery from the warehouse","by":"Lulu Operations","branch":{"nameEn":"Al Sadd","nameAr":"السد"},"at":"…"}],"variants":[{"id":"…","nameEn":"Dishwashing Liquid, Lemon","sizeEn":"500 ml","sizeAr":"500 مل","price":5,"stock":40,"active":true}],"branches":[{"id":"…","nameEn":"Al Sadd","nameAr":"السد","main":true,"active":true,"stock":60},{"id":"…","nameEn":"Al Waab","nameAr":"الوعب","main":false,"active":true,"stock":30}]},"errors":[["PRODUCT_NOT_FOUND","Not one of the company's products"]]},
   {"method":"patch","path":"/api/v1/shop/products/{id}","tag":"Shop: products","access":"shop","summary":"Change a product (any field but its shop and the stock); a new price counts for new orders only","description":"`leaveGroup: true`: it isn't a size of the others any more. A product Cleany turned down goes back to Cleany's review once changed.","body":{"price":10,"wasPrice":11,"maxPerOrder":6},"example":{"id":"…","store":{"key":"lulu","nameEn":"Lulu Hypermarket","nameAr":"لولو"},"category":{"key":"kitchen_care","nameEn":"Kitchen Care","nameAr":"العناية بالمطبخ"},"subcategory":null,"nameEn":"Dishwashing Liquid, Lemon","nameAr":"سائل غسيل الأطباق، ليمون","sizeEn":"1.5 L","sizeAr":"1.5 لتر","price":11,"wasPrice":null,"stock":90,"lowStock":5,"stockState":"in","descEn":"…","descAr":"…","howEn":"","howAr":"","searchWords":"dish","bestSeller":true,"sortOrder":1,"active":true,"sold":12,"photo":{"small":"…","medium":"…","large":"…"},"gallery":[{"id":"…","small":"…","medium":"…","large":"…"}],"group":"…","sku":"LULU-DISH-15","barcode":"6281234567890","brandEn":"Fairy","brandAr":"فيري","unit":"bottle","warningEn":"Keep away from children.","warningAr":"يحفظ بعيدًا عن الأطفال.","sdsUrl":null,"maxPerOrder":null,"review":{"status":"approved","note":null},"cleanyHidden":{"hidden":false,"note":null},"createdAt":"…","updatedAt":"…","moves":[{"id":"…","change":24,"stockAfter":90,"reason":"received","order":null,"note":"Delivery from the warehouse","by":"Lulu Operations","branch":{"nameEn":"Al Sadd","nameAr":"السد"},"at":"…"}],"variants":[{"id":"…","nameEn":"Dishwashing Liquid, Lemon","sizeEn":"500 ml","sizeAr":"500 مل","price":5,"stock":40,"active":true}],"branches":[{"id":"…","nameEn":"Al Sadd","nameAr":"السد","main":true,"active":true,"stock":60},{"id":"…","nameEn":"Al Waab","nameAr":"الوعب","main":false,"active":true,"stock":30}]},"errors":[["PRODUCT_NOT_FOUND","Not one of the company's products"],["SHOP_CATEGORY_NOT_FOUND","No such category"],["SKU_TAKEN","Another product of the shop has this SKU"]]},
   {"method":"delete","path":"/api/v1/shop/products/{id}","tag":"Shop: products","access":"shop","summary":"Delete a product (gone from the app and the baskets; kept on past orders)","example":{"ok":true},"errors":[["PRODUCT_NOT_FOUND","Not one of the company's products"]]},
-  {"method":"post","path":"/api/v1/shop/products/{id}/stock","tag":"Shop: products","access":"shop","summary":"Change the stock: `count` (the number on the shelf now) · `received` (added) · `damaged` (taken out), with a note, in `branch` (a shop with branches; none: the main one)","description":"A shop with branches keeps each branch's stock (`branches` in the answer): the product's `stock` is their total, and an order goes out from a branch that has it all.","body":{"reason":"received","qty":24,"note":"Delivery from the warehouse","branch":"…"},"example":{"id":"…","store":{"key":"lulu","nameEn":"Lulu Hypermarket","nameAr":"لولو"},"category":{"key":"kitchen_care","nameEn":"Kitchen Care","nameAr":"العناية بالمطبخ"},"subcategory":null,"nameEn":"Dishwashing Liquid, Lemon","nameAr":"سائل غسيل الأطباق، ليمون","sizeEn":"1.5 L","sizeAr":"1.5 لتر","price":11,"wasPrice":null,"stock":90,"lowStock":5,"stockState":"in","descEn":"…","descAr":"…","howEn":"","howAr":"","searchWords":"dish","bestSeller":true,"sortOrder":1,"active":true,"sold":12,"photo":{"small":"…","medium":"…","large":"…"},"gallery":[{"id":"…","small":"…","medium":"…","large":"…"}],"group":"…","sku":"LULU-DISH-15","barcode":"6281234567890","brandEn":"Fairy","brandAr":"فيري","unit":"bottle","warningEn":"Keep away from children.","warningAr":"يحفظ بعيدًا عن الأطفال.","sdsUrl":null,"maxPerOrder":null,"review":{"status":"approved","note":null},"cleanyHidden":{"hidden":false,"note":null},"createdAt":"…","updatedAt":"…","moves":[{"id":"…","change":24,"stockAfter":90,"reason":"received","order":null,"note":"Delivery from the warehouse","by":"Lulu Operations","branch":{"nameEn":"Al Sadd","nameAr":"السد"},"at":"…"}],"variants":[{"id":"…","nameEn":"Dishwashing Liquid, Lemon","sizeEn":"500 ml","sizeAr":"500 مل","price":5,"stock":40,"active":true}],"branches":[{"id":"…","nameEn":"Al Sadd","nameAr":"السد","main":true,"active":true,"stock":60},{"id":"…","nameEn":"Al Waab","nameAr":"الوعب","main":false,"active":true,"stock":30}]},"errors":[["NO_CHANGE","Already that"],["OUT_OF_STOCK","Fewer in stock than taken out"],["BRANCH_NOT_FOUND","Not one of the shop's branches"],["PRODUCT_NOT_FOUND","Not one of the company's products"]]},
+  {"method":"post","path":"/api/v1/shop/products/{id}/stock","tag":"Shop: products","access":"shop","summary":"Change the stock: `count` (the number on the shelf now) · `received` (added) · `damaged` (taken out), with a note, in `branch` (a shop with branches; none: the main one)","description":"A shop with branches keeps each branch's stock (`branches` in the answer): the product's `stock` is their total, and an order goes out from a branch that has it all. A branch manager (Mart step 5) changes its own branches' stock only, naming the branch.","body":{"reason":"received","qty":24,"note":"Delivery from the warehouse","branch":"…"},"example":{"id":"…","store":{"key":"lulu","nameEn":"Lulu Hypermarket","nameAr":"لولو"},"category":{"key":"kitchen_care","nameEn":"Kitchen Care","nameAr":"العناية بالمطبخ"},"subcategory":null,"nameEn":"Dishwashing Liquid, Lemon","nameAr":"سائل غسيل الأطباق، ليمون","sizeEn":"1.5 L","sizeAr":"1.5 لتر","price":11,"wasPrice":null,"stock":90,"lowStock":5,"stockState":"in","descEn":"…","descAr":"…","howEn":"","howAr":"","searchWords":"dish","bestSeller":true,"sortOrder":1,"active":true,"sold":12,"photo":{"small":"…","medium":"…","large":"…"},"gallery":[{"id":"…","small":"…","medium":"…","large":"…"}],"group":"…","sku":"LULU-DISH-15","barcode":"6281234567890","brandEn":"Fairy","brandAr":"فيري","unit":"bottle","warningEn":"Keep away from children.","warningAr":"يحفظ بعيدًا عن الأطفال.","sdsUrl":null,"maxPerOrder":null,"review":{"status":"approved","note":null},"cleanyHidden":{"hidden":false,"note":null},"createdAt":"…","updatedAt":"…","moves":[{"id":"…","change":24,"stockAfter":90,"reason":"received","order":null,"note":"Delivery from the warehouse","by":"Lulu Operations","branch":{"nameEn":"Al Sadd","nameAr":"السد"},"at":"…"}],"variants":[{"id":"…","nameEn":"Dishwashing Liquid, Lemon","sizeEn":"500 ml","sizeAr":"500 مل","price":5,"stock":40,"active":true}],"branches":[{"id":"…","nameEn":"Al Sadd","nameAr":"السد","main":true,"active":true,"stock":60},{"id":"…","nameEn":"Al Waab","nameAr":"الوعب","main":false,"active":true,"stock":30}]},"errors":[["NO_CHANGE","Already that"],["OUT_OF_STOCK","Fewer in stock than taken out"],["BRANCH_NOT_FOUND","Not one of the shop's branches"],["PRODUCT_NOT_FOUND","Not one of the company's products"],["BRANCH_NOT_YOURS","A branch manager: name one of its own branches"]]},
   {"method":"post","path":"/api/v1/shop/products/{id}/photo","tag":"Shop: products","access":"shop","summary":"Upload the product's photo (live in the app at once; replaces the current one)","multipart":{"file":"A JPG, PNG or WebP picture, square, 10 MB at most"},"errors":[["FILE_TOO_LARGE","Over 10 MB"],["FILE_NOT_ALLOWED","Not a JPG, PNG or WebP picture"],["PRODUCT_NOT_FOUND","Not one of the company's products"]]},
   {"method":"delete","path":"/api/v1/shop/products/{id}/photo","tag":"Shop: products","access":"shop","summary":"Remove the product's photo","errors":[["PICTURE_NOT_FOUND","No photo"],["PRODUCT_NOT_FOUND","Not one of the company's products"]]},
   {"method":"post","path":"/api/v1/shop/products/{id}/gallery","tag":"Shop: products","access":"shop","summary":"Add one more photo (up to 5; the app shows them after its photo)","multipart":{"file":"A JPG, PNG or WebP picture, square, 10 MB at most"},"example":{"id":"…","store":{"key":"lulu","nameEn":"Lulu Hypermarket","nameAr":"لولو"},"category":{"key":"kitchen_care","nameEn":"Kitchen Care","nameAr":"العناية بالمطبخ"},"subcategory":null,"nameEn":"Dishwashing Liquid, Lemon","nameAr":"سائل غسيل الأطباق، ليمون","sizeEn":"1.5 L","sizeAr":"1.5 لتر","price":11,"wasPrice":null,"stock":90,"lowStock":5,"stockState":"in","descEn":"…","descAr":"…","howEn":"","howAr":"","searchWords":"dish","bestSeller":true,"sortOrder":1,"active":true,"sold":12,"photo":{"small":"…","medium":"…","large":"…"},"gallery":[{"id":"…","small":"…","medium":"…","large":"…"}],"group":"…","sku":"LULU-DISH-15","barcode":"6281234567890","brandEn":"Fairy","brandAr":"فيري","unit":"bottle","warningEn":"Keep away from children.","warningAr":"يحفظ بعيدًا عن الأطفال.","sdsUrl":null,"maxPerOrder":null,"review":{"status":"approved","note":null},"cleanyHidden":{"hidden":false,"note":null},"createdAt":"…","updatedAt":"…","moves":[{"id":"…","change":24,"stockAfter":90,"reason":"received","order":null,"note":"Delivery from the warehouse","by":"Lulu Operations","branch":{"nameEn":"Al Sadd","nameAr":"السد"},"at":"…"}],"variants":[{"id":"…","nameEn":"Dishwashing Liquid, Lemon","sizeEn":"500 ml","sizeAr":"500 مل","price":5,"stock":40,"active":true}],"branches":[{"id":"…","nameEn":"Al Sadd","nameAr":"السد","main":true,"active":true,"stock":60},{"id":"…","nameEn":"Al Waab","nameAr":"الوعب","main":false,"active":true,"stock":30}]},"errors":[["TOO_MANY_PHOTOS","It has 5 more photos already"],["FILE_TOO_LARGE","Over 10 MB"],["FILE_NOT_ALLOWED","Not a JPG, PNG or WebP picture"],["PRODUCT_NOT_FOUND","Not one of the company's products"]]},
@@ -1398,6 +1452,7 @@ const ROUTES: RouteDoc[] = [
     summary: "The company's shop orders: new (waiting to be accepted) · current (accepted, ready or on the way; inside it preparing, ready, out) · past (delivered or cancelled), with each tab's count",
     description:
       "The orders of the company's own shops only (GET /me → `company.stores`); each row's `store { id, nameEn, nameAr, logo }` says which shop the items come from. " +
+      "A login kept to some branches (a branch manager, an orders login with branches; Mart step 5) sees those branches' orders only: another's answers SHOP_ORDER_NOT_FOUND. " +
       "Query: `tab` (new, the default · current · past; Mart step 4, inside current: preparing (accepted) · ready (for pickup, a failed delivery back at the shop too) · out (picked up or on the way)), `q` (the reference, the customer's name or phone), `day` (the delivery day, YYYY-MM-DD), `store` (one of its shops), `branch`, `page`, `pageSize` (20, up to 50). " +
       "`stage` (Mart step 4): the finer step: new · accepted · ready · driver_assigned · picked_up · on_the_way · arrived · with_team · delivered · failed (back at the shop with no driver: give it to a driver again or reject it) · rejected · cancelled. `failed`: the last failed delivery (`{ at, reason, reasonText, note, count, byStaffId }`), or null. " +
       "New: the oldest first; current: the soonest delivery first; past: the latest first. `delivery.type`: `now` (Cleany Mart: as soon as possible, from the shop's nearest open " +
@@ -1463,11 +1518,11 @@ const ROUTES: RouteDoc[] = [
     summary: "Who can deliver it: the company's active team members, with hints for the delivery's day and time",
     description:
       "Anyone listed can be chosen. Hints: `onShift` (works that day during the window), `jobs` (their jobs and site visits during the window), `deliveries` (the deliveries " +
-      "they already have in the window), `appLogin` (can sign in to the Team app to see the delivery), `current` (delivering it now). `employeeId`: the Team app ID (E1001; null without a login), for the search. The ones on shift come first, then the least busy. " +
+      "they already have in the window), `appLogin` (can sign in to the Team app to see the delivery), `current` (delivering it now). `employeeId`: the Team app ID (E1001; null without a login), for the search. `driver` (Mart step 5): `{ isDriver, available (its switch in the Team app), servesBranch (delivers from the order's branch), vehicle, licence (valid · expiring · expired · null) }`. The shop's drivers available for that branch come first, then its other drivers, then the ones on shift, then the least busy. " +
       "`window.from` / `window.to`: when it goes out (a delivery now, Mart step 3: from now to the end of the arrival time it was given; `slot` null).",
     example: {
       window: { day: "2026-11-21", slot: "w14", label: { en: "Sat 21 Nov, 2 PM–6 PM", ar: "السبت 21 نوفمبر، 2 م–6 م" }, from: "2026-11-21T11:00:00.000Z", to: "2026-11-21T15:00:00.000Z" },
-      members: [{ id: "…", employeeId: "E1005", name: "Rashid", nameAr: "راشد", jobTitle: "Driver", phone: "+974 5550 1201", onShift: true, jobs: 0, deliveries: 2, appLogin: true, current: false }],
+      members: [{ id: "…", employeeId: "E1005", name: "Rashid", nameAr: "راشد", jobTitle: "Driver", phone: "+974 5550 1201", onShift: true, jobs: 0, deliveries: 2, appLogin: true, current: false, driver: { isDriver: true, available: true, servesBranch: true, vehicle: "motorbike", licence: "valid" } }],
     },
     errors: [["SHOP_ORDER_NOT_FOUND", "No such order"], ["VISIT_DELIVERY", "It comes with the customer's visit: the visit's team brings it"]],
   },
@@ -1515,7 +1570,8 @@ const ROUTES: RouteDoc[] = [
     summary: "A ticket for the live service (Socket.IO, Mart step 4): hear every change of the company's shops' orders, and where their drivers are",
     description:
       "Connect within 2 minutes: `io(url, { path, auth: { ticket } })` (socket.io-client 4). Events: `order { id, ref, status, at }` (a new order, a step, its driver: ask GET /shop/orders/{id} or the list again) and " +
-      "`position { staffId, lat, lng, heading, speedKmh, at, orders: [{ id, km, etaMin, eta }] }` (a driver with deliveries under way). Each reconnection needs a new ticket. LIVE_OFF: the live service isn't set up; ask the list every few seconds.",
+      "`position { staffId, lat, lng, heading, speedKmh, at, orders: [{ id, km, etaMin, eta }] }` (a driver with deliveries under way). Each reconnection needs a new ticket. LIVE_OFF: the live service isn't set up; ask the list every few seconds. " +
+      "A login kept to some branches (Mart step 5) hears those branches only (`rooms: [\"branch:…\"]`): their orders, and their drivers with those deliveries.",
     example: { url: "https://partner-api.cleany.qa", path: "/socket.io", ticket: "eyJ…", expiresIn: 120, rooms: ["company:…"], events: ["order", "position"] },
     errors: [["LIVE_OFF", "The live service isn't set up here"]],
   },
@@ -1685,26 +1741,47 @@ const ROUTES: RouteDoc[] = [
 
 const ERROR = { $ref: "#/components/schemas/Error" };
 const errorList = (list: [string, string][]) => list.map(([code, why]) => `- \`${code}\` — ${why}`).join("\n");
+/** Mart step 5: the roles that may make a company call (null: every login), from the areas the route wrapper checks */
+function rolesFor(r: RouteDoc) {
+  if (r.access !== "signedIn" && r.access !== "owner" && r.access !== "shop") return null;
+  const areas = areasOf(r.method.toUpperCase(), r.path);
+  if (!areas) return null;
+  return COMPANY_ROLES.filter((role) => areas.some((a) => roleCan(role, a)));
+}
+
 const ACCESS_TEXT: Record<Access, string> = {
   public: "No sign-in.",
   applicant: "The applicant token (POST /apply/verify): `Authorization: Bearer …`. No login.",
-  signedIn: "Any login of the company (owner or manager).",
+  signedIn: "A login of the company (some calls only for some roles: **Roles** below says which).",
   owner: "**The company's owner only** (a manager gets OWNER_ONLY).",
   staff: "A **team member** signed in to the Team app (the `accessToken` from POST /staff/auth/login). Company logins' tokens don't work here, nor this one elsewhere.",
-  shop: "A login (owner or manager) of a **company that runs a shop** on Cleany: Cleany's own company (Cleany's shop) or a partner shop's (C170, e.g. Lulu). Each sees only its own shops' orders (another's: SHOP_ORDER_NOT_FOUND); a company without a shop gets NO_SHOP.",
+  shop: "A login of a **company that runs a shop** on Cleany (**Roles** below says which roles): Cleany's own company (Cleany's shop) or a partner shop's (C170, e.g. Lulu). Each sees only its own shops' orders (another's: SHOP_ORDER_NOT_FOUND); a company without a shop gets NO_SHOP.",
 };
 
 function operation(r: RouteDoc) {
+  const roles = rolesFor(r);
+  const limited = roles && roles.length < COMPANY_ROLES.length;
   const usual: [string, string][] = [
     ["VALIDATION_ERROR", "A field is missing or invalid; `field` names it, `message` says why"],
     ...(r.access === "owner" ? ([["OWNER_ONLY", "Not the owner"]] as [string, string][]) : []),
+    ...(limited && r.access !== "owner" ? ([["NOT_ALLOWED", "The login's role doesn't do this (a GET answers 200 with it)"]] as [string, string][]) : []),
     ...(r.access === "shop" ? ([["NO_SHOP", "The company doesn't run a shop on Cleany"]] as [string, string][]) : []),
     ...(r.errors ?? []),
   ];
   return {
     tags: [r.tag],
     summary: r.summary,
-    description: [ACCESS_TEXT[r.access], r.description].filter(Boolean).join("\n\n"),
+    description: [
+      ACCESS_TEXT[r.access],
+      limited && r.access !== "owner"
+        ? `**Roles:** ${roles.map((x) => ROLE_TEXT[x].en.toLowerCase()).join(", ")} (others: NOT_ALLOWED).`
+        : r.access === "signedIn" || r.access === "shop"
+          ? "**Roles:** every login."
+          : null,
+      r.description,
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
     ...(r.access === "public" ? {} : { security: [{ bearerAuth: [] }] }),
     parameters: [
       ...[...r.path.matchAll(/\{(\w+)\}/g)].map((m) => ({ name: m[1], in: "path", required: true, schema: { type: "string" } })),

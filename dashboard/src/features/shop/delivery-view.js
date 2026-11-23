@@ -35,7 +35,6 @@ const SLOT_LABEL = { w10: "10–14", w14: "14–18", w18: "18–21" };
 export function DeliveryView() {
   const t = useTranslations("shop.delivery");
   const tc = useTranslations("common");
-  const format = useFormatter();
   const errorMessage = useErrorMessage();
   const queryClient = useQueryClient();
   const { can } = useAuth();
@@ -46,7 +45,7 @@ export function DeliveryView() {
   const stores = useQuery({ queryKey: ["shop", "stores"], queryFn: shopService.stores });
   const { data, isPending, isError, error, refetch } = useQuery({ queryKey: ["shop", "settings", store], queryFn: () => shopService.settings(store) });
   const shopPicker = (stores.data?.length ?? 0) > 1 && (
-    <Select aria-label={t("shop")} value={store} onChange={(e) => (setV(null), router.replace(e.target.value === "cleany" ? "/shop/delivery" : `/shop/delivery?store=${e.target.value}`))} className="w-56">
+    <Select aria-label={t("shop")} value={store} onChange={(e) => router.replace(e.target.value === "cleany" ? "/shop/delivery" : `/shop/delivery?store=${e.target.value}`)} className="w-56">
       {stores.data.map((x) => (
         <option key={x.key} value={x.key}>
           {locale === "ar" ? x.nameAr || x.nameEn : x.nameEn}
@@ -54,26 +53,8 @@ export function DeliveryView() {
       ))}
     </Select>
   );
-  const [v, setV] = useState(null);
-  const [closedDay, setClosedDay] = useState("");
-  useEffect(() => {
-    if (data) setV(Object.fromEntries(Object.entries(data.settings).map(([k, x]) => [k, typeof x === "number" ? String(x) : x])));
-  }, [data]);
   const save = useMutation({
-    mutationFn: () =>
-      shopService.saveSettings({
-        store,
-        fee: Number(v.fee),
-        feeBaseKm: Number(v.feeBaseKm) || 0,
-        feePerKm: Number(v.feePerKm) || 0,
-        deliverNow: v.deliverNow,
-        freeOver: Number(v.freeOver),
-        freeAll: v.freeAll,
-        standardDays: Number(v.standardDays),
-        maxPerProduct: Number(v.maxPerProduct),
-        capacity: Number(v.capacity) || 0,
-        closedDays: v.closedDays,
-      }),
+    mutationFn: (body) => shopService.saveSettings({ store, ...body }),
     onSuccess: (fresh) => {
       queryClient.setQueryData(["shop", "settings", store], fresh);
       toast.success(t("saved"));
@@ -81,7 +62,7 @@ export function DeliveryView() {
     onError: (err) => toast.error(errorMessage(err)),
   });
 
-  if (isPending || (!v && !isError))
+  if (isPending)
     return (
       <>
         <PageHeader title={t("title")} description={t("description")} actions={shopPicker} />
@@ -98,134 +79,12 @@ export function DeliveryView() {
       </>
     );
 
-  const set = (k) => (e) => setV((x) => ({ ...x, [k]: e.target.value }));
-  const changed = JSON.stringify(v) !== JSON.stringify(Object.fromEntries(Object.entries(data.settings).map(([k, x]) => [k, typeof x === "number" ? String(x) : x])));
-  const valid = ["fee", "freeOver", "maxPerProduct", "feeBaseKm", "feePerKm"].every((k) => v[k] !== "" && Number(v[k]) >= 0) && Number(v.maxPerProduct) >= 1 && Number(v.feeBaseKm) <= 100 && Number(v.feePerKm) <= 100;
-  const dayLabel = (day) => format.dateTime(new Date(`${day}T00:00:00Z`), { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
-
   return (
     <>
       <PageHeader title={t("title")} description={t("description")} actions={shopPicker} />
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_420px]">
         <div className="flex flex-col gap-4">
-          <Panel className="p-5">
-            <h2 className="text-ink text-[15px] font-semibold">{t("money")}</h2>
-            <fieldset disabled={!manage} className="mt-4 grid gap-3 sm:grid-cols-2">
-              <Field label={t("fee")} htmlFor="sd-fee">
-                <Input id="sd-fee" type="number" min="0" step="1" value={v.fee} onChange={set("fee")} />
-              </Field>
-              <Field label={t("freeOver")} htmlFor="sd-free" hint={t("freeOverHint")}>
-                <Input id="sd-free" type="number" min="0" step="1" value={v.freeOver} onChange={set("freeOver")} />
-              </Field>
-              <Field label={t("feeBaseKm")} htmlFor="sd-basekm" hint={t("feeBaseKmHint")}>
-                <Input id="sd-basekm" type="number" min="0" max="100" step="0.5" value={v.feeBaseKm} onChange={set("feeBaseKm")} />
-              </Field>
-              <Field label={t("feePerKm")} htmlFor="sd-perkm" hint={t("feePerKmHint")}>
-                <Input id="sd-perkm" type="number" min="0" max="100" step="0.5" value={v.feePerKm} onChange={set("feePerKm")} />
-              </Field>
-              <div className="flex items-center justify-between gap-3 sm:col-span-2">
-                <div>
-                  <p className="text-ink text-[13.5px]">{t("deliverNow")}</p>
-                  <p className="text-muted text-[12px]">{t("deliverNowText")}</p>
-                </div>
-                <Switch checked={v.deliverNow} onChange={(on) => setV((x) => ({ ...x, deliverNow: on }))} label={t("deliverNow")} disabled={!manage} />
-              </div>
-              <div className="flex items-center justify-between gap-3 sm:col-span-2">
-                <div>
-                  <p className="text-ink text-[13.5px]">{t("freeAll")}</p>
-                  <p className="text-muted text-[12px]">{t("freeAllText")}</p>
-                </div>
-                <Switch checked={v.freeAll} onChange={(on) => setV((x) => ({ ...x, freeAll: on }))} label={t("freeAll")} disabled={!manage} />
-              </div>
-              <Field label={t("standardDays")} htmlFor="sd-std" hint={t("standardHint")}>
-                <Select id="sd-std" value={v.standardDays} onChange={set("standardDays")}>
-                  {[1, 2, 3, 4, 5, 6, 7].map((d) => (
-                    <option key={d} value={String(d)}>
-                      {t("daysOn", { count: d })}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label={t("maxPerProduct")} htmlFor="sd-max">
-                <Input id="sd-max" type="number" min="1" max="99" step="1" value={v.maxPerProduct} onChange={set("maxPerProduct")} />
-              </Field>
-            </fieldset>
-          </Panel>
-
-          <Panel className="p-5">
-            <h2 className="text-ink text-[15px] font-semibold">{t("windows")}</h2>
-            <p className="text-muted text-[12.5px]">{t("windowsText")}</p>
-            <fieldset disabled={!manage} className="mt-4 grid gap-3 sm:grid-cols-2">
-              <Field label={t("capacity")} htmlFor="sd-cap" hint={t("capacityHint")}>
-                <Input id="sd-cap" type="number" min="0" step="1" value={v.capacity} onChange={set("capacity")} />
-              </Field>
-              <Field label={t("closedDays")} htmlFor="sd-closed" hint={t("closedHint")}>
-                <div className="flex gap-2">
-                  <Input id="sd-closed" type="date" value={closedDay} onChange={(e) => setClosedDay(e.target.value)} />
-                  <Button
-                    variant="secondary"
-                    disabled={!closedDay || v.closedDays.includes(closedDay)}
-                    onClick={() => (setV((x) => ({ ...x, closedDays: [...x.closedDays, closedDay].sort() })), setClosedDay(""))}
-                  >
-                    {t("addDay")}
-                  </Button>
-                </div>
-              </Field>
-            </fieldset>
-            {v.closedDays.length > 0 && (
-              <ul className="mt-3 flex flex-wrap gap-2">
-                {v.closedDays.map((d) => (
-                  <li key={d} className="bg-paper border-line flex items-center gap-1 rounded-full border py-0.5 ps-3 pe-1 text-[13px]">
-                    {dayLabel(d)}
-                    {manage && (
-                      <button type="button" aria-label={t("removeDay", { day: dayLabel(d) })} className="hover:bg-ink/5 rounded-full p-1" onClick={() => setV((x) => ({ ...x, closedDays: x.closedDays.filter((y) => y !== d) }))}>
-                        <X className="size-3.5" aria-hidden />
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-            <div className="mt-5 overflow-x-auto">
-              <table className="w-full text-[13px]">
-                <thead>
-                  <tr className="text-muted">
-                    <th className="py-1.5 text-start font-medium">{t("nextDays")}</th>
-                    {data.slots.map((s) => (
-                      <th key={s.id} className="py-1.5 text-center font-medium tabular-nums" dir="ltr">
-                        {SLOT_LABEL[s.id]}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.days.map((d) => (
-                    <tr key={d.day} className="border-line border-t">
-                      <td className="text-ink py-2">{dayLabel(d.day)}</td>
-                      {d.slots.map((s) => (
-                        <td key={s.id} className="py-2 text-center">
-                          <span className={cn("inline-flex min-w-16 justify-center rounded-full px-2 py-0.5 text-[12px]", s.open ? "bg-success-soft text-success" : "bg-ink/5 text-muted")}>
-                            {s.open ? t("orders", { count: s.orders }) : t(`why.${s.why}`)}
-                          </span>
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Panel>
-
-          {manage && (
-            <div className="border-line bg-paper/95 sticky bottom-0 z-10 flex justify-end gap-2 rounded-2xl border px-4 py-3 backdrop-blur">
-              <Button variant="secondary" disabled={!changed || save.isPending} onClick={() => setV(Object.fromEntries(Object.entries(data.settings).map(([k, x]) => [k, typeof x === "number" ? String(x) : x])))}>
-                {tc("cancel")}
-              </Button>
-              <Button disabled={!changed || !valid} loading={save.isPending} onClick={() => save.mutate()}>
-                {tc("save")}
-              </Button>
-            </div>
-          )}
+          <DeliverySettingsForm key={store} data={data} manage={manage} onSave={(body) => save.mutate(body)} saving={save.isPending} />
         </div>
         {store === "cleany" ? (
           <Drivers manage={manage} />
@@ -236,6 +95,162 @@ export function DeliveryView() {
           </Panel>
         )}
       </div>
+    </>
+  );
+}
+
+const asForm = (settings) => Object.fromEntries(Object.entries(settings).map(([k, x]) => [k, typeof x === "number" ? String(x) : x]));
+
+/**
+ * A shop's delivery settings (GET …/shop/settings: `data`): the fee (by distance), delivering now, free delivery, the
+ * most of one product; the windows' capacity and the days without delivery, with the next 7 days' windows. Cleany's
+ * team (Shop → Delivery) and, Mart step 5, the shop's own company (Shop → Delivery). `onSave(body)`: the settings to save.
+ */
+export function DeliverySettingsForm({ data, manage, onSave, saving, onCancel }) {
+  const t = useTranslations("shop.delivery");
+  const tc = useTranslations("common");
+  const format = useFormatter();
+  const [v, setV] = useState(() => asForm(data.settings));
+  const [closedDay, setClosedDay] = useState("");
+  useEffect(() => setV(asForm(data.settings)), [data]);
+  const set = (k) => (e) => setV((x) => ({ ...x, [k]: e.target.value }));
+  const changed = JSON.stringify(v) !== JSON.stringify(asForm(data.settings));
+  const valid = ["fee", "freeOver", "maxPerProduct", "feeBaseKm", "feePerKm"].every((k) => v[k] !== "" && Number(v[k]) >= 0) && Number(v.maxPerProduct) >= 1 && Number(v.feeBaseKm) <= 100 && Number(v.feePerKm) <= 100;
+  const dayLabel = (day) => format.dateTime(new Date(`${day}T00:00:00Z`), { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+  const submit = () =>
+    onSave({
+      fee: Number(v.fee),
+      feeBaseKm: Number(v.feeBaseKm) || 0,
+      feePerKm: Number(v.feePerKm) || 0,
+      deliverNow: v.deliverNow,
+      freeOver: Number(v.freeOver),
+      freeAll: v.freeAll,
+      standardDays: Number(v.standardDays),
+      maxPerProduct: Number(v.maxPerProduct),
+      capacity: Number(v.capacity) || 0,
+      closedDays: v.closedDays,
+    });
+
+  return (
+    <>
+      <Panel className="p-5">
+        <h2 className="text-ink text-[15px] font-semibold">{t("money")}</h2>
+        <fieldset disabled={!manage} className="mt-4 grid gap-3 sm:grid-cols-2">
+          <Field label={t("fee")} htmlFor="sd-fee">
+            <Input id="sd-fee" type="number" min="0" step="1" value={v.fee} onChange={set("fee")} />
+          </Field>
+          <Field label={t("freeOver")} htmlFor="sd-free" hint={t("freeOverHint")}>
+            <Input id="sd-free" type="number" min="0" step="1" value={v.freeOver} onChange={set("freeOver")} />
+          </Field>
+          <Field label={t("feeBaseKm")} htmlFor="sd-basekm" hint={t("feeBaseKmHint")}>
+            <Input id="sd-basekm" type="number" min="0" max="100" step="0.5" value={v.feeBaseKm} onChange={set("feeBaseKm")} />
+          </Field>
+          <Field label={t("feePerKm")} htmlFor="sd-perkm" hint={t("feePerKmHint")}>
+            <Input id="sd-perkm" type="number" min="0" max="100" step="0.5" value={v.feePerKm} onChange={set("feePerKm")} />
+          </Field>
+          <div className="flex items-center justify-between gap-3 sm:col-span-2">
+            <div>
+              <p className="text-ink text-[13.5px]">{t("deliverNow")}</p>
+              <p className="text-muted text-[12px]">{t("deliverNowText")}</p>
+            </div>
+            <Switch checked={v.deliverNow} onChange={(on) => setV((x) => ({ ...x, deliverNow: on }))} label={t("deliverNow")} disabled={!manage} />
+          </div>
+          <div className="flex items-center justify-between gap-3 sm:col-span-2">
+            <div>
+              <p className="text-ink text-[13.5px]">{t("freeAll")}</p>
+              <p className="text-muted text-[12px]">{t("freeAllText")}</p>
+            </div>
+            <Switch checked={v.freeAll} onChange={(on) => setV((x) => ({ ...x, freeAll: on }))} label={t("freeAll")} disabled={!manage} />
+          </div>
+          <Field label={t("standardDays")} htmlFor="sd-std" hint={t("standardHint")}>
+            <Select id="sd-std" value={v.standardDays} onChange={set("standardDays")}>
+              {[1, 2, 3, 4, 5, 6, 7].map((d) => (
+                <option key={d} value={String(d)}>
+                  {t("daysOn", { count: d })}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={t("maxPerProduct")} htmlFor="sd-max">
+            <Input id="sd-max" type="number" min="1" max="99" step="1" value={v.maxPerProduct} onChange={set("maxPerProduct")} />
+          </Field>
+        </fieldset>
+      </Panel>
+
+      <Panel className="p-5">
+        <h2 className="text-ink text-[15px] font-semibold">{t("windows")}</h2>
+        <p className="text-muted text-[12.5px]">{t("windowsText")}</p>
+        <fieldset disabled={!manage} className="mt-4 grid gap-3 sm:grid-cols-2">
+          <Field label={t("capacity")} htmlFor="sd-cap" hint={t("capacityHint")}>
+            <Input id="sd-cap" type="number" min="0" step="1" value={v.capacity} onChange={set("capacity")} />
+          </Field>
+          <Field label={t("closedDays")} htmlFor="sd-closed" hint={t("closedHint")}>
+            <div className="flex gap-2">
+              <Input id="sd-closed" type="date" value={closedDay} onChange={(e) => setClosedDay(e.target.value)} />
+              <Button
+                variant="secondary"
+                disabled={!closedDay || v.closedDays.includes(closedDay)}
+                onClick={() => (setV((x) => ({ ...x, closedDays: [...x.closedDays, closedDay].sort() })), setClosedDay(""))}
+              >
+                {t("addDay")}
+              </Button>
+            </div>
+          </Field>
+        </fieldset>
+        {v.closedDays.length > 0 && (
+          <ul className="mt-3 flex flex-wrap gap-2">
+            {v.closedDays.map((d) => (
+              <li key={d} className="bg-paper border-line flex items-center gap-1 rounded-full border py-0.5 ps-3 pe-1 text-[13px]">
+                {dayLabel(d)}
+                {manage && (
+                  <button type="button" aria-label={t("removeDay", { day: dayLabel(d) })} className="hover:bg-ink/5 rounded-full p-1" onClick={() => setV((x) => ({ ...x, closedDays: x.closedDays.filter((y) => y !== d) }))}>
+                    <X className="size-3.5" aria-hidden />
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="mt-5 overflow-x-auto">
+          <table className="w-full text-[13px]">
+            <thead>
+              <tr className="text-muted">
+                <th className="py-1.5 text-start font-medium">{t("nextDays")}</th>
+                {data.slots.map((s) => (
+                  <th key={s.id} className="py-1.5 text-center font-medium tabular-nums" dir="ltr">
+                    {SLOT_LABEL[s.id]}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {data.days.map((d) => (
+                <tr key={d.day} className="border-line border-t">
+                  <td className="text-ink py-2">{dayLabel(d.day)}</td>
+                  {d.slots.map((s) => (
+                    <td key={s.id} className="py-2 text-center">
+                      <span className={cn("inline-flex min-w-16 justify-center rounded-full px-2 py-0.5 text-[12px]", s.open ? "bg-success-soft text-success" : "bg-ink/5 text-muted")}>
+                        {s.open ? t("orders", { count: s.orders }) : t(`why.${s.why}`)}
+                      </span>
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Panel>
+
+      {manage && (
+        <div className="border-line bg-paper/95 sticky bottom-0 z-10 flex justify-end gap-2 rounded-2xl border px-4 py-3 backdrop-blur">
+          <Button variant="secondary" disabled={!onCancel && (!changed || saving)} onClick={() => (onCancel ? onCancel() : setV(asForm(data.settings)))}>
+            {tc("cancel")}
+          </Button>
+          <Button disabled={!changed || !valid} loading={saving} onClick={submit}>
+            {tc("save")}
+          </Button>
+        </div>
+      )}
     </>
   );
 }

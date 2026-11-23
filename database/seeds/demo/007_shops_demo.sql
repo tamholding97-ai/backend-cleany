@@ -59,3 +59,10 @@ SELECT p.id, b.id, p.stock
   FROM shop_products p JOIN shop_branches b ON b.store_key = p.store_key AND b.is_main AND b.deleted_at IS NULL
  WHERE p.store_key = 'sidra-mart' AND p.deleted_at IS NULL
 ON CONFLICT (product_id, branch_id) DO NOTHING;
+
+-- Cleany Mart (step 5): Sidra's two delivery people are its drivers (any branch), with their cars and licences
+UPDATE company_staff s SET is_driver = true, vehicle = v.vehicle, plate = v.plate, licence_no = v.licence_no, licence_expiry = v.expiry::date
+  FROM (VALUES ('5a1d0000-0000-4000-8002-000000000001'::uuid, 'car', '123456', 'QL-29801', '2028-03-31'),
+               ('5a1d0000-0000-4000-8002-000000000002'::uuid, 'motorbike', '654321', 'QL-30422', '2027-01-15')) AS v(id, vehicle, plate, licence_no, expiry)
+ WHERE s.id = v.id AND NOT s.is_driver AND s.vehicle IS NULL
+   AND EXISTS (SELECT 1 FROM shop_stores st WHERE st.key = 'sidra-mart');

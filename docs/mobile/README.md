@@ -150,6 +150,13 @@ pages on admin.cleany.qa: `POST /auth/login { email, password }` → `accessToke
 emails a link to choose a new password in the browser (3 days, once); the app then signs in again. Companies don't
 register in the Partner app (they apply on the website), and the app has no wallet or services screens.
 
+**Roles** (Cleany Mart step 5): a login is the owner, a manager, a branch manager, products, orders or accounts.
+`GET /me` → `user.role`, `user.roleName { en, ar }`, `user.branches` (a branch manager's, or an orders login kept to
+some) and **`user.can`**: what the role opens (`bookings`, `team`, `teamEdit`, `drivers`, `shopView`, `shopOrders`,
+`catalogue`, `stock`, `shopSettings`, `walletView`, `money`, `reports`, `company`, `logins`). Show only those
+sections; a call the role doesn't make answers `NOT_ALLOWED` (a GET with 200, like every GET failure). The Swagger
+lists each call's roles.
+
 ### 3.3 Partner app: the employee (Companies API, `/staff`)
 
 **Employees sign in with their employee ID, not an email** (decided 14 November; built 12 November):
@@ -159,7 +166,14 @@ register in the Partner app (they apply on the website), and the app has no wall
 - `POST /staff/auth/login { employeeId, password }` → tokens and `staff` (id, employeeId, name, company).
 - `GET /staff/me`, `PUT /staff/me/password { currentPassword, newPassword }` (8 characters or more),
   `POST /staff/auth/refresh`, `POST /staff/auth/logout`.
-- **Forgot password:** there is no email; the company sets a new one on the member's page (it signs the member out).
+- **An invitation** (Cleany Mart step 5): the company sends the member a link or a code (`ABCD-EF23`) by WhatsApp or
+  SMS; the member chooses their own password (7 days, once). In the app, "I have an invitation" on the sign-in screen:
+  `GET /staff/auth/join?code=…` → `{ employeeId, name, nameAr, company { nameEn, nameAr }, expiresAt }` (spaces,
+  dashes and small letters are fine), then `POST /staff/auth/join { code, password }` → as signing in (tokens, `staff`)
+  with `employeeId`: they're signed in. `INVITE_INVALID`: wrong, used, expired or withdrawn (ask the company for a new
+  one). The link opens a web page that does the same; the member then signs in to the app.
+- **Forgot password:** there is no email; the company sets a new one on the member's page (it signs the member out), or
+  sends a new invitation.
 - An employee's token works only on `/staff/…`, and an admin's token doesn't work there.
 
 **One sign-in screen for both:** one field "Email or employee ID" and the password. If the text contains `@`, call
@@ -631,12 +645,14 @@ The customer's bell (App API, `GET /notifications`) has the shop's own kinds: `s
 (older ones stay in the bell). `data.shopOrderId` opens the order (`GET /shop/orders/{id}`). Every notice is pushed at
 once (Mart step 4), not within the minute.
 
-### 5.6 Cleany Mart: the shop's admin (its owner or manager)
+### 5.6 Cleany Mart: the shop's admin (its owner, a manager, a branch manager or an orders login)
 
 The logins of the company that runs a shop (Cleany's own for Cleany's shop, `ops@cleany.qa`; a partner for its own,
 e.g. `ops@sidra.qa` for Sidra Mart) run its orders; a company without a shop gets `NO_SHOP` (`GET /me` →
-`company.shop`). The drivers are the company's team members with employee IDs. The company's dashboard has the same
-page (Shop orders). Mart step 4, who does what:
+`company.shop`). Mart step 5: the owner, managers, branch managers and orders logins (`user.can.shopOrders`); a login
+kept to some branches (`user.branches`) sees and hears those branches' orders only (another's:
+`SHOP_ORDER_NOT_FOUND`). The drivers are the company's team members with employee IDs. The company's dashboard has the
+same page (Shop orders). Mart step 4, who does what:
 
 | Step | Who | Call |
 | --- | --- | --- |
@@ -676,7 +692,8 @@ page (Shop orders). Mart step 4, who does what:
 6. **The driver:** `GET /shop/orders/{id}/candidates` → `window` (with `from` and `to`: a delivery now goes out from now
    until the end of its arrival time) and `members[]`: every active team member, with hints: `onShift`, `jobs` (their
    jobs and site visits then), `deliveries` (the ones they have then already), `appLogin` (can see it in the Team app)
-   and `current`. Then `POST /shop/orders/{id}/assign { staffId }` (after accepting, until the driver picks it up;
+   and `current`; Mart step 5: `driver { isDriver, available, servesBranch, vehicle, licence }` (the shop's drivers
+   available for that branch come first). Then `POST /shop/orders/{id}/assign { staffId }` (after accepting, until the driver picks it up;
    choosing someone else takes it from the one before). They get `delivery_assigned`; the one before
    `delivery_removed`. An order coming with the customer's visit (`delivery.type: visit`) goes with the visit's team:
    no driver (`VISIT_DELIVERY`, and `can.assign` is false).
@@ -690,7 +707,10 @@ page (Shop orders). Mart step 4, who does what:
 ### 5.7 Cleany Mart: the driver and the visit's team (the employee)
 
 The team member the admin gave the delivery to sees it in **My jobs**; an order coming with the customer's visit is
-on that visit's job for its team.
+on that visit's job for its team. Mart step 5: a member the company made a driver has `GET /staff/me` → `driver
+{ isDriver, vehicle, plate, licenceNo, licenceExpiry, licence, branches, available, availableAt }` (null: not a
+driver); show an **Available** switch: `POST /staff/availability { available }` → the member (`NOT_A_DRIVER`). The
+shop sees it when giving an order to someone.
 
 - **My jobs** (`GET /staff/jobs`) has deliveries as rows with **`kind: delivery`**: `shopOrderId` (open it with
   `GET /staff/deliveries/{shopOrderId}`), `bookingId` null, `ref` (CS-…), `status`, `start` and `end` (the delivery
@@ -1070,6 +1090,15 @@ preparing / ready / out, `stage`, `stages`, `failed`, `proof`, `live`, `GET /sho
 `POST /staff/position`, `GET /staff/live`, `role: was_driver`, `failReasons`, My jobs' `delivery.stage`). Notices are
 pushed at once. The live service is new on the server (`deploy/hostinger/README.md`); until it's set up, `GET
 /shop/live` answers `LIVE_OFF` and the apps ask as before.
+
+### Cleany Mart, delivery 5: who does what, the Team app's invitation, drivers (23 November)
+
+The Companies API (§3.2, §3.3, §5.6, §5.7): a company login's role (owner · manager · branch_manager · products ·
+orders · accounts) and branches, `GET /me` → `user.can`, `NOT_ALLOWED`; a branch login's shop orders and live updates
+kept to its branches; the Team app's invitation (`GET|POST /staff/auth/join`), the driver's details
+(`GET /staff/me` → `driver`) and Available switch (`POST /staff/availability`), the candidates' `driver` hints. For the
+company dashboard: `POST|DELETE /team/{id}/invite`, `PATCH /team/{id}/driver`, the shop's profile, logo, cover and
+delivery settings (`/shop/stores/{key}`, `/shop/settings`). The sample Sidra Mart's Maria and Joy are drivers.
 
 ## 9. What comes next
 

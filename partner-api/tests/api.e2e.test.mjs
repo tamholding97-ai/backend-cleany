@@ -44,6 +44,20 @@ async function team(method, path, { token, body } = {}) {
   return { status: res.status, body: text ? JSON.parse(text) : null };
 }
 
+/**
+ * A sample company login's access token, signed in once and kept for 10 minutes: the API allows 30 sign-ins per address
+ * in 15 minutes, and the file's other tests sign in plenty (the sign-in tests themselves don't use this).
+ */
+const signedIn = new Map();
+async function signIn(email, password = "cleany123") {
+  const hit = signedIn.get(email);
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.token;
+  const res = await call("POST", "/api/v1/auth/login", { body: { email, password } });
+  const token = res.body?.data?.accessToken;
+  if (token) signedIn.set(email, { token, at: Date.now() });
+  return token;
+}
+
 const expectError = (res, status, code) => {
   assert.equal(res.status, status, JSON.stringify(res.body));
   assert.equal(res.body.success, false);
@@ -185,7 +199,7 @@ describe("applying without a login", () => {
 
   test("the applicant token opens the application only; a login's doesn't open it", async () => {
     expectError(await call("GET", "/api/v1/me", { token }), 401, "TOKEN_INVALID");
-    const sidra = data(await call("POST", "/api/v1/auth/login", { body: { email: "ops@sidra.qa", password: "cleany123" } })).accessToken;
+    const sidra = await signIn("ops@sidra.qa");
     expectError(await call("GET", "/api/v1/apply/application", { token: sidra }), 401, "TOKEN_INVALID");
     expectError(await call("GET", "/api/v1/apply/application"), 401, "AUTH_REQUIRED");
   });
@@ -299,8 +313,9 @@ describe("services & prices, and the wallets", () => {
   const service = (list, type) => list.categories.flatMap((c) => c.types).find((t) => t.key === type);
 
   before(async () => {
-    owner = data(await call("POST", "/api/v1/auth/login", { body: { email: "ops@sidra.qa", password: "cleany123" } })).accessToken;
-    manager = data(await call("POST", "/api/v1/auth/login", { body: { email: "desk@sidra.qa", password: "cleany123" } })).accessToken;
+    owner = await signIn("ops@sidra.qa");
+    manager = await signIn("desk@sidra.qa");
+    assert.ok(owner && manager, "Sidra's owner and manager sign in");
   });
 
   test("the company's categories, their wallets and its services", async () => {
@@ -357,7 +372,7 @@ describe("services & prices, and the wallets", () => {
     assert.equal(Math.round((w.main.balance + w.categories.reduce((sum, c) => sum + c.balance, 0)) * 100) / 100, w.total);
     assert.equal(data(await call("GET", "/api/v1/wallets", { token: manager })).canMove, false);
     const move = (body, token = owner) => call("POST", "/api/v1/wallets/move", { token, body });
-    expectError(await move({ from: "main", to: "office_cleaning", amount: 25 }, manager), 400, "OWNER_ONLY");
+    expectError(await move({ from: "main", to: "office_cleaning", amount: 25 }, manager), 400, "NOT_ALLOWED"); // the wallet's money: owners and accounts (Mart step 5)
     expectError(await move({ from: "main", to: "office_cleaning", amount: w.main.balance + 1 }), 400, "NOT_ENOUGH_MONEY");
     expectError(await move({ from: "main", to: "main", amount: 5 }), 400, "VALIDATION_ERROR");
     expectError(await move({ from: "main", to: "commercial_cleaning", amount: 5 }), 400, "CATEGORY_NOT_YOURS");
@@ -605,7 +620,7 @@ describe("the partner program, from the website's application to an active partn
     const res = await fetch(`${API_URL}/api/v1/files/${crDocument.id}`, { headers: { Authorization: `Bearer ${owner}` } });
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("content-type"), "application/pdf");
-    const sidra = data(await call("POST", "/api/v1/auth/login", { body: { email: "ops@sidra.qa", password: "cleany123" } })).accessToken;
+    const sidra = await signIn("ops@sidra.qa");
     expectError(await call("GET", `/api/v1/files/${crDocument.id}`, { token: sidra }), 200, "FILE_NOT_FOUND");
     // Its application, as it was sent; services wait for the verified agreement
     assert.equal(data(await call("GET", "/api/v1/application", { token: owner })).application.contactQid, "28763400123");
@@ -697,7 +712,7 @@ describe("the partner program, from the website's application to an active partn
     const teamPdf = await fetch(`${DASHBOARD_API_URL}/api/v1/companies/${companyId}/agreement/pdf`, { headers: { Authorization: `Bearer ${admin}` } });
     assert.equal(teamPdf.status, 200);
     assert.match(teamPdf.headers.get("content-disposition") ?? "", /Cleany-Partnership-Agreement-CP-\d{4}-\d{4}\.pdf/);
-    const sidraPdf = data(await call("POST", "/api/v1/auth/login", { body: { email: "ops@sidra.qa", password: "cleany123" } })).accessToken;
+    const sidraPdf = await signIn("ops@sidra.qa");
     // Another company can't download it
     expectError(await call("GET", `/api/v1/agreement/pdf?id=${signed.agreement.id}`, { token: sidraPdf }), 200, "AGREEMENT_NOT_SIGNED");
 
@@ -857,7 +872,7 @@ describe("the partner program, from the website's application to an active partn
     expectError(await call("POST", "/api/v1/auth/accept-invite", { body: { token, name: "Desk Person", password: "desk2026x" } }), 400, "BAD_LINK");
     const manager = accepted.accessToken;
     expectError(await call("GET", "/api/v1/users", { token: manager }), 200, "OWNER_ONLY");
-    expectError(await call("POST", "/api/v1/wallets/transfers", { token: manager, body: {} }), 400, "OWNER_ONLY");
+    expectError(await call("POST", "/api/v1/wallets/transfers", { token: manager, body: {} }), 400, "NOT_ALLOWED");
 
     const users = data(await call("GET", "/api/v1/users", { token: owner })).users;
     const me = users.find((u) => u.you);
@@ -1067,8 +1082,8 @@ describe("the company's team and schedule", () => {
   // Sidra's demo team: Maria and Joy Sat–Thu 08:00–17:00, Grace Sun–Thu 12:00–20:00
   let sidra, manager, id;
   before(async () => {
-    sidra = data(await call("POST", "/api/v1/auth/login", { body: { email: "ops@sidra.qa", password: "cleany123" } })).accessToken;
-    manager = (await call("POST", "/api/v1/auth/login", { body: { email: "desk@sidra.qa", password: "cleany123" } })).body.data?.accessToken;
+    sidra = await signIn("ops@sidra.qa");
+    manager = await signIn("desk@sidra.qa");
   });
 
   test("its team, and the services of its categories to train for", async () => {
@@ -1107,7 +1122,7 @@ describe("the company's team and schedule", () => {
   });
 
   test("another company can't reach its team; removed", async () => {
-    const najma = (await call("POST", "/api/v1/auth/login", { body: { email: "team@najma.qa", password: "cleany123" } })).body.data?.accessToken;
+    const najma = await signIn("team@najma.qa");
     if (najma) expectError(await call("PATCH", `/api/v1/team/${id}`, { token: najma, body: { name: "Hacked" } }), 400, "STAFF_NOT_FOUND");
     data(await call("DELETE", `/api/v1/team/${id}`, { token: sidra }));
     assert.ok(!data(await call("GET", "/api/v1/team", { token: sidra })).members.some((m) => m.id === id));
@@ -1127,7 +1142,7 @@ describe("the envelope", () => {
 
 describe("the wallet's history and receipts (Sidra)", () => {
   test("month by month, filtered, with a printable receipt for a successful row", async () => {
-    const sidra = data(await call("POST", "/api/v1/auth/login", { body: { email: "ops@sidra.qa", password: "cleany123" } })).accessToken;
+    const sidra = await signIn("ops@sidra.qa");
     const h = data(await call("GET", "/api/v1/wallets/history?pageSize=50", { token: sidra }));
     assert.ok(h.months.length >= 1 && h.items.length >= 1);
     for (const m of h.months) assert.match(m.month, /^\d{4}-\d{2}$/);
@@ -1152,8 +1167,8 @@ describe("[m1] Cleany Mart: a new partner shop in setup, its branches and own ca
     const marjanId = "5a1d0000-0000-4000-8000-000000000002";
     const key = `e2e-m1-${Date.now().toString(36)}`;
     data(await team("POST", "/api/v1/shop/stores", { token: admin, body: { key, companyId: marjanId, nameEn: "E2E Marjan Shop" } }), 201);
-    const marjan = data(await call("POST", "/api/v1/auth/login", { body: { email: "hello@marjan.qa", password: "cleany123" } })).accessToken;
-    const sidra = data(await call("POST", "/api/v1/auth/login", { body: { email: "ops@sidra.qa", password: "cleany123" } })).accessToken;
+    const marjan = await signIn("hello@marjan.qa");
+    const sidra = await signIn("ops@sidra.qa");
     try {
       const mine = data(await call("GET", "/api/v1/shop/stores", { token: marjan })).find((s) => s.key === key);
       assert.deepEqual([mine.status, mine.live], ["setup", false]);
@@ -1236,7 +1251,7 @@ describe("[m2] Cleany Mart: sizes and packs, more photos, each branch's stock, a
     const stamp = Date.now().toString(36);
     const key = `e2e-m2-${stamp}`;
     data(await team("POST", "/api/v1/shop/stores", { token: admin, body: { key, companyId: marjanId, nameEn: "E2E Marjan Mart" } }), 201);
-    const marjan = data(await call("POST", "/api/v1/auth/login", { body: { email: "hello@marjan.qa", password: "cleany123" } })).accessToken;
+    const marjan = await signIn("hello@marjan.qa");
     const product = (body, status = 201) => call("POST", "/api/v1/shop/products", { token: marjan, body: { store: key, category: "cleaning_solutions", ...body } }).then((r) => (status ? data(r, status) : r));
     const stock = (id, body) => call("POST", `/api/v1/shop/products/${id}/stock`, { token: marjan, body });
     const one = async (id) => data(await call("GET", `/api/v1/shop/products/${id}`, { token: marjan }));
@@ -1358,6 +1373,171 @@ describe("[m2] Cleany Mart: sizes and packs, more photos, each branch's stock, a
       assert.deepEqual(r.cleanyHidden, { hidden: false, note: null });
     } finally {
       data(await team("DELETE", `/api/v1/shop/stores/${key}`, { token: admin }));
+    }
+  });
+});
+
+describe("[m5] Cleany Mart: who does what (roles, by branch), the Team app's invitation, drivers, the shop's profile and settings", () => {
+  // Sidra (sidra-mart; ops@sidra.qa its owner) with a second branch, and a login made here for each role
+  let owner, main, other, bm, products, accounts, member, staffToken;
+  /** A colleague invited with this role (and branches) who accepts: { id, token, account } */
+  async function colleague(role, branches) {
+    const email = `e2e-${role.replace("_", "-")}-${randomUUID().slice(0, 8)}@example.qa`;
+    const since = mails.length;
+    const invited = data(await call("POST", "/api/v1/users", { token: owner, body: { email, name: `E2E ${role}`, role, ...(branches ? { branches } : {}) } }), 201);
+    const token = tokenIn(await latestMailTo(email, /accept-invite\?token=/, since));
+    const accepted = data(await call("POST", "/api/v1/auth/accept-invite", { body: { token, name: `E2E ${role}`, password: "roles2026x" } }));
+    return { id: invited.user.id, token: accepted.accessToken, account: accepted.account };
+  }
+  before(async () => {
+    owner = await signIn("ops@sidra.qa");
+    [main] = data(await call("GET", "/api/v1/shop/branches?store=sidra-mart", { token: owner }));
+    other = data(await call("POST", "/api/v1/shop/branches", { token: owner, body: { store: "sidra-mart", nameEn: "E2E Branch B" } }), 201);
+  });
+  after(async () => {
+    for (const u of [bm, products, accounts].filter(Boolean)) await call("DELETE", `/api/v1/users/${u.id}`, { token: owner });
+    if (member) await call("DELETE", `/api/v1/team/${member.id}`, { token: owner });
+    if (other) await call("DELETE", `/api/v1/shop/branches/${other.id}`, { token: owner });
+  });
+
+  test("each role does its part (NOT_ALLOWED otherwise); a branch manager covers one branch at least, of the company's own", async () => {
+    expectError(await call("POST", "/api/v1/users", { token: owner, body: { email: "e2e-nobranch@example.qa", name: "No Branch", role: "branch_manager" } }), 400, "BRANCHES_REQUIRED");
+    expectError(await call("POST", "/api/v1/users", { token: owner, body: { email: "e2e-nobranch@example.qa", name: "No Branch", role: "branch_manager", branches: [randomUUID()] } }), 400, "BRANCH_NOT_FOUND");
+    bm = await colleague("branch_manager", [other.id]);
+    const me = bm.account.user;
+    assert.deepEqual([me.role, me.roleName.en, me.branches.map((b) => b.id), me.can.shopOrders, me.can.stock, me.can.drivers], ["branch_manager", "Branch manager", [other.id], true, true, true]);
+    assert.deepEqual([me.can.catalogue, me.can.money, me.can.walletView, me.can.shopSettings, me.can.logins, me.can.bookings], [false, false, false, false, false, false]);
+    products = await colleague("products");
+    accounts = await colleague("accounts");
+    // A branch manager: not the catalogue, the wallet, the shop's settings, the cleaning orders or the logins
+    expectError(await call("GET", "/api/v1/wallets", { token: bm.token }), 200, "NOT_ALLOWED");
+    expectError(await call("POST", "/api/v1/shop/categories", { token: bm.token, body: { store: "sidra-mart", nameEn: "X" } }), 400, "NOT_ALLOWED");
+    expectError(await call("PATCH", "/api/v1/shop/stores/sidra-mart", { token: bm.token, body: { promoEn: "X" } }), 400, "NOT_ALLOWED");
+    expectError(await call("GET", "/api/v1/orders", { token: bm.token }), 200, "NOT_ALLOWED");
+    expectError(await call("GET", "/api/v1/users", { token: bm.token }), 200, "OWNER_ONLY");
+    data(await call("GET", "/api/v1/shop/products?store=sidra-mart", { token: bm.token }));
+    data(await call("GET", "/api/v1/notices", { token: bm.token }));
+    // Products: the catalogue and its stock; not the orders or the wallet
+    expectError(await call("GET", "/api/v1/shop/orders", { token: products.token }), 200, "NOT_ALLOWED");
+    expectError(await call("GET", "/api/v1/wallets", { token: products.token }), 200, "NOT_ALLOWED");
+    const cat = data(await call("POST", "/api/v1/shop/categories", { token: products.token, body: { store: "sidra-mart", nameEn: "E2E Roles" } }), 201);
+    data(await call("DELETE", `/api/v1/shop/categories/${cat.id}`, { token: products.token }));
+    // Accounts: the wallet (its money too) and the reports; not the shop
+    data(await call("GET", "/api/v1/wallets", { token: accounts.token }));
+    expectError(await call("GET", "/api/v1/shop/orders", { token: accounts.token }), 200, "NOT_ALLOWED");
+    expectError(await call("POST", "/api/v1/shop/products", { token: accounts.token, body: {} }), 400, "NOT_ALLOWED");
+    // A role that isn't a branch one has no branches
+    const listed = data(await call("GET", "/api/v1/users", { token: owner })).users.find((u) => u.id === products.id);
+    assert.deepEqual([listed.role, listed.branches], ["products", []]);
+  });
+
+  test("a branch manager sees and hears its branches' orders only, and changes their stock", async () => {
+    const mine = data(await call("GET", "/api/v1/shop/orders?tab=past", { token: bm.token }));
+    assert.deepEqual(Object.values(mine.counts), [0, 0, 0, 0, 0, 0], "the new branch has no orders");
+    const live = await call("GET", "/api/v1/shop/live", { token: bm.token });
+    if (live.body.success) assert.deepEqual(live.body.data.rooms, [`branch:${other.id}`]);
+    else assert.equal(live.body.code, "LIVE_OFF");
+    // Another branch's order is out of reach
+    const theirs = ["current", "past"].map(async (tab) => data(await call("GET", `/api/v1/shop/orders?tab=${tab}&pageSize=1`, { token: owner })).orders[0]);
+    const order = (await Promise.all(theirs)).find(Boolean);
+    if (order) {
+      expectError(await call("GET", `/api/v1/shop/orders/${order.id}`, { token: bm.token }), 200, "SHOP_ORDER_NOT_FOUND");
+      expectError(await call("POST", `/api/v1/shop/orders/${order.id}/ready`, { token: bm.token }), 400, "SHOP_ORDER_NOT_FOUND");
+    }
+    // Stock: its own branch's, named
+    const [product] = data(await call("GET", "/api/v1/shop/products?store=sidra-mart", { token: owner })).items;
+    expectError(await call("POST", `/api/v1/shop/products/${product.id}/stock`, { token: bm.token, body: { reason: "received", qty: 2 } }), 400, "BRANCH_NOT_YOURS");
+    expectError(await call("POST", `/api/v1/shop/products/${product.id}/stock`, { token: bm.token, body: { reason: "received", qty: 2, branch: main.id } }), 400, "BRANCH_NOT_YOURS");
+    const got = data(await call("POST", `/api/v1/shop/products/${product.id}/stock`, { token: bm.token, body: { reason: "received", qty: 2, branch: other.id } }));
+    assert.equal(got.branches.find((b) => b.id === other.id)?.stock, 2);
+    data(await call("POST", `/api/v1/shop/products/${product.id}/stock`, { token: bm.token, body: { reason: "damaged", qty: 2, branch: other.id } }));
+    // Now the main branch's manager: its orders come into reach
+    const moved = data(await call("PATCH", `/api/v1/users/${bm.id}`, { token: owner, body: { branches: [main.id] } })).user;
+    assert.deepEqual(moved.branches.map((b) => b.id), [main.id]);
+    if (order?.branch?.id === main.id) assert.equal(data(await call("GET", `/api/v1/shop/orders/${order.id}`, { token: bm.token })).id, order.id);
+  });
+
+  test("a member's invitation to the Team app: a link to share, their own password, once; a newer one ends the last", async () => {
+    member = data(await call("POST", "/api/v1/team", { token: owner, body: { name: "E2E Driver", nameAr: "سائق", phone: "+974 5512 9999", shift: { days: ["sun"], from: "08:00", to: "16:00" } } }), 201);
+    assert.deepEqual([member.invite, member.driver.isDriver], [null, false]);
+    expectError(await call("POST", `/api/v1/team/${member.id}/invite`, { token: bm.token }), 400, "NOT_ALLOWED");
+    const first = data(await call("POST", `/api/v1/team/${member.id}/invite`, { token: owner }));
+    assert.match(first.code, /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
+    assert.ok(first.link.en.endsWith(`/en/company/join?code=${first.code}`) && first.link.ar.endsWith(`/ar/company/join?code=${first.code}`));
+    assert.ok(first.message.en.includes(first.link.en) && first.message.en.includes(first.employeeId) && first.message.ar.includes(first.code));
+    const second = data(await call("POST", `/api/v1/team/${member.id}/invite`, { token: owner }));
+    assert.equal(second.employeeId, first.employeeId);
+    expectError(await call("GET", `/api/v1/staff/auth/join?code=${first.code}`), 200, "INVITE_INVALID");
+    // The code as someone might type it
+    const who = data(await call("GET", `/api/v1/staff/auth/join?code=${encodeURIComponent(second.code.toLowerCase().replace("-", " "))}`));
+    assert.deepEqual([who.employeeId, who.name, who.nameAr, typeof who.company.nameEn], [second.employeeId, "E2E Driver", "سائق", "string"]);
+    assert.equal(data(await call("GET", "/api/v1/team", { token: owner })).members.find((m) => m.id === member.id).invite.status, "waiting");
+    expectError(await call("POST", "/api/v1/staff/auth/join", { body: { code: second.code, password: "short" } }), 400, "WEAK_PASSWORD");
+    assert.deepEqual(data(await call("POST", "/api/v1/staff/auth/join", { body: { code: second.code, password: "Driver2026", signIn: false } })), { employeeId: second.employeeId, signedIn: false });
+    expectError(await call("POST", "/api/v1/staff/auth/join", { body: { code: second.code, password: "Driver2026" } }), 400, "INVITE_INVALID");
+    const signedIn = data(await call("POST", "/api/v1/staff/auth/login", { body: { employeeId: second.employeeId, password: "Driver2026" } }));
+    staffToken = signedIn.accessToken;
+    assert.equal(signedIn.staff.driver, null);
+    const listed = data(await call("GET", "/api/v1/team", { token: owner })).members.find((m) => m.id === member.id);
+    assert.deepEqual([listed.invite.status, listed.login.enabled, listed.login.employeeId], ["used", true, second.employeeId]);
+    // A new one, then withdrawn
+    const third = data(await call("POST", `/api/v1/team/${member.id}/invite`, { token: owner }));
+    assert.deepEqual(data(await call("DELETE", `/api/v1/team/${member.id}/invite`, { token: owner })), { ok: true, cancelled: true });
+    expectError(await call("GET", `/api/v1/staff/auth/join?code=${third.code}`), 200, "INVITE_INVALID");
+  });
+
+  test("a driver's details and its switch in the Team app; a branch manager keeps its own drivers' details", async () => {
+    expectError(await call("POST", "/api/v1/staff/availability", { token: staffToken, body: { available: false } }), 400, "NOT_A_DRIVER");
+    const soon = new Date(Date.now() + 10 * 86400_000).toISOString().slice(0, 10);
+    expectError(await call("PATCH", `/api/v1/team/${member.id}/driver`, { token: owner, body: { isDriver: true, branches: [randomUUID()] } }), 400, "BRANCH_NOT_FOUND");
+    expectError(await call("PATCH", `/api/v1/team/${member.id}/driver`, { token: owner, body: { vehicle: "plane" } }), 400, "VALIDATION_ERROR");
+    let d = data(await call("PATCH", `/api/v1/team/${member.id}/driver`, { token: owner, body: { isDriver: true, vehicle: "van", plate: "ab 123", licenceNo: "QL-1", licenceExpiry: soon, branches: [main.id] } })).driver;
+    assert.deepEqual([d.isDriver, d.vehicle, d.plate, d.licenceNo, d.licenceExpiry, d.licence, d.branches, d.available], [true, "van", "AB 123", "QL-1", soon, "expiring", [main.id], true]);
+    const me = data(await call("POST", "/api/v1/staff/availability", { token: staffToken, body: { available: false } }));
+    assert.deepEqual([me.driver.isDriver, me.driver.available, me.driver.vehicle, typeof me.driver.availableAt], [true, false, "van", "string"]);
+    assert.equal(data(await call("GET", "/api/v1/staff/me", { token: staffToken })).driver.available, false);
+    // The main branch's manager: its driver's details and availability, not who drives where
+    d = data(await call("PATCH", `/api/v1/team/${member.id}/driver`, { token: bm.token, body: { plate: "XY 9", available: true } })).driver;
+    assert.deepEqual([d.plate, d.available], ["XY 9", true]);
+    expectError(await call("PATCH", `/api/v1/team/${member.id}/driver`, { token: bm.token, body: { isDriver: false } }), 400, "NOT_ALLOWED");
+    data(await call("PATCH", `/api/v1/team/${member.id}/driver`, { token: owner, body: { branches: [other.id] } }));
+    expectError(await call("PATCH", `/api/v1/team/${member.id}/driver`, { token: bm.token, body: { plate: "ZZ 1" } }), 400, "BRANCH_NOT_YOURS");
+    expectError(await call("PATCH", `/api/v1/team/${member.id}/driver`, { token: products.token, body: { plate: "P 1" } }), 400, "NOT_ALLOWED");
+    const listed = data(await call("GET", "/api/v1/team", { token: owner })).members.find((m) => m.id === member.id);
+    assert.deepEqual([listed.driver.plate, listed.driver.branches], ["XY 9", [other.id]]);
+  });
+
+  test("the shop's profile, pictures and delivery settings: its company changes them, live at once; not Cleany's fee", async () => {
+    const before = data(await call("GET", "/api/v1/shop/stores/sidra-mart", { token: owner }));
+    assert.equal(before.key, "sidra-mart");
+    expectError(await call("GET", "/api/v1/shop/stores/cleany", { token: owner }), 200, "STORE_NOT_FOUND");
+    expectError(await call("PATCH", "/api/v1/shop/stores/sidra-mart", { token: owner, body: { etaMin: 50, etaMax: 40 } }), 400, "VALIDATION_ERROR");
+    expectError(await call("PATCH", "/api/v1/shop/stores/sidra-mart", { token: owner, body: { opensAt: "08:00", closesAt: "08:00" } }), 400, "VALIDATION_ERROR");
+    expectError(await call("PATCH", "/api/v1/shop/stores/sidra-mart", { token: owner, body: { commissionPct: 1 } }), 400, "VALIDATION_ERROR");
+    try {
+      const after = data(await call("PATCH", "/api/v1/shop/stores/sidra-mart", { token: owner, body: { promoEn: "E2E 10% off", promoAr: "خصم 10%", tagsEn: ["Fast", "Local"], minOrder: 25 } }));
+      assert.deepEqual([after.promoEn, after.promoAr, after.tagsEn, after.minOrder, after.commissionPct], ["E2E 10% off", "خصم 10%", ["Fast", "Local"], 25, before.commissionPct]);
+      if (ADMIN.password) {
+        const admin = data(await team("POST", "/api/v1/auth/login", { body: ADMIN })).accessToken;
+        assert.equal(data(await team("GET", "/api/v1/shop/stores/sidra-mart", { token: admin })).promoEn, "E2E 10% off", "Cleany's team sees it at once");
+      }
+      let p = data(await upload("POST", "/api/v1/shop/stores/sidra-mart/cover", { token: owner, files: { file: { body: png(1200, 400), type: "image/png", name: "cover.png" } } }));
+      assert.ok(p.cover?.large);
+      p = data(await call("DELETE", "/api/v1/shop/stores/sidra-mart/cover", { token: owner }));
+      assert.equal(p.cover, null);
+      expectError(await call("DELETE", "/api/v1/shop/stores/sidra-mart/cover", { token: owner }), 400, "PICTURE_NOT_FOUND");
+      // Delivery settings
+      const s0 = data(await call("GET", "/api/v1/shop/settings?store=sidra-mart", { token: owner }));
+      assert.equal(s0.store, "sidra-mart");
+      const s1 = data(await call("PUT", "/api/v1/shop/settings?store=sidra-mart", { token: owner, body: { ...s0.settings, fee: s0.settings.fee + 1 } }));
+      assert.equal(s1.settings.fee, s0.settings.fee + 1);
+      data(await call("PUT", "/api/v1/shop/settings", { token: owner, body: s0.settings }));
+      // A products login sees them and can't change them
+      data(await call("GET", "/api/v1/shop/stores/sidra-mart", { token: products.token }));
+      expectError(await call("PATCH", "/api/v1/shop/stores/sidra-mart", { token: products.token, body: { promoEn: "X" } }), 400, "NOT_ALLOWED");
+      expectError(await call("PUT", "/api/v1/shop/settings?store=sidra-mart", { token: products.token, body: s0.settings }), 400, "NOT_ALLOWED");
+    } finally {
+      data(await call("PATCH", "/api/v1/shop/stores/sidra-mart", { token: owner, body: { promoEn: before.promoEn, promoAr: before.promoAr, tagsEn: before.tagsEn, minOrder: before.minOrder } }));
     }
   });
 });

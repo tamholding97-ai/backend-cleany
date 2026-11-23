@@ -11,11 +11,14 @@ import {
   Check,
   Copy,
   KeyRound,
+  Link2,
+  MessageCircle,
   Plus,
   Power,
   PowerOff,
   Smartphone,
   Trash2,
+  Truck,
   UserPen,
   UsersRound,
   X,
@@ -29,11 +32,14 @@ import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
-import { controlClass, Input } from "@/components/ui/input";
+import { controlClass, Input, Select } from "@/components/ui/input";
 import { Panel } from "@/components/ui/panel";
 import { Spinner } from "@/components/ui/spinner";
 import { StateMessage } from "@/components/ui/state-message";
+import { Switch } from "@/components/ui/switch";
 import { Table, Td, Th } from "@/components/ui/table";
+import { useCompanyAuth } from "@/features/company-auth/company-auth-provider";
+import { BranchPicker, useCompanyBranches } from "@/features/shop/company-shop-settings";
 import { cn } from "@/lib/cn";
 
 // Cleany's team (Operations -> Cleany team) and a partner company's (its Team page): the cleaners and technicians,
@@ -887,6 +893,9 @@ export function MemberPage({ service, useErrors, canManage, id, basePath, listLa
               errorMessage={errorMessage}
             />
           )}
+          {member && service.driver && (
+            <DriverDetails service={service} member={member} errorMessage={errorMessage} />
+          )}
           <MemberForm
             key={member?.id ?? "new"}
             service={service}
@@ -917,6 +926,30 @@ function AppLogin({ service, member, canManage, errorMessage }) {
   const login = member.login ?? { employeeId: null, enabled: false, lastLoginAt: null };
   const turnOn = useTeamChange(service, service.loginOn);
   const turnOff = useTeamChange(service, service.loginOff);
+  // Mart step 5: an invitation link the company sends by WhatsApp or SMS (the member chooses their own password)
+  const [sent, setSent] = useState(null);
+  const invite = useTeamChange(service, service.invite ?? (() => null));
+  const withdraw = useTeamChange(service, service.cancelInvite ?? (() => null));
+  const waiting = member.invite?.status === "waiting";
+  const sendInvite = () =>
+    invite.mutate(member.id, {
+      onSuccess: (r) => setSent(r),
+      onError: (err) => toast.error(errorMessage(err)),
+    });
+  const withdrawInvite = async () => {
+    if (
+      !(await confirm({
+        title: t("withdrawTitle"),
+        description: t("withdrawText"),
+        confirmLabel: t("withdraw"),
+      }))
+    )
+      return;
+    withdraw.mutate(member.id, {
+      onSuccess: () => (setSent(null), toast.success(t("withdrawn"))),
+      onError: (err) => toast.error(errorMessage(err)),
+    });
+  };
   const submit = (e) => {
     e.preventDefault();
     turnOn.mutate(
@@ -978,9 +1011,39 @@ function AppLogin({ service, member, canManage, errorMessage }) {
                 ].join(" · ")
               : t("hint")}
           </p>
+          {waiting && !sent && (
+            <p className="text-muted mt-0.5 text-[12.5px]">
+              {t("waiting", {
+                sent: format.dateTime(new Date(member.invite.sentAt), {
+                  day: "numeric",
+                  month: "short",
+                }),
+                until: format.dateTime(new Date(member.invite.expiresAt), {
+                  day: "numeric",
+                  month: "short",
+                }),
+              })}
+            </p>
+          )}
         </div>
         {canManage && (
           <div className="flex flex-wrap gap-2">
+            {service.invite && (
+              <Button variant="secondary" size="sm" loading={invite.isPending} onClick={sendInvite}>
+                <Link2 className="size-4" aria-hidden />
+                {t(waiting ? "inviteAgain" : "invite")}
+              </Button>
+            )}
+            {waiting && service.cancelInvite && (
+              <Button
+                variant="ghost"
+                size="sm"
+                loading={withdraw.isPending}
+                onClick={withdrawInvite}
+              >
+                {t("withdraw")}
+              </Button>
+            )}
             {login.enabled ? (
               <>
                 <Button variant="secondary" size="sm" onClick={() => setDialog(true)}>
@@ -1005,6 +1068,8 @@ function AppLogin({ service, member, canManage, errorMessage }) {
           </div>
         )}
       </div>
+
+      {sent && <InviteBox member={member} sent={sent} onDone={() => setSent(null)} copy={copy} />}
 
       {shown && (
         <div className="border-success/30 bg-success/5 mt-4 rounded-xl border p-3.5">
@@ -1078,6 +1143,231 @@ function AppLogin({ service, member, canManage, errorMessage }) {
         </Dialog>
       )}
       {confirmDialog}
+    </section>
+  );
+}
+
+/**
+ * A new invitation (Mart step 5): the link to send the member (WhatsApp, with the message ready, or copied), and its
+ * code to type in the Team app instead. It works 7 days, once; a newer one ends it.
+ */
+function InviteBox({ member, sent, onDone, copy }) {
+  const t = useTranslations("team.login");
+  const locale = useLocale();
+  const format = useFormatter();
+  const link = sent.link[locale] ?? sent.link.en;
+  const message = sent.message[locale] ?? sent.message.en;
+  const phone = (member.phone ?? "").replace(/\D/g, "");
+  const whatsapp = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
+  return (
+    <div className="border-brand/30 bg-brand/5 mt-4 rounded-xl border p-3.5">
+      <p className="text-ink text-[13px] font-semibold">
+        {t("sendLink", { name: pick(locale, member.name, member.nameAr) })}
+      </p>
+      <div className="bg-surface border-line mt-2 flex items-center gap-2 rounded-lg border px-3 py-2">
+        <span className="text-ink min-w-0 flex-1 truncate font-mono text-[13px]" dir="ltr">
+          {link}
+        </span>
+        <button
+          type="button"
+          onClick={() => copy(link)}
+          className="text-muted hover:text-ink rounded-md p-1.5"
+          aria-label={t("copyLink")}
+        >
+          <Copy className="size-4" aria-hidden />
+        </button>
+      </div>
+      <p className="text-muted mt-2 text-[12.5px]">
+        {t("codeText", {
+          code: sent.code,
+          id: sent.employeeId,
+          until: format.dateTime(new Date(sent.expiresAt), { day: "numeric", month: "short" }),
+        })}
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <a
+          href={whatsapp}
+          target="_blank"
+          rel="noreferrer"
+          className="bg-success inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-semibold text-white"
+        >
+          <MessageCircle className="size-4" aria-hidden />
+          {t("whatsapp")}
+        </a>
+        <Button variant="secondary" size="sm" onClick={() => copy(message)}>
+          <Copy className="size-4" aria-hidden />
+          {t("copyMessage")}
+        </Button>
+        <Button variant="ghost" size="sm" onClick={onDone}>
+          {t("done")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+const VEHICLES = ["car", "van", "motorbike", "bicycle"];
+const LICENCE_TONE = { expired: "danger", expiring: "warning", valid: "success" };
+const driverForm = (d) => ({
+  isDriver: d.isDriver,
+  vehicle: d.vehicle ?? "",
+  plate: d.plate,
+  licenceNo: d.licenceNo,
+  licenceExpiry: d.licenceExpiry ?? "",
+  branches: d.branches,
+  available: d.available,
+});
+
+/**
+ * A member's driver details (Mart step 5; a company that runs a shop): a driver of the shop, in what, its plate and
+ * licence, the branches it delivers from (none: every one) and whether it's available now (its switch in the Team
+ * app). A branch manager keeps its own drivers' details; who drives, and for which branch, is the owner's or a manager's.
+ */
+function DriverDetails({ service, member, errorMessage }) {
+  const t = useTranslations("team.driver");
+  const tc = useTranslations("common");
+  const { allows, user, company } = useCompanyAuth();
+  const d = member.driver ?? {
+    isDriver: false,
+    vehicle: null,
+    plate: "",
+    licenceNo: "",
+    licenceExpiry: null,
+    licence: null,
+    branches: [],
+    available: true,
+  };
+  const [v, setV] = useState(() => driverForm(d));
+  const save = useTeamChange(service, service.driver);
+  const { branches, several } = useCompanyBranches(Boolean(company?.shop));
+  if (!company?.shop) return null;
+  const edit = allows("drivers");
+  const scoped = (user?.branches?.length ?? 0) > 0;
+  const changed = JSON.stringify(v) !== JSON.stringify(driverForm(d));
+  const submit = (e) => {
+    e.preventDefault();
+    const body = {
+      vehicle: v.vehicle || null,
+      plate: v.plate.trim(),
+      licenceNo: v.licenceNo.trim(),
+      licenceExpiry: v.licenceExpiry || null,
+      available: v.available,
+      ...(scoped ? {} : { isDriver: v.isDriver, branches: v.branches }),
+    };
+    save.mutate(
+      { id: member.id, ...body },
+      {
+        onSuccess: (fresh) => (setV(driverForm(fresh.driver)), toast.success(t("saved"))),
+        onError: (err) => toast.error(errorMessage(err)),
+      },
+    );
+  };
+  return (
+    <section className="border-line bg-surface mb-4 rounded-2xl border p-4 sm:p-5">
+      <form onSubmit={submit} noValidate>
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="bg-brand/10 text-brand grid size-10 shrink-0 place-items-center rounded-xl">
+            <Truck className="size-5" aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h2 className="text-ink flex items-center gap-2 text-[15px] font-semibold">
+              {t("title")}
+              {d.isDriver && d.licence && d.licence !== "valid" && (
+                <Badge tone={LICENCE_TONE[d.licence]}>{t(`licence.${d.licence}`)}</Badge>
+              )}
+            </h2>
+            <p className="text-muted text-[12.5px]">{t(d.isDriver ? "hintOn" : "hint")}</p>
+          </div>
+          <Switch
+            checked={v.isDriver}
+            onChange={(on) => setV((x) => ({ ...x, isDriver: on }))}
+            label={t("isDriver")}
+            disabled={!edit || scoped}
+          />
+        </div>
+        {v.isDriver && (
+          <fieldset disabled={!edit} className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Field label={t("vehicle")} htmlFor="dr-vehicle">
+              <Select
+                id="dr-vehicle"
+                value={v.vehicle}
+                onChange={(e) => setV((x) => ({ ...x, vehicle: e.target.value }))}
+              >
+                <option value="">—</option>
+                {VEHICLES.map((k) => (
+                  <option key={k} value={k}>
+                    {t(`vehicles.${k}`)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label={t("plate")} htmlFor="dr-plate">
+              <Input
+                id="dr-plate"
+                dir="ltr"
+                maxLength={20}
+                value={v.plate}
+                onChange={(e) => setV((x) => ({ ...x, plate: e.target.value }))}
+              />
+            </Field>
+            <Field label={t("licenceNo")} htmlFor="dr-licence">
+              <Input
+                id="dr-licence"
+                dir="ltr"
+                maxLength={40}
+                value={v.licenceNo}
+                onChange={(e) => setV((x) => ({ ...x, licenceNo: e.target.value }))}
+              />
+            </Field>
+            <Field label={t("licenceExpiry")} htmlFor="dr-expiry">
+              <Input
+                id="dr-expiry"
+                type="date"
+                value={v.licenceExpiry}
+                onChange={(e) => setV((x) => ({ ...x, licenceExpiry: e.target.value }))}
+              />
+            </Field>
+            {branches.length > 1 && (
+              <Field
+                label={t("branches")}
+                hint={t(scoped ? "branchesScoped" : "branchesHint")}
+                className="sm:col-span-2"
+              >
+                <BranchPicker
+                  branches={branches}
+                  several={several}
+                  value={v.branches}
+                  onChange={(list) => setV((x) => ({ ...x, branches: list }))}
+                  disabled={scoped}
+                  label={t("branches")}
+                />
+              </Field>
+            )}
+            <div className="flex items-center justify-between gap-3 sm:col-span-2">
+              <div>
+                <p className="text-ink text-[13.5px]">{t("available")}</p>
+                <p className="text-muted text-[12px]">{t("availableHint")}</p>
+              </div>
+              <Switch
+                checked={v.available}
+                onChange={(on) => setV((x) => ({ ...x, available: on }))}
+                label={t("available")}
+                disabled={!edit}
+              />
+            </div>
+          </fieldset>
+        )}
+        {edit && changed && (
+          <div className="mt-4 flex justify-end gap-2">
+            <Button variant="secondary" size="sm" onClick={() => setV(driverForm(d))}>
+              {tc("cancel")}
+            </Button>
+            <Button type="submit" size="sm" loading={save.isPending}>
+              {tc("save")}
+            </Button>
+          </div>
+        )}
+      </form>
     </section>
   );
 }

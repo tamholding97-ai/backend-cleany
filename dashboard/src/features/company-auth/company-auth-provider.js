@@ -113,12 +113,19 @@ export function CompanyAuthProvider({ children }) {
   const cleany = account?.company?.kind === "cleany";
   // A partner that runs a shop on Cleany (C170)
   const shop = Boolean(account?.company?.shop) && !cleany;
-  // ownerOnly: the owner only; partnerOnly: not Cleany's own company; shopOnly: a partner with a shop (company-nav-items.js)
-  const can = useCallback((rule) => (!rule?.ownerOnly || isOwner) && !(rule?.partnerOnly && cleany) && !(rule?.shopOnly && !shop), [isOwner, cleany, shop]);
+  // Mart step 5: what the login's role opens (GET /me → user.can: bookings, team, teamEdit, drivers, shopView, shopOrders,
+  // catalogue, stock, shopSettings, walletView, money, reports, company, logins); `area`: one of them, or a list (any)
+  const areas = account?.user?.can;
+  const allows = useCallback((area) => !area || !areas || [].concat(area).some((a) => areas[a]), [areas]);
+  // ownerOnly: the owner only; partnerOnly: not Cleany's own company; shopOnly: a partner with a shop; area: the role's (company-nav-items.js)
+  const can = useCallback(
+    (rule) => (!rule?.ownerOnly || isOwner) && !(rule?.partnerOnly && cleany) && !(rule?.shopOnly && !shop) && allows(rule?.area),
+    [isOwner, cleany, shop, allows],
+  );
 
   const value = useMemo(
-    () => ({ account, user: account?.user ?? null, company: account?.company ?? null, status, login, signedIn, logout, refresh, can, isOwner }),
-    [account, status, login, signedIn, logout, refresh, can, isOwner],
+    () => ({ account, user: account?.user ?? null, company: account?.company ?? null, status, login, signedIn, logout, refresh, can, allows, isOwner }),
+    [account, status, login, signedIn, logout, refresh, can, isOwner, allows],
   );
   return <CompanyAuthContext.Provider value={value}>{children}</CompanyAuthContext.Provider>;
 }

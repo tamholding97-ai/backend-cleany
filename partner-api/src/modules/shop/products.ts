@@ -388,9 +388,13 @@ export const stockBody = z.object({
 });
 
 // POST /api/v1/shop/products/:id/stock { reason: count|received|damaged, qty, note?, branch? } -> the product with its moves · NO_CHANGE · OUT_OF_STOCK
-//   · BRANCH_NOT_FOUND (a shop with branches: that branch's stock; the product's is their total)
+//   · BRANCH_NOT_FOUND (a shop with branches: that branch's stock; the product's is their total) · BRANCH_NOT_YOURS (a branch
+//   manager: one of its branches, named)
 export const stockRoute = route<{ id: string }>(async ({ req, params, user }) => {
   const b = await parseBody(req, stockBody);
+  if (user.branchIds.length && (!b.branch || !user.branchIds.includes(b.branch))) {
+    throw new AppError("BRANCH_NOT_YOURS", "Change the stock of your own branches: choose one of them");
+  }
   const cur = await one(user, params.id);
   await withTransaction((tx) => adjustStock(tx, cur.id, b.reason, b.qty, { note: b.note || null, companyUserId: user.id, branchId: b.branch ?? null }));
   return ok(await full(user, cur.id));

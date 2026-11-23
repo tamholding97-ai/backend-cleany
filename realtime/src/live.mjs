@@ -7,7 +7,8 @@ import { Server } from "socket.io";
 //
 // - Who hears what: each API gives its signed-in user a ticket (GET /api/v1/shop/live, or /staff/live in the Team app)
 //   naming their rooms: `member:<id>` (a customer's own orders), `company:<id>` (a company's shops' orders and their
-//   drivers), `staff:<id>` (a driver's deliveries), `cleany` (Cleany's team: every shop order). The ticket is signed
+//   drivers), `branch:<id>` (a login kept to some branches, Mart step 5: their orders, and their drivers with those
+//   orders only), `staff:<id>` (a driver's deliveries), `cleany` (Cleany's team: every shop order). The ticket is signed
 //   with LIVE_SECRET (the same in the APIs) and only opens the connection (2 minutes): reconnecting needs a new one.
 // - What they hear, from the database (NOTIFY cleany_live: a trigger on shop_orders, and the Companies API when a
 //   driver's position comes in):
@@ -20,7 +21,7 @@ import { Server } from "socket.io";
 
 export const ISSUER = "cleany";
 export const AUDIENCE = "cleany-live";
-const ROOM = /^(?:(?:member|company|staff):[0-9a-f-]{36}|cleany)$/i;
+const ROOM = /^(?:(?:member|company|branch|staff):[0-9a-f-]{36}|cleany)$/i;
 
 /** The rooms a ticket opens (throws for a bad, expired or foreign ticket) */
 export async function readTicket(ticket, secret) {
@@ -39,7 +40,14 @@ export async function readTicket(ticket, secret) {
 /** Who hears a NOTIFY cleany_live message, and what */
 export function relay(io, msg) {
   if (msg?.t === "order" && msg.id) {
-    const rooms = ["cleany", msg.member && `member:${msg.member}`, msg.company && `company:${msg.company}`, msg.staff && `staff:${msg.staff}`, msg.was && `staff:${msg.was}`].filter(Boolean);
+    const rooms = [
+      "cleany",
+      msg.member && `member:${msg.member}`,
+      msg.company && `company:${msg.company}`,
+      msg.branch && `branch:${msg.branch}`,
+      msg.staff && `staff:${msg.staff}`,
+      msg.was && `staff:${msg.was}`,
+    ].filter(Boolean);
     io.to(rooms).emit("order", { id: msg.id, ref: msg.ref ?? null, status: msg.status ?? null, at: msg.at ?? new Date().toISOString() });
     return rooms.length;
   }
@@ -50,6 +58,10 @@ export function relay(io, msg) {
     // Each customer hears their own delivery only
     msg.orders.forEach((o, i) => o.member && io.to(`member:${o.member}`).emit("position", { ...base, orders: [orders[i]] }));
     io.to(["cleany", msg.company && `company:${msg.company}`].filter(Boolean)).emit("position", { ...base, staffId: msg.staff ?? null, orders });
+    // A branch's logins hear the driver with that branch's deliveries only
+    const byBranch = new Map();
+    msg.orders.forEach((o, i) => o.branch && byBranch.set(o.branch, [...(byBranch.get(o.branch) ?? []), orders[i]]));
+    byBranch.forEach((list, branch) => io.to(`branch:${branch}`).emit("position", { ...base, staffId: msg.staff ?? null, orders: list }));
     return orders.length;
   }
   return 0;

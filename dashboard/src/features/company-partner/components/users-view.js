@@ -15,10 +15,23 @@ import { Panel } from "@/components/ui/panel";
 import { Spinner } from "@/components/ui/spinner";
 import { StateMessage } from "@/components/ui/state-message";
 import { Table, Td, Th } from "@/components/ui/table";
+import { useCompanyAuth } from "@/features/company-auth/company-auth-provider";
+import { BranchPicker, useBranchNames, useCompanyBranches } from "@/features/shop/company-shop-settings";
 import { useCompanyErrorMessage } from "@/hooks/use-company-error-message";
 import { useColleagues, useInviteColleague, useRemoveColleague, useResendInvite, useUpdateColleague } from "../hooks/use-company-partner";
 
 const STATUS_TONE = { invited: "brand", active: "success", suspended: "warning" };
+// Mart step 5: who does what (@cleany/rules/company-roles); the shop's roles for a company that runs a shop; a branch
+// manager covers one branch at least, an orders login some (none: every branch)
+const ROLES = ["owner", "manager", "branch_manager", "products", "orders", "accounts"];
+const SHOP_ROLES = ["branch_manager", "products", "orders"];
+const BRANCH_ROLES = ["branch_manager", "orders"];
+
+/** The roles this company can give */
+function useRoles() {
+  const { company } = useCompanyAuth();
+  return ROLES.filter((r) => company?.shop || !SHOP_ROLES.includes(r));
+}
 
 /** In development without a mail server the API hands back the invitation link: offer to copy it */
 function linkToast(t, result) {
@@ -43,6 +56,8 @@ export function UsersView() {
   const [confirm, confirmDialog] = useConfirm();
   const [inviting, setInviting] = useState(false);
   const [menu, setMenu] = useState(null);
+  const [roleFor, setRoleFor] = useState(null);
+  const branchNames = useBranchNames();
 
   const act = async (u, action) => {
     setMenu(null);
@@ -56,7 +71,7 @@ export function UsersView() {
       if (action === "suspend" && !(await confirm({ title: t("suspendTitle", { name: u.name || u.email }), description: t("suspendText"), confirmLabel: t("suspend") }))) return;
       return update.mutate({ id: u.id, status: action === "suspend" ? "suspended" : "active" }, { onSuccess: () => toast.success(t(action === "suspend" ? "suspended" : "reactivated")), onError });
     }
-    if (action === "owner" || action === "manager") return update.mutate({ id: u.id, role: action }, { onSuccess: () => toast.success(t("roleChanged")), onError });
+    if (action === "role") return setRoleFor(u);
   };
 
   return (
@@ -101,7 +116,11 @@ export function UsersView() {
                       {u.email}
                     </span>
                   </Td>
-                  <Td>{t(`roles.${u.role}`)}</Td>
+                  <Td>
+                    {t(`roles.${u.role}`)}
+                    {u.branches?.length > 0 && <span className="text-muted block text-[12px]">{branchNames(u.branches)}</span>}
+                    {u.role === "orders" && !u.branches?.length && <span className="text-muted block text-[12px]">{t("allBranches")}</span>}
+                  </Td>
                   <Td>
                     <Badge tone={STATUS_TONE[u.status]} dot>
                       {t(`statuses.${u.status}`)}
@@ -120,7 +139,7 @@ export function UsersView() {
                             <div className="fixed inset-0 z-10" onClick={() => setMenu(null)} aria-hidden />
                             <div role="menu" className="border-line bg-surface absolute end-4 top-11 z-20 flex w-52 flex-col rounded-xl border p-1 text-start shadow-[0_16px_40px_-20px_rgb(19_35_43/0.5)]">
                               {u.status === "invited" && <MenuItem onClick={() => act(u, "resend")} icon={MailPlus} label={t("resend")} />}
-                              {u.status !== "invited" && <MenuItem onClick={() => act(u, u.role === "owner" ? "manager" : "owner")} label={t(u.role === "owner" ? "makeManager" : "makeOwner")} />}
+                              <MenuItem onClick={() => act(u, "role")} label={t("changeRole")} />
                               {u.status === "active" && <MenuItem onClick={() => act(u, "suspend")} label={t("suspend")} />}
                               {u.status === "suspended" && <MenuItem onClick={() => act(u, "reactivate")} label={t("reactivate")} />}
                               <MenuItem onClick={() => act(u, "remove")} label={t(u.status === "invited" ? "withdraw" : "remove")} danger />
@@ -138,6 +157,7 @@ export function UsersView() {
       </Panel>
       <p className="text-muted mt-3 text-[13px]">{t("rolesHint")}</p>
       {inviting && <InviteDialog onClose={() => setInviting(false)} />}
+      {roleFor && <RoleDialog user={roleFor} onClose={() => setRoleFor(null)} />}
       {confirmDialog}
     </>
   );
@@ -157,13 +177,14 @@ function InviteDialog({ onClose }) {
   const tc = useTranslations("common");
   const errorMessage = useCompanyErrorMessage();
   const invite = useInviteColleague();
-  const [v, setV] = useState({ name: "", email: "", role: "manager" });
+  const [v, setV] = useState({ name: "", email: "", role: "manager", branches: [] });
   const [error, setError] = useState(null);
   const submit = (e) => {
     e.preventDefault();
     if (!v.name.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email.trim())) return setError(t("inviteInvalid"));
+    if (v.role === "branch_manager" && !v.branches.length) return setError(t("branchesRequired"));
     invite.mutate(
-      { name: v.name.trim(), email: v.email.trim(), role: v.role },
+      { name: v.name.trim(), email: v.email.trim(), role: v.role, ...(BRANCH_ROLES.includes(v.role) ? { branches: v.branches } : {}) },
       {
         onSuccess: (result) => {
           linkToast(t, result);
@@ -182,12 +203,7 @@ function InviteDialog({ onClose }) {
         <Field label={t("email")} htmlFor="inv-email">
           <Input id="inv-email" type="email" dir="ltr" maxLength={200} value={v.email} onChange={(e) => setV((s) => ({ ...s, email: e.target.value }))} />
         </Field>
-        <Field label={t("role")} htmlFor="inv-role" hint={t(`roleHint.${v.role}`)}>
-          <Select id="inv-role" value={v.role} onChange={(e) => setV((s) => ({ ...s, role: e.target.value }))}>
-            <option value="manager">{t("roles.manager")}</option>
-            <option value="owner">{t("roles.owner")}</option>
-          </Select>
-        </Field>
+        <RoleFields value={v} onChange={(x) => setV((s) => ({ ...s, ...x }))} idPrefix="inv" />
         {error && (
           <p role="alert" className="text-danger text-sm">
             {error}
@@ -199,6 +215,76 @@ function InviteDialog({ onClose }) {
           </Button>
           <Button type="submit" loading={invite.isPending}>
             {t("send")}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** The role (with what it does) and, for a branch role, its branches */
+function RoleFields({ value, onChange, idPrefix }) {
+  const t = useTranslations("company.users");
+  const roles = useRoles();
+  const branchRole = BRANCH_ROLES.includes(value.role);
+  const { branches, several, isPending } = useCompanyBranches(branchRole);
+  return (
+    <>
+      <Field label={t("role")} htmlFor={`${idPrefix}-role`} hint={t(`roleHint.${value.role}`)}>
+        <Select id={`${idPrefix}-role`} value={value.role} onChange={(e) => onChange({ role: e.target.value })}>
+          {roles.map((r) => (
+            <option key={r} value={r}>
+              {t(`roles.${r}`)}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      {branchRole && (
+        <Field label={t("branches")} hint={t(value.role === "branch_manager" ? "branchesHintManager" : "branchesHintOrders")}>
+          {isPending ? <Spinner /> : branches.length ? <BranchPicker branches={branches} several={several} value={value.branches} onChange={(list) => onChange({ branches: list })} label={t("branches")} /> : <p className="text-muted text-[13px]">{t("noBranches")}</p>}
+        </Field>
+      )}
+    </>
+  );
+}
+
+/** Change a colleague's role and branches */
+function RoleDialog({ user, onClose }) {
+  const t = useTranslations("company.users");
+  const tc = useTranslations("common");
+  const errorMessage = useCompanyErrorMessage();
+  const update = useUpdateColleague();
+  const [v, setV] = useState({ role: user.role, branches: (user.branches ?? []).map((b) => b.id) });
+  const [error, setError] = useState(null);
+  const submit = (e) => {
+    e.preventDefault();
+    if (v.role === "branch_manager" && !v.branches.length) return setError(t("branchesRequired"));
+    update.mutate(
+      { id: user.id, role: v.role, ...(BRANCH_ROLES.includes(v.role) ? { branches: v.branches } : {}) },
+      {
+        onSuccess: () => {
+          toast.success(t("roleChanged"));
+          onClose();
+        },
+        onError: (err) => setError(errorMessage(err)),
+      },
+    );
+  };
+  return (
+    <Dialog open onClose={onClose} title={t("roleTitle", { name: user.name || user.email })} closeLabel={tc("close")}>
+      <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+        <RoleFields value={v} onChange={(x) => setV((s) => ({ ...s, ...x }))} idPrefix="rd" />
+        {error && (
+          <p role="alert" className="text-danger text-sm">
+            {error}
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={onClose}>
+            {tc("cancel")}
+          </Button>
+          <Button type="submit" loading={update.isPending}>
+            {tc("save")}
           </Button>
         </div>
       </form>

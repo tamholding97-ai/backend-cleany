@@ -824,8 +824,8 @@ export interface PositionInput {
  * customer, its shop, Cleany's team). `tracking: false` when nothing is under way: the app can stop sending.
  */
 export async function recordPosition(q: Queryable, staff: { id: string; companyId: string }, p: PositionInput) {
-  const { rows } = await q.query<{ id: string; ref: string; member_id: string; address: Record<string, unknown> | null }>(
-    `SELECT id, ref, member_id, address FROM shop_orders
+  const { rows } = await q.query<{ id: string; ref: string; member_id: string; branch_id: string | null; address: Record<string, unknown> | null }>(
+    `SELECT id, ref, member_id, branch_id, address FROM shop_orders
       WHERE staff_id = $1 AND delivery_type <> 'visit' AND (status = 'out_for_delivery' OR (status = 'packed' AND picked_up_at IS NOT NULL))
       ORDER BY picked_up_at, created_at`,
     [staff.id],
@@ -839,12 +839,12 @@ export async function recordPosition(q: Queryable, staff: { id: string; companyI
   const orders = rows.map((r) => {
     const pin = pinOf(r.address);
     const km = pin ? distanceKm(p, pin) : null;
-    return { id: r.id, ref: r.ref, member: r.member_id, km, etaMin: km === null ? null : liveArrival(km) };
+    return { id: r.id, ref: r.ref, member: r.member_id, branch: r.branch_id, km, etaMin: km === null ? null : liveArrival(km) };
   });
   await q.query(`SELECT pg_notify('cleany_live', $1)`, [
     JSON.stringify({ t: "position", staff: staff.id, company: staff.companyId, lat: p.lat, lng: p.lng, heading: p.heading ?? null, speedKmh: p.speedKmh ?? null, at: at.toISOString(), orders }),
   ]);
-  return { tracking: true, orders: orders.map(({ member: _member, ...o }) => o) };
+  return { tracking: true, orders: orders.map(({ member: _member, branch: _branch, ...o }) => o) };
 }
 
 export type LiveDelivery = {

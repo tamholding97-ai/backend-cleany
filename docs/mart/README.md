@@ -24,7 +24,11 @@ Workflow (EN-AR)".
 | The delivery photo (delivery 4, done) | Needed before a driver's delivery is marked delivered (not for an order coming with a visit); the shop sees how far from the address's pin it was taken. The app opens the camera only. |
 | Live tracking (delivery 4, done) | A small Socket.IO service (`realtime/`) next to the APIs, sharing the database (Postgres LISTEN/NOTIFY): each API gives a short ticket naming the rooms (the customer their orders, the company its orders and drivers, the driver their deliveries, Cleany's team every order). The driver's phone sends its position about every 5 seconds through the Companies API (HTTP works in the background), only while a delivery is under way (picked up until delivered); the distance and arrival time are worked out again with each one; positions are deleted 30 days after. Asking every few seconds stays as the fallback. New notices are pushed at once. |
 | Driver's number | Shown to the customer only while the delivery is under way. |
-| Drivers | The Team app, not a new app. |
+| Drivers | The Team app, not a new app. A team member the company makes a driver (delivery 5, done): its vehicle, plate, licence and expiry, the branches it delivers from (none: every branch) and whether it's available now (its switch in the Team app); the shop's drivers come first when it gives an order to someone. |
+| Who does what (delivery 5, done) | A shop's company logins have one of six roles: owner (everything), manager (everything but the wallet's money and the logins), branch manager (the shop orders, stock and drivers of its branches), products (products, categories, stock), orders (the shop orders and their drivers: every branch or some) and accounts (the wallet and reports). The Companies API checks the role on every call (`NOT_ALLOWED`); a login kept to some branches sees and hears those branches' orders only. |
+| Inviting team members (delivery 5, done) | The company makes an invitation link (or its code) and sends it from its own phone (WhatsApp, SMS); the member chooses their own password with it (7 days, once), then signs in to the Team app. The company can still set a password itself. |
+| A shop's profile (delivery 5, done) | Its company changes what the app shows of its shop (names, lines, offer, tags, delivery time, smallest order, hours, logo, cover) and its delivery settings, live at once. Cleany's team keeps its fee, its place in the list, the review of its products, big brand and its status. |
+| The shop's sign-up form | Delivery 6: the partner application with a shop's own questions. |
 | Products | Live straight away; Cleany can hide any product; a "review new products" switch per shop. |
 | Baskets | One shop per basket (already so since C170). |
 | Joining | The partner application that exists today (Cleany can also add a shop for a company itself). |
@@ -37,7 +41,7 @@ The section's name, "Cleany Mart", is a text in the dashboard (Customer app → 
 | Who | Where | API |
 | --- | --- | --- |
 | Cleany team | Main dashboard: Cleany Shop → Shops, Products & stock, Shop orders, Delivery & drivers | Dashboard API |
-| Shop owner (a partner company) | Company dashboard → Shop, Shop orders | Companies API |
+| The shop's company: its owner and its logins by role (delivery 5) | Company dashboard → Shop, Shop orders, Team, Users | Companies API |
 | The shop's team and drivers | Team app | Companies API (`/staff`) |
 | Customer | Cleany app → Shop tab | App API |
 
@@ -109,11 +113,19 @@ Delivery 4 (migration `038_mart_order_steps`):
 - Triggers: `shop_orders_live` (an order's change: NOTIFY `cleany_live` for the live service) and `notices_push` (a new
   customer, company or team member notice: NOTIFY `cleany_push`, and the Dashboard API pushes it at once).
 
+Delivery 5 (migration `039_mart_roles_drivers`):
+
+- `company_users.role`: owner · manager · branch_manager · products · orders · accounts; `branch_ids` (the branches a
+  branch manager covers, one at least; an orders login's, none: every branch; none for the other roles).
+- `staff_invites`: a team member's invitation to the Team app (the code's sha256, who made it, until when, used,
+  cancelled: a newer one, a password set by the company, the sign-in turned off or the member removed).
+- `company_staff`: `is_driver`, `vehicle` (car · van · motorbike · bicycle), `plate`, `licence_no`, `licence_expiry`,
+  `driver_branch_ids` (none: every branch), `available`, `available_at`.
+- The trigger `shop_orders_live` adds the order's branch (the live service's `branch:<id>` rooms).
+
 Planned (each with its own migration):
 
-- Then: company users' roles (owner, branch manager, products, orders, drivers, accounts) with the branches they cover,
-  invitations instead of passwords the owner sets, drivers (vehicle, plate, licence, availability, branches); the shop's
-  version of the sign-up form; companies changing their shop's profile and delivery settings.
+- Next (delivery 6): the shop's version of the sign-up form.
 - Then: returns (`shop_returns`, `shop_return_items`), the change log with before and after for the shop's side,
   document expiry dates and renewals, the shop's reports (Excel and PDF), the database's row-level security.
 - Then: card payments and the shops' settlements; a staging server.
@@ -266,6 +278,40 @@ API's address (`deploy/hostinger/README.md`).
 
 The details and examples: each API's Swagger (`/api/docs`).
 
+## API: delivery 5 (done)
+
+Companies API, the company's logins:
+
+- Every call is checked against the login's role (`NOT_ALLOWED`; a GET answers 200 with it); each operation in the
+  Swagger lists its roles. `GET /me` → `user.role`, `user.roleName { en, ar }`, `user.branches`, and `user.can`: what
+  the role opens (`bookings`, `team`, `teamEdit`, `drivers`, `shopView`, `shopOrders`, `catalogue`, `stock`,
+  `shopSettings`, `walletView`, `money`, `reports`, `company`, `logins`), to show only those sections.
+- `POST /users { email, name, role, branches? }`, `PATCH /users/{id} { role?, branches?, status? }` (the owner):
+  `NO_SHOP`, `BRANCHES_REQUIRED`, `BRANCH_NOT_FOUND`. The wallet's money (moves, bank transfers): the owner and accounts.
+- A login kept to some branches: `GET /shop/orders` and each order of those branches only (another's:
+  `SHOP_ORDER_NOT_FOUND`); `GET /shop/live` → `rooms: ["branch:…"]` (their orders, and their drivers with those
+  deliveries); `POST /shop/products/{id}/stock` names one of its branches (`BRANCH_NOT_YOURS`).
+- `POST /team/{id}/invite` → `{ employeeId, code, expiresAt, link { en, ar }, message { en, ar } }` (owner or manager);
+  `DELETE /team/{id}/invite`. `PATCH /team/{id}/driver { isDriver, vehicle, plate, licenceNo, licenceExpiry, branches,
+  available }` (a branch manager: its own drivers' details and availability, not `isDriver` or `branches`). Each
+  member's `invite { status, sentAt, expiresAt, usedAt }` and `driver { …, licence: valid · expiring · expired }`.
+- `GET /shop/orders/{id}/candidates`: each member's `driver { isDriver, available, servesBranch, vehicle, licence }`;
+  the shop's drivers available for that branch first.
+- `GET|PATCH /shop/stores/{key}` (the shop's profile), `POST|DELETE /shop/stores/{key}/logo` and `/cover`,
+  `GET|PUT /shop/settings?store=` (its delivery settings): the owner or a manager, live at once.
+
+Companies API, the Team app (`/staff`):
+
+- `GET /staff/auth/join?code=` (who it's for, from which company) and `POST /staff/auth/join { code, password }`: the
+  member's own password, their sign-in turned on, signed in (`signIn: false`: only the password, the web page's way).
+  `INVITE_INVALID`.
+- `GET /staff/me` → `driver` (null: not a driver); `POST /staff/availability { available }` (`NOT_A_DRIVER`).
+
+The company dashboard: Users (six roles with what each does, a branch manager's branches), a member's page (the
+invitation link with WhatsApp and the code; the driver's details), Shop (Shop profile with the logo and cover,
+Delivery), the menu by role (a page the role doesn't open says so), and the invitation's page
+(`/<lang>/company/join?code=…`).
+
 ## For the app team
 
 - The Mart page from `GET /shop/mart`; a shop's page from `GET /shop?store=…` (its categories, then subcategories,
@@ -289,6 +335,10 @@ The details and examples: each API's Swagger (`/api/docs`).
   with `failReasons`); while a delivery is under way, the phone's position every 5 seconds (`POST /staff/position`,
   also in the background: Google Play's location declaration and prominent disclosure, Apple's "Always" reason, the
   Privacy policy).
+- Delivery 5, the Team app: "I have an invitation" on the sign-in screen (the code, then the password:
+  `POST /staff/auth/join`, which signs them in); for a driver (`GET /staff/me` → `driver`), an Available switch
+  (`POST /staff/availability`). The company's logins: show only the sections `GET /me` → `user.can` opens; a branch
+  manager's shop orders are its branches' (the API keeps to them).
 
 ## For the design team
 
@@ -302,7 +352,9 @@ tabs To review and Hidden by Cleany; the shop's "review new products" switch), d
 with photos, order, on/off and Cleany's hide; a branch's delivery radius; the big brand switch; the fee by distance
 and delivering now in Delivery & drivers) and delivery 4 (the company's Shop orders: New, Preparing, Ready for pickup,
 On the way, Done; accept, reject, ready, the driver; the timeline, a failed delivery, the delivery photo's place and
-where the driver is, live; the team's Shop orders with the same); more screens with each delivery.
+where the driver is, live; the team's Shop orders with the same) and delivery 5 (Users with six roles and branches; a
+member's invitation link and driver details; Shop profile and Delivery; the menu by role; the invitation page); more
+screens with each delivery. The Team app's invitation screen and the driver's Available switch are the app team's.
 
 ## Still open
 

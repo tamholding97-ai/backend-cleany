@@ -1,7 +1,6 @@
 import { z } from "zod";
-import { CLEANY_STORE, deliveryDays, readShopSettings, SHOP_SLOTS, shopSettingsRow } from "@cleany/rules/shop";
-import { addDays, qatarDay } from "@cleany/rules/team";
-import { shopSettings, takenWindows } from "@cleany/server/shop";
+import { CLEANY_STORE } from "@cleany/rules/shop";
+import { loadShopSettings, saveShopSettings, settingsSummary, shopSettingsBody } from "@cleany/server/shop-profile";
 import { audit } from "@/lib/audit";
 import { db, queryOne, queryRows } from "@/lib/db";
 import { AppError } from "@/lib/errors";
@@ -19,24 +18,7 @@ async function checkStore(store: string) {
   if (!(await queryOne(`SELECT 1 FROM shop_stores WHERE key = $1 AND deleted_at IS NULL`, [store]))) throw new AppError("STORE_NOT_FOUND", "This shop doesn't exist");
 }
 
-async function loadSettings(store: string) {
-  const now = new Date();
-  const settings = await shopSettings(db, store);
-  const today = qatarDay(now);
-  const taken = await takenWindows(db, today, addDays(today, 7), store);
-  const saved =
-    store === CLEANY_STORE
-      ? await queryOne<{ updated_at: Date }>(`SELECT updated_at FROM platform_settings WHERE key = 'shop'`)
-      : await queryOne<{ updated_at: Date }>(`SELECT updated_at FROM shop_stores WHERE key = $1`, [store]);
-  return {
-    store,
-    settings,
-    slots: SHOP_SLOTS,
-    /** The next 7 days: each window open or why not, with its orders */
-    days: deliveryDays({ now, settings, taken }).map((d) => ({ ...d, slots: d.slots.map((s) => ({ ...s, orders: taken.get(`${d.day}|${s.id}`) ?? 0 })) })),
-    updatedAt: saved?.updated_at.toISOString() ?? null,
-  };
-}
+const loadSettings = (store: string) => loadShopSettings(db, store);
 
 // GET /api/v1/shop/settings?store -> { store, settings: { fee, feeBaseKm, feePerKm, deliverNow, freeOver, freeAll, standardDays, maxPerProduct, capacity,
 //   closedDays }, slots, days, updatedAt }
@@ -49,41 +31,18 @@ export const settingsRoute = route(
   { permission: "shop.view" },
 );
 
-const settingsBody = z.object({
-  fee: z.number().min(0).max(1000),
-  /** Mart step 3, the fee by distance: `fee` covers `feeBaseKm` from the branch, each km more adds `feePerKm` (0: the same fee at any distance) */
-  feeBaseKm: z.number().min(0).max(100).default(3),
-  feePerKm: z.number().min(0).max(100).default(0),
-  /** It delivers now too ("arriving in 20–40 min", from its branch that's open and nearest) */
-  deliverNow: z.boolean().default(false),
-  freeOver: z.number().min(0).max(100_000),
-  freeAll: z.boolean(),
-  standardDays: z.number().int().min(1).max(7),
-  maxPerProduct: z.number().int().min(1).max(99),
-  capacity: z.number().int().min(0).max(10_000),
-  closedDays: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).max(100),
-});
-
 // PUT /api/v1/shop/settings?store { fee, feeBaseKm?, feePerKm?, deliverNow?, freeOver, freeAll, standardDays, maxPerProduct, capacity, closedDays } -> as GET
 export const saveSettingsRoute = route(
   async ({ req, user }) => {
     const { store } = parseQuery(req, storeQuery);
     await checkStore(store);
-    const b = await parseBody(req, settingsBody);
-    const today = qatarDay(new Date());
-    // Past days drop off by themselves
-    const s = readShopSettings(shopSettingsRow({ ...b, closedDays: b.closedDays.filter((d) => d >= today) }));
-    if (store === CLEANY_STORE)
-      await queryOne(
-        `INSERT INTO platform_settings (key, value, updated_by) VALUES ('shop', $1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by`,
-        [JSON.stringify(shopSettingsRow(s)), user.id],
-      );
-    else await queryOne(`UPDATE shop_stores SET settings = $2 WHERE key = $1`, [store, JSON.stringify(shopSettingsRow(s))]);
+    const b = await parseBody(req, shopSettingsBody);
+    const s = await saveShopSettings(db, store, b, user.id);
     await audit(req, user.id, {
       action: "shop_settings.update",
       entityType: store === CLEANY_STORE ? "settings" : "shop_store",
       entityId: store === CLEANY_STORE ? null : store,
-      summary: `${store === CLEANY_STORE ? "" : `${store}: `}Delivery QAR ${s.fee}${s.feePerKm > 0 ? ` up to ${s.feeBaseKm} km, then QAR ${s.feePerKm} a km` : ""}${s.deliverNow ? ", delivers now" : ""}, free from QAR ${s.freeOver}${s.freeAll ? ", free on every order" : ""}; ${s.capacity || "no"} limit per window; ${s.closedDays.length} closed days`,
+      summary: `${store === CLEANY_STORE ? "" : `${store}: `}${settingsSummary(s)}`,
     });
     return ok(await loadSettings(store));
   },

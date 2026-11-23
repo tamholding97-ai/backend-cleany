@@ -7,6 +7,8 @@ export interface AuthUser {
   email: string;
   name: string;
   role: CompanyRole;
+  /** Mart step 5: the branches the login covers (a branch manager's, or an orders login's; empty: every branch) */
+  branchIds: string[];
   status: "invited" | "active" | "suspended" | "removed";
   lang: "en" | "ar";
   sessionFamily: string;
