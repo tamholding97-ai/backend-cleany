@@ -1098,6 +1098,30 @@ describe("lists: pages, sorting and filters; search in the app", () => {
     expectError(await call("GET", "/api/v1/reports?from=2026-02-01&to=2026-01-01", { token }), 400, "INVALID_PERIOD");
     expectError(await call("GET", "/api/v1/reports?from=2024-01-01&to=2026-01-01", { token }), 400, "PERIOD_TOO_LONG");
   });
+
+  test("[d73] the shop reports: every shop with a row each, one shop, its orders, the Excel and the PDF, refused filters", async () => {
+    const all = data(await call("GET", "/api/v1/shop/reports?from=2026-01-01&to=2026-11-30", { token }));
+    assert.equal(all.period.step, "month");
+    assert.ok(all.shops.some((s) => s.key === "cleany") && all.shops.some((s) => s.key === "sidra-mart"));
+    assert.equal(all.cards.orders.now, all.shops.reduce((n, s) => n + s.placed, 0), "every shop's orders add up");
+    assert.equal(all.cards.netSales.now, Math.round((all.cards.grossSales.now - all.cards.discounts.now - all.cards.returns.now) * 100) / 100);
+    // Cleany's own shop pays no fee
+    const cleany = data(await call("GET", "/api/v1/shop/reports?from=2026-01-01&to=2026-11-30&store=cleany", { token }));
+    assert.deepEqual([cleany.shops, cleany.cards.cleanyFees.now, cleany.options.stores.length > 1], [null, 0, true]);
+    const orders = data(await call("GET", "/api/v1/shop/reports/orders?from=2026-01-01&to=2026-11-30&store=cleany&pageSize=5", { token }));
+    assert.ok(orders.orders.length <= 5 && orders.orders.every((o) => o.store.key === "cleany"));
+    const xlsx = await fetch(`${API_URL}/api/v1/shop/reports/file?format=xlsx&from=2026-01-01&to=2026-11-30`, { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(xlsx.status, 200);
+    assert.equal(xlsx.headers.get("content-type"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    assert.match(xlsx.headers.get("content-disposition"), /cleany-shop-report-all-2026-01-01-to-2026-11-30\.xlsx/);
+    assert.equal(Buffer.from(await xlsx.arrayBuffer()).subarray(0, 2).toString(), "PK");
+    const pdf = await fetch(`${API_URL}/api/v1/shop/reports/file?format=pdf&store=cleany&lang=ar`, { headers: { Authorization: `Bearer ${token}` } });
+    if ((pdf.headers.get("content-type") ?? "").includes("json")) assert.equal((await pdf.json()).code, "PDF_UNAVAILABLE");
+    else assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString(), "%PDF-");
+    expectError(await call("GET", "/api/v1/shop/reports?store=no-such-shop", { token }), 400, "STORE_NOT_FOUND");
+    expectError(await call("GET", "/api/v1/shop/reports?branch=nope", { token }), 400, "VALIDATION_ERROR");
+    expectError(await call("GET", "/api/v1/shop/reports/orders?status=lost", { token }), 400, "VALIDATION_ERROR");
+  });
 });
 
 /** A real PNG (a diagonal line), for the pictures */

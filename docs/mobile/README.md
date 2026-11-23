@@ -751,6 +751,16 @@ same page (Shop orders). Mart step 4, who does what:
    `document_expiring`, `document_expired`, then `document_renewed` or `document_rejected`; its drivers' licences:
    `driver_licence_expiring`, `driver_licence_expired` (`data.staffId`). Nothing changes in the app when one expires,
    except that a driver with an expired licence can't be given deliveries or return pickups.
+11. **Shop reports** (delivery 7, part 3; owners, managers and accounts; in the company dashboard already, optional in
+   the app): `GET /shop/reports?from&to&store&branch&method&driver` (Qatar days, this month so far by default, up to
+   400) → `cards` (orders, grossSales, discounts, returns, netSales, deliveryFees, collected, owed, cleanyFees, keeps:
+   each `now` and `before`, the period before of the same length), `orders.byStatus`, `returns`, `cleany`, `timeline`
+   (by day up to 62 days, else by month), `byMethod` (`cardNote` until card payments are on), `products { top, fewest,
+   returned }`, `categories`, `branches`, `drivers`, `lowStock`, `options` (the filters' choices) and `definitions`
+   (how each number is counted, `label` and `text` in English and Arabic: show them, e.g. on a tap). Every order of the
+   period: `GET /shop/reports/orders?…&status&page&pageSize`. The files: `GET /shop/reports/file?format=xlsx|pdf&lang`
+   (Excel: everything; PDF: the summary; open or share them). A sale counts on the day it's delivered, a refund on the
+   day it's paid.
 
 ### 5.7 Cleany Mart: the driver and the visit's team (the employee)
 
@@ -1175,6 +1185,12 @@ The Companies API (§5.6 items 6, 9 and 10): the driver lists (`candidates` of a
 takes an optional `expiresOn` (the CR certificate's and the trade licence's last valid day); the notices
 `document_expiring`, `document_expired`, `document_renewed`, `document_rejected`, `driver_licence_expiring`,
 `driver_licence_expired`. Nothing changes in the customer app or the App API.
+
+### Cleany Mart, delivery 7, part 3: the shop's reports (23 November)
+
+The Companies API (§5.6 item 11): `GET /shop/reports`, `GET /shop/reports/orders`, `GET /shop/reports/file` for
+owners, managers and accounts (the numbers, every order, the Excel and PDF). Orders now keep each item's price before
+an offer (the reports' discounts); nothing else changes in the customer app or the App API.
 
 ## 9. What comes next
 

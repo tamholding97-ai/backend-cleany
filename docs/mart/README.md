@@ -36,6 +36,7 @@ Workflow (EN-AR)".
 | Documents that expire (delivery 7, done) | The CR certificate and the trade licence carry their last valid day, entered whenever one is added (the website's application form doesn't ask it yet: there it's optional). The company is reminded 30 and 7 days before and on that day, in its bell and by email; from the next day the document shows Expired. Nothing changes in the app by itself: Cleany's team decides (it can suspend the company). One sent before the dates came in shows Date missing until the company (once) or Cleany's team adds it. |
 | Renewals (delivery 7, done) | The company sends the renewed one from Documents & agreement with its new date; the one in force stays until Cleany's team approves it (Partners → Documents, or the company's page; the team can correct the date). Rejected, the company reads why and sends it again. |
 | Drivers' licences (delivery 7, done) | A driver whose licence has expired can't be given deliveries or return pickups (greyed out in the lists, refused by the server); the company is reminded of each driver's licence 30 and 7 days before and on its last day. |
+| The shop's reports (delivery 7, done) | A page for the shop's company (Shop reports: its owner, managers and accounts) and for Cleany's team (Cleany Shop → Shop reports: every shop or one, with a row per shop). A period (today to this year, or chosen dates) against the one before; filters: the shop, branch, payment method, driver. An order counts as a sale on the day it's delivered, a refund comes off on the day it's paid; orders placed count by the day they were placed, with their status today. Orders keep each item's price before an offer from 23 November 2026, so the discounts show from then. Every number says how it's counted, on the page and in the files. Downloads: Excel (everything: every order, products, branches, drivers, returns, low stock) and PDF (the summary), in the dashboard's language. |
 | Products | Live straight away; Cleany can hide any product; a "review new products" switch per shop. |
 | Baskets | One shop per basket (already so since C170). |
 | Joining | The partner application that exists today for cleaning companies; a shop is added by Cleany (delivery 6). |
@@ -178,10 +179,17 @@ Delivery 7, part 2 (migration `042_document_expiry`):
 - The timeline's kinds add `document_renewal_sent`, `document_renewed`, `document_renewal_rejected`,
   `document_date_set`.
 
+Delivery 7, part 3 (migration `043_shop_reports`):
+
+- `shop_order_items.list_price`: the item's price before an offer when the order was placed (the product's
+  `was_price`, when it was higher than the price; null otherwise, and on every order placed before), for the reports'
+  discounts.
+- Indexes for the reports: the shops' orders by the day they were delivered, the returns by the day they were refunded.
+
 Planned (each with its own migration):
 
-- Next (delivery 7, one part at a time): the shop's reports (Excel and PDF), the change log with before and after for
-  the shop's side, the database's row-level security.
+- Next (delivery 7, one part at a time): the change log with before and after for the shop's side, the database's
+  row-level security.
 - Then: card payments and the shops' settlements; a staging server.
 
 ## Order steps (delivery 4, done)
@@ -482,6 +490,52 @@ company and the company page ask the date of a CR certificate or trade licence; 
 (each one's date, Send the renewed one, Add its date, the renewal waiting or turned down); the drivers' lists grey out
 an expired licence; the bell opens Documents & agreement (a document) or Team (a driver's licence).
 
+## API: delivery 7, part 3: the shop's reports (done)
+
+The numbers: `@cleany/server/shop-reports` (the queries, shared by both APIs) and `@cleany/rules/shop-reports` (what
+each number means, the status groups, the payment methods, the files' words in English and Arabic); the files:
+`@cleany/server/shop-report-files` (the Excel workbook, written by `@cleany/server/xlsx` with no library, and the PDF,
+printed by the server's browser like the agreements: `PDF_BROWSER`, else `PDF_UNAVAILABLE`).
+
+The period: `from`, `to` (Qatar days, this month so far by default, up to 400 days), against the period before of the
+same length; by day up to 62 days, else by month. Filters: `store`, `branch`, `method` (cash · card_on_delivery ·
+online), `driver`. What counts where (also in each report's `definitions`):
+
+| Number | How it's counted |
+| --- | --- |
+| Orders placed | Placed in the period, whatever happened since, by their status today (new · preparing · ready for pickup · out for delivery · delivered · cancelled or rejected; and how many were returned, some or all) |
+| Gross sales | The products of the orders delivered in the period, at their price before any offer (no delivery fees) |
+| Discounts | What offers took off those products (orders placed from 23 November 2026 on) |
+| Returns | The products refunded in the period, at the price paid (returns marked refunded on a day of the period) |
+| Net sales | Gross sales − discounts − returns |
+| Delivery fees | Of the orders delivered in the period, less the ones refunded with a whole order's return in the period |
+| Collected / Still owed | The orders delivered in the period whose money was taken (cash, card at the door, online) / not yet |
+| Cleany's fees | Charged on the orders accepted in the period, less the ones given back in it (cancelled orders, returns); Cleany's own shop pays none |
+| What the shop keeps | Net sales + delivery fees − Cleany's fees, before the shop's own costs (not the cash received) |
+
+Companies API (owners, managers, accounts: the `reports` area; a company that runs a shop): `GET /shop/reports` (the
+cards `now` and `before`, `orders.byStatus`, `returns`, `cleany`, `timeline`, `byMethod` with `cardNote` until card
+payments are on, `products { top, fewest, returned }`, `categories`, `branches` with the average minutes from placed to
+delivered, `drivers` (deliveries, the cash they took, failed deliveries, returns collected and refunds paid),
+`lowStock` (now; a branch's stock with `branch`), `options` (the filters' choices), `definitions`);
+`GET /shop/reports/orders` (`status`, `page`, `pageSize`: each order's dates, shop, branch, driver, payment, items,
+products, discount, delivery fee, total, Cleany's fee net of any given back, refunded); `GET /shop/reports/file?format=
+xlsx|pdf&lang` (the login's language by default). Another company's shop: `STORE_NOT_FOUND`.
+
+Dashboard API (`reports.view`): the same three under `/shop/reports`, every shop or one (`store`), and `shops` (a row
+per shop) without `store`.
+
+The files: Excel sheets Summary, By day (or By month), Orders (every order, up to 10,000), Products, Categories,
+Branches, Drivers, Returns, Low stock, Shops (Cleany's team, every shop), How each number is counted; Arabic sheets
+read right to left. The PDF: the numbers, orders by status and by payment, returns and fees, low stock, the best and
+fewest sold, the shops, branches and drivers, how each number is counted. Named
+`cleany-shop-report-<shop or all>-<from>-to-<to>`.
+
+The dashboards: Cleany Shop → Shop reports (Cleany's team) and Shop reports (a shop's company): the filters, the
+numbers with their change (each one's meaning on hover), orders and sales by day or month, orders by status, payments,
+returns and fees, categories, products (best sellers, fewest sold, most returned), the shops (Cleany's team), branches,
+drivers, low stock, every order a page at a time, how each number is counted, and the Excel and PDF buttons.
+
 ## For the app team
 
 - The Mart page from `GET /shop/mart`; a shop's page from `GET /shop?store=…` (its categories, then subcategories,
@@ -522,6 +576,9 @@ an expired licence; the bell opens Documents & agreement (a document) or Team (a
   `assignable` false shows "Licence expired" and can't be chosen (`LICENCE_EXPIRED`). For owners and managers, if the
   app shows the company's documents: `GET /documents`, Send the renewed one (`POST /documents/renew`) and the notices
   `document_*` and `driver_licence_*`.
+- Delivery 7, part 3, the Team app (optional): the shop's reports for owners, managers and accounts from
+  `GET /shop/reports` (the numbers with `now` and `before`, each one's meaning in `definitions`) and the files from
+  `GET /shop/reports/file` (open or share the Excel or PDF).
 
 ## For the design team
 

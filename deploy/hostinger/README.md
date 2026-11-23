@@ -183,6 +183,11 @@ for a return"; 0: none in the app). The customer's photos of a return are kept p
 last valid day (Partners → Documents). The background job `expiry-reminders` (hourly, with `JOBS=on`) sends the
 reminders for the CR certificates, trade licences and drivers' licences, in the bell and by email.
 
+**After Cleany Mart's delivery 7, part 3 (the shop's reports):** nothing to set. The deploy runs the migration
+(`043_shop_reports`): orders keep each item's price before an offer from then on, so the reports' discounts start
+that day. The PDF downloads are printed by the same browser as the agreements' PDFs (Chromium, or `PDF_BROWSER`);
+without one, the Excel still downloads and the PDF button says it can't be made right now.
+
 Each deploy backs up the database to `~/backups` (kept 14 days) before migrating. To restore one: `pg_restore --clean -d "$DATABASE_URL" ~/backups/<file>.dump`. Copy backups off the server now and then (Hostinger's VPS backups cover the whole disk weekly).
 
 ## Database load

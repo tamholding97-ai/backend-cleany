@@ -11,6 +11,7 @@ type Areas = CompanyArea | CompanyArea[];
 /** [path, reading (GET), changing (other methods; none: as reading)] */
 const RULES: Array<[RegExp, Areas, Areas?]> = [
   [/^\/api\/v1\/users(\/|$)/, "logins"],
+  [/^\/api\/v1\/shop\/reports(\/|$)/, "reports"],
   [/^\/api\/v1\/shop\/(orders|returns|live)(\/|$)/, "shopOrders"],
   [/^\/api\/v1\/shop\/products\/[^/]+\/stock$/, ["catalogue", "stock"]],
   [/^\/api\/v1\/shop\/products(\/|$)/, ["catalogue", "stock"], "catalogue"],

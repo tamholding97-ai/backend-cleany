@@ -168,7 +168,7 @@ item by item in `docs/mobile/REQUESTS.md`; the guide for the apps' developers is
 | Customers | Customers (`/members` · `members.view`) · Reviews (`/reviews` · `reviews.manage`) · Feedback (`/feedback` · `feedback.manage`) |
 | Partners | Applications (`/applications` · `applications.view`) · Companies (`/companies` · `companies.view`) · Services to review (`/service-reviews` · `companies.view`, deciding `companies.manage`) · Documents (`/documents` · `companies.view`, reviewing and dates `applications.manage`, `companies.manage` or `shop.add`) · Wallets (`/wallets` · `wallets.view`) |
 | Services & pricing | Categories & services (`/services` · `catalogue.view`) · Cleany's services (`/cleany-services` · `catalogue.view`) · Booking form & rates (`/booking-form` · `catalogue.view`) · Offers & discounts (`/offers` · `offers.manage`) · Areas & hours (`/areas` · `catalogue.view`); changes need `catalogue.manage` |
-| Cleany Shop | Products & stock (`/shop/products` · `shop.view`) · Shop orders (`/shop/orders` · `shopOrders.manage`) · Delivery & drivers (`/shop/delivery` · `shop.view`) |
+| Cleany Shop | Products & stock (`/shop/products` · `shop.view`) · Shop orders (`/shop/orders` · `shopOrders.manage`) · Delivery & drivers (`/shop/delivery` · `shop.view`) · Shop reports (`/shop/reports` · `reports.view`) |
 | Customer app | Home & pop-up (`/app-home` · `appContent.manage`) · Offers & news (`/app-news` · `appContent.manage`) · Notifications (`/notifications` · `notifications.send`) · Help & support (`/support` · `support.manage`) · Legal pages (`/legal` · `support.manage`) |
 | Website | Website content (`/website` · `website.manage`) · Inquiries & leads (`/inquiries` · `inquiries.manage`) · Visitors (`/visitors` · `visitors.view`) |
 | Reports | Reports (`/reports` · `reports.view`) |
@@ -474,8 +474,14 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
    Expired and Cleany's team decides (nothing changes by itself); the company sends the renewed one with its date and
    Cleany's team approves it (it becomes the one in force) or rejects it with why (Partners → Documents: Renewals to
    review, Expiring, Expired, Date missing; the company's page); drivers whose licence has expired can't be given
-   deliveries or return pickups, and the company is reminded of each licence the same way. Next parts: the shop's
-   reports (Excel and PDF), the change log, the database's row-level security.
+   deliveries or return pickups, and the company is reminded of each licence the same way. **Part 3 done (23
+   November):** the shop's reports: Shop reports for a shop's company (owner, managers, accounts) and Cleany Shop →
+   Shop reports for Cleany's team (every shop or one, a row per shop); a period against the one before, filtered by
+   shop, branch, payment method and driver; orders by status, gross sales, discounts (orders keep the price before an
+   offer from now on), returns, net sales, delivery fees, collected and owed, Cleany's fees, what the shop keeps, each
+   one saying how it's counted (a sale on the day it's delivered, a refund on the day it's paid); by day or month,
+   payments, products, categories, branches, drivers, low stock, every order; Excel (everything) and PDF (the summary)
+   in English or Arabic. Next parts: the change log, the database's row-level security.
 8. With the card gateway: card payments (Cleany collects and settles with each company), balances owed to shops,
    payouts; a staging server.
 

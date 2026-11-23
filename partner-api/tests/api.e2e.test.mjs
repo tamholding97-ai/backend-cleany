@@ -1426,6 +1426,10 @@ describe("[m5] Cleany Mart: who does what (roles, by branch), the Team app's inv
     data(await call("GET", "/api/v1/wallets", { token: accounts.token }));
     expectError(await call("GET", "/api/v1/shop/orders", { token: accounts.token }), 200, "NOT_ALLOWED");
     expectError(await call("POST", "/api/v1/shop/products", { token: accounts.token, body: {} }), 400, "NOT_ALLOWED");
+    // Delivery 7: the shop's reports go with the reports (accounts), not with the catalogue or a branch's orders
+    assert.ok(data(await call("GET", "/api/v1/shop/reports", { token: accounts.token })).cards);
+    expectError(await call("GET", "/api/v1/shop/reports", { token: products.token }), 200, "NOT_ALLOWED");
+    expectError(await call("GET", "/api/v1/shop/reports/orders", { token: bm.token }), 200, "NOT_ALLOWED");
     // Delivery 7: the returns go with the shop's orders (a branch manager: its branches' only)
     assert.ok(data(await call("GET", "/api/v1/shop/returns?tab=done", { token: bm.token })).returns.every((r) => r.branch?.id === other.id));
     expectError(await call("GET", "/api/v1/shop/returns", { token: products.token }), 200, "NOT_ALLOWED");
@@ -1809,6 +1813,111 @@ describe("[d7] documents that expire: dates, renewals Cleany reviews, the remind
     } finally {
       data(await call("PATCH", `/api/v1/team/${MARIA}/driver`, { token: sidra, body: { licenceExpiry: before_ } }));
     }
+  });
+});
+
+describe("[d73] the shop's reports: the numbers and how they add up, the filters, every order, Excel and PDF", () => {
+  let owner;
+  const today = () => new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+  const r2 = (v) => Math.round((v + Number.EPSILON) * 100) / 100;
+  /** A file from the API: its headers and bytes (a refusal answers JSON) */
+  const file = async (path, lang = "en") => {
+    const res = await fetch(`${API_URL}${path}`, { headers: { Authorization: `Bearer ${owner}`, "Accept-Language": lang } });
+    return { status: res.status, type: res.headers.get("content-type") ?? "", name: res.headers.get("content-disposition") ?? "", body: Buffer.from(await res.arrayBuffer()) };
+  };
+  /** One file in a zip (an .xlsx), as text */
+  const entry = (buf, name) => {
+    for (let at = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])), n = buf.readUInt16LE(at + 10), c = buf.readUInt32LE(at + 16), i = 0; i < n; i++) {
+      const size = buf.readUInt32LE(c + 20);
+      const nameLen = buf.readUInt16LE(c + 28);
+      const local = buf.readUInt32LE(c + 42);
+      const own = buf.subarray(c + 46, c + 46 + nameLen).toString();
+      c += 46 + nameLen + buf.readUInt16LE(c + 30) + buf.readUInt16LE(c + 32);
+      if (own !== name) continue;
+      const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+      const raw = buf.subarray(start, start + size);
+      return (buf.readUInt16LE(local + 8) === 8 ? zlib.inflateRawSync(raw) : raw).toString("utf8");
+    }
+    return null;
+  };
+  before(async () => {
+    owner = await signIn("ops@sidra.qa");
+  });
+
+  test("the report: each number now and before, adding up as its definitions say; the filters' choices; the company's shops only", async () => {
+    const r = data(await call("GET", `/api/v1/shop/reports?from=2026-01-01&to=${today()}`, { token: owner }));
+    assert.equal(r.period.to, today());
+    assert.deepEqual(Object.keys(r.cards), ["orders", "grossSales", "discounts", "returns", "netSales", "deliveryFees", "collected", "owed", "cleanyFees", "keeps"]);
+    for (const c of ["now", "before"]) {
+      const v = (k) => r.cards[k][c];
+      assert.equal(v("netSales"), r2(v("grossSales") - v("discounts") - v("returns")), `net sales (${c})`);
+      assert.equal(v("keeps"), r2(v("netSales") + v("deliveryFees") - v("cleanyFees")), `what the shop keeps (${c})`);
+    }
+    assert.equal(r.cards.orders.now, Object.values(r.orders.byStatus).reduce((a, b) => a + b, 0));
+    assert.equal(r.cards.cleanyFees.now, r2(r.cleany.charged - r.cleany.back));
+    assert.equal(r.returns.count, r.returns.whole + r.returns.partial);
+    assert.equal(r.cards.returns.now, r.returns.products);
+    assert.equal(r.byMethod.reduce((a, m) => r2(a + m.collected), 0), r.cards.collected.now);
+    // Sidra's shop only: its choices, no other shop, no table of shops (Cleany's team only)
+    assert.deepEqual(r.options.stores.map((s) => s.key), ["sidra-mart"]);
+    assert.ok(r.options.branches.every((b) => b.store === "sidra-mart"));
+    assert.deepEqual(r.options.methods.map((m) => m.key), ["cash", "card_on_delivery", "online"]);
+    assert.equal(r.shops, null);
+    assert.equal(r.timeline.length, r.period.step === "day" ? r.period.days : new Set(r.timeline.map((x) => x.key)).size);
+    assert.equal(r.definitions.length, 10);
+    assert.ok(r.definitions.every((d) => d.label.en && d.label.ar && d.text.en && d.text.ar));
+    expectError(await call("GET", "/api/v1/shop/reports?store=cleany", { token: owner }), 200, "STORE_NOT_FOUND");
+    expectError(await call("GET", "/api/v1/shop/reports?from=2026-02-01&to=2026-01-01", { token: owner }), 200, "INVALID_PERIOD");
+    expectError(await call("GET", "/api/v1/shop/reports?from=2025-01-01&to=2026-06-30", { token: owner }), 200, "PERIOD_TOO_LONG");
+    expectError(await call("GET", "/api/v1/shop/reports?method=bitcoin", { token: owner }), 200, "VALIDATION_ERROR");
+    // A filter narrows it: one payment method, one driver
+    const cash = data(await call("GET", `/api/v1/shop/reports?from=2026-01-01&to=${today()}&method=cash`, { token: owner }));
+    assert.ok(cash.byMethod.every((m) => m.key === "cash" || m.orders === 0));
+    assert.ok(cash.cards.orders.now <= r.cards.orders.now);
+    const driver = r.options.drivers[0];
+    if (driver) {
+      const one = data(await call("GET", `/api/v1/shop/reports?from=2026-01-01&to=${today()}&driver=${driver.id}`, { token: owner }));
+      assert.ok(one.drivers.every((d) => d.id === driver.id));
+    }
+  });
+
+  test("every order of the period, a page at a time, by where it is now", async () => {
+    const all = data(await call("GET", `/api/v1/shop/reports/orders?from=2026-01-01&to=${today()}&pageSize=2`, { token: owner }));
+    assert.deepEqual([all.page, all.pageSize, all.pages], [1, 2, Math.max(1, Math.ceil(all.total / 2))]);
+    assert.ok(all.orders.length <= 2);
+    for (const o of all.orders) {
+      assert.equal(o.store.key, "sidra-mart");
+      assert.equal(o.total, r2(o.subtotal + o.deliveryFee));
+      assert.ok(["new", "accepted", "ready", "out", "delivered", "cancelled"].includes(o.group));
+    }
+    const delivered = data(await call("GET", `/api/v1/shop/reports/orders?from=2026-01-01&to=${today()}&status=delivered&pageSize=100`, { token: owner }));
+    assert.ok(delivered.orders.every((o) => o.status === "delivered" && o.deliveredAt));
+    assert.ok(delivered.total <= all.total);
+    const pageTwo = data(await call("GET", `/api/v1/shop/reports/orders?from=2026-01-01&to=${today()}&pageSize=1&page=2`, { token: owner }));
+    if (all.total > 1) assert.notEqual(pageTwo.orders[0].id, all.orders[0].id);
+  });
+
+  test("the downloads: Excel with every sheet (Arabic reads right to left), the PDF (or PDF_UNAVAILABLE without a browser)", async () => {
+    const query = `from=2026-01-01&to=${today()}`;
+    const xlsx = await file(`/api/v1/shop/reports/file?format=xlsx&${query}`);
+    assert.equal(xlsx.status, 200);
+    assert.equal(xlsx.type, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    assert.match(xlsx.name, new RegExp(`filename="cleany-shop-report-sidra-mart-2026-01-01-to-${today()}.xlsx"`));
+    assert.equal(xlsx.body.subarray(0, 2).toString(), "PK");
+    const sheets = [...entry(xlsx.body, "xl/workbook.xml").matchAll(/<sheet name="([^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(sheets, ["Summary", "By month", "Orders", "Products", "Categories", "Branches", "Drivers", "Returns", "Low stock", "How each number is counted"]);
+    assert.match(entry(xlsx.body, "xl/worksheets/sheet1.xml"), /Shop report: Sidra Mart/);
+    // In Arabic: the login's language, or `lang`
+    const ar = await file(`/api/v1/shop/reports/file?format=xlsx&store=sidra-mart&${query}`, "ar");
+    assert.deepEqual([...entry(ar.body, "xl/workbook.xml").matchAll(/<sheet name="([^"]+)"/g)].map((m) => m[1]).slice(0, 3), ["الملخص", "حسب الشهر", "الطلبات"]);
+    assert.match(entry(ar.body, "xl/worksheets/sheet3.xml"), /rightToLeft="1"/);
+    assert.match(ar.name, /cleany-shop-report-sidra-mart-/);
+    const en = await file(`/api/v1/shop/reports/file?format=xlsx&lang=en&${query}`, "ar");
+    assert.equal([...entry(en.body, "xl/workbook.xml").matchAll(/<sheet name="([^"]+)"/g)][0][1], "Summary");
+    const pdf = await file(`/api/v1/shop/reports/file?format=pdf&${query}`);
+    if (pdf.type.includes("json")) assert.equal(JSON.parse(pdf.body.toString()).code, "PDF_UNAVAILABLE");
+    else assert.deepEqual([pdf.type, pdf.body.subarray(0, 5).toString()], ["application/pdf", "%PDF-"]);
+    expectError(await call("GET", `/api/v1/shop/reports/file?format=docx&${query}`, { token: owner }), 200, "VALIDATION_ERROR");
   });
 });
 

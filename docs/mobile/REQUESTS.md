@@ -3,6 +3,20 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## Cleany Mart, delivery 7, part 3 (23 November)
+
+The shop's reports. README §5.6 (item 11).
+
+| Item | Done |
+| --- | --- |
+| Sales, orders, returns and fees over a period | `GET /shop/reports` for owners, managers and accounts: each number now and against the period before, filtered by shop, branch, payment method and driver |
+| No vague numbers | Each number's meaning in `definitions` (English and Arabic): a sale on the day it's delivered, a refund on the day it's paid, discounts from the price before an offer, Cleany's fees less the ones given back, what the shop keeps |
+| Every order | `GET /shop/reports/orders` with its money (products, discount, delivery fee, total, Cleany's fee, refunded), by status, a page at a time |
+| Excel and PDF | `GET /shop/reports/file?format=xlsx|pdf&lang`: Excel with everything, the PDF's summary; Arabic reads right to left |
+
+Next in delivery 7, one part at a time: the change log, the database's row-level security; then card payments and
+settlements.
+
 ## Cleany Mart, delivery 7, part 2 (23 November)
 
 Documents that expire. README §5.6 (items 6, 9 and 10).
@@ -14,9 +28,6 @@ Documents that expire. README §5.6 (items 6, 9 and 10).
 | Renewals | `POST /documents/renew` with the file and its new date; Cleany's team approves it (`document_renewed`) or not (`document_rejected` with why); the one in force stays until then |
 | Drivers' licences | The company is reminded 30 and 7 days before and on the day (`driver_licence_expiring`, `driver_licence_expired`, `data.staffId`) |
 | The application | `POST /apply/documents` takes an optional `expiresOn` for the CR certificate and the trade licence |
-
-Next in delivery 7, one part at a time: the shop's reports (Excel and PDF), the change log, the database's row-level
-security; then card payments and settlements.
 
 ## Cleany Mart, delivery 7, part 1 (23 November)
 

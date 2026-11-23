@@ -8,6 +8,7 @@ import {
   CalendarDays,
   CalendarX,
   ChartColumn,
+  ChartColumnIncreasing,
   ChartLine,
   ClipboardCheck,
   FileClock,
@@ -104,6 +105,8 @@ export const NAV_GROUPS = [
       { key: "shopProducts", href: "/shop/products", icon: Package, permission: "shop.view" },
       { key: "shopOrders", href: "/shop/orders", icon: ShoppingBag, permission: "shopOrders.manage" },
       { key: "shopDelivery", href: "/shop/delivery", icon: Truck, permission: "shop.view" },
+      // Delivery 7: every shop's sales, orders, returns and fees, or one shop's (Excel and PDF)
+      { key: "shopReports", href: "/shop/reports", icon: ChartColumnIncreasing, permission: "reports.view" },
     ],
   },
   {

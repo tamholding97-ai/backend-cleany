@@ -3275,3 +3275,93 @@ describe("[m7] Cleany Mart returns: asked in the app, decided by the shop or Cle
     }
   });
 });
+
+describe("[m8] Cleany Mart's shop reports: an order with an offer, delivered and paid in cash, counted where the definitions say", { skip: !DASHBOARD_API_URL || !process.env.ADMIN_EMAIL }, () => {
+  const MARIA = "5a1d0000-0000-4000-8002-000000000001";
+  const shop = (method, path, opts) => call(method, `/api/v1/shop${path}`, opts);
+  const today = () => new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+  const r2 = (v) => Math.round((v + Number.EPSILON) * 100) / 100;
+  let sidra, dish, wasBefore;
+  /** Sidra Mart's report for today (`q`: more filters) */
+  const report = async (q = "") => data(await company("GET", `/api/v1/shop/reports?from=${today()}&to=${today()}${q}`, { token: sidra }));
+
+  after(async () => {
+    if (sidra && dish) await company("PATCH", `/api/v1/shop/products/${dish.id}`, { token: sidra, body: { wasPrice: wasBefore } });
+    if (sidra) await company("PATCH", "/api/v1/shop/stores/sidra-mart", { token: sidra, body: { opensAt: "07:00", closesAt: "23:00" } });
+  });
+
+  test("[m8a] the price before the offer is kept on the order: gross sales, discounts, net sales, delivery fees, cash collected, Cleany's fee, what the shop keeps; the driver, the product; Cleany's team sees the same", async () => {
+    sidra = await companyLogin("ops@sidra.qa");
+    const adminToken = data(await admin("POST", "/api/v1/auth/login", { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).accessToken;
+    data(await company("PATCH", "/api/v1/shop/stores/sidra-mart", { token: sidra, body: { opensAt: null, closesAt: null } }));
+    dish = data(await shop("GET", "?store=sidra-mart")).products.find((p) => p.name === "Dishwashing Liquid, Lemon");
+    const own = data(await company("GET", `/api/v1/shop/products/${dish.id}`, { token: sidra }));
+    wasBefore = own.wasPrice;
+    const was = r2(own.price + 4);
+    data(await company("PATCH", `/api/v1/shop/products/${dish.id}`, { token: sidra, body: { wasPrice: was } }));
+    const before = await report();
+
+    // A customer orders three on offer (Sidra Mart's smallest order is QAR 30), paid in cash; Sidra accepts, Maria
+    // delivers and collects the cash
+    const QTY = 3;
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Report Customer", phone, password: PASSWORD, acceptedLegal: legal } }));
+    const token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    const addressId = data(await call("POST", "/api/v1/addresses", { token, body: { label: "Home", area: "al_sadd", street: "Report St" } }), 201).id;
+    const cart = data(await shop("POST", "/cart", { token, body: { productId: dish.id, qty: QTY, store: "sidra-mart", replace: true } }));
+    assert.equal(cart.discount, r2((was - own.price) * QTY), "the basket shows the offer");
+    const day = data(await shop("GET", "/delivery?store=sidra-mart", { token })).days.find((d) => d.slots.some((s) => s.open));
+    const order = data(await shop("POST", "/orders", { token, body: { delivery: { type: "window", day: day.day, slot: day.slots.find((s) => s.open).id }, addressId, payMethod: "cash", store: "sidra-mart" } }), 201);
+    data(await company("POST", `/api/v1/shop/orders/${order.id}/accept`, { token: sidra }));
+    data(await company("POST", `/api/v1/shop/orders/${order.id}/assign`, { token: sidra, body: { staffId: MARIA } }));
+    const on = data(await company("POST", `/api/v1/team/${MARIA}/login`, { token: sidra, body: { password: "sidra123" } }));
+    const maria = data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: on.employeeId, password: "sidra123" } })).accessToken;
+    data(await company("POST", `/api/v1/staff/deliveries/${order.id}/picked-up`, { token: maria }));
+    const form = new FormData();
+    form.set("collected", "true");
+    form.append("photos", new Blob([png(640, 480)], { type: "image/png" }), "door.png");
+    const res = await fetch(`${PARTNER_API_URL}/api/v1/staff/deliveries/${order.id}/delivered`, { method: "POST", headers: { Authorization: `Bearer ${maria}` }, body: form });
+    assert.equal(data({ status: res.status, body: await res.json() }).status, "delivered");
+
+    const now = await report();
+    const d = (k) => r2(now.cards[k].now - before.cards[k].now);
+    assert.equal(d("orders"), 1);
+    assert.equal(d("grossSales"), r2(was * QTY), "at the price before the offer");
+    assert.equal(d("discounts"), r2((was - own.price) * QTY));
+    assert.equal(d("netSales"), order.subtotal);
+    assert.equal(d("returns"), 0);
+    assert.equal(d("deliveryFees"), order.fee);
+    assert.equal(d("collected"), order.total);
+    assert.equal(d("owed"), 0);
+    assert.equal(now.orders.byStatus.delivered - before.orders.byStatus.delivered, 1);
+    // The order in the report's list, with its money
+    const listed = data(await company("GET", `/api/v1/shop/reports/orders?from=${today()}&to=${today()}&status=delivered&pageSize=100`, { token: sidra })).orders.find((o) => o.id === order.id);
+    assert.deepEqual(
+      [listed.group, listed.subtotal, listed.discount, listed.deliveryFee, listed.total, listed.driver.name, listed.payMethod, listed.paymentStatus, listed.refunded],
+      ["delivered", order.subtotal, r2((was - own.price) * QTY), order.fee, order.total, "Maria Santos", "cash", "collected", 0],
+    );
+    assert.ok(listed.cleanyFee > 0, "Sidra pays Cleany's fee on the order");
+    assert.equal(d("cleanyFees"), listed.cleanyFee);
+    assert.equal(d("keeps"), r2(order.subtotal + order.fee - listed.cleanyFee));
+    // Maria delivered it and took the cash; the product sold three more
+    const driver = (r) => r.drivers.find((x) => x.id === MARIA) ?? { deliveries: 0, cash: 0 };
+    assert.deepEqual([driver(now).deliveries - driver(before).deliveries, r2(driver(now).cash - driver(before).cash)], [1, order.total]);
+    const sold = (r) => r.products.top.find((x) => x.id === dish.id) ?? { qty: 0, sales: 0 };
+    assert.deepEqual([sold(now).qty - sold(before).qty, r2(sold(now).sales - sold(before).sales)], [QTY, order.subtotal]);
+    // Paid in cash: not in the card's numbers
+    const card = await report("&method=card_on_delivery");
+    assert.equal(card.cards.collected.now, r2(now.byMethod.find((m) => m.key === "card_on_delivery")?.collected ?? 0));
+
+    // Cleany's team: the same numbers for Sidra Mart, and Sidra Mart's row among every shop
+    const one = data(await admin("GET", `/api/v1/shop/reports?from=${today()}&to=${today()}&store=sidra-mart`, { token: adminToken }));
+    assert.deepEqual(one.cards, now.cards);
+    assert.equal(one.shops, null);
+    const every = data(await admin("GET", `/api/v1/shop/reports?from=${today()}&to=${today()}`, { token: adminToken }));
+    const row = every.shops.find((s) => s.key === "sidra-mart");
+    assert.deepEqual([row.placed, row.delivered, row.sales, row.cleanyFees], [now.cards.orders.now, now.orders.delivered, r2(now.cards.grossSales.now - now.cards.discounts.now), now.cards.cleanyFees.now]);
+    assert.ok(every.cards.orders.now >= now.cards.orders.now);
+    const teamOrders = data(await admin("GET", `/api/v1/shop/reports/orders?from=${today()}&to=${today()}&store=sidra-mart&status=delivered&pageSize=100`, { token: adminToken }));
+    assert.deepEqual(teamOrders.orders.find((o) => o.id === order.id), listed);
+  });
+});

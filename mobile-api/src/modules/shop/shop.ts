@@ -1270,17 +1270,12 @@ export const placeRoute = route(async ({ req, member, locale }) =>
       );
       const id = row!.id;
       for (const l of lines) {
-        await tx.query(`INSERT INTO shop_order_items (order_id, product_id, name_en, name_ar, size_en, size_ar, price, qty, total) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, [
-          id,
-          l.id,
-          l.name_en,
-          l.name_ar,
-          l.size_en,
-          l.size_ar,
-          l.price,
-          l.qty,
-          Math.round(Number(l.price) * l.qty * 100) / 100,
-        ]);
+        // Delivery 7: the price before an offer, kept for the shop's reports (its discounts)
+        const listPrice = l.was_price !== null && Number(l.was_price) > Number(l.price) ? l.was_price : null;
+        await tx.query(
+          `INSERT INTO shop_order_items (order_id, product_id, name_en, name_ar, size_en, size_ar, price, qty, total, list_price) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          [id, l.id, l.name_en, l.name_ar, l.size_en, l.size_ar, l.price, l.qty, Math.round(Number(l.price) * l.qty * 100) / 100, listPrice],
+        );
         await moveStock(tx, l.id, -l.qty, "order", { orderId: id });
       }
       // Placed: it waits for the shop's company to accept it (the Team app's bell says so)

@@ -52,7 +52,7 @@ function downloadCsv(name, header, rows) {
   saveBlob(new Blob([text], { type: "text/csv;charset=utf-8" }), `${name}.csv`);
 }
 
-function Change({ now, before, invert = false }) {
+export function Change({ now, before, invert = false }) {
   const t = useTranslations("reports");
   if (!before) return <span className="text-muted text-[12px]">{now ? t("new") : "—"}</span>;
   const pct = Math.round(((now - before) / Math.abs(before)) * 100);
@@ -64,7 +64,7 @@ function Change({ now, before, invert = false }) {
   );
 }
 
-function Kpi({ label, value, now, before, note, invert }) {
+export function Kpi({ label, value, now, before, note, invert }) {
   return (
     <Panel className="px-4 py-3.5">
       <p className="text-muted text-[12.5px]">{label}</p>
@@ -77,8 +77,8 @@ function Kpi({ label, value, now, before, note, invert }) {
   );
 }
 
-/** One measure over time: bars from the baseline, a tooltip per bar */
-function Timeline({ data, measure, step, money }) {
+/** One measure over time: bars from the baseline, a tooltip per bar (`counts`: the measures that are numbers, not money) */
+export function Timeline({ data, measure, step, money, counts = ["received", "completed"] }) {
   const t = useTranslations("reports");
   const format = useFormatter();
   const max = Math.max(...data.map((d) => d[measure]), 0) || 1;
@@ -86,7 +86,7 @@ function Timeline({ data, measure, step, money }) {
     step === "day"
       ? format.dateTime(new Date(`${k}T12:00:00`), short ? { day: "numeric", month: "short" } : { weekday: "short", day: "numeric", month: "short" })
       : format.dateTime(new Date(`${k}-15T12:00:00`), { month: short ? "short" : "long", year: "numeric" });
-  const show = (v) => (measure === "received" || measure === "completed" ? format.number(v) : money(v));
+  const show = (v) => (counts.includes(measure) ? format.number(v) : money(v));
   const ticks = [0, Math.floor((data.length - 1) / 2), data.length - 1].filter((v, i, a) => a.indexOf(v) === i);
   return (
     <div>
@@ -118,7 +118,7 @@ function Timeline({ data, measure, step, money }) {
   );
 }
 
-function Bars({ rows, value, label, total, show }) {
+export function Bars({ rows, value, label, total, show }) {
   const max = Math.max(1, ...rows.map(value));
   return (
     <ul className="flex flex-col gap-1.5">
@@ -136,7 +136,7 @@ function Bars({ rows, value, label, total, show }) {
   );
 }
 
-function Card({ title, action, children, className }) {
+export function Card({ title, action, children, className }) {
   return (
     <Panel className={className}>
       <div className="border-line flex items-center justify-between gap-3 border-b px-5 py-3">
