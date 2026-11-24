@@ -26,6 +26,7 @@ Workflow (EN-AR)".
 | A failed delivery (delivery 4, done) | The driver marks it failed with a reason (no answer, wrong address, refused, couldn't reach the address, other with a note): it goes back to the shop, ready for pickup, with no driver; the customer and the shop are told; the shop gives it to a driver again or rejects it (until a driver picks it up). |
 | The delivery photo (delivery 4, done) | Needed before a driver's delivery is marked delivered (not for an order coming with a visit); the shop sees how far from the address's pin it was taken. The app opens the camera only. Since 24 November a photo counts for its own delivery attempt: after a failed delivery the next attempt needs a new one (the earlier photos are kept). |
 | A delivery without its photo (after delivery 8, done; 24 November) | When the driver can't take the photo (the camera, the upload, the customer doesn't want one, something else), they ask from the Team app; the shop's company (its owner, a manager, a branch or orders login) or Cleany's team approves or refuses with why, and each step is kept on the order's timeline. Approved, that driver may mark it delivered without the photo, for that attempt only (a failed delivery ends it); a photo taken withdraws a request still waiting. Never delivered by itself. |
+| Extra preparation time for large orders (after delivery 8, done; 24 November) | Each branch can set it next to its preparation time: from so many items in the basket (2 to 1000), so many more minutes (5 to 240); off until set. A delivery now's arrival time adds it when the basket reaches it (the cart, checkout, and the order keeps it, so delay alerts count from it), with a line telling the customer why; the shops list keeps the branch's own time, and delivery windows don't change (they already close 2 hours before). Cleany's team sets it for any shop. |
 | The shop's notices by email (after delivery 8, done; 24 November) | New orders, cancellations, orders running late, complaints, new returns and low stock also go by email to the company's logins whose role covers them (a login kept to some branches: its branches'), each in its language with a button to the page; each login turns each one off in Email notices (all on at first). Not by email: a driver asking to deliver without the photo (email is too slow while the driver waits) and the steps the shop does itself. Cleany's own company gets no low-stock email (its shop's stock is kept in Cleany's dashboard). |
 | Complaints about a shop order (after delivery 8, done; 24 November) | A customer's Help & Support request can be about one of their shop orders; Cleany's team answers it as any request, and the shop's company is told and reads it on the order, read-only (the customer's words and photos and the conversation with Cleany, never the internal notes). |
 | Live tracking (delivery 4, done) | A small Socket.IO service (`realtime/`) next to the APIs, sharing the database (Postgres LISTEN/NOTIFY): each API gives a short ticket naming the rooms (the customer their orders, the company its orders and drivers, the driver their deliveries, Cleany's team every order). The driver's phone sends its position about every 5 seconds through the Companies API (HTTP works in the background), only while a delivery is under way (picked up until delivered); the distance and arrival time are worked out again with each one; positions are deleted 30 days after. Asking every few seconds stays as the fallback. New notices are pushed at once. |
@@ -258,6 +259,11 @@ After delivery 8, part 6 (migration `052_mart_emails`):
 - `company_users.email_off`: the kinds the login turned off (Email notices).
 - A low-stock notice's `data.branchId`: the branch whose stock change made the product low.
 
+After delivery 8, part 7 (migration `053_mart_large_orders`):
+
+- `shop_branches.large_from_items` (2 to 1000) and `large_extra_minutes` (5 to 240): a large order's extra preparation
+  time; both or neither (none).
+
 Planned (each with its own migration):
 
 - Set aside (23 and 24 November): the database's row-level security (a separate database login for the Companies API
@@ -266,7 +272,7 @@ Planned (each with its own migration):
   home (done, 24 November); the reports' additions (done, 24 November: filters by product, category and employee,
   each employee's work, card payments, card money paid out and still owed); delay alerts for late deliveries (done, 24
   November); a delivery without its photo, approved by the shop or Cleany (done, 24 November); complaints about a shop order in Help & Support (done, 24 November); which notices a
-  company also gets by email (done, 24 November); extra preparation time for large orders; the trade licence's number, a driver's photo and
+  company also gets by email (done, 24 November); extra preparation time for large orders (done, 24 November); the trade licence's number, a driver's photo and
   more photos on a shop's profile; then the handover: user guides for shops and Cleany's team, Mart test data for
   staging, the test report against the 17 release tests, a daily database backup, and the workflow PDF brought up to
   date.
@@ -868,6 +874,23 @@ the address) and `PATCH /me/emails { key, enabled }` (`NOT_ALLOWED` for a kind i
 call them. The company dashboard: Email notices (Account): the login's kinds by group (Shop orders, Products & stock),
 each with a switch.
 
+## API: after delivery 8, part 7: extra preparation time for large orders (done)
+
+The rule: `@cleany/rules/shop` (`largeOrderMinutes`: a basket of so many units adds the branch's extra minutes;
+`largeOrderText`, the customer's line in English and Arabic); a branch's `largeOrder` in `@cleany/server/mart` (its
+answer, checks, adding and changing; the customer's branch, `Serving.largeOrder`).
+
+- The Companies API and the Dashboard API: each branch has `largeOrder { fromItems, extraMinutes }` (null: none), set
+  with `POST /shop/branches` and `PATCH /shop/branches/{id}` (`{ fromItems: 2–1000, extraMinutes: 5–240 }` or null;
+  `VALIDATION_ERROR` otherwise); the change log records it (Large orders: from, more minutes).
+- The App API: with the address, the cart and the quote add the extra minutes to `eta` and give `largeOrder { fromItems,
+  extraMinutes, text }` when the basket's units reach the branch's rule; `GET /shop/delivery` does the same in `now`
+  for the caller's basket of that shop; checkout's delivery now keeps the longer `eta` on the order. The shops list's
+  `eta` and the delivery windows don't change.
+
+The dashboards' branch form (both): "Large orders take longer to get ready", from (items) and more minutes, and the
+branch's line in the list ("large orders from 20 items: +15 min").
+
 ## For the app team
 
 - The Mart page from `GET /shop/mart`; a shop's page from `GET /shop?store=…` (its categories, then subcategories,
@@ -928,6 +951,8 @@ each with a switch.
   `employees`, `payments` and `cardMoney` (null parts: not shown).
 - After delivery 8, the Team app (optional): the shop's overview from `GET /shop/overview` on the home of a shop's
   logins (only the parts that come for the login's role; each line opening the matching list).
+- After delivery 8, the customer app: by the delivery now's arrival time in the cart and at checkout, the line
+  `largeOrder.text` when the basket is a large order (its `eta` already has the extra minutes).
 - After delivery 8, the Team app (optional): Email notices in the account, `GET|PATCH /me/emails` (the login's kinds,
   each with a switch).
 - After delivery 8, the customer app: Help & Support's "A shop order" (`aboutShopOrder`): choose one of their orders

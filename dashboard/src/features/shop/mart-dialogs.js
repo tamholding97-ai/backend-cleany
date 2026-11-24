@@ -155,7 +155,28 @@ export function StoreStatusDialog({ store, save, onClose }) {
 
 // ---------------------------------------------------------------- branches
 
-const blankBranch = { nameEn: "", nameAr: "", area: "", address: "", lat: "", lng: "", radiusKm: "", phone: "", allAreas: true, zones: [], allDay: true, opensAt: "08:00", closesAt: "22:00", prepMinutes: "20", main: false, active: true };
+const blankBranch = {
+  nameEn: "",
+  nameAr: "",
+  area: "",
+  address: "",
+  lat: "",
+  lng: "",
+  radiusKm: "",
+  phone: "",
+  allAreas: true,
+  zones: [],
+  allDay: true,
+  opensAt: "08:00",
+  closesAt: "22:00",
+  prepMinutes: "20",
+  // After delivery 8: large orders' extra preparation time (off until set)
+  large: false,
+  largeFrom: "20",
+  largeExtra: "15",
+  main: false,
+  active: true,
+};
 const fromBranch = (b) => ({
   nameEn: b.nameEn,
   nameAr: b.nameAr ?? "",
@@ -171,6 +192,10 @@ const fromBranch = (b) => ({
   opensAt: b.opensAt ?? "08:00",
   closesAt: b.closesAt ?? "22:00",
   prepMinutes: String(b.prepMinutes),
+  // After delivery 8: large orders' extra preparation time
+  large: Boolean(b.largeOrder),
+  largeFrom: b.largeOrder ? String(b.largeOrder.fromItems) : "20",
+  largeExtra: b.largeOrder ? String(b.largeOrder.extraMinutes) : "15",
   main: b.main,
   active: b.active,
 });
@@ -236,6 +261,7 @@ export function BranchesDialog({ api, stores, initialStore, manage = true, onClo
                       {t("deliversTo")}: {b.zones.length ? b.zones.map(areaName).join("، ") : t("allAreas")}
                       {b.radiusKm ? ` · ${t("withinKm", { km: b.radiusKm })}` : ""} · {b.opensAt ? `${b.opensAt}–${b.closesAt}` : t("allDay")} ·{" "}
                       {t("prepMinutesShort", { n: b.prepMinutes })}
+                      {b.largeOrder && ` · ${t("largeShort", { n: b.largeOrder.fromItems, m: b.largeOrder.extraMinutes })}`}
                       {b.openOrders > 0 && ` · ${t("openOrders", { n: b.openOrders })}`}
                     </p>
                   </div>
@@ -293,6 +319,7 @@ function BranchForm({ api, store, item, areas, onDone }) {
         opensAt: v.allDay ? null : v.opensAt,
         closesAt: v.allDay ? null : v.closesAt,
         prepMinutes: Number(v.prepMinutes) || 0,
+        largeOrder: v.large ? { fromItems: Number(v.largeFrom), extraMinutes: Number(v.largeExtra) } : null,
         main: v.main,
         active: v.active,
       };
@@ -309,7 +336,9 @@ function BranchForm({ api, store, item, areas, onDone }) {
   const hasPin = Boolean(v.lat.trim() && v.lng.trim());
   const radius = v.radiusKm.trim();
   const radiusOk = radius === "" || (Number(radius) >= 0.5 && Number(radius) <= 100 && hasPin);
-  const ready = v.nameEn.trim() && pinOk && radiusOk && (v.allAreas || v.zones.length > 0);
+  const whole = (x, min, max) => /^\d+$/.test(x.trim()) && Number(x) >= min && Number(x) <= max;
+  const largeOk = !v.large || (whole(v.largeFrom, 2, 1000) && whole(v.largeExtra, 5, 240));
+  const ready = v.nameEn.trim() && pinOk && radiusOk && largeOk && (v.allAreas || v.zones.length > 0);
 
   return (
     <form noValidate className="flex flex-col gap-4" onSubmit={(e) => (e.preventDefault(), ready && save.mutate())}>
@@ -388,6 +417,24 @@ function BranchForm({ api, store, item, areas, onDone }) {
           <Switch checked={v.active} onChange={(on) => setV((x) => ({ ...x, active: on }))} label={t("branchOn")} />
           {t("branchOn")}
         </div>
+      </div>
+      {/* After delivery 8: a large order takes longer to get ready (a delivery now's arrival time adds it) */}
+      <div className="border-line rounded-xl border p-3">
+        <div className="text-ink flex items-center gap-2 text-[13px] font-medium">
+          <Switch checked={v.large} onChange={(on) => setV((x) => ({ ...x, large: on }))} label={t("largeOrders")} />
+          {t("largeOrders")}
+        </div>
+        <p className="text-muted mt-1 text-[12px]">{t("largeHint")}</p>
+        {v.large && (
+          <div className="mt-3 flex flex-wrap items-end gap-4">
+            <Field label={t("largeFrom")} htmlFor="br-large-from">
+              <Input id="br-large-from" type="number" min="2" max="1000" inputMode="numeric" value={v.largeFrom} onChange={set("largeFrom")} className="w-28" aria-invalid={!whole(v.largeFrom, 2, 1000)} />
+            </Field>
+            <Field label={t("largeExtra")} htmlFor="br-large-extra">
+              <Input id="br-large-extra" type="number" min="5" max="240" inputMode="numeric" value={v.largeExtra} onChange={set("largeExtra")} className="w-28" aria-invalid={!whole(v.largeExtra, 5, 240)} />
+            </Field>
+          </div>
+        )}
       </div>
       <div className="flex justify-end gap-2">
         <Button variant="secondary" onClick={onDone}>

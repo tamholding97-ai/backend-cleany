@@ -5,6 +5,8 @@ import { payments } from "@/lib/payments";
 import { addDays, qatarDay } from "@cleany/rules/team";
 import {
   arrivalMinutes,
+  largeOrderMinutes,
+  largeOrderText,
   belowMinOrder,
   buyGetText,
   cartTotals,
@@ -745,9 +747,30 @@ async function cartPlace(store: StoreRow | null, lines: LineRow[], spot: Spot | 
   }
 }
 
-/** The arrival time of an order delivered now: from its branch when the distance is known, else the shop's own */
-const etaOf = (store: Pick<StoreRow, "eta_min" | "eta_max">, branch: Serving | null, km: number | null) =>
-  branch && km !== null ? arrivalMinutes(branch.prepMinutes, km) : store.eta_min !== null && store.eta_max !== null ? { min: store.eta_min, max: store.eta_max } : null;
+/**
+ * The arrival time of an order delivered now: from its branch when the distance is known, else the shop's own. After
+ * delivery 8: a basket of `units` that reaches its branch's large orders adds their extra preparation time.
+ */
+const etaOf = (store: Pick<StoreRow, "eta_min" | "eta_max">, branch: Serving | null, km: number | null, units = 0) => {
+  const extra = largeOrderMinutes(branch?.largeOrder ?? null, units);
+  if (branch && km !== null) return arrivalMinutes(branch.prepMinutes + extra, km);
+  return store.eta_min !== null && store.eta_max !== null ? { min: store.eta_min + extra, max: store.eta_max + extra } : null;
+};
+
+/** After delivery 8: a large order (the basket reaches its branch's rule): `{ fromItems, extraMinutes, text }`; null: not one */
+const largeOrderOf = (branch: Serving | null, units: number, locale: Locale) =>
+  branch?.largeOrder && largeOrderMinutes(branch.largeOrder, units) > 0 ? { ...branch.largeOrder, text: largeOrderText(branch.largeOrder)[locale] } : null;
+
+/** How many units the caller's basket of this shop holds (none, or no basket: 0), read only */
+async function basketUnits(member: { id: string } | null, deviceId: string | null, storeKey: string) {
+  const id = member ? await findCart({ memberId: member.id }) : deviceId ? await findCart({ deviceId }) : null;
+  if (!id) return 0;
+  const r = await queryOne<{ n: number }>(
+    `SELECT COALESCE(sum(l.qty), 0)::int AS n FROM shop_cart_lines l JOIN shop_products p ON p.id = l.product_id WHERE l.cart_id = $1 AND p.store_key = $2`,
+    [id, storeKey],
+  );
+  return r?.n ?? 0;
+}
 
 async function cartView(id: string | null, locale: Locale, type: DeliveryType | null = null, spot: Spot | null = null) {
   const first = await cartLines(id);
@@ -756,6 +779,7 @@ async function cartView(id: string | null, locale: Locale, type: DeliveryType | 
   const place = await cartPlace(store, first, spot);
   // With a location, each line's stock is the branch's the order would go out from
   const lines = place.branch && store ? await cartLines(id, db, false, new Map([[store.key, place.branch.id]])) : first;
+  const units = lines.reduce((n, l) => n + l.qty, 0);
   const [products, logos] = await Promise.all([presentProducts(lines, locale), store ? storePictures([store]) : null]);
   return {
     lines: lines.map((l, i) => {
@@ -777,8 +801,13 @@ async function cartView(id: string | null, locale: Locale, type: DeliveryType | 
     branch: place.branch ? presentBranch(place.branch, locale) : null,
     /** km from that branch (the fee by distance; null: not known) */
     distanceKm: place.km,
-    /** Delivered now: the arrival time in minutes ("Arriving in 20–40 mins"; null: not known) */
-    eta: store ? etaOf(store, place.branch, place.km) : null,
+    /** Delivered now: the arrival time in minutes ("Arriving in 20–40 mins"; null: not known); a large order's extra time in it */
+    eta: store ? etaOf(store, place.branch, place.km, units) : null,
+    /**
+     * After delivery 8, with a location: the basket reaches its branch's large orders (`fromItems` items or more), so a
+     * delivery now takes `extraMinutes` more to get ready (already in `eta`); `text` says so. null: not a large order
+     */
+    largeOrder: largeOrderOf(place.branch, units, locale),
   };
 }
 
@@ -800,10 +829,11 @@ const EMPTY_CART = {
   branch: null,
   distanceKm: null,
   eta: null,
+  largeOrder: null,
 };
 
 // GET /api/v1/shop/cart?addressId|lat&lng|area (signed in, or a guest with X-Device-Id) -> { lines: [{ …product, qty, free, addFree, total, short }], count, subtotal,
-//   subtotalBefore, discount, fee, feeBefore, total, freeOver, freeAll, toFree, minOrder, store, deliversHere, branch, distanceKm, eta }
+//   subtotalBefore, discount, fee, feeBefore, total, freeOver, freeAll, toFree, minOrder, store, deliversHere, branch, distanceKm, eta, largeOrder }
 //   With a location (the address chosen, or changed: Mart step 3): the branch the order would go out from, its stock (`short` lines), the fee by its
 //   distance and the arrival time; `deliversHere` false when the shop doesn't deliver there (the app asks before emptying the basket)
 export const cartRoute = publicRoute(
@@ -914,20 +944,21 @@ async function windows(store: string, q: Queryable = db) {
  * status and hours) and, with branches, one that delivers to the customer open now. why: not_offered · closed ·
  * not_delivered_here.
  */
-async function nowDelivery(store: StoreRow, settings: ShopSettings, spot: Spot | null) {
+async function nowDelivery(store: StoreRow, settings: ShopSettings, spot: Spot | null, units = 0, locale: Locale = "en") {
   const serving = (await servingBranches(db, [store.key], spot ?? NOWHERE)).get(store.key)!;
   const branch = serving.branch;
   const km = branch?.distanceKm ?? null;
   const open = storeNow(store, await shopOpen(db)).open && (branch ? branch.openNow : true);
   const why = !settings.deliverNow ? "not_offered" : !serving.delivers ? "not_delivered_here" : !open ? "closed" : null;
-  return { offered: settings.deliverNow, available: why === null, eta: why === "not_offered" || why === "not_delivered_here" ? null : etaOf(store, branch, km), why };
+  const shown = why !== "not_offered" && why !== "not_delivered_here";
+  return { offered: settings.deliverNow, available: why === null, eta: shown ? etaOf(store, branch, km, units) : null, why, largeOrder: shown ? largeOrderOf(branch, units, locale) : null };
 }
 
-// GET /api/v1/shop/delivery?store&addressId|lat&lng|area (public; signed in: the visit) -> { now: { offered, available, eta, why }, cutoffMinutes,
+// GET /api/v1/shop/delivery?store&addressId|lat&lng|area (public; signed in: the visit) -> { now: { offered, available, eta, why, largeOrder }, cutoffMinutes,
 //   days: [{ day, slots: [{ id, from, to, open, why }] }], standard: { day, slot, from, to } | null, visit: { bookingId, ref, startAt, endAt, address } | null }
 //   why (a slot not open): past · friday · closed · full
 export const deliveryRoute = publicRoute(
-  async ({ req }) => {
+  async ({ req, client, locale }) => {
     const q = parseQuery(req, z.object({ store: storeField, ...spotFields }));
     const store = await storeFor(q.store);
     const spot = await spotFrom(req, q);
@@ -936,9 +967,10 @@ export const deliveryRoute = publicRoute(
     return ok({
       /**
        * Delivered now (Mart step 3: "Arriving in 20–40 mins", `eta` in minutes): `offered` (the shop's setting), `available`
-       * (open now, and with a location a branch that delivers there is open), why not: not_offered · closed · not_delivered_here
+       * (open now, and with a location a branch that delivers there is open), why not: not_offered · closed · not_delivered_here.
+       * After delivery 8, `largeOrder`: the caller's basket of this shop reaches its branch's large orders (its extra time in `eta`)
        */
-      now: await nowDelivery(store, w.settings, spot),
+      now: await nowDelivery(store, w.settings, spot, await basketUnits(member, client.deviceId ?? null, store.key), locale),
       /** Each window's `closesAt`: orders for it close 2 hours before it starts */
       cutoffMinutes: CLOSES_BEFORE_MS / 60_000,
       days: w.days,
@@ -949,7 +981,7 @@ export const deliveryRoute = publicRoute(
         : null,
     });
   },
-  { empty: { now: { offered: false, available: false, eta: null, why: "not_offered" }, days: [], standard: null, visit: null } },
+  { empty: { now: { offered: false, available: false, eta: null, why: "not_offered", largeOrder: null }, days: [], standard: null, visit: null } },
 );
 
 const quoteBody = z.object({
@@ -1283,7 +1315,8 @@ export const placeRoute = route(async ({ req, member, locale }) =>
         throw new AppError("NOW_UNAVAILABLE", "The shop's branch that delivers here is closed now: choose a delivery time");
       // The fee by the branch's distance; delivered now, the arrival time it's given
       const km = branch.branch?.distanceKm ?? null;
-      const eta = b.delivery.type === "now" ? etaOf(store, branch.branch, km) : null;
+      // After delivery 8: a large order's extra preparation time in it (the order keeps that time)
+      const eta = b.delivery.type === "now" ? etaOf(store, branch.branch, km, lines.reduce((n, l) => n + l.qty, 0)) : null;
 
       const totals = cartTotals(totalsLines(lines), b.delivery.type, w.settings, km);
       const minOrder = Number(store.min_order);

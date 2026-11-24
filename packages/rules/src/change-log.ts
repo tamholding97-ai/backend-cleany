@@ -207,6 +207,9 @@ export const CHANGE_FIELDS: Record<string, { label: Bilingual; kind: ChangeField
   opensAt: f("Opens", "يفتح", "time"),
   closesAt: f("Closes", "يغلق", "time"),
   prepMinutes: f("Minutes to get an order ready", "دقائق تجهيز الطلب", "minutes"),
+  // after delivery 8: large orders' extra preparation time
+  largeFromItems: f("Large orders: from (items)", "الطلبات الكبيرة: من (قطعة)", "number"),
+  largeExtraMinutes: f("Large orders: more minutes to get ready", "الطلبات الكبيرة: دقائق تجهيز إضافية", "minutes"),
   main: f("Main branch", "الفرع الرئيسي", "bool"),
   // the shop
   etaMin: f("Delivery time from", "وقت التوصيل من", "minutes"),

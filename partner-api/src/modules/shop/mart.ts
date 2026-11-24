@@ -95,7 +95,7 @@ export const areasRoute = route(async () => ok(await serviceAreas(db)), { ...sho
 
 // ---------------------------------------------------------------- branches
 
-// GET /api/v1/shop/branches?store -> [{ id, store, nameEn, nameAr, area, address, location, phone, zones, opensAt, closesAt, openNow, prepMinutes, main,
+// GET /api/v1/shop/branches?store -> [{ id, store, nameEn, nameAr, area, address, location, phone, zones, opensAt, closesAt, openNow, prepMinutes, largeOrder, main,
 //   sortOrder, active, openOrders, orders }] the shop's branches (`store`: one of the company's; none: its first), the main one first
 export const branchesRoute = route(
   async ({ req, user }) => {
@@ -105,7 +105,7 @@ export const branchesRoute = route(
   { ...shopOnly, empty: [] },
 );
 
-// POST /api/v1/shop/branches { store, nameEn, nameAr?, area?, address?, location?: { lat, lng }, phone?, zones?, opensAt?, closesAt?, prepMinutes?, main?,
+// POST /api/v1/shop/branches { store, nameEn, nameAr?, area?, address?, location?: { lat, lng }, phone?, zones?, opensAt?, closesAt?, prepMinutes?, largeOrder?, main?,
 //   sortOrder?, active? } -> 201 the branch (a shop's first one is its main one) · STORE_NOT_FOUND · AREA_NOT_FOUND
 export const createBranchRoute = route(async ({ req, user }) => {
   const b = await parseBody(req, branchCreateBody);

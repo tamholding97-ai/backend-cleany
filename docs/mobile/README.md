@@ -495,6 +495,12 @@ companies' shops, each with its own categories and products. One shop per basket
   not_delivered_here), then `POST /shop/orders { delivery: { type: "now" }, addressId, … }` (`NOW_UNAVAILABLE`
   otherwise). The order keeps `delivery.eta` (minutes from when it was placed), its label is "As soon as possible
   (35–50 min)" and `tracking` counts down to it. Shops that don't deliver now keep the day-and-time windows.
+- **A large order** (after delivery 8): a shop's branch can take longer to get a large order ready (from so many items
+  in the basket, so many more minutes). The cart and the quote (with the address) have **`largeOrder`** `{ fromItems,
+  extraMinutes, text }` when the basket reaches it (null: not a large order), and their `eta` has the extra minutes;
+  `GET /shop/delivery` gives `now.largeOrder` and the longer `now.eta` for the caller's basket of that shop (signed in,
+  or the guest's `X-Device-Id`). Show `text` by the arrival time ("A large order (20 items or more): 15 more minutes to
+  get it ready."). Delivered now, the order keeps the longer time; delivery windows don't change.
 - **Sizes and packs** (delivery 2): a product that comes in several sizes (1 L, 5 L…) is listed once in `GET /shop`,
   `GET /shop/search` and the app's search: `sizes` (how many; 1: this one only) and `priceFrom` (the lowest, "from
   QAR 12"; null: one size). The one listed matches the filters (in stock first). On the product page,
@@ -1360,6 +1366,12 @@ November a delivery photo counts for its own attempt (§5.7).
 The Companies API (§5.5): new orders, cancellations, orders running late, complaints, new returns and low stock also go
 by email to the logins whose role covers them, each login's choice: `GET|PATCH /me/emails`. A low-stock notice's `data`
 adds `branchId`. Nothing changes in the customer app or the App API.
+
+### Cleany Mart, after delivery 8: extra preparation time for large orders (24 November)
+
+The App API (§4.13, "A large order"): the cart's and quote's `largeOrder`, `GET /shop/delivery`'s `now.largeOrder`, the
+extra minutes in their `eta` and in a delivered-now order's. The Companies API: a branch's `largeOrder { fromItems,
+extraMinutes }` (`GET|POST /shop/branches`, `PATCH /shop/branches/{id}`).
 
 ## 9. What comes next
 

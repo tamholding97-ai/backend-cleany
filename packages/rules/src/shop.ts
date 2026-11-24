@@ -718,6 +718,21 @@ export function arrivalMinutes(prepMinutes: number, km: number) {
   return { min, max: min + 15 };
 }
 
+/**
+ * After delivery 8: a branch's extra preparation time for large orders (the requirements: each merchant sets "extra
+ * preparation time for large orders; branches may differ"): from `fromItems` units in the basket, `extraMinutes` more
+ * to get it ready (null: none). The minutes a basket of `units` adds (0: not a large order).
+ */
+export type LargeOrderRule = { fromItems: number; extraMinutes: number };
+export const largeOrderMinutes = (rule: LargeOrderRule | null, units: number) => (rule && units >= rule.fromItems ? rule.extraMinutes : 0);
+/** Arabic counts: 3 to 10 take the plural (5 دقائق), the others the singular (15 دقيقة) */
+const arCount = (n: number, one: string, few: string) => `${n} ${n >= 2 && n <= 10 ? few : one}`;
+/** The customer's line for a large order: why it takes longer */
+export const largeOrderText = (rule: LargeOrderRule) => ({
+  en: `A large order (${rule.fromItems} items or more): ${rule.extraMinutes} more minutes to get it ready.`,
+  ar: `طلب كبير (${arCount(rule.fromItems, "قطعة", "قطع")} أو أكثر): ${arCount(rule.extraMinutes, "دقيقة", "دقائق")} إضافية لتجهيزه.`,
+});
+
 export const STORE_KEY = /^[a-z][a-z0-9-]{1,39}$/;
 
 /**

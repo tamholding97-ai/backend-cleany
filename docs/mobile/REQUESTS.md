@@ -3,6 +3,17 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## Cleany Mart, after delivery 8: extra preparation time for large orders (24 November)
+
+From the requirements' delivery settings (each merchant sets its preparation time "and extra preparation time for large
+orders; branches may differ"). README §4.13 ("A large order").
+
+| Item | Done |
+| --- | --- |
+| Extra preparation time for large orders, per branch | A branch's `largeOrder { fromItems, extraMinutes }` (from 2 to 1000 items, 5 to 240 minutes; null: none), set in the company's branch form (Cleany's team the same) |
+| The arrival time shows it | A delivery now's `eta` adds it when the basket reaches it (the cart, the quote, `GET /shop/delivery`'s `now`), and the order keeps it; the shops list keeps the branch's own time; windows don't change |
+| The customer knows why | `largeOrder.text` ("A large order (20 items or more): 15 more minutes to get it ready.") |
+
 ## Cleany Mart, after delivery 8: the shop's notices by email (24 November)
 
 From the requirements' notifications (14: the merchant's new order, cancellation, driver delay and low stock). README

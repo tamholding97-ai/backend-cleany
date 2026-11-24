@@ -61,7 +61,8 @@ const SNAPSHOT_SQL: Record<Exclude<SnapshotType, "shop_settings">, string> = {
            COALESCE((SELECT json_agg(json_build_object('en', z.name_en, 'ar', NULLIF(z.name_ar, '')) ORDER BY z.name_en)
                        FROM service_areas z WHERE z.key = ANY(b.zones)), '[]') AS zones,
            b.radius_km::float AS "radiusKm", to_char(b.opens_at, 'HH24:MI') AS "opensAt", to_char(b.closes_at, 'HH24:MI') AS "closesAt",
-           b.prep_minutes AS "prepMinutes", b.is_main AS main, b.sort_order AS "sortOrder", b.is_active AS active
+           b.prep_minutes AS "prepMinutes", b.large_from_items AS "largeFromItems", b.large_extra_minutes AS "largeExtraMinutes",
+           b.is_main AS main, b.sort_order AS "sortOrder", b.is_active AS active
       FROM shop_branches b JOIN shop_stores s ON s.key = b.store_key
       LEFT JOIN service_areas a ON a.key = b.area_key
      WHERE b.id = $1`,

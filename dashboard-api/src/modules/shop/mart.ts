@@ -54,10 +54,10 @@ export const areasRoute = route(async () => ok(await serviceAreas(db)), { permis
 // ---------------------------------------------------------------- branches
 
 // GET /api/v1/shop/branches?store (none: Cleany's) -> [{ id, store, nameEn, nameAr, area, address, location, phone, zones, opensAt, closesAt, openNow,
-//   prepMinutes, main, sortOrder, active, openOrders, orders }] the main one first
+//   prepMinutes, largeOrder, main, sortOrder, active, openOrders, orders }] the main one first
 export const branchesRoute = route(async ({ req }) => ok(await storeBranches(db, (await theStore(parseQuery(req, storeQuery).store)).key)), { permission: "shop.view" });
 
-// POST /api/v1/shop/branches { store, nameEn, nameAr?, area?, address?, location?: { lat, lng }, phone?, zones?, opensAt?, closesAt?, prepMinutes?, main?,
+// POST /api/v1/shop/branches { store, nameEn, nameAr?, area?, address?, location?: { lat, lng }, phone?, zones?, opensAt?, closesAt?, prepMinutes?, largeOrder?, main?,
 //   sortOrder?, active? } -> 201 the branch (a shop's first one is its main one) · STORE_NOT_FOUND · AREA_NOT_FOUND
 export const createBranchRoute = route(
   async ({ req, user }) => {

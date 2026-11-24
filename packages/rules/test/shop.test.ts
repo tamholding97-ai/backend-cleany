@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   arrivalMinutes,
+  largeOrderMinutes,
+  largeOrderText,
   buyGetText,
   cartTotals,
   clockText,
@@ -164,6 +166,13 @@ test("Mart step 3: the distance between two pins, the arrival time from a branch
   // 20 minutes to prepare, 6 km at 30 km/h (12), 10 at the door: 42 -> 45–60
   assert.deepEqual(arrivalMinutes(20, 6), { min: 45, max: 60 });
   assert.deepEqual(arrivalMinutes(0, 0), { min: 10, max: 25 });
+  // After delivery 8: a branch's large orders (from 20 items, 15 more minutes): 19 items none, 20 and more all of it
+  const large = { fromItems: 20, extraMinutes: 15 };
+  assert.deepEqual([largeOrderMinutes(large, 19), largeOrderMinutes(large, 20), largeOrderMinutes(large, 60), largeOrderMinutes(null, 60)], [0, 15, 15, 0]);
+  assert.deepEqual(arrivalMinutes(20 + largeOrderMinutes(large, 20), 6), { min: 60, max: 75 });
+  assert.deepEqual(largeOrderText(large), { en: "A large order (20 items or more): 15 more minutes to get it ready.", ar: "طلب كبير (20 قطعة أو أكثر): 15 دقيقة إضافية لتجهيزه." });
+  // Arabic counts: 3 to 10 in the plural
+  assert.equal(largeOrderText({ fromItems: 5, extraMinutes: 10 }).ar, "طلب كبير (5 قطع أو أكثر): 10 دقائق إضافية لتجهيزه.");
   // QAR 12 up to 3 km, QAR 2 for each km more or part of one; no price per km, or no distance: the same fee
   const s = { ...SHOP_DEFAULTS, fee: 12, feeBaseKm: 3, feePerKm: 2 };
   assert.deepEqual([distanceFee(s, 2.5), distanceFee(s, 3), distanceFee(s, 3.01), distanceFee(s, 7.4), distanceFee(s, null), distanceFee(SHOP_DEFAULTS, 40)], [12, 12, 14, 22, 12, 10]);

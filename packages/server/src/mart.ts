@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { boundsOf, inBoundary, readBoundary, type AreaBoundary } from "@cleany/rules/areas";
-import { CLEANY_STORE, distanceKm, inQatar, qatarPhone, storeHours, type StoreReadyCheck } from "@cleany/rules/shop";
+import { CLEANY_STORE, distanceKm, inQatar, qatarPhone, storeHours, type LargeOrderRule, type StoreReadyCheck } from "@cleany/rules/shop";
 import { annexInForce } from "./agreement-parts";
 import type { Queryable } from "./db";
 import { AppError } from "./errors";
@@ -65,6 +65,8 @@ interface BranchRow {
   opens_at: string | null;
   closes_at: string | null;
   prep_minutes: number;
+  large_from_items: number | null;
+  large_extra_minutes: number | null;
   is_main: boolean;
   sort_order: number;
   is_active: boolean;
@@ -75,7 +77,8 @@ interface BranchRow {
 }
 
 const BRANCH_SELECT = `SELECT b.id, b.store_key, b.name_en, b.name_ar, b.area_key, b.address, b.lat, b.lng, b.phone, b.zones, b.radius_km,
-         to_char(b.opens_at, 'HH24:MI') AS opens_at, to_char(b.closes_at, 'HH24:MI') AS closes_at, b.prep_minutes, b.is_main, b.sort_order, b.is_active,
+         to_char(b.opens_at, 'HH24:MI') AS opens_at, to_char(b.closes_at, 'HH24:MI') AS closes_at, b.prep_minutes, b.large_from_items, b.large_extra_minutes,
+         b.is_main, b.sort_order, b.is_active,
          (SELECT count(*)::int FROM shop_orders o WHERE o.branch_id = b.id AND o.status NOT IN ('delivered', 'cancelled') AND ${SHOP_SEES}) AS open_orders,
          (SELECT count(*)::int FROM shop_orders o WHERE o.branch_id = b.id AND ${SHOP_SEES}) AS orders, b.created_at, b.updated_at
     FROM shop_branches b WHERE b.deleted_at IS NULL`;
@@ -85,6 +88,10 @@ async function areaNames(q: Queryable) {
   const { rows } = await q.query<{ key: string; name_en: string; name_ar: string; is_active: boolean }>(`SELECT key, name_en, name_ar, is_active FROM service_areas`);
   return new Map(rows.map((a) => [a.key, a]));
 }
+
+/** A branch's large orders' rule (after delivery 8), from its row */
+const largeRule = (r: { large_from_items: number | null; large_extra_minutes: number | null }): LargeOrderRule | null =>
+  r.large_from_items !== null && r.large_extra_minutes !== null ? { fromItems: r.large_from_items, extraMinutes: r.large_extra_minutes } : null;
 
 function presentBranch(r: BranchRow, areas: Awaited<ReturnType<typeof areaNames>>, now = new Date()) {
   const area = (key: string) => ({ key, nameEn: areas.get(key)?.name_en ?? key, nameAr: areas.get(key)?.name_ar ?? key });
@@ -109,6 +116,8 @@ function presentBranch(r: BranchRow, areas: Awaited<ReturnType<typeof areaNames>
     openNow: r.is_active && storeHours({ active: true, opensAt: r.opens_at, closesAt: r.closes_at, now }).open,
     /** Minutes to get an order ready */
     prepMinutes: r.prep_minutes,
+    /** After delivery 8: a large order (from `fromItems` items in the basket) takes `extraMinutes` more to get ready; null: no rule */
+    largeOrder: largeRule(r),
     /** The main branch: orders go to it first */
     main: r.is_main,
     sortOrder: r.sort_order,
@@ -152,6 +161,8 @@ const branchFields = {
   opensAt: time.nullable().default(null),
   closesAt: time.nullable().default(null),
   prepMinutes: z.number().int().min(0).max(1440).default(20),
+  /** After delivery 8: from `fromItems` items in the basket (2 to 1000), `extraMinutes` more to get it ready (5 to 240); null: none */
+  largeOrder: z.object({ fromItems: z.number().int().min(2).max(1000), extraMinutes: z.number().int().min(5).max(240) }).nullable().default(null),
   main: z.boolean().default(false),
   sortOrder: z.number().int().min(0).max(10_000).default(0),
   active: z.boolean().default(true),
@@ -188,9 +199,13 @@ export async function createBranch(tx: Queryable, storeKey: string, body: Branch
   const main = v.main || !first.length;
   if (main) await tx.query(`UPDATE shop_branches SET is_main = false WHERE store_key = $1 AND is_main`, [storeKey]);
   const { rows } = await tx.query<{ id: string }>(
-    `INSERT INTO shop_branches (store_key, name_en, name_ar, area_key, address, lat, lng, phone, zones, opens_at, closes_at, prep_minutes, is_main, sort_order, is_active, radius_km)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id`,
-    [storeKey, v.nameEn, v.nameAr, v.area, v.address, v.location?.lat ?? null, v.location?.lng ?? null, v.phone, v.zones, v.opensAt, v.closesAt, v.prepMinutes, main, v.sortOrder, v.active, v.radiusKm],
+    `INSERT INTO shop_branches (store_key, name_en, name_ar, area_key, address, lat, lng, phone, zones, opens_at, closes_at, prep_minutes, is_main, sort_order, is_active, radius_km,
+                                large_from_items, large_extra_minutes)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING id`,
+    [
+      storeKey, v.nameEn, v.nameAr, v.area, v.address, v.location?.lat ?? null, v.location?.lng ?? null, v.phone, v.zones, v.opensAt, v.closesAt, v.prepMinutes, main,
+      v.sortOrder, v.active, v.radiusKm, v.largeOrder?.fromItems ?? null, v.largeOrder?.extraMinutes ?? null,
+    ],
   );
   // The shop's first branch: the products' stock is in it from now on (each branch keeps its own)
   if (!first.length)
@@ -216,6 +231,7 @@ export async function updateBranch(tx: Queryable, cur: Branch, body: z.infer<typ
     opensAt: body.opensAt === undefined ? cur.opensAt : body.opensAt,
     closesAt: body.closesAt === undefined ? cur.closesAt : body.closesAt,
     prepMinutes: body.prepMinutes ?? cur.prepMinutes,
+    largeOrder: body.largeOrder === undefined ? cur.largeOrder : body.largeOrder,
     main: body.main ?? cur.main,
     sortOrder: body.sortOrder ?? cur.sortOrder,
     active: body.active ?? cur.active,
@@ -224,8 +240,11 @@ export async function updateBranch(tx: Queryable, cur: Branch, body: z.infer<typ
   if (v.main && !cur.main) await tx.query(`UPDATE shop_branches SET is_main = false WHERE store_key = $1 AND is_main`, [cur.store]);
   await tx.query(
     `UPDATE shop_branches SET name_en = $2, name_ar = $3, area_key = $4, address = $5, lat = $6, lng = $7, phone = $8, zones = $9, opens_at = $10, closes_at = $11,
-            prep_minutes = $12, is_main = $13, sort_order = $14, is_active = $15, radius_km = $16 WHERE id = $1`,
-    [cur.id, v.nameEn, v.nameAr, v.area, v.address, v.location?.lat ?? null, v.location?.lng ?? null, v.phone, v.zones, v.opensAt, v.closesAt, v.prepMinutes, v.main, v.sortOrder, v.active, v.radiusKm],
+            prep_minutes = $12, is_main = $13, sort_order = $14, is_active = $15, radius_km = $16, large_from_items = $17, large_extra_minutes = $18 WHERE id = $1`,
+    [
+      cur.id, v.nameEn, v.nameAr, v.area, v.address, v.location?.lat ?? null, v.location?.lng ?? null, v.phone, v.zones, v.opensAt, v.closesAt, v.prepMinutes, v.main,
+      v.sortOrder, v.active, v.radiusKm, v.largeOrder?.fromItems ?? null, v.largeOrder?.extraMinutes ?? null,
+    ],
   );
 }
 
@@ -307,6 +326,8 @@ interface CoverRow {
   opens_at: string | null;
   closes_at: string | null;
   prep_minutes: number;
+  large_from_items: number | null;
+  large_extra_minutes: number | null;
 }
 
 /** A shop's branch that delivers to a place: how far it is and whether it's open now */
@@ -323,12 +344,14 @@ export interface Serving {
   closesAt: string | null;
   hasHours: boolean;
   prepMinutes: number;
+  /** After delivery 8: its large orders' extra preparation time (null: none) */
+  largeOrder: LargeOrderRule | null;
 }
 
 async function activeBranches(q: Queryable, storeKeys: string[]) {
   const { rows } = await q.query<CoverRow>(
     `SELECT b.id, b.store_key, b.name_en, b.name_ar, b.zones, b.lat, b.lng, b.radius_km, to_char(b.opens_at, 'HH24:MI') AS opens_at,
-            to_char(b.closes_at, 'HH24:MI') AS closes_at, b.prep_minutes
+            to_char(b.closes_at, 'HH24:MI') AS closes_at, b.prep_minutes, b.large_from_items, b.large_extra_minutes
        FROM shop_branches b WHERE b.store_key = ANY($1::text[]) AND b.deleted_at IS NULL AND b.is_active ORDER BY ${BRANCH_ORDER}`,
     [storeKeys],
   );
@@ -359,6 +382,7 @@ function rankBranches(rows: CoverRow[], spot: Spot, now: Date): Serving[] {
       closesAt: hours.closesAt,
       hasHours: b.opens_at !== null,
       prepMinutes: b.prep_minutes,
+      largeOrder: largeRule(b),
     }));
 }
 

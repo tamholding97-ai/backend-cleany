@@ -1194,7 +1194,7 @@ describe("[m3] Cleany Mart: the shops near the customer, a branch's own stock, d
     const far = data(await shop("GET", `/stores?${at(FAR)}`));
     assert.deepEqual([far.find((s) => s.id === "sidra-mart").deliversHere, far.at(-1).id], [false, "sidra-mart"]);
     expectError(await shop("GET", "/stores?lat=25.29"), 200, "VALIDATION_ERROR");
-    assert.deepEqual(data(await shop("GET", "/delivery?store=cleany")).now, { offered: false, available: false, eta: null, why: "not_offered" });
+    assert.deepEqual(data(await shop("GET", "/delivery?store=cleany")).now, { offered: false, available: false, eta: null, why: "not_offered", largeOrder: null });
     assert.equal(data(await shop("GET", `/delivery?store=sidra-mart&${at(FAR)}`)).now.why, "not_delivered_here");
   });
 
@@ -4187,5 +4187,75 @@ describe("[e1] Cleany Mart: a shop's notices by email, to the logins whose role 
     } finally {
       data(await move("received"));
     }
+  });
+});
+
+// ---------------------------------------------------------------- large orders' extra preparation time (after delivery 8)
+
+describe("[x1] Cleany Mart: a branch's extra preparation time for large orders: a delivery now's arrival time adds it and the customer is told why", { skip: !process.env.DATABASE_URL }, () => {
+  const shop = (method, path, opts) => call(method, `/api/v1/shop${path}`, opts);
+  // About 4 km from Sidra's branch in Al Sadd (25.2849, 51.4925)
+  const HOME = { lat: 25.2867, lng: 51.5333 };
+  const placed = [];
+  let pool, sidra, token, addressId, BRANCH, dish;
+  const rule = (largeOrder) => company("PATCH", `/api/v1/shop/branches/${BRANCH}`, { token: sidra, body: { largeOrder } });
+  const basket = async (qty, lang) => data(await shop("POST", "/cart", { token, lang, body: { productId: dish.id, qty, store: "sidra-mart", replace: true, addressId } }));
+
+  before(async () => {
+    const { default: pg } = await import("pg");
+    pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
+    sidra = await companyLogin("ops@sidra.qa");
+    BRANCH = (await pool.query(`SELECT id FROM shop_branches WHERE store_key = 'sidra-mart' AND is_main AND deleted_at IS NULL`)).rows[0].id;
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Mart Large Order", phone, password: PASSWORD, acceptedLegal: legal } }));
+    token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    addressId = data(await call("POST", "/api/v1/addresses", { token, body: { label: "Home", area: "al_sadd", street: "Large St", building: "7", ...HOME } }), 201).id;
+    dish = data(await shop("GET", "?store=sidra-mart")).products.find((p) => p.name === "Dishwashing Liquid, Lemon");
+  });
+  after(async () => {
+    if (BRANCH) await rule(null);
+    for (const id of placed) await call("POST", `/api/v1/shop/orders/${id}/cancel`, { token, body: {} });
+    await pool?.end();
+  });
+
+  test("[x1a] from 4 items, 20 more minutes: the cart, delivery now and the order keep it; 3 items and the shops list don't; the change log records it", async () => {
+    // The branch's rule (the company dashboard's branch form; Cleany's team the same in its dashboard)
+    expectError(await rule({ fromItems: 1, extraMinutes: 20 }), 400, "VALIDATION_ERROR");
+    expectError(await rule({ fromItems: 4, extraMinutes: 300 }), 400, "VALIDATION_ERROR");
+    assert.deepEqual(data(await rule({ fromItems: 4, extraMinutes: 20 })).largeOrder, { fromItems: 4, extraMinutes: 20 });
+    const branches = data(await company("GET", "/api/v1/shop/branches?store=sidra-mart", { token: sidra }));
+    assert.deepEqual(branches.find((b) => b.id === BRANCH).largeOrder, { fromItems: 4, extraMinutes: 20 });
+    // 3 items: not a large order
+    const small = await basket(3);
+    assert.ok(small.eta && small.eta.max === small.eta.min + 15, JSON.stringify(small.eta));
+    assert.equal(small.largeOrder, null);
+    // 4 items: 20 more minutes, with why
+    const large = await basket(4);
+    assert.deepEqual(large.eta, { min: small.eta.min + 20, max: small.eta.max + 20 });
+    assert.deepEqual(large.largeOrder, { fromItems: 4, extraMinutes: 20, text: "A large order (4 items or more): 20 more minutes to get it ready." });
+    const ar = data(await shop("GET", `/cart?addressId=${addressId}`, { token, lang: "ar" }));
+    assert.equal(ar.largeOrder.text, "طلب كبير (4 قطع أو أكثر): 20 دقيقة إضافية لتجهيزه.");
+    // Checkout's delivery now: the caller's basket
+    const now = data(await shop("GET", `/delivery?store=sidra-mart&addressId=${addressId}`, { token })).now;
+    assert.deepEqual([now.eta, now.largeOrder?.extraMinutes], [large.eta, 20]);
+    assert.equal(data(await shop("GET", `/delivery?store=sidra-mart&lat=${HOME.lat}&lng=${HOME.lng}`)).now.largeOrder, null, "a guest without a basket: not a large order");
+    // The shops list keeps the branch's own time
+    assert.deepEqual(data(await shop("GET", `/stores?addressId=${addressId}`, { token })).find((s) => s.id === "sidra-mart").eta, small.eta);
+    // The order delivered now keeps the longer time (the shop must be open)
+    if (now.available) {
+      const order = data(await shop("POST", "/orders", { token, body: { delivery: { type: "now" }, addressId, payMethod: "cash", store: "sidra-mart" } }), 201);
+      placed.push(order.id);
+      assert.deepEqual(order.delivery.eta, large.eta);
+    }
+    // The change log: the company's change, each field before and after
+    const log = data(await company("GET", "/api/v1/change-log?area=branches&pageSize=5", { token: sidra })).items.find((i) => i.changes.some((c) => c.field === "largeFromItems"));
+    assert.deepEqual(
+      log.changes.filter((c) => c.field.startsWith("large")).map((c) => [c.field, c.before, c.after]),
+      [
+        ["largeFromItems", null, 4],
+        ["largeExtraMinutes", null, 20],
+      ],
+    );
   });
 });
