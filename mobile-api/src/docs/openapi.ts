@@ -489,6 +489,7 @@ const supportRequestExample = {
   status: "resolved",
   resolution: { key: "reclean", name: "Free re-clean" },
   booking: { id: "…", ref: "CL-1042", startAt: "2026-11-20T06:00:00.000Z", preferredDate: "2026-11-20", serviceName: "Regular cleaning" },
+  shopOrder: null,
   hasReply: true,
   lastMessage: { from: "cleany", body: "We'll send the team again on Sunday.", createdAt: "…" },
   createdAt: "…",
@@ -3148,7 +3149,7 @@ export const openApiSpec = {
         summary: "The customer's support requests, latest activity first (hasReply: Cleany replied since they last wrote)",
         description:
           "Each row: `type`, `status` (open · in_review · resolved), `resolution` ({ key, name }, null until set), `booking` " +
-          "({ id, ref, startAt: the confirmed time or null, preferredDate, serviceName }), `lastMessage` ({ from: you · cleany, " +
+          "({ id, ref, startAt: the confirmed time or null, preferredDate, serviceName }), `shopOrder` (Cleany Mart, after delivery 8: { id, ref, status, store { id, name } }; null: none), `lastMessage` ({ from: you · cleany, " +
           "body, createdAt }), `createdAt`, `updatedAt` (the latest message or status). The names of the types, statuses and " +
           "resolutions: GET /support.",
         security: [{ bearerAuth: [] }],
@@ -3160,17 +3161,19 @@ export const openApiSpec = {
         summary: "Send a support request: type, what happened, optionally a booking of theirs, a phone to call back (the account's by default) and up to 4 photos",
         description:
           "multipart/form-data with the fields and `photos` (up to 4 files, 10 MB each; cleaned of metadata, resized, kept private), " +
-          "or JSON without photos. Types: booking · team · late · quality · damage · payment · app · account · other (names and " +
-          "icons: GET /support → requestTypes). `description` 5 to 2000 characters.",
+          "or JSON without photos. Types: booking · team · late · quality · damage · payment · shop_order · app · account · other (names and " +
+          "icons: GET /support → requestTypes). `description` 5 to 2000 characters. Cleany Mart, after delivery 8: `shopOrderId`, one of the customer's shop orders " +
+          "(needed with shop_order; not with a booking): the company that runs its shop is told and reads the request on the order, with its photos and the " +
+          "conversation (never Cleany's internal notes); Cleany's team answers it as any request.",
         security: [{ bearerAuth: [] }],
         requestBody: {
           required: true,
           content: {
-            "multipart/form-data": { schema: { type: "object", required: ["type", "description"], properties: { type: { type: "string" }, description: { type: "string" }, bookingId: { type: "string", format: "uuid" }, contactPhone: { type: "string" }, photos: { type: "array", items: { type: "string", format: "binary" } } } } },
+            "multipart/form-data": { schema: { type: "object", required: ["type", "description"], properties: { type: { type: "string" }, description: { type: "string" }, bookingId: { type: "string", format: "uuid" }, shopOrderId: { type: "string", format: "uuid" }, contactPhone: { type: "string" }, photos: { type: "array", items: { type: "string", format: "binary" } } } } },
             "application/json": { schema: { type: "object" }, example: { type: "booking", description: "The team arrived late.", bookingId: "…" } },
           },
         },
-        responses: { 201: ok("The request", { type: "object" }, { ...supportRequestExample, status: "open", resolution: null, photos: [supportPhotoExample], messages: [] }), 400: errors(400, [["BOOKING_NOT_FOUND", "Not this customer's booking"], ["TOO_MANY_PHOTOS", "More than 4"], ["FILE_TOO_LARGE", "Over 10 MB"], ["FILE_NOT_ALLOWED", "Not a photo"], VALIDATION]) },
+        responses: { 201: ok("The request", { type: "object" }, { ...supportRequestExample, status: "open", resolution: null, photos: [supportPhotoExample], messages: [] }), 400: errors(400, [["BOOKING_NOT_FOUND", "Not this customer's booking"], ["SHOP_ORDER_NOT_FOUND", "Not this customer's shop order"], ["TOO_MANY_PHOTOS", "More than 4"], ["FILE_TOO_LARGE", "Over 10 MB"], ["FILE_NOT_ALLOWED", "Not a photo"], VALIDATION]) },
       },
     },
     "/api/v1/support-requests/{id}": {
@@ -3347,7 +3350,7 @@ export const openApiSpec = {
           "those with questions). `contact`: the Contact Support screen: `title`, `text`, the `email` for \"Write an Email\" " +
           "(mailto:) and \"Copy address\", `phone`, `whatsapp`, `address` and `hours` (null: not offered) and the \"For a " +
           "faster reply\" `tips`. For a support request: `requestTypes` ({ key, name, icon, aboutBooking: offer to choose the " +
-          "booking }), `statuses`, `resolutions` and `limits` (characters of a description, a reply and feedback; photos per " +
+          "booking, aboutShopOrder: choose the shop order (Cleany Mart, after delivery 8: the type shop_order, it's needed) }), `statuses`, `resolutions` and `limits` (characters of a description, a reply and feedback; photos per " +
           "request and per reply; MB per photo). No sign-in needed.",
         responses: {
           200: ok(
@@ -3382,7 +3385,7 @@ export const openApiSpec = {
                     tips: { type: "array", items: { type: "string" } },
                   },
                 },
-                requestTypes: { type: "array", items: { type: "object", properties: { key: { type: "string" }, name: { type: "string" }, icon: { type: "string" }, aboutBooking: { type: "boolean" } } } },
+                requestTypes: { type: "array", items: { type: "object", properties: { key: { type: "string" }, name: { type: "string" }, icon: { type: "string" }, aboutBooking: { type: "boolean" }, aboutShopOrder: { type: "boolean" } } } },
                 statuses: { type: "array", items: { type: "object", properties: { key: { type: "string" }, name: { type: "string" } } } },
                 resolutions: { type: "array", items: { type: "object", properties: { key: { type: "string" }, name: { type: "string" } } } },
                 limits: { type: "object" },
@@ -3411,7 +3414,7 @@ export const openApiSpec = {
                   "Tell us what happened and on which screen.",
                 ],
               },
-              requestTypes: [{ key: "late", name: "Late arrival", icon: "clock", aboutBooking: true }],
+              requestTypes: [{ key: "late", name: "Late arrival", icon: "clock", aboutBooking: true, aboutShopOrder: false }, { key: "shop_order", name: "A shop order", icon: "bag", aboutBooking: false, aboutShopOrder: true }],
               statuses: [{ key: "open", name: "Open" }, { key: "in_review", name: "In review" }, { key: "resolved", name: "Resolved" }],
               resolutions: [{ key: "reclean", name: "Free re-clean" }],
               limits: { description: { min: 5, max: 2000 }, reply: { min: 1, max: 2000 }, feedback: { min: 10, max: 1000 }, photos: 4, replyPhotos: 4, photoMb: 10 },

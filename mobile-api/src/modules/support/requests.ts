@@ -3,6 +3,8 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { MAX_UPLOAD_BYTES, processImage } from "@cleany/server/images";
 import { privateFileHeaders } from "@cleany/server/files";
+import { ORDER_COMPANY_SQL, SHOP_SEES } from "@cleany/server/shop";
+import { noticeShopComplaint } from "@cleany/server/shop-complaints";
 import { SUPPORT_LIMITS, SUPPORT_RESOLUTION_NAMES, SUPPORT_TYPES } from "@cleany/rules/support";
 import type { Locale } from "@/config/constants";
 import { queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
@@ -15,10 +17,11 @@ import { authenticate } from "@/middleware/auth.middleware";
 import { parseQuery, publicRoute, route } from "@/middleware/route";
 import { paged, pageQuery } from "@/utils/paging";
 
-// A customer's support requests (the app's Help → Requests): about one of their bookings or not, a type, what
+// A customer's support requests (the app's Help → Requests): about one of their bookings, one of their shop orders (Cleany
+// Mart, after delivery 8: its shop's company is told and reads it on the order) or neither, a type, what
 // happened, up to 4 photos and a phone to call back. Cleany's team answers in the dashboard (Operations -> Support
 // requests); the customer reads the replies here and can add to the request, with photos (a resolved one opens again).
-// Photos are private: cleaned of their metadata, resized, and read back only by the customer and Cleany's team; the
+// Photos are private: cleaned of their metadata, resized, and read back only by the customer, Cleany's team and (about a shop order) its shop's company; the
 // links in the answers are signed (they work without the token for a day).
 
 const MAX_PHOTOS = SUPPORT_LIMITS.photos;
@@ -34,6 +37,8 @@ const createBody = z.object({
     .min(SUPPORT_LIMITS.description.min, "Tell us a little more")
     .max(SUPPORT_LIMITS.description.max),
   bookingId: z.preprocess(blank, z.string().uuid().optional()),
+  /** Cleany Mart, after delivery 8: one of their shop orders (needed with the type shop_order) */
+  shopOrderId: z.preprocess(blank, z.string().uuid().optional()),
   contactPhone: z.preprocess(
     blank,
     z
@@ -45,6 +50,10 @@ const createBody = z.object({
       .optional(),
   ),
 });
+/** The request's fields: a shop order for the type shop_order (Cleany Mart, after delivery 8), never both a booking and a shop order */
+const createRules = createBody
+  .refine((b) => b.type !== "shop_order" || Boolean(b.shopOrderId), { message: "Choose the order", path: ["shopOrderId"] })
+  .refine((b) => !(b.bookingId && b.shopOrderId), { message: "A booking or a shop order, not both", path: ["shopOrderId"] });
 
 interface RequestRow {
   id: string;
@@ -58,6 +67,12 @@ interface RequestRow {
   booking_ref: string | null;
   booking_start: Date | null;
   booking_day: string | null;
+  shop_order_id: string | null;
+  shop_order_ref: string | null;
+  shop_order_status: string | null;
+  store_key: string | null;
+  store_en: string | null;
+  store_ar: string | null;
   service_en: string | null;
   service_ar: string | null;
   created_at: Date;
@@ -73,6 +88,7 @@ const SELECT = `SELECT s.id, s.ref, s.type, s.description, s.contact_phone, s.st
                        b.start_at AS booking_start, to_char(b.preferred_date, 'YYYY-MM-DD') AS booking_day,
                        COALESCE((SELECT l.name_en FROM booking_lines l WHERE l.booking_id = b.id ORDER BY l.sort_order LIMIT 1), c.name_en) AS service_en,
                        COALESCE((SELECT l.name_ar FROM booking_lines l WHERE l.booking_id = b.id ORDER BY l.sort_order LIMIT 1), c.name_ar) AS service_ar,
+                       s.shop_order_id, so.ref AS shop_order_ref, so.status AS shop_order_status, ss.key AS store_key, ss.name_en AS store_en, ss.name_ar AS store_ar,
                        s.created_at, s.last_activity_at, s.resolved_at,
                        EXISTS (SELECT 1 FROM support_request_events e WHERE e.request_id = s.id AND e.kind = 'message' AND e.actor_type = 'admin'
                                 AND e.created_at > COALESCE((SELECT max(c.created_at) FROM support_request_events c WHERE c.request_id = s.id AND c.actor_type = 'customer'), s.created_at)) AS unread,
@@ -80,6 +96,8 @@ const SELECT = `SELECT s.id, s.ref, s.type, s.description, s.contact_phone, s.st
                   FROM support_requests s
                   LEFT JOIN bookings b ON b.id = s.booking_id
                   LEFT JOIN service_categories c ON c.key = b.category_key
+                  LEFT JOIN shop_orders so ON so.id = s.shop_order_id
+                  LEFT JOIN shop_stores ss ON ss.key = so.store_key
                   LEFT JOIN LATERAL (SELECT e.actor_type, e.body, e.created_at FROM support_request_events e
                                       WHERE e.request_id = s.id AND e.kind = 'message' ORDER BY e.created_at DESC, e.id DESC LIMIT 1) lm ON true`;
 
@@ -107,6 +125,10 @@ const present = (r: RequestRow, locale: Locale) => ({
         preferredDate: r.booking_day,
         serviceName: (locale === "ar" ? r.service_ar || r.service_en : r.service_en) ?? null,
       }
+    : null,
+  /** Cleany Mart, after delivery 8: the shop order it's about (null: none); its shop's company reads it on the order */
+  shopOrder: r.shop_order_id
+    ? { id: r.shop_order_id, ref: r.shop_order_ref, status: r.shop_order_status, store: { id: r.store_key, name: (locale === "ar" ? r.store_ar || r.store_en : r.store_en) ?? null } }
     : null,
   /** Cleany replied since the customer last wrote */
   hasReply: r.unread,
@@ -177,10 +199,16 @@ async function readRequest(req: NextRequest) {
     } catch {
       throw Errors.invalidRequest("Request body must be valid JSON");
     }
-    return { fields: createBody.parse(body), photos: [] as Buffer[] };
+    return { fields: createRules.parse(body), photos: [] as Buffer[] };
   }
   const form = await readForm(req);
-  const fields = createBody.parse({ type: formText(form, "type"), description: formText(form, "description"), bookingId: formText(form, "bookingId"), contactPhone: formText(form, "contactPhone") });
+  const fields = createRules.parse({
+    type: formText(form, "type"),
+    description: formText(form, "description"),
+    bookingId: formText(form, "bookingId"),
+    shopOrderId: formText(form, "shopOrderId"),
+    contactPhone: formText(form, "contactPhone"),
+  });
   return { fields, photos: await readPhotos(form, MAX_PHOTOS) };
 }
 
@@ -233,8 +261,9 @@ async function detail(memberId: string, id: string, locale: Locale) {
   };
 }
 
-// POST /api/v1/support-requests (signed in) multipart: type, description, bookingId?, contactPhone?, photos (up to 4 files)
-//   (or JSON without photos) -> 201 the request
+// POST /api/v1/support-requests (signed in) multipart: type, description, bookingId?, shopOrderId?, contactPhone?, photos (up
+//   to 4 files) (or JSON without photos) -> 201 the request. Cleany Mart, after delivery 8: about a shop order of theirs
+//   (type shop_order: needed), its shop's company is told and reads it on the order · SHOP_ORDER_NOT_FOUND
 export const createRoute = route(async ({ req, member, locale }) => {
   if (hitRateLimit(`support:${member.id}`, 10, 60 * 60_000)) throw Errors.tooManyAttempts();
   const { fields, photos } = await readRequest(req);
@@ -244,15 +273,26 @@ export const createRoute = route(async ({ req, member, locale }) => {
     if (!b) throw new AppError("BOOKING_NOT_FOUND", "This booking doesn't exist");
     companyId = b.company_id;
   }
+  // A shop order of theirs (one the shop sees: not one waiting for, or cancelled before, its card payment)
+  const order = fields.shopOrderId
+    ? await queryOne<{ id: string; ref: string; company_id: string | null }>(
+        `SELECT o.id, o.ref, ${ORDER_COMPANY_SQL} AS company_id FROM shop_orders o JOIN shop_stores ss ON ss.key = o.store_key WHERE o.id = $1 AND o.member_id = $2 AND ${SHOP_SEES}`,
+        [fields.shopOrderId, member.id],
+      )
+    : null;
+  if (fields.shopOrderId && !order) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
+  if (order) companyId = order.company_id;
   const id = await withTransaction(async (q) => {
     const phone = fields.contactPhone ?? (await q.query<{ phone: string | null }>(`SELECT phone FROM members WHERE id = $1`, [member.id])).rows[0]?.phone ?? null;
     const row = (
       await q.query<{ id: string }>(
-        `INSERT INTO support_requests (member_id, booking_id, company_id, type, description, contact_phone) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-        [member.id, fields.bookingId ?? null, companyId, fields.type, fields.description, phone],
+        `INSERT INTO support_requests (member_id, booking_id, shop_order_id, company_id, type, description, contact_phone) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+        [member.id, fields.bookingId ?? null, order?.id ?? null, companyId, fields.type, fields.description, phone],
       )
     ).rows[0];
     for (const [i, p] of photos.entries()) await savePhoto(q, row.id, p, i, "photo");
+    // The shop's company is told (its bell and the Team app); it reads the complaint on the order
+    if (order) await noticeShopComplaint(q, order, { type: fields.type, description: fields.description });
     return row.id;
   });
   return created(await detail(member.id, id, locale));

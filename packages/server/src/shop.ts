@@ -649,7 +649,7 @@ export async function refundShopFee(q: Queryable, orderId: string) {
   return rows.length > 0;
 }
 
-export type ShopCompanyNoticeKind = "shop_new" | "shop_cancelled" | "shop_moved" | "shop_unpaid" | "shop_failed" | "shop_late" | "shop_no_photo";
+export type ShopCompanyNoticeKind = "shop_new" | "shop_cancelled" | "shop_moved" | "shop_unpaid" | "shop_failed" | "shop_late" | "shop_no_photo" | "shop_complaint";
 
 /** The bell of the company that runs the order's shop (its dashboard and the Team app) */
 export async function noticeShopCompany(q: Queryable, kind: ShopCompanyNoticeKind, o: { id: string; ref: string }, when?: { en: string; ar: string }) {
@@ -672,6 +672,14 @@ export async function noticeShopCompany(q: Queryable, kind: ShopCompanyNoticeKin
     shop_no_photo: {
       title: { en: "Delivery without the photo?", ar: "تسليم دون صورة؟" },
       body: { en: `${o.ref}: ${w.en}. Approve delivering it without the photo, or refuse.`, ar: `${o.ref}: ${w.ar}. وافق على تسليمه دون صورة، أو ارفض.` },
+    },
+    // After delivery 8: `when` is the complaint's type and the start of the customer's words
+    shop_complaint: {
+      title: { en: "A complaint about an order", ar: "شكوى بشأن طلب" },
+      body: {
+        en: `${o.ref}: the customer wrote to Cleany (${w.en}). Cleany's team answers it; read it on the order.`,
+        ar: `${o.ref}: كتب العميل إلى كليني (${w.ar}). يتولى فريق كليني الرد؛ اطّلع عليها في الطلب.`,
+      },
     },
   }[kind];
   await q.query(`INSERT INTO company_notices (company_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [

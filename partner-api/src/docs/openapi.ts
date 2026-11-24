@@ -748,7 +748,7 @@ const ROUTES: RouteDoc[] = [
       "`visit_approved` / `visit_declined`. Cleany Shop (Cleany's own company only; `data.shopOrderId` opens the order, GET /shop/orders/{id}): " +
       "`shop_new` (a new order: accept it and choose who delivers it), `shop_cancelled` (the customer or Cleany's team cancelled it), `shop_moved` " +
       "(the visit it was coming with was cancelled: it goes out in a delivery window now, so choose who delivers it), `shop_unpaid` (delivered, but " +
-      "the payment wasn't collected: it's still owed). After delivery 8, any shop of the company: `shop_late` (an order running late, 10 minutes past the time the customer was given: how late, and where it is; once per order; the customer is told too), `shop_no_photo` (a driver can't take the delivery photo: approve or refuse delivering it without one, POST /shop/orders/{id}/no-photo). Cleany Mart delivery 7, a shop's returns (`data.shopReturnId` opens the return, GET /shop/returns/{id}; " +
+      "the payment wasn't collected: it's still owed). After delivery 8, any shop of the company: `shop_late` (an order running late, 10 minutes past the time the customer was given: how late, and where it is; once per order; the customer is told too), `shop_no_photo` (a driver can't take the delivery photo: approve or refuse delivering it without one, POST /shop/orders/{id}/no-photo), `shop_complaint` (a customer wrote to Cleany about an order: read it on the order, `complaints`). Cleany Mart delivery 7, a shop's returns (`data.shopReturnId` opens the return, GET /shop/returns/{id}; " +
       "`data.shopOrderId`, `ref`: RT-…, `order`: CS-…): `shop_return_new`, `shop_return_escalated` (the customer took your rejection to Cleany), " +
       "`shop_return_decided` (Cleany's decision), `shop_return_cancelled` (by the customer), `shop_return_failed` (the pickup failed).",
     query: ["limit", "before"],
@@ -1603,7 +1603,7 @@ const ROUTES: RouteDoc[] = [
       "Query: `tab` (new, the default · current · past; Mart step 4, inside current: preparing (accepted) · ready (for pickup, a failed delivery back at the shop too) · out (picked up or on the way); after delivery 8: late, the orders running late at whichever step, the most late first), `q` (the reference, the customer's name or phone), `day` (the delivery day, YYYY-MM-DD), `store` (one of its shops), `branch`, `page`, `pageSize` (20, up to 50). " +
       "`stage` (Mart step 4): the finer step: new · accepted · ready · driver_assigned · picked_up · on_the_way · arrived · with_team · delivered · failed (back at the shop with no driver: give it to a driver again or reject it) · rejected · cancelled. `failed`: the last failed delivery (`{ at, reason, reasonText, note, count, byStaffId }`), or null. " +
       "New: the oldest first; current: the soonest delivery first; past: the latest first. " +
-      "After delivery 8, `noPhoto`: its driver's request to deliver it without the photo, this attempt's (pending: approve or refuse it · approved · refused · withdrawn; null: none). `late`: running late, 10 minutes past the latest time the customer was given (the end of a delivery now's `eta` range, or of its window) and not delivered or cancelled yet (never an order coming with a visit): `{ minutes (past that time), toldAt (when the customer and the shop were told: once, by the job shop-late-orders every 5 minutes; null: not yet) }`; null: not late. " +
+      "After delivery 8, `complaint`: a customer's complaint about it (Help & Support: open · in_review while one is under way · resolved; null: none). `noPhoto`: its driver's request to deliver it without the photo, this attempt's (pending: approve or refuse it · approved · refused · withdrawn; null: none). `late`: running late, 10 minutes past the latest time the customer was given (the end of a delivery now's `eta` range, or of its window) and not delivered or cancelled yet (never an order coming with a visit): `{ minutes (past that time), toldAt (when the customer and the shop were told: once, by the job shop-late-orders every 5 minutes; null: not yet) }`; null: not late. " +
       "`delivery.type`: `now` (Cleany Mart: as soon as possible, from the shop's nearest open " +
       "branch: `delivery.eta` { min, max }, the arrival time it was given in minutes from when it was placed; no `slot`), `window` (the day and time the customer chose), `standard` " +
       "(free, in 2–3 days: `day` and `slot` are set too) or `visit` (it comes with the customer's visit: `delivery.visit`, the visit's team brings it, no driver to choose). `delivery.distanceKm`: km from its branch (null: not known). " +
@@ -1627,7 +1627,8 @@ const ROUTES: RouteDoc[] = [
       "this company; `name`) · staff (a team member; `name`) · system. Mart step 4: `stage` and `stages` (the timeline by who does each step: the shop accepts, marks it ready and gives it to a driver; the driver picks it up, is on the way, arrives, delivers), " +
       "`failed` (the last failed delivery: back at the shop, ready, with no driver), `proof` (where the delivery photo was taken: `{ lat, lng, distanceM }` from the address's pin), `live` (where its driver is now while it's under way: `{ position { lat, lng, heading, speedKmh, at }, km, etaMin, eta }`; null otherwise; live: GET /shop/live), " +
       "`can.ready` (accepted: POST …/ready), `can.reject` (until its driver picks it up), `can.assign` (accepted, until its driver picks it up), `can.collect` (delivered, still owed). " +
-      "After delivery 8: `late` (running late: `{ minutes, toldAt }`, as in the list; null: not late); `photoException` (its driver's request to deliver it without the photo, this attempt's; null: none: `{ id, status: pending · approved · refused · withdrawn, reason, reasonText { en, ar }, note, askedAt, driver { id, name, nameAr }, decidedAt, decidedBy { type: shop · cleany, name }, decisionNote }`) and `can.decideNoPhoto` (waiting: POST …/no-photo). " +
+      "After delivery 8: `complaints` (the customer's complaints about it from Help & Support, newest first, read-only: Cleany's team answers them: `{ id, ref, type { key, name { en, ar } }, status: open · in_review · resolved, resolution { key, name } | null, description, photos [{ id, url, width, height }] (GET each `url` with the same token), messages [{ kind: message · status, from: customer · cleany, body, status, photos, createdAt }] (never Cleany's internal notes), createdAt, resolvedAt }`); " +
+      "`late` (running late: `{ minutes, toldAt }`, as in the list; null: not late); `photoException` (its driver's request to deliver it without the photo, this attempt's; null: none: `{ id, status: pending · approved · refused · withdrawn, reason, reasonText { en, ar }, note, askedAt, driver { id, name, nameAr }, decidedAt, decidedBy { type: shop · cleany, name }, decisionNote }`) and `can.decideNoPhoto` (waiting: POST …/no-photo). " +
       "Mart delivery 8: `card` (paid by card online; null: not by card): `{ provider, ref (the payment's reference), amount, paidAt, refunded (the order's money given back to the card so far), refunds: [{ id, amount, reason, status, ref, returnId, at }] }`; " +
       "a refund's `reason`: cancelled (the whole order: the customer cancelled it, the shop rejected it or Cleany cancelled it) · return (a return's refund) · late_payment (paid after it was cancelled) · duplicate (paid twice: the second payment back); `status`: pending · done · failed (tried again every minute).",
     example: { ...SHOP_ORDER_EXAMPLE, payment: { method: "online", status: "paid" }, live: LIVE_EXAMPLE, card: { provider: "test", ref: "test-5f0c2a1b", amount: 46, paidAt: "…", refunded: 0, refunds: [] } },
@@ -1641,6 +1642,18 @@ const ROUTES: RouteDoc[] = [
     summary: "Accept a new order (placed → confirmed): the customer is told it's being prepared",
     example: { ...SHOP_ORDER_EXAMPLE, status: "confirmed", stage: "accepted", driver: null, events: SHOP_ORDER_EXAMPLE.events.slice(0, 2), can: { accept: false, reject: true, ready: true, assign: true, collect: false } },
     errors: [["SHOP_ORDER_NOT_FOUND", "No such order"], ["WRONG_STEP", "Cancelled (accepted already: 200, the order)"]],
+  },
+  {
+    method: "get",
+    path: "/api/v1/shop/orders/{id}/complaints/{requestId}/photos/{photoId}",
+    tag: "Shop: orders",
+    access: "shop",
+    summary: "A photo of a complaint about the order (after delivery 8): the customer's, with their request or a reply (WebP; `size=small`: its 400 px copy)",
+    description: "The `url` of each photo in the order's `complaints` (and their `messages`). Only for the company whose shop runs the order (a login kept to some branches: its branches').",
+    query: ["size"],
+    file: true,
+    fileTypes: ["image/webp"],
+    errors: [["FILE_NOT_FOUND", "Not this order's complaint photo"], ["SHOP_ORDER_NOT_FOUND", "No such order"]],
   },
   {
     method: "post",

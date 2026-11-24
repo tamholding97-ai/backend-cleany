@@ -20,7 +20,7 @@ const TYPES = SUPPORT_TYPES;
 const listQuery = z.object({
   status: z.preprocess(blank, z.enum([...STATUSES, "all"]).default("open")),
   type: z.preprocess(blank, z.enum(TYPES).optional()),
-  /** SR-1001, the booking's reference, the customer's name, phone or email */
+  /** SR-1001, the booking's or shop order's reference, the customer's name, phone or email */
   q: z.preprocess(blank, z.string().trim().max(100).optional()),
   /** activity (latest activity first; the default) · newest · oldest */
   sort: z.preprocess(blank, z.enum(["activity", "newest", "oldest"]).default("activity")),
@@ -42,6 +42,12 @@ interface Row {
   member_phone: string | null;
   booking_id: string | null;
   booking_ref: string | null;
+  shop_order_id: string | null;
+  shop_order_ref: string | null;
+  shop_order_status: string | null;
+  store_key: string | null;
+  store_en: string | null;
+  store_ar: string | null;
   company_id: string | null;
   company_en: string | null;
   company_ar: string | null;
@@ -53,7 +59,8 @@ interface Row {
 }
 
 const SELECT = `SELECT s.id, s.ref, s.type, s.description, s.contact_phone, s.status, s.resolution, s.member_id, m.name AS member_name, m.email AS member_email, m.phone AS member_phone,
-                       s.booking_id, b.ref AS booking_ref, s.company_id, COALESCE(NULLIF(co.name_en, ''), co.legal_name) AS company_en, co.name_ar AS company_ar,
+                       s.booking_id, b.ref AS booking_ref, s.shop_order_id, so.ref AS shop_order_ref, so.status AS shop_order_status,
+                       ss.key AS store_key, ss.name_en AS store_en, ss.name_ar AS store_ar, s.company_id, COALESCE(NULLIF(co.name_en, ''), co.legal_name) AS company_en, co.name_ar AS company_ar,
                        (SELECT count(*)::int FROM attachments a WHERE a.owner_type = 'support_request' AND a.owner_id = s.id AND a.status = 'active') AS photos,
                        -- the customer wrote last (or nobody answered yet): waiting for the team
                        COALESCE((SELECT e.actor_type = 'customer' FROM support_request_events e WHERE e.request_id = s.id AND e.kind = 'message' ORDER BY e.created_at DESC, e.id DESC LIMIT 1), true) AS waiting,
@@ -61,6 +68,8 @@ const SELECT = `SELECT s.id, s.ref, s.type, s.description, s.contact_phone, s.st
                   FROM support_requests s
                   JOIN members m ON m.id = s.member_id
                   LEFT JOIN bookings b ON b.id = s.booking_id
+                  LEFT JOIN shop_orders so ON so.id = s.shop_order_id
+                  LEFT JOIN shop_stores ss ON ss.key = so.store_key
                   LEFT JOIN companies co ON co.id = s.company_id`;
 
 const present = (r: Row) => ({
@@ -73,6 +82,8 @@ const present = (r: Row) => ({
   resolution: r.resolution,
   customer: { id: r.member_id, name: r.member_name, email: r.member_email, phone: r.member_phone, callBack: r.contact_phone },
   booking: r.booking_id ? { id: r.booking_id, ref: r.booking_ref } : null,
+  /** Cleany Mart, after delivery 8: the shop order it's about (its shop's company reads it on the order; never the internal notes) */
+  shopOrder: r.shop_order_id ? { id: r.shop_order_id, ref: r.shop_order_ref, status: r.shop_order_status, store: { key: r.store_key, nameEn: r.store_en, nameAr: r.store_ar } } : null,
   company: r.company_id ? { id: r.company_id, nameEn: r.company_en, nameAr: r.company_ar } : null,
   photos: r.photos,
   /** The customer is waiting for an answer (they wrote last, or nobody has answered) */
@@ -89,14 +100,15 @@ export const listRoute = route(
     const q = parseQuery(req, listQuery);
     const like = q.q ? `%${q.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null;
     const where = `($1::text IS NULL OR s.type = $1)
-       AND ($2::text IS NULL OR s.ref ILIKE $2 OR b.ref ILIKE $2 OR m.name ILIKE $2 OR m.phone ILIKE $2 OR m.email ILIKE $2 OR s.contact_phone ILIKE $2)`;
+       AND ($2::text IS NULL OR s.ref ILIKE $2 OR b.ref ILIKE $2 OR so.ref ILIKE $2 OR m.name ILIKE $2 OR m.phone ILIKE $2 OR m.email ILIKE $2 OR s.contact_phone ILIKE $2)`;
     const values = [q.type ?? null, like];
     const [rows, counts] = await Promise.all([
       queryRows<Row>(`${SELECT} WHERE ${where} AND ($3::text = 'all' OR s.status = $3) ORDER BY ${{ activity: "s.last_activity_at DESC", newest: "s.created_at DESC", oldest: "s.created_at" }[q.sort]} LIMIT $4 OFFSET $5`, [...values, q.status, q.pageSize, (q.page - 1) * q.pageSize]),
       queryOne<{ open: string; in_review: string; resolved: string; all: string }>(
         `SELECT count(*) FILTER (WHERE s.status = 'open') AS open, count(*) FILTER (WHERE s.status = 'in_review') AS in_review,
                 count(*) FILTER (WHERE s.status = 'resolved') AS resolved, count(*) AS all
-           FROM support_requests s JOIN members m ON m.id = s.member_id LEFT JOIN bookings b ON b.id = s.booking_id WHERE ${where}`,
+           FROM support_requests s JOIN members m ON m.id = s.member_id LEFT JOIN bookings b ON b.id = s.booking_id
+           LEFT JOIN shop_orders so ON so.id = s.shop_order_id WHERE ${where}`,
         values,
       ),
     ]);

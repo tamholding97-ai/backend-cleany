@@ -27,6 +27,8 @@ import {
 } from "@cleany/server/shop";
 import { orderCardPayment, runRefunds } from "@cleany/server/payments";
 import { orderReturns, orderReturnSummaries } from "@cleany/server/returns";
+import { complaintStates, orderComplaints } from "@cleany/server/shop-complaints";
+import { privateFileHeaders } from "@cleany/server/files";
 import { decideNoPhoto, noPhotoRequest } from "@cleany/server/shop-no-photo";
 import { availabilityInputs } from "@cleany/server/team";
 import type { AuthUser } from "@/modules/auth/auth.types";
@@ -166,8 +168,11 @@ export const listRoute = route(
       ),
     ]);
     const n = Object.fromEntries(TABS.map((k) => [k, counts?.[k] ?? 0])) as Record<Tab, number>;
-    const [logos, returnsOf] = await Promise.all([logosOf(rows), orderReturnSummaries(db, rows.map((r) => r.id))]);
-    return ok({ orders: rows.map((r) => row(r, logos, returnsOf)), counts: n, total: n[q.tab], page: q.page, pageSize: q.pageSize, pages: Math.max(1, Math.ceil(n[q.tab] / q.pageSize)) });
+    const [logos, returnsOf, complaints] = await Promise.all([logosOf(rows), orderReturnSummaries(db, rows.map((r) => r.id)), complaintStates(db, rows.map((r) => r.id))]);
+    return ok({
+      // After delivery 8: `complaint`: a customer's complaint about it (open · in_review: one under way; resolved; null: none)
+      orders: rows.map((r) => ({ ...row(r, logos, returnsOf), complaint: complaints.get(r.id) ?? null })),
+      counts: n, total: n[q.tab], page: q.page, pageSize: q.pageSize, pages: Math.max(1, Math.ceil(n[q.tab] / q.pageSize)) });
   },
   { ...shopOnly, empty: { orders: [], counts: { new: 0, preparing: 0, ready: 0, out: 0, current: 0, past: 0, late: 0 }, total: 0, page: 1, pageSize: 20, pages: 1 } },
 );
@@ -215,7 +220,10 @@ async function detail(id: string, user: AuthUser) {
     noPhotoRequest(db, r),
   ]);
   const list = items.get(r.id) ?? [];
-  const photos = await productPhotos(list.map((i) => i.productId));
+  const [photos, complaints] = await Promise.all([
+    productPhotos(list.map((i) => i.productId)),
+    orderComplaints(db, r.id, (request, photo) => `/api/v1/shop/orders/${r.id}/complaints/${request}/photos/${photo}`),
+  ]);
   const o = presentShopOrder(r);
   const base = row(r, logos, returnsOf);
   return {
@@ -249,6 +257,12 @@ async function detail(id: string, user: AuthUser) {
      * `reason`, `reasonText`, `note`, `driver`, `askedAt`, `decidedAt`, `decidedBy { type: shop · cleany, name }`, `decisionNote`
      */
     photoException: asked,
+    /**
+     * After delivery 8: the customer's complaints about it (Help & Support), newest first, read-only: Cleany's team
+     * answers them. Each: `ref`, `type { key, name }`, `status` (open · in_review · resolved), `resolution`, `description`,
+     * `photos` (GET each `url` with the same token), `messages` (the customer's and Cleany's, and the status changes)
+     */
+    complaints,
     can: {
       accept: o.status === "placed",
       reject: companyCanReject(o.status, Boolean(o.times.pickedUp)),
@@ -465,6 +479,25 @@ export const fileRoute = route<{ id: string; fileId: string }>(async ({ params, 
   const body = await getPrivate(file.storage_key);
   if (!body) throw new AppError("FILE_NOT_FOUND", "This file doesn't exist");
   return fileResponse(file, body);
+}, shopOnly);
+
+// GET /api/v1/shop/orders/:id/complaints/:requestId/photos/:photoId?size=small -> a photo of a complaint about the order
+// (after delivery 8: the customer's, with their request or a reply; WebP, small: its 400 px copy) · FILE_NOT_FOUND
+export const complaintPhotoRoute = route<{ id: string; requestId: string; photoId: string }>(async ({ req, params, user }) => {
+  await ownOrder(params.id, user);
+  const p =
+    UUID.test(params.requestId) && UUID.test(params.photoId)
+      ? await queryOne<{ storage_key: string; original_name: string; variants: Record<string, { key: string }> | null }>(
+          `SELECT a.storage_key, a.original_name, a.variants FROM attachments a JOIN support_requests s ON s.id = a.owner_id
+            WHERE a.id = $1 AND a.owner_type = 'support_request' AND a.owner_id = $2 AND s.shop_order_id = $3 AND a.status = 'active'`,
+          [params.photoId, params.requestId, params.id],
+        )
+      : null;
+  const small = new URL(req.url).searchParams.get("size") === "small";
+  const key = p ? (small && p.variants?.small?.key) || p.storage_key : null;
+  const body = key ? await getPrivate(key) : null;
+  if (!p || !body) throw new AppError("FILE_NOT_FOUND", "This photo doesn't exist");
+  return new Response(new Uint8Array(body), { headers: privateFileHeaders("image/webp", p.original_name, body.length) });
 }, shopOnly);
 
 // GET /api/v1/shop/live -> { url, path, ticket, expiresIn, rooms, events }: a ticket for the live service (Mart step 4),

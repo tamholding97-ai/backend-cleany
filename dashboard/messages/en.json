@@ -4569,16 +4569,17 @@
       "quality": "Cleaning quality",
       "damage": "Damage",
       "payment": "Payment",
+      "shop_order": "A shop order",
       "app": "The app",
       "account": "My account",
       "other": "Something else"
     },
     "search": "Search",
-    "searchHint": "SR-1001, booking, customer, phone",
+    "searchHint": "SR-1001, booking or order, customer, phone",
     "columns": {
       "request": "Request",
       "customer": "Customer",
-      "about": "Booking",
+      "about": "Booking or order",
       "activity": "Last activity",
       "status": "Status"
     },
@@ -4605,6 +4606,7 @@
     "noteSaved": "Note saved",
     "statusSaved": "Status changed: the customer is told",
     "about": "About",
+    "shopSees": "The shop that runs it reads this request on the order (not your internal notes).",
     "resolution": "Resolution",
     "noResolution": "Not chosen yet",
     "resolutionHint": "What the team did about it: the customer sees it.",
@@ -5413,6 +5415,21 @@
       "failedCount": "{count, plural, one {once} other {# times}}",
       "failedHint": "It's back with you, ready for pickup: give it to a driver again, or reject it."
     },
+    "complaints": {
+      "title": "Complaints",
+      "hint": "The customer wrote to Cleany about this order. Cleany's team answers them; you can read them here.",
+      "statuses": {
+        "open": "Open",
+        "in_review": "In review",
+        "resolved": "Resolved"
+      },
+      "from": {
+        "customer": "Customer",
+        "cleany": "Cleany"
+      },
+      "statusChanged": "Now: {status}",
+      "photo": "Photo {n}"
+    },
     "noPhoto": {
       "asked": "{driver} can't take the delivery photo",
       "waiting": "Waiting for the shop to approve or refuse.",
@@ -5478,6 +5495,7 @@
       "visitTeam": "With the visit's team",
       "lateBy": "{minutes} min late",
       "noPhotoWaiting": "No photo: approve or refuse",
+      "complaintOpen": "Complaint open",
       "failedBefore": "{count, plural, one {Failed once before} other {Failed # times before}}",
       "fromBranch": "From {name}",
       "accept": "Accept",

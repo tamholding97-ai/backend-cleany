@@ -3957,3 +3957,71 @@ describe("[n1] Cleany Mart: a delivery without its photo: the driver asks, the s
     assert.deepEqual(await steps(order.id), [["asked", "upload"], ["approved", "OK this time"], ["asked", "camera"], ["withdrawn", "photo"]]);
   });
 });
+
+// ---------------------------------------------------------------- complaints about a shop order (after delivery 8)
+
+describe("[c1] Cleany Mart: a complaint about a shop order (Help & Support): Cleany's team answers it; its shop is told and reads it on the order", { skip: !DASHBOARD_API_URL || !process.env.ADMIN_EMAIL }, () => {
+  const DESCRIPTION = "The bottle arrived broken and leaked on the floor.";
+  let token, cleany, adminToken, order;
+  const theirs = async () => data(await company("GET", `/api/v1/shop/orders/${order.id}`, { token: cleany }));
+
+  before(async () => {
+    adminToken = data(await admin("POST", "/api/v1/auth/login", { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).accessToken;
+    cleany = await companyLogin("ops@cleany.qa");
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Shop Complaint", phone, password: PASSWORD, acceptedLegal: legal } }));
+    token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    // A Cleany Shop order (Cleany's own company runs Cleany's shop)
+    const product = data(await call("GET", "/api/v1/shop?q=Microfiber")).products[0];
+    data(await call("POST", "/api/v1/shop/cart", { token, body: { productId: product.id, qty: 1 } }));
+    const address = data(await call("POST", "/api/v1/addresses", { token, body: { area: "al_sadd", street: "Complaint St" } }), 201);
+    order = data(await call("POST", "/api/v1/shop/orders", { token, body: { delivery: { type: "standard" }, addressId: address.id, payMethod: "cash" } }), 201);
+  });
+  after(async () => {
+    if (order) await call("POST", `/api/v1/shop/orders/${order.id}/cancel`, { token, body: {} });
+  });
+
+  test("[c1a] the customer picks the order; its shop is told and reads it with its photo; Cleany's replies and statuses show, never the internal notes", async () => {
+    assert.deepEqual(
+      data(await call("GET", "/api/v1/support")).requestTypes.find((x) => x.key === "shop_order"),
+      { key: "shop_order", name: "A shop order", icon: "bag", aboutBooking: false, aboutShopOrder: true },
+    );
+    const ask = (body) => call("POST", "/api/v1/support-requests", { token, body });
+    expectError(await ask({ type: "shop_order", description: DESCRIPTION }), 400, "VALIDATION_ERROR");
+    expectError(await ask({ type: "shop_order", description: DESCRIPTION, shopOrderId: "00000000-0000-4000-8000-000000000000" }), 400, "SHOP_ORDER_NOT_FOUND");
+    const form = new FormData();
+    for (const [k, v] of Object.entries({ type: "shop_order", description: DESCRIPTION, shopOrderId: order.id })) form.set(k, v);
+    form.append("photos", new Blob([png(400, 300)], { type: "image/png" }), "broken.png");
+    const res = await fetch(`${API_URL}/api/v1/support-requests`, { method: "POST", headers: { ...DEVICE, Authorization: `Bearer ${token}` }, body: form });
+    const sr = data({ status: res.status, body: await res.json() }, 201);
+    assert.deepEqual([sr.type, sr.shopOrder.id, sr.shopOrder.ref, sr.shopOrder.store.id, sr.booking, sr.photos.length], ["shop_order", order.id, order.ref, "cleany", null, 1]);
+    // Its shop's company: told (its bell and the Team app), the complaint on the order with its photo, the row's state
+    const bell = data(await company("GET", "/api/v1/notices?limit=50", { token: cleany })).notices.find((n) => n.kind === "shop_complaint" && n.data.shopOrderId === order.id);
+    assert.equal(bell?.body, `${order.ref}: the customer wrote to Cleany (A shop order: “${DESCRIPTION}”). Cleany's team answers it; read it on the order.`);
+    let c = (await theirs()).complaints[0];
+    assert.deepEqual([c.ref, c.type.key, c.type.name.en, c.status, c.description, c.photos.length, c.messages], [sr.ref, "shop_order", "A shop order", "open", DESCRIPTION, 1, []]);
+    const photo = await fetch(`${PARTNER_API_URL}${c.photos[0].url}`, { headers: { Authorization: `Bearer ${cleany}` } });
+    assert.deepEqual([photo.status, photo.headers.get("content-type")], [200, "image/webp"]);
+    const other = await fetch(`${PARTNER_API_URL}${c.photos[0].url}`, { headers: { Authorization: `Bearer ${await companyLogin("ops@sidra.qa")}` } });
+    assert.equal((await other.json()).code, "SHOP_ORDER_NOT_FOUND", "another company's login");
+    const row = async () => data(await company("GET", `/api/v1/shop/orders?tab=new&q=${order.ref}`, { token: cleany })).orders.find((x) => x.id === order.id);
+    assert.equal((await row()).complaint, "open");
+    // Cleany's team: the request with its order; an internal note, a reply (in review), the customer's answer, resolved
+    const found = data(await admin("GET", `/api/v1/support-requests?status=all&q=${order.ref}`, { token: adminToken })).items;
+    assert.deepEqual(found.map((x) => [x.ref, x.shopOrder?.ref, x.shopOrder?.store.key]), [[sr.ref, order.ref, "cleany"]]);
+    const act = (body) => admin("POST", `/api/v1/support-requests/${sr.id}/messages`, { token: adminToken, body });
+    data(await act({ body: "Internal: check the warehouse first", internal: true }));
+    data(await act({ body: "Sorry! A new one goes out tomorrow.", status: "in_review" }));
+    data(await call("POST", `/api/v1/support-requests/${sr.id}/messages`, { token, body: { body: "Thank you" } }));
+    data(await act({ status: "resolved", resolution: "explained" }));
+    c = (await theirs()).complaints[0];
+    assert.deepEqual([c.status, c.resolution?.key, c.resolution?.name.en], ["resolved", "explained", "Answered"]);
+    assert.deepEqual(
+      c.messages.map((m) => [m.kind, m.from, m.body ?? m.status]),
+      [["message", "cleany", "Sorry! A new one goes out tomorrow."], ["status", "cleany", "in_review"], ["message", "customer", "Thank you"], ["status", "cleany", "resolved"]],
+    );
+    assert.ok(!JSON.stringify(c).includes("Internal: check the warehouse"), "never the team's internal notes");
+    assert.equal((await row()).complaint, "resolved");
+  });
+});

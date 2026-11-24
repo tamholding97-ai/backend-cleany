@@ -28,7 +28,7 @@ import { supportRequestsService } from "@/services/support-requests.service";
 // conversation, a reply (the customer is told) or an internal note, and its status.
 
 const STATUSES = ["open", "in_review", "resolved", "all"];
-const TYPES = ["booking", "team", "late", "quality", "damage", "payment", "app", "account", "other"];
+const TYPES = ["booking", "team", "late", "quality", "damage", "payment", "shop_order", "app", "account", "other"];
 const RESOLUTIONS = ["reclean", "refund", "partial_refund", "credit", "explained", "no_action", "other"];
 const TONE = { open: "warning", in_review: "brand", resolved: "success" };
 
@@ -138,7 +138,7 @@ export function SupportRequestsView() {
                         {r.customer.callBack || r.customer.phone || r.customer.email}
                       </span>
                     </Td>
-                    <Td>{r.booking ? <bdi>{r.booking.ref}</bdi> : "—"}</Td>
+                    <Td>{r.booking ? <bdi>{r.booking.ref}</bdi> : r.shopOrder ? <bdi>{r.shopOrder.ref}</bdi> : "—"}</Td>
                     <Td className="whitespace-nowrap">{when(r.lastActivityAt)}</Td>
                     <Td>
                       <Badge tone={TONE[r.status]} dot>
@@ -344,6 +344,17 @@ export function SupportRequestPage({ id }) {
                   <bdi>{r.booking.ref}</bdi>
                 </Link>
                 {r.company && <span className="text-muted ms-2 text-[13px]">{pick(locale, r.company.nameEn, r.company.nameAr)}</span>}
+              </div>
+            )}
+            {/* Cleany Mart, after delivery 8: a complaint about a shop order (its shop's company reads it, without the internal notes) */}
+            {r.shopOrder && (
+              <div className="mt-3">
+                <p className="text-muted text-[12px] font-medium">{t("about")}</p>
+                <p className="text-ink text-[13.5px] font-semibold">
+                  <bdi>{r.shopOrder.ref}</bdi>
+                  <span className="text-muted ms-2 font-normal">{pick(locale, r.shopOrder.store.nameEn, r.shopOrder.store.nameAr)}</span>
+                </p>
+                <p className="text-muted text-[12px]">{t("shopSees")}</p>
               </div>
             )}
           </Panel>

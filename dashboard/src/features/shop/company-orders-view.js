@@ -22,6 +22,7 @@ import { useErrorMessage } from "@/hooks/use-error-message";
 import { cn } from "@/lib/cn";
 import { companyShopService } from "@/services/company-shop.service";
 import { FailedNote, Info, LiveDriver, NoPhotoRequest, PrivatePhoto, ProofNote, StageBadge, Stages, useEventNote, useLiveOrders } from "./order-parts";
+import { OrderComplaints } from "./complaint-parts";
 import { OrderReturns, ReturnsList, ReturnStateBadge } from "./returns-parts";
 
 // A shop's company runs its orders here (Cleany Mart step 4; partner-api/src/modules/shop/orders.ts): new ones to accept
@@ -64,6 +65,10 @@ export function CompanyShopOrdersView() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [open, setOpen] = useState(null);
+  // After delivery 8: a notice can link to one order (?order=<id>): its dialog opens until it's closed
+  const linked = /^[0-9a-f-]{36}$/i.test(params.get("order") ?? "") ? params.get("order") : null;
+  const [closedLinked, setClosedLinked] = useState(null);
+  const shown = open ?? (linked !== closedLinked ? linked : null);
   const stores = useQuery({ queryKey: ["company-shop", "stores"], queryFn: companyShopService.myStores });
   const several = (stores.data?.length ?? 0) > 1;
   const query = { tab, store, day, q: q.trim(), page, pageSize };
@@ -165,6 +170,7 @@ export function CompanyShopOrdersView() {
                       <StageBadge stage={o.stage} />
                       {o.late && <p className="text-danger mt-0.5 text-[12px] font-medium">{t("lateBy", { minutes: o.late.minutes })}</p>}
                       {o.noPhoto === "pending" && <p className="text-warning mt-0.5 text-[12px] font-medium">{t("noPhotoWaiting")}</p>}
+                      {o.complaint && o.complaint !== "resolved" && <p className="text-danger mt-0.5 text-[12px] font-medium">{t("complaintOpen")}</p>}
                       {o.failed && o.stage !== "failed" && <p className="text-danger mt-0.5 text-[12px]">{t("failedBefore", { count: o.failed.count })}</p>}
                       {o.returns?.state !== "none" && (
                         <div className="mt-1">
@@ -180,7 +186,7 @@ export function CompanyShopOrdersView() {
           </>
         )}
       </Panel>
-      {open && <OrderDialog id={open} onClose={() => setOpen(null)} live={live} />}
+      {shown && <OrderDialog id={shown} onClose={() => (setOpen(null), setClosedLinked(linked))} live={live} />}
     </>
   );
 }
@@ -342,6 +348,7 @@ function OrderDialog({ id, onClose, live }) {
           </Table>
           {o.notes && <p className="text-muted text-[13px]">{to("customerNote", { note: o.notes })}</p>}
           <OrderReturns returns={o.returns} />
+          <OrderComplaints complaints={o.complaints} load={companyShopService.file} />
 
           {o.deliveryPhotos?.length > 0 && (
             <div>

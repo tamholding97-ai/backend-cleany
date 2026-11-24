@@ -391,6 +391,12 @@ the whole address. `isDefault: true` makes it the default (the earlier one stops
   **Replying with photos:** `POST /support-requests/{id}/messages` as multipart (`body`, `photos` up to 4) or JSON
   `{ body }`; words or a photo. **Photo links** (`url`, `thumbUrl`: 400 px) are signed: they open without the token for a
   day (an `Image.network` needs no headers); fetch the request again for fresh links.
+- **About a shop order** (Cleany Mart, after delivery 8): the type `shop_order` (`aboutShopOrder: true` in
+  `requestTypes`) needs `shopOrderId`, one of the customer's shop orders (`GET /shop/orders`; not with a `bookingId`):
+  choose it as for a booking. `SHOP_ORDER_NOT_FOUND`: not theirs. Each request has `shopOrder { id, ref, status, store
+  { id, name } }` (null: none). Cleany's team answers it as any request; the company that runs its shop is told and reads
+  it on the order (the customer's words, photos and the conversation, never Cleany's internal notes), so say so in the
+  form ("The shop will see this too").
 - **Legal pages:** `GET /legal/{kind}` adds `changes` (what changed in this version, null when not written) and `url`
   (the page on the website: the stores' privacy policy link). Each `pending` item (`GET /legal/status`, the profile's
   `legalPending`) has `title`, `changes` and `url`: show them on the "We've updated our terms" screen.
@@ -689,6 +695,7 @@ employee):
 | | `shop_failed` | The delivery failed (the reason is in the text): it's back, ready for pickup, with no driver: give it to a driver again or reject it | `shopOrderId`, `ref` |
 | | `shop_late` | After delivery 8: an order running late, 10 minutes past the time the customer was given (the text says how late and where it is: waiting to be accepted, being prepared, waiting for its driver, on the way); once per order | `shopOrderId`, `ref` |
 | | `shop_no_photo` | After delivery 8: a driver can't take the delivery photo (who, and why): approve or refuse delivering it without one (§5.6, item 16) | `shopOrderId`, `ref` |
+| | `shop_complaint` | After delivery 8: a customer wrote to Cleany about an order (its type and how it starts): read it on the order (§5.6, item 17) | `shopOrderId`, `ref` |
 | Employee (`GET /staff/notices`) | `delivery_assigned` | A delivery given to them | `shopOrderId`, `ref`, `day`, `slot` |
 | | `delivery_removed` | The office gave it to someone else | `shopOrderId`, `ref`, `day`, `slot` |
 | | `delivery_cancelled` | It won't go out | `shopOrderId`, `ref`, `day`, `slot` |
@@ -836,6 +843,12 @@ same page (Shop orders). Mart step 4, who does what:
    { decision: approve | refuse, note }` (a note to refuse: the driver reads it). Approved, the driver may mark it
    delivered without the photo, for that attempt only; refused, they take the photo, mark it failed or ask again.
    `NO_PHOTO_NOT_ASKED`: nothing waits. Cleany's team can decide it too.
+17. **Complaints about an order** (after delivery 8; read-only): a customer's support requests about the order (Help &
+   Support, §4.9), which Cleany's team answers. `shop_complaint` in the bell; each row's **`complaint`** (open ·
+   in_review: one under way · resolved; null: none); the order's **`complaints`**: `{ ref, type { key, name { en, ar } },
+   status, resolution, description, photos, messages [{ kind: message · status, from: customer · cleany, body, status,
+   photos }], createdAt, resolvedAt }` (never Cleany's internal notes). Load each photo's `url` with the admin's token
+   (`GET /shop/orders/{id}/complaints/{requestId}/photos/{photoId}`, `?size=small` for its 400 px copy).
 
 ### 5.7 Cleany Mart: the driver and the visit's team (the employee)
 
@@ -1323,6 +1336,13 @@ The Companies API: the Team app's `POST /staff/deliveries/{id}/no-photo` with th
 shop's `POST /shop/orders/{id}/no-photo`, `shop_no_photo`, each order's `noPhoto`, the order's `photoException` and
 `can.decideNoPhoto`, the overview's `needs.orders.noPhoto` (§5.6, items 1, 15 and 16). New codes `PHOTO_TAKEN` and
 `NO_PHOTO_NOT_ASKED`. Nothing changes in the customer app or the App API.
+
+### Cleany Mart, after delivery 8: complaints about a shop order (24 November)
+
+The App API (§4.9): the support request type `shop_order` (`aboutShopOrder` in `GET /support`'s `requestTypes`),
+`shopOrderId` on `POST /support-requests` (`SHOP_ORDER_NOT_FOUND`), each request's `shopOrder`. The Companies API
+(§5.5, §5.6 item 17): `shop_complaint`, the order's `complaints` and their photos, each row's `complaint`. Since 24
+November a delivery photo counts for its own attempt (§5.7).
 
 ## 9. What comes next
 

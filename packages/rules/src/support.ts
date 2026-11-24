@@ -1,23 +1,28 @@
 // The customer app's Help & Support, in one place for the App API, the dashboard and their docs: the support
-// request's types (with an icon, and whether it's usually about a booking), its statuses, what the team did about it
-// (the resolution), the FAQ's categories and the limits of what a customer writes.
+// request's types (with an icon, and whether it's usually about a booking, or about a shop order: Cleany Mart, after
+// delivery 8), its statuses, what the team did about it (the resolution), the FAQ's categories and the limits of what a
+// customer writes.
 
 type Named = { key: string; en: string; ar: string };
 
-export const SUPPORT_TYPES = ["booking", "team", "late", "quality", "damage", "payment", "app", "account", "other"] as const;
+export const SUPPORT_TYPES = ["booking", "team", "late", "quality", "damage", "payment", "shop_order", "app", "account", "other"] as const;
 export type SupportType = (typeof SUPPORT_TYPES)[number];
 
-/** `aboutBooking`: offer to choose the booking it's about (optional) */
-export const SUPPORT_TYPE_NAMES: Array<Named & { key: SupportType; icon: string; aboutBooking: boolean }> = [
-  { key: "booking", en: "A booking", ar: "حجز", icon: "calendar", aboutBooking: true },
-  { key: "team", en: "The team", ar: "الفريق", icon: "users", aboutBooking: true },
-  { key: "late", en: "Late arrival", ar: "تأخر الوصول", icon: "clock", aboutBooking: true },
-  { key: "quality", en: "Cleaning quality", ar: "جودة التنظيف", icon: "sparkles", aboutBooking: true },
-  { key: "damage", en: "Damage", ar: "ضرر", icon: "alert", aboutBooking: true },
-  { key: "payment", en: "Payment", ar: "الدفع", icon: "card", aboutBooking: true },
-  { key: "app", en: "The app", ar: "التطبيق", icon: "phone", aboutBooking: false },
-  { key: "account", en: "My account", ar: "حسابي", icon: "user", aboutBooking: false },
-  { key: "other", en: "Something else", ar: "أمر آخر", icon: "help", aboutBooking: false },
+/**
+ * `aboutBooking`: offer to choose the booking it's about (optional). `aboutShopOrder` (Cleany Mart, after delivery 8):
+ * choose the shop order it's about (needed): its shop's company is told and reads it on the order.
+ */
+export const SUPPORT_TYPE_NAMES: Array<Named & { key: SupportType; icon: string; aboutBooking: boolean; aboutShopOrder: boolean }> = [
+  { key: "booking", en: "A booking", ar: "حجز", icon: "calendar", aboutBooking: true, aboutShopOrder: false },
+  { key: "team", en: "The team", ar: "الفريق", icon: "users", aboutBooking: true, aboutShopOrder: false },
+  { key: "late", en: "Late arrival", ar: "تأخر الوصول", icon: "clock", aboutBooking: true, aboutShopOrder: false },
+  { key: "quality", en: "Cleaning quality", ar: "جودة التنظيف", icon: "sparkles", aboutBooking: true, aboutShopOrder: false },
+  { key: "damage", en: "Damage", ar: "ضرر", icon: "alert", aboutBooking: true, aboutShopOrder: false },
+  { key: "payment", en: "Payment", ar: "الدفع", icon: "card", aboutBooking: true, aboutShopOrder: false },
+  { key: "shop_order", en: "A shop order", ar: "طلب من المتجر", icon: "bag", aboutBooking: false, aboutShopOrder: true },
+  { key: "app", en: "The app", ar: "التطبيق", icon: "phone", aboutBooking: false, aboutShopOrder: false },
+  { key: "account", en: "My account", ar: "حسابي", icon: "user", aboutBooking: false, aboutShopOrder: false },
+  { key: "other", en: "Something else", ar: "أمر آخر", icon: "help", aboutBooking: false, aboutShopOrder: false },
 ];
 
 export const SUPPORT_STATUSES = ["open", "in_review", "resolved"] as const;

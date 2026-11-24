@@ -26,6 +26,7 @@ Workflow (EN-AR)".
 | A failed delivery (delivery 4, done) | The driver marks it failed with a reason (no answer, wrong address, refused, couldn't reach the address, other with a note): it goes back to the shop, ready for pickup, with no driver; the customer and the shop are told; the shop gives it to a driver again or rejects it (until a driver picks it up). |
 | The delivery photo (delivery 4, done) | Needed before a driver's delivery is marked delivered (not for an order coming with a visit); the shop sees how far from the address's pin it was taken. The app opens the camera only. Since 24 November a photo counts for its own delivery attempt: after a failed delivery the next attempt needs a new one (the earlier photos are kept). |
 | A delivery without its photo (after delivery 8, done; 24 November) | When the driver can't take the photo (the camera, the upload, the customer doesn't want one, something else), they ask from the Team app; the shop's company (its owner, a manager, a branch or orders login) or Cleany's team approves or refuses with why, and each step is kept on the order's timeline. Approved, that driver may mark it delivered without the photo, for that attempt only (a failed delivery ends it); a photo taken withdraws a request still waiting. Never delivered by itself. |
+| Complaints about a shop order (after delivery 8, done; 24 November) | A customer's Help & Support request can be about one of their shop orders; Cleany's team answers it as any request, and the shop's company is told and reads it on the order, read-only (the customer's words and photos and the conversation with Cleany, never the internal notes). |
 | Live tracking (delivery 4, done) | A small Socket.IO service (`realtime/`) next to the APIs, sharing the database (Postgres LISTEN/NOTIFY): each API gives a short ticket naming the rooms (the customer their orders, the company its orders and drivers, the driver their deliveries, Cleany's team every order). The driver's phone sends its position about every 5 seconds through the Companies API (HTTP works in the background), only while a delivery is under way (picked up until delivered); the distance and arrival time are worked out again with each one; positions are deleted 30 days after. Asking every few seconds stays as the fallback. New notices are pushed at once. |
 | Driver's number | Shown to the customer only while the delivery is under way. |
 | Drivers | The Team app, not a new app. A team member the company makes a driver (delivery 5, done): its vehicle, plate, licence and expiry, the branches it delivers from (none: every branch) and whether it's available now (its switch in the Team app); the shop's drivers come first when it gives an order to someone. |
@@ -244,6 +245,11 @@ After delivery 8, part 4 (migration `050_mart_no_photo`):
 - `shop_order_events.kind` adds `no_photo` (`status` asked · approved · refused · withdrawn; asked's note: the reason
   and the driver's words, withdrawn's: photo · failed · cancelled).
 
+After delivery 8, part 5 (migration `051_mart_complaints`):
+
+- `support_requests.shop_order_id`: the shop order a customer's support request is about (its `company_id`: the
+  company that runs the order's shop); the type `shop_order`.
+
 Planned (each with its own migration):
 
 - Set aside (23 and 24 November): the database's row-level security (a separate database login for the Companies API
@@ -251,7 +257,7 @@ Planned (each with its own migration):
 - After delivery 8, what the requirements (21 November) still ask, one at a time: the shop's overview on the company's
   home (done, 24 November); the reports' additions (done, 24 November: filters by product, category and employee,
   each employee's work, card payments, card money paid out and still owed); delay alerts for late deliveries (done, 24
-  November); a delivery without its photo, approved by the shop or Cleany (done, 24 November); complaints about a shop order in Help & Support; which notices a
+  November); a delivery without its photo, approved by the shop or Cleany (done, 24 November); complaints about a shop order in Help & Support (done, 24 November); which notices a
   company also gets by email; extra preparation time for large orders; the trade licence's number, a driver's photo and
   more photos on a shop's profile; then the handover: user guides for shops and Cleany's team, Mart test data for
   staging, the test report against the 17 release tests, a daily database backup, and the workflow PDF brought up to
@@ -810,6 +816,27 @@ the driver), then who decided and the note, and "Delivered without the photo" on
 timeline's steps; the company's Overview has a line for the requests waiting (opening On the way), and its bell opens
 that tab (and the Running late tab for a late order).
 
+## API: after delivery 8, part 5: complaints about a shop order (done)
+
+A customer's support request (Help & Support) can be about one of their shop orders: Cleany's team answers it in
+Support requests as any other, and the company that runs the order's shop is told and reads it on the order, read-only
+(the customer's words and photos, and the conversation with Cleany; never the team's internal notes). The shared code:
+`@cleany/server/shop-complaints` (`noticeShopComplaint`, `complaintStates`, `orderComplaints`); the type in
+`@cleany/rules/support` (`shop_order`, `aboutShopOrder`).
+
+- The App API: `POST /support-requests` takes `shopOrderId` (needed with the type `shop_order`; one of the customer's
+  orders the shop sees; not with a booking: `SHOP_ORDER_NOT_FOUND`, `VALIDATION_ERROR`); each request has `shopOrder`.
+- The Companies API (the shop orders' logins; a branch login: its branches'): `shop_complaint` in the bell and the Team
+  app; the order's `complaints` (newest first: `ref`, `type`, `status`, `resolution`, `description`, `photos`,
+  `messages`), each row's `complaint` (open · in_review · resolved), and the photos:
+  `GET /shop/orders/{id}/complaints/{requestId}/photos/{photoId}`.
+- The Dashboard API: each support request's `shopOrder`; the search finds the order's reference.
+
+The dashboards: the company's order dialog shows its complaints (the type, status and resolution, the customer's words
+and photos, the conversation) and its row says "Complaint open"; the bell's `shop_complaint` opens that order. Cleany's
+team's Support requests show the shop order (with "the shop reads this request on the order") and filter by "A shop
+order".
+
 ## For the app team
 
 - The Mart page from `GET /shop/mart`; a shop's page from `GET /shop?store=…` (its categories, then subcategories,
@@ -870,6 +897,9 @@ that tab (and the Running late tab for a late order).
   `employees`, `payments` and `cardMoney` (null parts: not shown).
 - After delivery 8, the Team app (optional): the shop's overview from `GET /shop/overview` on the home of a shop's
   logins (only the parts that come for the login's role; each line opening the matching list).
+- After delivery 8, the customer app: Help & Support's "A shop order" (`aboutShopOrder`): choose one of their orders
+  (`shopOrderId`) and say that the shop will see it; the request shows its `shopOrder`. The Team app (optional): an
+  order's `complaints` for the shop's logins, read-only.
 - After delivery 8, the Team app: "Can't take the photo?" on a delivery while `can.askNoPhoto` (the reasons from
   `noPhotoReasons`, a note), then its state from `photoException` (waiting; approved: Delivered without the photo;
   refused: the shop's words, then the photo, Failed or ask again). For the shop's logins: `shop_no_photo` opens the

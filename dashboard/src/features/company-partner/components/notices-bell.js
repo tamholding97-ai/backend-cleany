@@ -23,7 +23,8 @@ const PAGE = [
   // Cleany Mart: the shop's orders and (delivery 7) its returns
   [/^shop_(new|cancelled|moved|unpaid|failed|return_)/, "/company/shop-orders"],
 ];
-const pageOf = (kind) => PAGE.find(([re]) => re.test(kind))?.[1] ?? "/company";
+/** A notice's page (after delivery 8: a complaint about a shop order opens that order) */
+const pageOf = (n) => (n.kind === "shop_complaint" && n.data?.shopOrderId ? `/company/shop-orders?order=${n.data.shopOrderId}` : (PAGE.find(([re]) => re.test(n.kind))?.[1] ?? "/company"));
 
 /** The bell: Cleany's notices to the company (newest first); opening it marks them read */
 export function NoticesBell({ unread }) {
@@ -80,7 +81,7 @@ export function NoticesBell({ unread }) {
               <ul className="divide-line divide-y">
                 {data.notices.map((n) => (
                   <li key={n.id}>
-                    <Link href={pageOf(n.kind)} onClick={() => setOpen(false)} className={cn("hover:bg-paper/70 block px-4 py-3", !n.read && "bg-brand-soft/30")}>
+                    <Link href={pageOf(n)} onClick={() => setOpen(false)} className={cn("hover:bg-paper/70 block px-4 py-3", !n.read && "bg-brand-soft/30")}>
                       <p className="text-ink flex items-start gap-2 text-[13.5px] font-semibold">
                         {!n.read && <span className="bg-gold mt-1.5 size-2 shrink-0 rounded-full" aria-hidden />}
                         {n.title}

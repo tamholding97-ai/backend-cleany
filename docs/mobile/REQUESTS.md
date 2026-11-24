@@ -3,6 +3,17 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## Cleany Mart, after delivery 8: complaints about a shop order (24 November)
+
+From the requirements' Cleany admin (monitoring complaints). Not yet: requirement 14's alert to Cleany's team (a new
+request shows only in Support requests' Open tab). README §4.9, §5.5 and §5.6 (item 17).
+
+| Item | Done |
+| --- | --- |
+| A complaint about a shop order | Help & Support's type `shop_order` with `shopOrderId` (the customer's order; `aboutShopOrder` in `requestTypes`); each request's `shopOrder` |
+| Cleany handles it | Support requests as any request (the order shown, its reference found by the search, the type in the filter) |
+| The shop knows | `shop_complaint` in its bell and the Team app; the order's `complaints` (the customer's words, photos and the conversation with Cleany, never internal notes) and each row's `complaint`, read-only |
+
 ## Cleany Mart, after delivery 8: a delivery without its photo (24 November)
 
 From the requirements' proof of delivery (10B.2: "When photography cannot be completed, open a delivery exception
