@@ -16,6 +16,7 @@ import {
 import { activationChecklist, isVisible } from "@cleany/rules/statuses";
 import { documentExpires } from "@cleany/rules/documents";
 import { agreementParts } from "@cleany/server/agreement-parts";
+import { cardSettlement } from "@cleany/server/settlement";
 import { documentDates, expiringDocuments, expiryOf, todayInQatar } from "@cleany/server/documents";
 import { db, queryOne, queryRows, type Queryable } from "@/lib/db";
 import { mediaUrl } from "@/lib/storage";
@@ -151,7 +152,7 @@ const termsOf = (g: AgreementRow) => ({
 /** Everything the company page shows */
 export async function loadDetail(companyId: string) {
   const c = await loadCompany(companyId);
-  const [docs, pics, agreements, services, wallets, logins, settings, categories, areas, requests, parts, shops] = await Promise.all([
+  const [docs, pics, agreements, services, wallets, logins, settings, categories, areas, requests, parts, shops, cards] = await Promise.all([
     queryRows<FileRow>(`${FILE_SELECT} WHERE a.owner_type = 'company' AND a.owner_id = $1 AND a.status = 'active' AND a.purpose LIKE 'doc\\_%' ORDER BY a.created_at`, [c.id]),
     companyPictures(c.id),
     queryRows<AgreementRow>(`${AGREEMENT_SELECT} WHERE g.company_id = $1 ORDER BY g.sent_at DESC`, [c.id]),
@@ -183,6 +184,7 @@ export async function loadDetail(companyId: string) {
       `SELECT key, name_en, name_ar, status, commission_pct FROM shop_stores WHERE company_id = $1 AND deleted_at IS NULL ORDER BY sort_order, name_en`,
       [c.id],
     ),
+    cardSettlement(db, c.id),
   ]);
 
   // A change of contact email waiting for the new address to confirm it
@@ -399,6 +401,8 @@ export async function loadDetail(companyId: string) {
       /** Money in categories the company no longer works in */
       other: wallets.filter((w) => w.category_key && !c.categories.includes(w.category_key) && Number(w.balance) !== 0).map((w) => ({ key: w.category_key!, balance: Number(w.balance) })),
       pendingTransfers: settings?.pending ?? 0,
+      /** Mart delivery 8, part 2: its shop's card money (null: none yet): payable now, due, coming and when, paid out */
+      cards,
     },
     logins: logins.map((u) => ({ id: u.id, email: u.email, name: u.name, role: u.role, status: u.status, lastActiveAt: iso(u.last_active_at ?? u.last_login_at), createdAt: iso(u.created_at) })),
     /** A new contact email waiting for its confirmation (the link went to it) */

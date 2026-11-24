@@ -206,6 +206,10 @@ only, as before. On a test server, to try paying by card with the stand-in page 
 Dashboard API's `JOBS=on` runs the job `shop-unpaid-orders` (every minute: it cancels the orders not paid within 15
 minutes and sends again the refunds the gateway refused; Super Admin → Background jobs shows its runs).
 
+**After Cleany Mart's delivery 8, part 2, step 2a (the shops' card money in their wallets):** nothing to set. The
+deploy runs the migration (`047_mart_card_settlement`); with online payment off on the live server, no card money
+arrives yet.
+
 Each deploy backs up the database to `~/backups` (kept 14 days) before migrating. To restore one: `pg_restore --clean -d "$DATABASE_URL" ~/backups/<file>.dump`. Copy backups off the server now and then (Hostinger's VPS backups cover the whole disk weekly).
 
 ## Database load

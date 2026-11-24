@@ -32,6 +32,7 @@ import { addJobPhotos, listBookingFiles } from "./booking-files";
 import type { Queryable } from "./db";
 import { assertLicence } from "./documents";
 import { AppError } from "./errors";
+import { debitCardReturn } from "./settlement";
 import { CLEANY_COMPANY_SQL, moveStock, queueRefund, shopSettings, TX_REF } from "./shop";
 
 // Cleany Mart's returns and refunds (delivery 7, part 1), shared by the App API (the customer asks, takes a rejected
@@ -675,6 +676,8 @@ export async function refundReturn(
   await event(tx, r, "refunded", `${r.ref} · QAR ${Number(r.refund_amount).toFixed(2)}`, by.type === "staff" ? { type: "staff", id: by.id } : { type: "company", id: by.id });
   // Mart delivery 8: paid by card, the money goes back to the card (sent once this is saved: runRefunds)
   const refundId = r.refund_method === "card" ? await queueRefund(tx, { orderId: r.order_id, amount: Number(r.refund_amount), reason: "return", returnId: r.id }) : null;
+  // ... and out of the shop's wallet, where the order's card money went (part 2)
+  if (r.refund_method === "card") await debitCardReturn(tx, { orderId: r.order_id, returnId: r.id, amount: Number(r.refund_amount), note: `Return ${r.ref} refunded to the card` });
   await tellCustomer(tx, r, "shop_return_refunded");
   return { id: r.id, ref: r.ref, already: false, feeBack, whole, refundId };
 }

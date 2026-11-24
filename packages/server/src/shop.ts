@@ -32,6 +32,7 @@ import { addDays, qatarDay } from "@cleany/rules/team";
 import { addJobPhotos, listBookingFiles } from "./booking-files";
 import type { Queryable } from "./db";
 import { AppError } from "./errors";
+import { creditCardSale } from "./settlement";
 
 // Cleany Shop's orders, shared by the App API (the customer's orders, cancelling until packed), the Companies API
 // (Cleany's own company accepts them in the Team app and gives each delivery to a team member) and the Dashboard API
@@ -870,6 +871,8 @@ export async function shopDeliveryStep(
     // The photos and the way it was paid show on the order itself (no note to translate)
     await event("status", "delivered");
     if (pay !== o.payment_status) await event("payment", pay);
+    // Mart delivery 8, part 2: paid by card, a partner shop's money goes into its company's wallet
+    if (o.pay_method === "online" && pay === "paid") await creditCardSale(tx, o.id);
     await noticeShopCustomer(tx, o.member_id, "shop_delivered", { ref: o.ref, visit }, o.id);
     if (onDelivery && pay === "due") await noticeShopCompany(tx, "shop_unpaid", o);
   }

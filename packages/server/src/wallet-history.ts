@@ -41,6 +41,7 @@ interface TxRow {
   note: string | null;
   reason: string | null;
   refund_of_ref: string | null;
+  payable_at: Date | null;
   created_by_type: string;
   created_at: Date;
   decided_at: Date | null;
@@ -48,7 +49,7 @@ interface TxRow {
 
 const SELECT = `SELECT t.id, t.ref, t.kind, t.method, t.amount, t.status, t.category_key, c.name_en AS category_en, c.name_ar AS category_ar,
                        t.booking_id, b.ref AS booking_ref, t.shop_order_id, so.ref AS shop_order_ref, t.order_total, t.pct, t.reference, t.note, t.reason, o.ref AS refund_of_ref,
-                       t.created_by_type, t.created_at, t.decided_at
+                       t.payable_at, t.created_by_type, t.created_at, t.decided_at
                   FROM wallet_tx t
                   LEFT JOIN service_categories c ON c.key = t.category_key
                   LEFT JOIN bookings b ON b.id = t.booking_id
@@ -71,6 +72,8 @@ const present = (r: TxRow) => ({
   note: r.note,
   reason: r.reason,
   refundOf: r.refund_of_ref,
+  /** A shop's card sale (Mart delivery 8): when Cleany can pay it out (null: other rows) */
+  payableAt: r.payable_at?.toISOString() ?? null,
   by: r.created_by_type,
   createdAt: r.created_at.toISOString(),
   decidedAt: r.decided_at?.toISOString() ?? null,

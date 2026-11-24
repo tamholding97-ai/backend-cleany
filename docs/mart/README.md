@@ -15,6 +15,7 @@ Workflow (EN-AR)".
 | Card payments (later) | Cleany collects the card money and settles with each company (balances owed to shops and payouts), with the card gateway. |
 | Paying by card (delivery 8, part 1, done; decided 23 November) | At checkout, "Pay online": the order is made with its stock and delivery time held, and the app opens the payment page. Paid: it goes to the shop as a new order. Failed or left: "Pay now" again from the order. Not paid within 15 minutes: cancelled, the stock back, the customer told; the shop never sees it. Cleany's fee is taken from the shop's wallet as for cash orders (the shops' balances and payouts are part 2). Until the gateway is chosen, test servers use a stand-in payment page (Pay, Fail, let the 15 minutes pass; no money taken); the live server keeps online payment off. Cleaning bookings' card payments aren't part of it. |
 | Refunds to the card (delivery 8, part 1, done) | Automatic, by the gateway, each with its reference: the whole amount when the customer cancels, the shop rejects or Cleany cancels; a return's amount when it's refunded (with the delivery fee when the whole order comes back); a payment that came after the order was cancelled, or a second payment of an order paid already, straight back. A refund the gateway refuses is tried again every minute (up to 10 times). |
+| The shops' card money (delivery 8, part 2; decided 24 November) | Once a partner shop's card order is delivered, its total goes into the company's main wallet (the one Cleany's order fees come from, so it can pay them); a return refunded to the card comes off it. It can be paid out after the company's payout days in its terms (`settlement_days`), counted from delivery. Cleany's team pays it by bank transfer when it chooses and records each payout with the bank's reference (step 2b); the shop sees it and gets an email. Cleany pays the card gateway's fee: the shop gets the whole amount. Step 2a done: the money in the wallets. |
 | Categories | Each shop's own (delivery 3): its company adds, names, orders, switches off and removes its categories and the subcategories under them. Cleany's team keeps Cleany's own shop's, can change any shop's, and can hide one from the app with a note the company sees. |
 | Which branch delivers | A branch delivers to its delivery areas (none: every area) and, with a radius, within so many km of its map pin. The order goes out from the branch that delivers to the address, is open, is nearest, and has everything in stock (delivery 3). A shop without branches delivers to every area. |
 | The shops list | Every shop in the app, open ones first and closed ones at the bottom; with the customer's location, the ones that deliver there nearest first and the ones that don't at the end; without a location, all of them (Qatar). Cleany's own shop stays the banner at the top. |
@@ -203,8 +204,6 @@ Delivery 7, part 5 (migration `045_mart_offers`):
   taken off): Buy X, get Y free; one offer at a time (not with `was_price`: a check in the database).
 - `shop_order_items.free_qty` (the units free), `offer_buy`, `offer_get` (the offer the order kept).
 
-Planned (each with its own migration):
-
 Delivery 8, part 1 (migration `046_mart_card_payments`):
 
 - `shop_orders.payment_status` adds `pending` (paid online, waiting for its card payment); `pay_by` (15 minutes after
@@ -216,11 +215,17 @@ Delivery 8, part 1 (migration `046_mart_card_payments`):
 - The live service's trigger (`shop_orders_live`) tells no company about an order waiting for its card payment (or
   cancelled before it was paid), only its customer.
 
+Delivery 8, part 2, step 2a (migration `047_mart_card_settlement`):
+
+- `wallet_tx.payable_at`: when a shop's card sale (an `order_payment` row with its `shop_order_id`) can be paid out.
+- One order payment per shop order; a return's rows each once (Cleany's fee back, a refund of the order fee, and its
+  card money out, a refund of the order payment: `(shop_return_id, refund_of)`).
+
 Planned (each with its own migration):
 
 - Set aside (23 November): the database's row-level security (it needs the deploy's backup and restore commands
   changed, or a separate database login for the Companies API).
-- Next (delivery 8, part 2): the shops' balances and payouts for card orders; then the real card gateway once it's
+- Next (delivery 8, part 2, step 2b): payouts (Partners → Wallets → Payouts); then the real card gateway once it's
   chosen; a staging server.
 
 ## Order steps (delivery 4, done)
@@ -644,6 +649,19 @@ Outside Cleany Mart (agreed 24 November): Cleany's general reports count a card 
 isn't placed or cancelled there), and the customer's Payments list (`GET /payments`) shows a card order's payment
 reference (`txn`) and when it was paid.
 
+## API: delivery 8, part 2, step 2a: the shops' card money in their wallets (done)
+
+`@cleany/server/settlement`: `creditCardSale` (a partner shop's card order delivered: an `order_payment` of its total
+into the company's main wallet, `method` online, `payable_at` = delivered + the company's `settlement_days`; Cleany's
+own shop left out), `debitCardReturn` (a return refunded to the card: a `refund` of that payment, out of the same
+wallet) and `cardSettlement` (a company's figures). The Companies API's `GET /wallets` and the Dashboard API's company
+page (`wallets.cards`) give `cards { payableNow, due, coming, nextAt, paidOut, orders }` (null: no card sale yet):
+`payableNow` is the card money past its date, less its returns and the payouts so far, and never more than the main
+wallet's balance. Both wallet histories give each row's `payableAt` (a card sale's; null for others).
+
+The dashboards: the company's Wallet page has a Card sales panel (payable now, coming with the next date, paid out);
+the team's company Wallet tab shows the same; the history says when each card sale is payable.
+
 ## For the app team
 
 - The Mart page from `GET /shop/mart`; a shop's page from `GET /shop?store=…` (its categories, then subcategories,
@@ -720,7 +738,7 @@ dashboards, the return's dialog with the customer's photos, what goes back in st
 ask for a return; Partners → Documents and the company's documents with their dates and renewals; Shop reports on both
 dashboards; the company's Change log, the company page's Change log and the audit log's Who and Company filters; Buy
 X, get Y free on the product form, its badge, "2 free" on order lines) and delivery 8 (the order's card payment and
-refunds); more
+refunds; the Wallet page's Card sales panel); more
 screens with each delivery. The customer app's return form and return screen, and the Team
 app's returns and pickups, are the app team's. The Team app's invitation screen and the driver's Available switch are the app team's.
 

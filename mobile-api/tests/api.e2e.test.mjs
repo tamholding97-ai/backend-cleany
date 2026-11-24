@@ -3457,8 +3457,10 @@ describe("[m9] Cleany Mart's Buy X, get Y free: the badge, the basket's free uni
 
 describe("[m10] Cleany Mart's card payments: paid on the payment page at checkout, the shop seeing it once paid, refunds to the card, unpaid orders cancelled after 15 minutes", { skip: !DASHBOARD_API_URL || !process.env.ADMIN_EMAIL }, () => {
   const MARIA = "5a1d0000-0000-4000-8002-000000000001";
+  const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
   const shop = (method, path, opts) => call(method, `/api/v1/shop${path}`, opts);
   const BACK = "cleany://shop/orders";
+  const r2 = (v) => Math.round(v * 100) / 100;
   let on = false;
   let token, sidra, adminToken, dish, qty, addressId, counted;
   /** Cleany's general reports (Dashboard API): Cleany Shop's orders from yesterday to tomorrow (Qatar days) */
@@ -3615,11 +3617,25 @@ describe("[m10] Cleany Mart's card payments: paid on the payment page at checkou
     const login = data(await company("POST", `/api/v1/team/${MARIA}/login`, { token: sidra, body: { password: "sidra123" } }));
     const maria = data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: login.employeeId, password: "sidra123" } })).accessToken;
     data(await company("POST", `/api/v1/staff/deliveries/${order.id}/picked-up`, { token: maria }));
+    const wallet = async () => data(await company("GET", "/api/v1/wallets", { token: sidra }));
+    const before = await wallet();
+    const was = before.cards ?? { due: 0, coming: 0, orders: 0 };
     const form = new FormData();
     form.append("photos", new Blob([png(640, 480)], { type: "image/png" }), "door.png");
     const res = await fetch(`${PARTNER_API_URL}/api/v1/staff/deliveries/${order.id}/delivered`, { method: "POST", headers: { Authorization: `Bearer ${maria}` }, body: form });
     assert.equal(data({ status: res.status, body: await res.json() }).status, "delivered");
     assert.equal((await mine(order.id)).payment.status, "paid");
+    // Part 2a: the card money goes into Sidra's main wallet, payable after its payout days from delivery
+    const days = data(await admin("GET", `/api/v1/companies/${SIDRA}`, { token: adminToken })).company.settlementDays;
+    const after = await wallet();
+    assert.equal(r2(after.main.balance - before.main.balance), order.total);
+    assert.deepEqual([after.cards.orders, r2(after.cards.due + after.cards.coming)], [was.orders + 1, r2(was.due + was.coming + order.total)]);
+    if (days > 0) assert.ok(after.cards.coming >= order.total && after.cards.nextAt, "not payable yet");
+    const history = async (kind) => data(await company("GET", `/api/v1/wallets/history?kind=${kind}&pageSize=10`, { token: sidra })).items;
+    const sale = (await history("order_payment")).find((r) => r.shopOrder?.id === order.id);
+    assert.deepEqual([sale.amount, sale.method, sale.status, sale.wallet], [order.total, "online", "successful", null]);
+    const deliveredAt = new Date(data(await theirs(order.id)).times.delivered).getTime();
+    assert.ok(Math.abs(new Date(sale.payableAt).getTime() - deliveredAt - days * 86_400_000) < 5_000, "payable after its payout days");
     // A return: refunded to the card once the shop gives the money back
     const ret = data(await shop("POST", `/orders/${order.id}/returns`, { token, body: { reason: "missing", items: [{ productId: dish.id, qty: 1 }] } }), 201);
     assert.deepEqual([ret.refund.method, ret.refund.total], ["card", dish.price]);
@@ -3628,6 +3644,12 @@ describe("[m10] Cleany Mart's card payments: paid on the payment page at checkou
     assert.equal((await mine(order.id)).payment.refundedToCard, dish.price);
     card = data(await theirs(order.id)).card;
     assert.deepEqual(card.refunds.map((r) => [r.reason, r.status, r.amount, r.returnId]), [["duplicate", "done", order.total, null], ["return", "done", dish.price, ret.id]]);
+    // ... and out of Sidra's wallet (a refund of the order's payment); Cleany's team sees the same figures
+    const out = (await history("refund")).find((r) => r.shopOrder?.id === order.id && r.amount < 0);
+    assert.deepEqual([out.amount, out.refundOf], [-dish.price, sale.ref]);
+    const later = await wallet();
+    assert.equal(r2(later.cards.due + later.cards.coming), r2(was.due + was.coming + order.total - dish.price));
+    assert.deepEqual(data(await admin("GET", `/api/v1/companies/${SIDRA}`, { token: adminToken })).wallets.cards, later.cards);
 
     // Another one, paid; the shop rejects it: the whole amount back to the card
     const other = await place();

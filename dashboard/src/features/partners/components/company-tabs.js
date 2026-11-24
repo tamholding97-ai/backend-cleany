@@ -977,6 +977,7 @@ export function WalletTab({ detail }) {
   const tc = useTranslations("common");
   const locale = useLocale();
   const { can } = useAuth();
+  const format = useFormatter();
   const w = detail.wallets;
   const canSee = can("wallets.view");
   const { data, isPending } = useTransfers(
@@ -1027,6 +1028,34 @@ export function WalletTab({ detail }) {
           {w.other.map((c) => tile(`other-${c.key}`, catName(c.key), c.balance, t("notTheirs")))}
         </div>
       </Section>
+      {w.cards && (
+        <Section title={t("cardsTitle")}>
+          <p className="text-muted mb-3 text-[13px]">{t("cardsText")}</p>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {tile("cards-now", t("cardsPayableNow"), w.cards.payableNow, null)}
+            {tile(
+              "cards-coming",
+              t("cardsComing"),
+              w.cards.coming,
+              w.cards.nextAt
+                ? t("cardsNext", {
+                    date: format.dateTime(new Date(w.cards.nextAt), {
+                      day: "numeric",
+                      month: "short",
+                      year: "numeric",
+                    }),
+                  })
+                : null,
+            )}
+            {tile(
+              "cards-paid",
+              t("cardsPaidOut"),
+              w.cards.paidOut,
+              t("cardsOrders", { count: w.cards.orders }),
+            )}
+          </div>
+        </Section>
+      )}
       <Section title={t("transfersTitle")} flush>
         {!canSee ? (
           <p className="text-muted border-line border-t p-5 text-sm">

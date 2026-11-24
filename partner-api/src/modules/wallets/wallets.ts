@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { roleCan } from "@cleany/rules/company-roles";
 import { categoryOpen } from "@cleany/rules/catalog";
-import { queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
+import { cardSettlement } from "@cleany/server/settlement";
+import { db, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { ok } from "@/lib/response";
 import { parseBody, route } from "@/middleware/route";
@@ -26,7 +27,7 @@ async function loadWallets(user: AuthUser, q?: Queryable) {
     q,
   );
   if (!company) throw new AppError("TOKEN_INVALID", "Sign in again", 401);
-  const [wallets, categories, pending] = await Promise.all([
+  const [wallets, categories, pending, cards] = await Promise.all([
     queryRows<WalletRow>(`SELECT category_key, balance FROM company_wallets WHERE company_id = $1`, [user.companyId], q),
     queryRows<{ key: string; name_en: string; name_ar: string; is_active: boolean }>(
       // The company's categories, and any other one still holding its money
@@ -42,6 +43,7 @@ async function loadWallets(user: AuthUser, q?: Queryable) {
       [user.companyId],
       q,
     ),
+    company.kind === "partner" ? cardSettlement(q ?? db, user.companyId) : null,
   ]);
   const balance = (key: string | null) => Number(wallets.find((w) => w.category_key === key)?.balance ?? 0);
   return {
@@ -63,6 +65,11 @@ async function loadWallets(user: AuthUser, q?: Queryable) {
     })),
     /** Bank transfers waiting for Cleany to confirm them (not in any balance yet) */
     pendingDeposits: { count: pending?.count ?? 0, amount: Number(pending?.amount ?? 0) },
+    /**
+     * Mart delivery 8, part 2: the shop's card sales in the main wallet (null: none yet): `payableNow` (Cleany can pay it
+     * out now), `due`, `coming` (not payable yet) and `nextAt` (the next day some becomes payable), `paidOut`, `orders`
+     */
+    cards,
     /** The owner and the accounts role move money (Mart step 5) */
     canMove: company.kind !== "cleany" && roleCan(user.role, "money"),
   };

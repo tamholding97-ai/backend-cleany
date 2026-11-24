@@ -146,7 +146,17 @@ export function WalletHistory({ service, wallets = [], errorMessage, adjust = fa
                   <Td className="max-w-80">
                     <span className="text-ink">{t(`kinds.${r.kind}`)}</span>
                     <span className="text-muted block truncate text-[12px]" dir="auto">
-                      {[r.booking?.ref, r.shopOrder?.ref, r.reference, r.refundOf && t("refundOf", { ref: r.refundOf }), r.reason, r.note].filter(Boolean).join(" · ")}
+                      {[
+                        r.booking?.ref,
+                        r.shopOrder?.ref,
+                        r.reference,
+                        r.refundOf && t("refundOf", { ref: r.refundOf }),
+                        r.payableAt && t("payableFrom", { date: format.dateTime(new Date(r.payableAt), { day: "numeric", month: "short", year: "numeric" }) }),
+                        r.reason,
+                        r.note,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </span>
                   </Td>
                   <Td>{r.wallet ? pick(locale, r.wallet.nameEn, r.wallet.nameAr) : t("main")}</Td>

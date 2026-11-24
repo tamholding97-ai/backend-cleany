@@ -501,6 +501,10 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
    themselves (a cancelled order's whole amount, a return's refund, a late or second payment), each with its
    reference. Until the gateway is chosen, test servers use a stand-in payment page (`PAYMENTS=test`); the live server
    keeps online payment off. Next: part 2, each shop's balance and payouts for card orders; then the real gateway.
+   **Part 2, step 2a done (24 November):** a partner shop's card order, once delivered, goes into its company's main
+   wallet (it can pay Cleany's fees), payable after the company's payout days from delivery; a return refunded to the
+   card comes off it; the shop's Wallet page and the team's company Wallet tab show what's payable now and what's
+   coming. Cleany pays the card gateway's fee. Next: step 2b, payouts (Partners → Wallets → Payouts).
 
 ## Connections to choose (each has a stand-in until then)
 

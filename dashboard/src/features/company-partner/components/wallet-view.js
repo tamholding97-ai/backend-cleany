@@ -28,8 +28,8 @@ import { companyWalletHistory } from "@/services/wallet-history.service";
 
 /**
  * Wallet: the main wallet and each category's, money moved between them (the owner), and adding funds by bank
- * transfer (the owner sends the amount, the bank's reference and the slip; Cleany confirms it). The ledger, order
- * fees and payouts come with the Wallets section.
+ * transfer (the owner sends the amount, the bank's reference and the slip; Cleany confirms it). A shop's card sales
+ * (Mart delivery 8): what Cleany can pay out now and what's coming. The ledger with every row.
  */
 export function WalletView() {
   const t = useTranslations("company.wallet");
@@ -105,6 +105,7 @@ export function WalletView() {
               ))}
             </div>
           </Panel>
+          {wallets.cards && <CardSales cards={wallets.cards} />}
           <TransfersPanel transfers={transfers} />
           <Panel>
             <PanelHeader title={t("history")} description={t("historyText")} />
@@ -119,6 +120,24 @@ export function WalletView() {
       </div>
       {moving && <MoveMoneyDialog wallets={wallets} onClose={() => setMoving(false)} />}
     </>
+  );
+}
+
+/** Mart delivery 8, part 2: the shop's card sales in the main wallet, what Cleany can pay out now and what's coming */
+function CardSales({ cards }) {
+  const t = useTranslations("company.wallet.cards");
+  const locale = useLocale();
+  const format = useFormatter();
+  const day = (iso) => format.dateTime(new Date(iso), { day: "numeric", month: "short", year: "numeric" });
+  return (
+    <Panel>
+      <PanelHeader title={t("title")} description={t("text")} />
+      <div className="grid gap-3 p-5 sm:grid-cols-3">
+        <Tile label={t("payableNow")} value={formatMoney(cards.payableNow, locale)} sub={t("payableNowSub")} strong />
+        <Tile label={t("coming")} value={formatMoney(cards.coming, locale)} sub={cards.nextAt ? t("next", { date: day(cards.nextAt) }) : t("nothingComing")} />
+        <Tile label={t("paidOut")} value={formatMoney(cards.paidOut, locale)} sub={t("orders", { count: cards.orders })} />
+      </div>
+    </Panel>
   );
 }
 
