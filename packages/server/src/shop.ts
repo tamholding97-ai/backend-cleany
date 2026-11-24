@@ -225,12 +225,15 @@ export async function moveStock(q: Queryable, productId: string, change: number,
     `INSERT INTO shop_stock_moves (product_id, change, stock_after, reason, order_id, note, user_id, company_user_id, branch_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
     [productId, change, p.stock, reason, by.orderId ?? null, by.note ?? null, by.userId ?? null, by.companyUserId ?? null, branchId],
   );
-  if (change < 0 && p.stock - change > p.low_stock && p.stock <= p.low_stock) await noticeLowStock(q, productId, p);
+  if (change < 0 && p.stock - change > p.low_stock && p.stock <= p.low_stock) await noticeLowStock(q, productId, p, branchId);
   return p.stock;
 }
 
-/** The shop's company told a product is running low or out (its bell; Cleany's own shop: Cleany's company) */
-async function noticeLowStock(q: Queryable, productId: string, p: { stock: number; name_en: string; name_ar: string; store_key: string }) {
+/**
+ * The shop's company told a product is running low or out (its bell; Cleany's own shop: Cleany's company). After delivery
+ * 8, `branchId`: the branch whose stock change made it low (its branch logins get the email: @cleany/rules/shop-emails).
+ */
+async function noticeLowStock(q: Queryable, productId: string, p: { stock: number; name_en: string; name_ar: string; store_key: string }, branchId: string | null) {
   const out = p.stock === 0;
   const name = { en: p.name_en, ar: p.name_ar || p.name_en };
   await q.query(
@@ -242,7 +245,7 @@ async function noticeLowStock(q: Queryable, productId: string, p: { stock: numbe
       out ? "نفد المخزون" : "المخزون منخفض",
       out ? `${name.en} is out of stock.` : `${name.en}: ${p.stock} left.`,
       out ? `نفد ${name.ar} من المخزون.` : `${name.ar}: بقي ${p.stock}.`,
-      JSON.stringify({ productId, store: p.store_key, stock: p.stock }),
+      JSON.stringify({ productId, store: p.store_key, stock: p.stock, branchId }),
     ],
   );
 }

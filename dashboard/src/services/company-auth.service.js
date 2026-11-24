@@ -13,4 +13,7 @@ export const companyAuthService = {
   me: () => companyFetch("/api/v1/me"),
   updateMe: (body) => companyFetch("/api/v1/me", { method: "PATCH", body }),
   changePassword: (currentPassword, newPassword) => companyFetch("/api/v1/me/password", { method: "POST", body: { currentPassword, newPassword } }),
+  // After delivery 8: Email notices, the shop notices this login also gets by email -> { email, items }
+  emails: () => companyFetch("/api/v1/me/emails"),
+  setEmail: (key, enabled) => companyFetch("/api/v1/me/emails", { method: "PATCH", body: { key, enabled } }),
 };

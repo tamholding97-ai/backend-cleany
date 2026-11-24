@@ -23,6 +23,7 @@ import { workHoursBody } from "@cleany/server/work-hours";
 import { branchCreateBody, branchPatchBody, categoryCreateBody, categoryOrderBody, categoryPatchBody, subcategoryCreateBody, subcategoryPatchBody } from "@cleany/server/mart";
 import { APP_NAME } from "@/config/brand";
 import { passwordBody as mePasswordBody, updateBody as meUpdateBody } from "@/modules/account/account.controller";
+import { emailsBody as meEmailsBody } from "@/modules/account/shop-emails";
 import { acceptInviteBody, forgotBody, loginBody, refreshBody, resetBody } from "@/modules/auth/auth.validation";
 import { replyBody } from "@/modules/partner/reviews";
 import { assignBody as shopAssignBody, noPhotoBody as shopNoPhotoBody, rejectBody as shopRejectBody } from "@/modules/shop/orders";
@@ -42,6 +43,7 @@ const RULES: Record<string, ZodTypeAny> = {
   "post /api/v1/auth/accept-invite": acceptInviteBody,
   "patch /api/v1/me": meUpdateBody,
   "post /api/v1/me/password": mePasswordBody,
+  "patch /api/v1/me/emails": meEmailsBody,
   "post /api/v1/team": memberCreateBody,
   "patch /api/v1/team/{id}": memberUpdateBody,
   "post /api/v1/team/{id}/login": teamLoginBody,
@@ -723,6 +725,36 @@ const ROUTES: RouteDoc[] = [
     ],
   },
   {
+    method: "get",
+    path: "/api/v1/me/emails",
+    tag: "Account",
+    access: "signedIn",
+    summary: "Email notices (after delivery 8): the shop notices this login also gets by email, each on or off",
+    description:
+      "Only the kinds the login's role covers, in a company that runs a shop: the shop orders' logins (owner, manager, branch manager, orders) get `shop_new` (a new order), `shop_cancelled` (the customer or Cleany cancelled it), `shop_late` (running late), `shop_complaint` and `shop_return_new` (a new return); the products and stock logins (owner, manager, branch manager, products) `shop_low_stock` (a partner's shop; Cleany's own shop's stock is kept in Cleany's dashboard). A login kept to some branches gets its branches' only (an order's branch; the branch whose stock change made a product low). `area`: shopOrders · stock; `title` and `description` in `Accept-Language`; `email`: where they go. All on until the login turns one off. Each goes within a minute of its notice, in the login's language, with a button that opens the page; the bell and the Team app get every notice whatever this says. Empty `items`: none for this role (accounts) or no shop.",
+    example: {
+      email: "ops@sidra.qa",
+      items: [
+        { key: "shop_new", area: "shopOrders", title: "New orders", description: "A customer placed an order: accept it and choose who delivers it.", enabled: true },
+        { key: "shop_cancelled", area: "shopOrders", title: "Cancelled orders", description: "The customer or Cleany cancelled an order.", enabled: true },
+        { key: "shop_late", area: "shopOrders", title: "Orders running late", description: "An order 10 minutes past the time its customer was given.", enabled: false },
+        { key: "shop_complaint", area: "shopOrders", title: "Complaints", description: "A customer wrote to Cleany about an order.", enabled: true },
+        { key: "shop_return_new", area: "shopOrders", title: "New returns", description: "A customer asked to return items: accept or reject it.", enabled: true },
+        { key: "shop_low_stock", area: "stock", title: "Low stock", description: "A product is running low or out of stock.", enabled: true },
+      ],
+    },
+  },
+  {
+    method: "patch",
+    path: "/api/v1/me/emails",
+    tag: "Account",
+    access: "signedIn",
+    summary: "Turn one of the login's email notices on or off (answers the list, as GET /me/emails)",
+    body: { key: "shop_late", enabled: false },
+    example: "the list, as GET /me/emails",
+    errors: [["NOT_ALLOWED", "A kind the login's role doesn't get by email"]],
+  },
+  {
     method: "post",
     path: "/api/v1/devices/register",
     tag: "Account",
@@ -748,7 +780,7 @@ const ROUTES: RouteDoc[] = [
       "`visit_approved` / `visit_declined`. Cleany Shop (Cleany's own company only; `data.shopOrderId` opens the order, GET /shop/orders/{id}): " +
       "`shop_new` (a new order: accept it and choose who delivers it), `shop_cancelled` (the customer or Cleany's team cancelled it), `shop_moved` " +
       "(the visit it was coming with was cancelled: it goes out in a delivery window now, so choose who delivers it), `shop_unpaid` (delivered, but " +
-      "the payment wasn't collected: it's still owed). After delivery 8, any shop of the company: `shop_late` (an order running late, 10 minutes past the time the customer was given: how late, and where it is; once per order; the customer is told too), `shop_no_photo` (a driver can't take the delivery photo: approve or refuse delivering it without one, POST /shop/orders/{id}/no-photo), `shop_complaint` (a customer wrote to Cleany about an order: read it on the order, `complaints`). Cleany Mart delivery 7, a shop's returns (`data.shopReturnId` opens the return, GET /shop/returns/{id}; " +
+      "the payment wasn't collected: it's still owed). After delivery 8, any shop of the company: `shop_late` (an order running late, 10 minutes past the time the customer was given: how late, and where it is; once per order; the customer is told too), `shop_no_photo` (a driver can't take the delivery photo: approve or refuse delivering it without one, POST /shop/orders/{id}/no-photo), `shop_complaint` (a customer wrote to Cleany about an order: read it on the order, `complaints`). After delivery 8 too, the shop notices `shop_new`, `shop_cancelled`, `shop_late`, `shop_complaint`, `shop_return_new` and `shop_low_stock` (`data.branchId`: the branch whose stock change made it low) also go by email to the logins whose role covers them, each login's choice: GET|PATCH /me/emails. Cleany Mart delivery 7, a shop's returns (`data.shopReturnId` opens the return, GET /shop/returns/{id}; " +
       "`data.shopOrderId`, `ref`: RT-…, `order`: CS-…): `shop_return_new`, `shop_return_escalated` (the customer took your rejection to Cleany), " +
       "`shop_return_decided` (Cleany's decision), `shop_return_cancelled` (by the customer), `shop_return_failed` (the pickup failed).",
     query: ["limit", "before"],

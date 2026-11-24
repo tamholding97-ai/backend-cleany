@@ -26,6 +26,7 @@ Workflow (EN-AR)".
 | A failed delivery (delivery 4, done) | The driver marks it failed with a reason (no answer, wrong address, refused, couldn't reach the address, other with a note): it goes back to the shop, ready for pickup, with no driver; the customer and the shop are told; the shop gives it to a driver again or rejects it (until a driver picks it up). |
 | The delivery photo (delivery 4, done) | Needed before a driver's delivery is marked delivered (not for an order coming with a visit); the shop sees how far from the address's pin it was taken. The app opens the camera only. Since 24 November a photo counts for its own delivery attempt: after a failed delivery the next attempt needs a new one (the earlier photos are kept). |
 | A delivery without its photo (after delivery 8, done; 24 November) | When the driver can't take the photo (the camera, the upload, the customer doesn't want one, something else), they ask from the Team app; the shop's company (its owner, a manager, a branch or orders login) or Cleany's team approves or refuses with why, and each step is kept on the order's timeline. Approved, that driver may mark it delivered without the photo, for that attempt only (a failed delivery ends it); a photo taken withdraws a request still waiting. Never delivered by itself. |
+| The shop's notices by email (after delivery 8, done; 24 November) | New orders, cancellations, orders running late, complaints, new returns and low stock also go by email to the company's logins whose role covers them (a login kept to some branches: its branches'), each in its language with a button to the page; each login turns each one off in Email notices (all on at first). Not by email: a driver asking to deliver without the photo (email is too slow while the driver waits) and the steps the shop does itself. Cleany's own company gets no low-stock email (its shop's stock is kept in Cleany's dashboard). |
 | Complaints about a shop order (after delivery 8, done; 24 November) | A customer's Help & Support request can be about one of their shop orders; Cleany's team answers it as any request, and the shop's company is told and reads it on the order, read-only (the customer's words and photos and the conversation with Cleany, never the internal notes). |
 | Live tracking (delivery 4, done) | A small Socket.IO service (`realtime/`) next to the APIs, sharing the database (Postgres LISTEN/NOTIFY): each API gives a short ticket naming the rooms (the customer their orders, the company its orders and drivers, the driver their deliveries, Cleany's team every order). The driver's phone sends its position about every 5 seconds through the Companies API (HTTP works in the background), only while a delivery is under way (picked up until delivered); the distance and arrival time are worked out again with each one; positions are deleted 30 days after. Asking every few seconds stays as the fallback. New notices are pushed at once. |
 | Driver's number | Shown to the customer only while the delivery is under way. |
@@ -250,6 +251,13 @@ After delivery 8, part 5 (migration `051_mart_complaints`):
 - `support_requests.shop_order_id`: the shop order a customer's support request is about (its `company_id`: the
   company that runs the order's shop); the type `shop_order`.
 
+After delivery 8, part 6 (migration `052_mart_emails`):
+
+- `company_notices.email_status`: null until the job shop-emails has looked at the notice, then sent · none (nobody to
+  email) · failed (no email went) · skipped (another kind, over 6 hours old, or from before the migration).
+- `company_users.email_off`: the kinds the login turned off (Email notices).
+- A low-stock notice's `data.branchId`: the branch whose stock change made the product low.
+
 Planned (each with its own migration):
 
 - Set aside (23 and 24 November): the database's row-level security (a separate database login for the Companies API
@@ -258,7 +266,7 @@ Planned (each with its own migration):
   home (done, 24 November); the reports' additions (done, 24 November: filters by product, category and employee,
   each employee's work, card payments, card money paid out and still owed); delay alerts for late deliveries (done, 24
   November); a delivery without its photo, approved by the shop or Cleany (done, 24 November); complaints about a shop order in Help & Support (done, 24 November); which notices a
-  company also gets by email; extra preparation time for large orders; the trade licence's number, a driver's photo and
+  company also gets by email (done, 24 November); extra preparation time for large orders; the trade licence's number, a driver's photo and
   more photos on a shop's profile; then the handover: user guides for shops and Cleany's team, Mart test data for
   staging, the test report against the 17 release tests, a daily database backup, and the workflow PDF brought up to
   date.
@@ -837,6 +845,29 @@ and photos, the conversation) and its row says "Complaint open"; the bell's `sho
 team's Support requests show the shop order (with "the shop reads this request on the order") and filter by "A shop
 order".
 
+## API: after delivery 8, part 6: the shop's notices by email (done)
+
+Which and to whom: `@cleany/rules/shop-emails` (`SHOP_EMAIL_KINDS`, the role area each needs, `shopEmailKinds`, the page
+each opens); the email: `@cleany/server/shop-emails` (who gets it, in the login's language only). The Dashboard API's job
+**shop-emails** (every minute, and at once when a company notice comes, like the Team app's pushes) emails each shop
+notice waiting (`company_notices.email_status`, migration 052) to its company's active logins whose role covers it and
+who didn't turn it off, then marks it (sent · none · failed; the other kinds skipped):
+
+| Notice | Who (the role's area) | The button opens |
+| --- | --- | --- |
+| `shop_new` | the shop orders' logins: owner, manager, branch manager, orders | the order (New) |
+| `shop_cancelled` | the same | the order (Done) |
+| `shop_late` | the same | the order (Running late) |
+| `shop_complaint` | the same | the order |
+| `shop_return_new` | the same | Returns (New) |
+| `shop_low_stock` | products and stock: owner, manager, branch manager, products (a partner's shop) | Products & stock (Low or Out) |
+
+A login kept to some branches gets its branches' only: an order's branch, or the branch whose stock change made the
+product low (the notice's `data.branchId`). The Companies API: `GET /me/emails` (the login's kinds, each on or off, and
+the address) and `PATCH /me/emails { key, enabled }` (`NOT_ALLOWED` for a kind its role doesn't get); every login may
+call them. The company dashboard: Email notices (Account): the login's kinds by group (Shop orders, Products & stock),
+each with a switch.
+
 ## For the app team
 
 - The Mart page from `GET /shop/mart`; a shop's page from `GET /shop?store=…` (its categories, then subcategories,
@@ -897,6 +928,8 @@ order".
   `employees`, `payments` and `cardMoney` (null parts: not shown).
 - After delivery 8, the Team app (optional): the shop's overview from `GET /shop/overview` on the home of a shop's
   logins (only the parts that come for the login's role; each line opening the matching list).
+- After delivery 8, the Team app (optional): Email notices in the account, `GET|PATCH /me/emails` (the login's kinds,
+  each with a switch).
 - After delivery 8, the customer app: Help & Support's "A shop order" (`aboutShopOrder`): choose one of their orders
   (`shopOrderId`) and say that the shop will see it; the request shows its `shopOrder`. The Team app (optional): an
   order's `complaints` for the shop's logins, read-only.

@@ -18,6 +18,7 @@ import { remindUnfinishedApplications } from "@/modules/partners/reminders";
 import { sendExpiryReminders } from "@/modules/partners/expiry-reminders";
 import { pushNewNotices, retryFailedPushes } from "@/modules/notifications/notifications.service";
 import { pushTeamAppNotices } from "@/modules/notifications/partner-push";
+import { emailShopNotices } from "@/modules/shop/shop-emails";
 
 // Background jobs, run inside the Dashboard API (JOBS=on). Each job runs every `everyMinutes`, at most
 // once per interval across all instances: a database lock picks who runs it, and the last run in
@@ -101,6 +102,12 @@ export const JOBS: Job[] = [
     description: "Sends the Team app's new notices to the company's logins and to each employee's phones (not the wallet's); a failed one is tried again",
     everyMinutes: 1,
     run: pushTeamAppNotices,
+  },
+  {
+    name: "shop-emails",
+    description: "Emails a shop's company logins its new orders, cancellations, orders running late, complaints, new returns and low stock (by role and branch; each login chooses)",
+    everyMinutes: 1,
+    run: emailShopNotices,
   },
   {
     name: "push-retry",
@@ -214,8 +221,8 @@ export function startJobs() {
 
 // ---------------------------------------------------------------- pushes sent at once (Cleany Mart step 4)
 
-/** The notices' tables and the job that pushes them */
-const PUSH_JOB: Record<string, string> = { notifications: "push-new", company_notices: "partner-push", staff_notices: "partner-push" };
+/** The notices' tables and the jobs that send them (after delivery 8: a company's shop notices are emailed too) */
+const PUSH_JOB: Record<string, string[]> = { notifications: ["push-new"], company_notices: ["partner-push", "shop-emails"], staff_notices: ["partner-push"] };
 
 /**
  * Runs a push job now, outside its minute (a new notice): under the same lock as its scheduled runs, without a job_runs
@@ -253,16 +260,17 @@ function listenForNotices() {
     client.on("error", retry);
     client.on("end", retry);
     client.on("notification", (n) => {
-      const name = PUSH_JOB[n.payload ?? ""];
-      if (!name || state.pushSoon!.has(name)) return;
-      // A second gathers the notices of one step (the customer's, the company's, the driver's) into one run
-      state.pushSoon!.set(
-        name,
-        setTimeout(() => {
-          state.pushSoon!.delete(name);
-          void pushNow(name).catch((e) => console.error(`[jobs] ${name} now:`, (e as Error).message));
-        }, 1000),
-      );
+      for (const name of PUSH_JOB[n.payload ?? ""] ?? []) {
+        if (state.pushSoon!.has(name)) continue;
+        // A second gathers the notices of one step (the customer's, the company's, the driver's) into one run
+        state.pushSoon!.set(
+          name,
+          setTimeout(() => {
+            state.pushSoon!.delete(name);
+            void pushNow(name).catch((e) => console.error(`[jobs] ${name} now:`, (e as Error).message));
+          }, 1000),
+        );
+      }
     });
     try {
       await client.connect();

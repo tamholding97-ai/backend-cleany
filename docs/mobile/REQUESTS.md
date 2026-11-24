@@ -3,6 +3,18 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## Cleany Mart, after delivery 8: the shop's notices by email (24 November)
+
+From the requirements' notifications (14: the merchant's new order, cancellation, driver delay and low stock). README
+§5.5.
+
+| Item | Done |
+| --- | --- |
+| New order, cancellation, driver delay, low stock by email | `shop_new`, `shop_cancelled`, `shop_late` and `shop_low_stock` go by email to the company's logins whose role covers them (a login kept to some branches: its branches'), in the login's language, with a button that opens the page |
+| Also by email | A complaint (`shop_complaint`) and a new return (`shop_return_new`): someone has to act on them |
+| Each login's choice | `GET|PATCH /me/emails` (the company dashboard's Email notices): all on until the login turns one off; the bell and the Team app always get every notice |
+| Already by email | The company's documents (expiring, renewed, turned down), its agreement and its payouts |
+
 ## Cleany Mart, after delivery 8: complaints about a shop order (24 November)
 
 From the requirements' Cleany admin (monitoring complaints). Not yet: requirement 14's alert to Cleany's team (a new

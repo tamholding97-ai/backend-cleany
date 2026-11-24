@@ -4025,3 +4025,167 @@ describe("[c1] Cleany Mart: a complaint about a shop order (Help & Support): Cle
     assert.equal((await row()).complaint, "resolved");
   });
 });
+
+// ---------------------------------------------------------------- the shop's notices by email (after delivery 8)
+
+describe("[e1] Cleany Mart: a shop's notices by email, to the logins whose role covers them (by branch), each login's choice", { skip: !DASHBOARD_API_URL || !process.env.ADMIN_EMAIL || !process.env.DATABASE_URL }, () => {
+  // The Dashboard API's emails come here (run it with MAIL_CATCHER_URL=http://127.0.0.1:<TEST_MAIL_PORT>/mail)
+  const MAIL_PORT = Number(process.env.TEST_MAIL_PORT) || 4299;
+  const inbox = [];
+  const shop = (method, path, opts) => call(method, `/api/v1/shop${path}`, opts);
+  const placed = [];
+  const made = [];
+  const stamp = Date.now();
+  const L = {};
+  let catcher, pool, adminToken, token, addressId, sidra, desk, BRANCH;
+  /** A Sidra login made for the test (its password: Sidra owner's, cleany123) */
+  const login = async (name, role, { branches = [], lang = "en" } = {}) => {
+    const { rows } = await pool.query(
+      `INSERT INTO company_users (company_id, email, name, role, status, lang, branch_ids, password_hash)
+       SELECT company_id, $1, $2, $3, 'active', $4, $5::uuid[], password_hash FROM company_users WHERE email = 'ops@sidra.qa' RETURNING id, email`,
+      [`e2e-e1-${name}-${stamp}@example.qa`, `E1 ${name}`, role, lang, branches],
+    );
+    made.push(rows[0].id);
+    return rows[0];
+  };
+  /** The job, as Super Admin runs it now (Dashboard API) */
+  const emailJob = async () => {
+    const run = () => admin("POST", "/api/v1/jobs/shop-emails", { token: adminToken });
+    let res = await run();
+    if (res.body.code === "JOB_RUNNING") res = await new Promise((r) => setTimeout(r, 1500)).then(run);
+    const done = data(res);
+    assert.equal(done.status, "succeeded", JSON.stringify(done));
+    return done;
+  };
+  const to = (mails) => mails.map((m) => m.to);
+  /** The emails about an order that open it on a tab (each login's in its own language: the link tells them apart) */
+  const opening = (order, tab) => inbox.filter((m) => m.subject.endsWith(`· ${order.ref}`) && m.text.includes(`/company/shop-orders?tab=${tab}&order=${order.id}`));
+  const newOrder = async () => {
+    const dish = data(await shop("GET", "?store=sidra-mart")).products.find((p) => p.name === "Dishwashing Liquid, Lemon");
+    data(await shop("POST", "/cart", { token, body: { productId: dish.id, qty: 3, store: "sidra-mart", replace: true } }));
+    const order = data(await shop("POST", "/orders", { token, body: { delivery: { type: "standard" }, addressId, payMethod: "cash", store: "sidra-mart" } }), 201);
+    placed.push(order.id);
+    return order;
+  };
+  const emails = (tok, lang) => company("GET", "/api/v1/me/emails", { token: tok, lang });
+  const setEmail = (tok, key, enabled, lang) => company("PATCH", "/api/v1/me/emails", { token: tok, body: { key, enabled }, lang });
+
+  before(async () => {
+    catcher = http.createServer((req, res) => {
+      let raw = "";
+      req.on("data", (c) => (raw += c));
+      req.on("end", () => {
+        inbox.push(JSON.parse(raw));
+        res.writeHead(200, { "Content-Type": "application/json" }).end("{}");
+      });
+    });
+    await new Promise((resolve) => catcher.listen(MAIL_PORT, "127.0.0.1", resolve));
+    const { default: pg } = await import("pg");
+    pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
+    adminToken = data(await admin("POST", "/api/v1/auth/login", { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).accessToken;
+    [sidra, desk] = [await companyLogin("ops@sidra.qa"), await companyLogin("desk@sidra.qa")];
+    BRANCH = (await pool.query(`SELECT id FROM shop_branches WHERE store_key = 'sidra-mart' AND is_main AND deleted_at IS NULL`)).rows[0].id;
+    // Every branch's orders; its branch (in Arabic); another branch; products and stock; the wallet and reports
+    L.orders = await login("orders", "orders");
+    L.mine = await login("branch", "branch_manager", { branches: [BRANCH], lang: "ar" });
+    L.other = await login("other-branch", "branch_manager", { branches: [randomUUID()] });
+    L.products = await login("products", "products");
+    L.accounts = await login("accounts", "accounts");
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Mart Email Customer", phone, password: PASSWORD, acceptedLegal: legal } }));
+    token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    addressId = data(await call("POST", "/api/v1/addresses", { token, body: { label: "Home", area: "al_sadd", street: "Email St", building: "4" } }), 201).id;
+    // The notices other tests left waiting aren't this test's to email
+    await pool.query(`UPDATE company_notices SET email_status = 'skipped' WHERE email_status IS NULL`);
+  });
+  after(async () => {
+    for (const id of placed) await admin("POST", `/api/v1/shop/orders/${id}/cancel`, { token: adminToken, body: { reason: "E2E: emails" } });
+    await pool?.query(`UPDATE company_users SET status = 'removed' WHERE id = ANY($1::uuid[])`, [made]);
+    await pool?.query(`UPDATE company_users SET email_off = '{}' WHERE email = 'desk@sidra.qa'`);
+    await pool?.end();
+    catcher?.close();
+  });
+
+  test("[e1a] a new order: the shop orders' logins (every branch, or its branch), each in its language, once; not products, accounts or another branch's", async () => {
+    const order = await newOrder();
+    await emailJob();
+    const got = inbox.filter((m) => m.subject.endsWith(`· ${order.ref}`));
+    for (const e of ["ops@sidra.qa", "desk@sidra.qa", L.orders.email, L.mine.email]) assert.ok(to(got).includes(e), e);
+    for (const e of [L.products.email, L.accounts.email, L.other.email]) assert.ok(!to(got).includes(e), e);
+    assert.equal(new Set(to(got)).size, got.length, "one email each");
+    const en = got.find((m) => m.to === "ops@sidra.qa");
+    assert.equal(en.subject, `New shop order · ${order.ref}`);
+    assert.ok(en.text.startsWith(`New shop order\n\n${order.ref}: accept it and choose who delivers it.\n\nOpen the order: `), en.text);
+    assert.ok(en.text.includes(`/en/company/shop-orders?tab=new&order=${order.id}`) && en.text.includes("Email notices"), en.text);
+    const ar = got.find((m) => m.to === L.mine.email);
+    assert.equal(ar.subject, `طلب جديد من المتجر · ${order.ref}`);
+    assert.ok(ar.text.includes(`افتح الطلب: `) && ar.text.includes(`/ar/company/shop-orders?tab=new&order=${order.id}`) && !ar.text.includes("Open the order"), ar.text);
+    // Once: the next run sends nothing more for it
+    await emailJob();
+    assert.equal(inbox.filter((m) => m.subject.endsWith(`· ${order.ref}`)).length, got.length);
+  });
+
+  test("[e1b] Email notices: the role's kinds, each login's choice; a manager who turned new orders off still gets cancellations", async () => {
+    const keys = (r) => data(r).items.map((i) => [i.key, i.area, i.enabled]);
+    assert.deepEqual(keys(await emails(sidra)), [
+      ["shop_new", "shopOrders", true],
+      ["shop_cancelled", "shopOrders", true],
+      ["shop_late", "shopOrders", true],
+      ["shop_complaint", "shopOrders", true],
+      ["shop_return_new", "shopOrders", true],
+      ["shop_low_stock", "stock", true],
+    ]);
+    assert.equal(data(await emails(sidra)).email, "ops@sidra.qa");
+    assert.deepEqual(keys(await emails(await companyLogin(L.products.email))), [["shop_low_stock", "stock", true]]);
+    const accounts = await companyLogin(L.accounts.email);
+    assert.deepEqual(data(await emails(accounts)).items, [], "the accounts role gets none");
+    expectError(await setEmail(accounts, "shop_new", false), 400, "NOT_ALLOWED");
+    expectError(await setEmail(desk, "shop_moved", false), 400, "VALIDATION_ERROR");
+    // Cleany's own company: its orders' kinds, not low stock (its shop's stock is kept in Cleany's dashboard)
+    assert.ok(!data(await emails(await companyLogin("ops@cleany.qa"))).items.some((i) => i.key === "shop_low_stock"));
+    // The manager turns new orders off (in Arabic: the words in Arabic)
+    const off = data(await setEmail(desk, "shop_new", false, "ar"));
+    assert.deepEqual(off.items[0], { key: "shop_new", area: "shopOrders", title: "الطلبات الجديدة", description: "قدّم عميل طلبًا: اقبله واختر من يوصله.", enabled: false });
+    const order = await newOrder();
+    await emailJob();
+    const got = to(opening(order, "new"));
+    assert.ok(got.includes("ops@sidra.qa") && !got.includes("desk@sidra.qa"), "turned off: not emailed");
+    // The customer cancels it: the cancellation goes to both, opening the order in Done
+    data(await shop("POST", `/orders/${order.id}/cancel`, { token, body: {} }));
+    await emailJob();
+    const cancelled = opening(order, "past");
+    for (const e of ["ops@sidra.qa", "desk@sidra.qa", L.orders.email, L.mine.email]) assert.ok(to(cancelled).includes(e), `${e}: ${JSON.stringify(to(cancelled))}`);
+    assert.equal(cancelled.find((m) => m.to === "ops@sidra.qa").subject, `Shop order cancelled · ${order.ref}`);
+    assert.equal(data(await setEmail(desk, "shop_new", true)).items[0].enabled, true);
+  });
+
+  test("[e1c] low stock: the products and stock logins (a branch manager of the branch whose stock changed), never the orders or accounts logins", async () => {
+    const { rows } = await pool.query(
+      `SELECT p.id, p.name_en, p.stock, p.low_stock FROM shop_products p JOIN shop_branch_stock bs ON bs.product_id = p.id AND bs.branch_id = $1
+        WHERE p.store_key = 'sidra-mart' AND p.deleted_at IS NULL AND p.is_active AND p.low_stock > 0 AND p.stock > p.low_stock
+          AND bs.stock >= p.stock - p.low_stock AND p.name_en <> 'Dishwashing Liquid, Lemon'
+        ORDER BY p.stock DESC LIMIT 1`,
+      [BRANCH],
+    );
+    const p = rows[0];
+    assert.ok(p, "a Sidra Mart product with stock to take out");
+    const qty = p.stock - p.low_stock;
+    const move = (reason) => company("POST", `/api/v1/shop/products/${p.id}/stock`, { token: sidra, body: { reason, qty, note: "E2E: emails", branch: BRANCH } });
+    data(await move("damaged"));
+    try {
+      const notice = data(await company("GET", "/api/v1/notices?limit=30", { token: sidra })).notices.find((n) => n.kind === "shop_low_stock" && n.data.productId === p.id);
+      assert.equal(notice?.data.branchId, BRANCH, "the branch whose stock change made it low");
+      const from = inbox.length;
+      await emailJob();
+      const got = inbox.slice(from).filter((m) => m.text.includes("/company/shop?stock=low"));
+      assert.equal(got.find((m) => m.to === "ops@sidra.qa")?.subject, `Running low · ${p.name_en}: ${p.low_stock} left.`);
+      assert.ok(got.find((m) => m.to === L.mine.email)?.subject.startsWith("المخزون منخفض · "), "in Arabic for an Arabic login");
+      for (const e of ["ops@sidra.qa", "desk@sidra.qa", L.products.email, L.mine.email]) assert.ok(to(got).includes(e), e);
+      for (const e of [L.orders.email, L.accounts.email, L.other.email]) assert.ok(!to(got).includes(e), e);
+      assert.ok(got.find((m) => m.to === L.products.email).text.includes("Open Products & stock: ") && got[0].text.includes("/company/shop?stock=low"), got[0].text);
+    } finally {
+      data(await move("received"));
+    }
+  });
+});

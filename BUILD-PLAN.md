@@ -197,6 +197,7 @@ ticked on the Permissions page; the defaults are in `database/seeds/004_cleany_p
 | Reviews · Reports | Owner, Manager |
 | Account: users and invitations (owner only), documents and agreement, language, password | Owner, Manager |
 | Change log (`/company/change-log`): who changed what (products, prices, stock, categories, branches, the shop's profile and delivery, logins, the team), each field before → after, Cleany's changes to the shops as "Cleany"; also on the company's page for Cleany's team | Owner, Manager |
+| Email notices (`/company/email-notices`, after delivery 8): the shop notices the login also gets by email (new orders, cancellations, orders running late, complaints, new returns; low stock), each on or off | Every login of a company that runs a shop, its role's kinds |
 
 The same pages, in the Team app's own layout, use the same Companies API endpoints.
 
@@ -539,7 +540,11 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
    a failed delivery the next attempt needs a new one). **Part 5 done (24 November):** complaints about a shop order:
    Help & Support's "A shop order" (the customer chooses the order); Cleany's team answers it in Support requests; the
    shop's company is told (bell and Team app) and reads it on the order, read-only, with the photos and Cleany's
-   replies, never the internal notes (migration 051). Next: which notices a company gets by email, extra preparation time for large orders, the trade licence's number, a
+   replies, never the internal notes (migration 051). **Part 6 done (24 November):** the shop's notices by email: new
+   orders, cancellations, orders running late, complaints, new returns and low stock go by email to the company's
+   logins whose role covers them (a login kept to some branches: its branches'), in the login's language with a button
+   to the page, within a minute (the Dashboard API's job shop-emails); each login turns each one off in Email notices
+   (migration 052). Next: extra preparation time for large orders, the trade licence's number, a
    driver's photo and more photos on a shop's profile; then the handover (user guides, Mart test data for staging, the
    test report, a daily database backup, the workflow PDF).
 

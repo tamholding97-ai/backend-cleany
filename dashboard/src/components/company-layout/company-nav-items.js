@@ -1,4 +1,4 @@
-import { CalendarDays, Clock, ChartColumn, ChartColumnIncreasing, ClipboardList, FileText, History, KeyRound, LayoutGrid, Package, Rocket, ShoppingBag, Sparkles, Star, Store, UserCog, UsersRound, Wallet } from "lucide-react";
+import { CalendarDays, Clock, ChartColumn, ChartColumnIncreasing, ClipboardList, FileText, History, KeyRound, LayoutGrid, MailCheck, Package, Rocket, ShoppingBag, Sparkles, Star, Store, UserCog, UsersRound, Wallet } from "lucide-react";
 
 // A partner company's menu, under /company (BUILD-PLAN.md lists every page).
 // `group` -> messages company.nav.groups.<group>, `key` -> messages company.nav.items.<key>
@@ -56,6 +56,8 @@ export const COMPANY_NAV_GROUPS = [
       // Delivery 7: who changed what (products, prices, stock, the shop, logins, the team), for the owner and managers
       { key: "changeLog", href: "/company/change-log", icon: History, area: "company" },
       { key: "documents", href: "/company/documents", icon: FileText, partnerOnly: true, area: "company" },
+      // After delivery 8: the shop notices this login also gets by email (its role's), each on or off
+      { key: "emailNotices", href: "/company/email-notices", icon: MailCheck, shopOnly: true, area: ["shopOrders", "stock"] },
       { key: "security", href: "/company/security", icon: KeyRound },
     ],
   },

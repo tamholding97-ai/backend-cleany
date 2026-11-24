@@ -702,6 +702,17 @@ employee):
 | | `delivery_no_photo_approved` | After delivery 8: they may deliver it without the photo | `shopOrderId`, `ref` |
 | | `delivery_no_photo_refused` | After delivery 8: delivering it without the photo was refused (why, in the text): take the photo, mark it failed, or ask again | `shopOrderId`, `ref` |
 
+**By email too** (after delivery 8): `shop_new`, `shop_cancelled`, `shop_late`, `shop_complaint`, `shop_return_new` and
+`shop_low_stock` (a product running low or out; `data.productId`, `stock` and `branchId`: the branch whose stock change
+made it low) also go by email, within a minute, to the company's logins whose role covers them: the shop orders' logins
+(owner, manager, branch manager, orders) for the first five, the products and stock logins (owner, manager, branch
+manager, products) for low stock (a partner's shop; Cleany's own shop's stock is kept in Cleany's dashboard); a login
+kept to some branches only for its branches. Each in the login's language, with a button that opens the page. Each
+login turns each one off: **`GET /me/emails`** → `{ email, items: [{ key, area, title, description, enabled }] }` (its
+role's kinds, all on at first; none for an accounts login) and **`PATCH /me/emails { key, enabled }`** (answers the
+list; `NOT_ALLOWED` for a kind its role doesn't get). The bell and the Team app always get every notice. Optional in
+the Team app (the company dashboard: Email notices).
+
 The customer's bell (App API, `GET /notifications`) has the shop's own kinds: `shop_placed`, **`shop_accepted`**,
 `shop_out`, `shop_delivered`, `shop_cancelled` (with the reason when the shop rejected it), `shop_moved` and
 **`shop_failed`** (Mart step 4: the delivery failed, the shop will contact them); `shop_packed` isn't sent any more
@@ -1343,6 +1354,12 @@ The App API (§4.9): the support request type `shop_order` (`aboutShopOrder` in 
 `shopOrderId` on `POST /support-requests` (`SHOP_ORDER_NOT_FOUND`), each request's `shopOrder`. The Companies API
 (§5.5, §5.6 item 17): `shop_complaint`, the order's `complaints` and their photos, each row's `complaint`. Since 24
 November a delivery photo counts for its own attempt (§5.7).
+
+### Cleany Mart, after delivery 8: the shop's notices by email (24 November)
+
+The Companies API (§5.5): new orders, cancellations, orders running late, complaints, new returns and low stock also go
+by email to the logins whose role covers them, each login's choice: `GET|PATCH /me/emails`. A low-stock notice's `data`
+adds `branchId`. Nothing changes in the customer app or the App API.
 
 ## 9. What comes next
 

@@ -1581,6 +1581,7 @@
         "reports": "Reports",
         "users": "Users",
         "changeLog": "Change log",
+        "emailNotices": "Email notices",
         "documents": "Documents & agreement",
         "hours": "Working hours",
         "shopOrders": "Shop orders",
@@ -2007,6 +2008,19 @@
         "todo": "A person at Cleany activates your company when everything is in place.",
         "done": "Your company is active."
       }
+    },
+    "emailNotices": {
+      "description": "The shop notices that also come to {email} by email, in your language. The bell and the Team app always get every notice.",
+      "groups": {
+        "shopOrders": "Shop orders",
+        "stock": "Products & stock"
+      },
+      "branches": "Your login is kept to some branches: you get their orders and their stock changes only.",
+      "turnedOn": "{kind}: emails on",
+      "turnedOff": "{kind}: emails off",
+      "noneTitle": "No shop emails for your role",
+      "noneText": "Your role doesn't get the shop's notices by email. The company's owner can change your role in Users.",
+      "loadFailed": "Email notices didn't load"
     },
     "security": {
       "description": "Signed in as {email}.",
