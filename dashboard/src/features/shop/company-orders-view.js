@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "next/navigation";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { AlertCircle, ShoppingBag } from "lucide-react";
 import { toast } from "sonner";
@@ -52,7 +53,9 @@ export function CompanyShopOrdersView() {
   const locale = useLocale();
   const format = useFormatter();
   const errorMessage = useErrorMessage();
-  const [tab, setTab] = useState("new");
+  // A link may open a tab (the company home: ?tab=ready, ?tab=returns&returns=accepted)
+  const params = useSearchParams();
+  const [tab, setTab] = useState(() => (TABS.includes(params.get("tab")) ? params.get("tab") : "new"));
   const returns = tab === "returns";
   const [store, setStore] = useState("");
   const [day, setDay] = useState("");
@@ -107,7 +110,7 @@ export function CompanyShopOrdersView() {
           </div>
         </div>
         {returns ? (
-          <ReturnsList side="company" api={RETURNS_API} keyBase="company-shop" store={store} q={q.trim()} />
+          <ReturnsList side="company" api={RETURNS_API} keyBase="company-shop" store={store} q={q.trim()} initialTab={params.get("returns")} />
         ) : isPending ? (
           <div className="grid h-64 place-items-center">
             <Spinner label={tc("loading")} />

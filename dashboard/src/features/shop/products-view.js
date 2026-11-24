@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "next/navigation";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { AlertCircle, Boxes, FileUp, FolderTree, MapPin, Package, Pencil, Plus, ShieldCheck, Star, Store, Trash2, Truck } from "lucide-react";
 import { toast } from "sonner";
@@ -92,7 +93,10 @@ function Products({ api }) {
   const format = useFormatter();
   const errorMessage = useErrorMessage();
   const manage = api.manage;
-  const [tab, setTab] = useState("all");
+  const tabs = api.admin ? ADMIN_TABS : COMPANY_TABS;
+  // A link may open a tab (the company home: ?stock=low, out or review)
+  const params = useSearchParams();
+  const [tab, setTab] = useState(() => (tabs.includes(params.get("stock")) ? params.get("stock") : "all"));
   const [category, setCategory] = useState("");
   const [store, setStore] = useState("");
   const [q, setQ] = useState("");
@@ -102,7 +106,6 @@ function Products({ api }) {
   const [stockFor, setStockFor] = useState(null);
   const [martOpen, setMartOpen] = useState(null);
   const [moderating, setModerating] = useState(null);
-  const tabs = api.admin ? ADMIN_TABS : COMPANY_TABS;
   const query = { stock: tab, store, category, q: q.trim(), page, pageSize };
   const mine = useQuery({ queryKey: [api.key, "my-stores"], queryFn: companyShopService.myStores, enabled: !api.admin });
   const martApi = { key: api.key, ...api.service };

@@ -514,6 +514,18 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
    SMS to the logs, noindex): `deploy-staging.sh`, `ecosystem.staging.config.cjs` and `nginx.staging.conf`, with the
    steps in `deploy/hostinger/README.md` (Staging); `deploy.sh` refuses to run against the staging database. Next:
    the real card gateway once it's chosen.
+9. After delivery 8, what the requirements (21 November) still ask, one at a time (the database's row-level security
+   stays set aside, 24 November). **Part 1 done (24 November):** the shop's overview on the company's home: what needs
+   the shop now (new orders, ready ones with no driver, failed deliveries back, returns to decide or collect), today
+   and this month against the period before (counted as in Shop reports) with the last 30 days, the card money Cleany
+   owes it, its stock (low, out, waiting for Cleany's review), and what to look at (a shop out of the app, documents
+   and drivers' licences running out); each part by role, each line opening the page and tab where it's dealt with
+   (`GET /shop/overview`; Shop orders open on `?tab=`, Products & stock on `?stock=`). Next: the reports' additions
+   (filters by product, category and employee, each employee's work, failed and pending card payments, card money paid
+   out and still owed); then delay alerts, a delivery without its photo approved by the shop or Cleany, complaints
+   about a shop order, which notices a company gets by email, extra preparation time for large orders, the trade
+   licence's number, a driver's photo and more photos on a shop's profile; then the handover (user guides, Mart test
+   data for staging, the test report, a daily database backup, the workflow PDF).
 
 ## Connections to choose (each has a stand-in until then)
 

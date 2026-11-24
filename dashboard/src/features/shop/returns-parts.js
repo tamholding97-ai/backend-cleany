@@ -88,14 +88,15 @@ export function OrderReturns({ returns }) {
  * The returns list with its own tabs (the page's shop and search filters come in `store` and `q`), each one opening in
  * a dialog. `keyBase`: the queries' first key ("company-shop" or "shop").
  */
-export function ReturnsList({ side, api, keyBase, store, q }) {
+export function ReturnsList({ side, api, keyBase, store, q, initialTab }) {
   const t = useTranslations("shop.returns");
   const tc = useTranslations("common");
   const locale = useLocale();
   const format = useFormatter();
   const errorMessage = useErrorMessage();
   const tabs = side === "company" ? COMPANY_RETURN_TABS : TEAM_RETURN_TABS;
-  const [tab, setTab] = useState(tabs[0]);
+  // `initialTab`: the tab a link opened (one of `tabs`)
+  const [tab, setTab] = useState(() => (tabs.includes(initialTab) ? initialTab : tabs[0]));
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [open, setOpen] = useState(null);

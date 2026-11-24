@@ -13,6 +13,7 @@ import {
   type ReportStatusGroup,
   type ShopReportMeasure,
 } from "@cleany/rules/shop-reports";
+import { addDays } from "@cleany/rules/team";
 import type { Queryable } from "./db";
 import { AppError } from "./errors";
 import { reportPeriod } from "./reports";
@@ -527,6 +528,35 @@ export async function buildShopReport(q: Queryable, query: ShopReportQuery, scop
   };
 }
 export type ShopReport = Awaited<ReturnType<typeof buildShopReport>>;
+
+/**
+ * The shop's numbers on the company's home (Cleany Mart: the shop's overview), counted as in the report: today and this
+ * month so far, each against the period before of the same length (yesterday; the same number of days before the
+ * month), and each day of the last 30 days (orders placed and delivered, sales, refunds).
+ */
+export async function shopReportNumbers(q: Queryable, scope: ShopReportScope, today: string) {
+  const day = reportPeriod({ from: today, to: today });
+  const month = reportPeriod({ to: today });
+  const last30 = reportPeriod({ from: addDays(today, -29), to: today });
+  const args = (from: string, to: string) => [from, to, scope.stores, null, null, null];
+  const [dayNow, dayBefore, monthNow, monthBefore, days] = await Promise.all([
+    totals(q, args(day.from, day.to)),
+    totals(q, args(day.previous.from, day.previous.to)),
+    totals(q, args(month.from, month.to)),
+    totals(q, args(month.previous.from, month.previous.to)),
+    timeline(q, args(last30.from, last30.to), last30),
+  ]);
+  const cards = (now: typeof dayNow, before: typeof dayNow) =>
+    Object.fromEntries(SHOP_REPORT_MEASURES.map((m) => [m, { now: now.measures[m], before: before.measures[m] }])) as Record<ShopReportMeasure, { now: number; before: number }>;
+  const part = (p: typeof day, now: typeof dayNow, before: typeof dayNow) => ({ from: p.from, to: p.to, previous: p.previous, cards: cards(now, before) });
+  return {
+    today: part(day, dayNow, dayBefore),
+    month: part(month, monthNow, monthBefore),
+    /** The last 30 days, by day */
+    days,
+    definitions: SHOP_REPORT_MEASURES.map((m) => ({ key: m, ...SHOP_REPORT_DEFINITIONS[m] })),
+  };
+}
 
 // ---------------------------------------------------------------- every order
 

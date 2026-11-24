@@ -13,6 +13,8 @@ const form = (file) => {
 };
 
 export const companyShopService = {
+  // The company home's shop section: what needs the shop now, the numbers, card money, stock and alerts (each part by role)
+  overview: () => companyFetch("/api/v1/shop/overview"),
   // Cleany Mart step 3: each of its shops' own categories (none: its first shop's), with their subcategories
   categories: async (store) => (await companyFetch("/api/v1/shop/categories", { query: { store } })).map(withPhoto),
   createCategory: async (body) => withPhoto(await companyFetch("/api/v1/shop/categories", { method: "POST", body })),

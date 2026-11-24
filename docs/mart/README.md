@@ -46,7 +46,8 @@ Workflow (EN-AR)".
 | Baskets | One shop per basket (already so since C170). |
 | Joining | The partner application that exists today for cleaning companies; a shop is added by Cleany (delivery 6). |
 | A staging server (delivery 8, done; 24 November) | A test copy on the same VPS (the `dev` branch, its own database, folder, ports, PM2 names and staging-* addresses, card payments on the stand-in page, emails and SMS to the logs, noindex): `deploy/hostinger` (`deploy-staging.sh`, `ecosystem.staging.config.cjs`, `nginx.staging.conf`; README: Staging). Set up on the server by you, once. |
-| Later | The database's own row-level security (set aside on 23 November: it needs the deploy's backup command changed, or a separate database login); the real card gateway once it's chosen. |
+| The shop's overview (after delivery 8, done; 24 November) | A shop's company sees its shop's overview on its home (the company dashboard's Overview): what needs it now (new orders, ready ones with no driver, failed deliveries back, returns to decide or collect), today and this month against the period before (counted as in Shop reports) and the last 30 days, the card money Cleany owes it, its stock (low, out, waiting for Cleany), and what to look at (a shop out of the app, documents and drivers' licences running out). Each part by role; each line opens the page and tab where it's dealt with. |
+| Later | The database's own row-level security (set aside on 23 November, and again on 24 November: a separate database login for the Companies API would avoid changing the backups); the real card gateway once it's chosen. |
 
 The section's name, "Cleany Mart", is a text in the dashboard (Customer app → Home & pop-up → texts), not code.
 
@@ -228,9 +229,17 @@ Delivery 8, part 2, step 2b (migration `048_mart_payouts`):
 
 Planned (each with its own migration):
 
-- Set aside (23 November): the database's row-level security (it needs the deploy's backup and restore commands
-  changed, or a separate database login for the Companies API).
-- Next: the real card gateway once it's chosen.
+- Set aside (23 and 24 November): the database's row-level security (a separate database login for the Companies API
+  would leave the backups as they are).
+- After delivery 8, what the requirements (21 November) still ask, one at a time: the shop's overview on the company's
+  home (done, 24 November); the reports' additions (filters by product, category and employee, each employee's work,
+  failed and pending card payments, card money paid out and still owed); delay alerts for late deliveries; a delivery
+  without its photo, approved by the shop or Cleany; complaints about a shop order in Help & Support; which notices a
+  company also gets by email; extra preparation time for large orders; the trade licence's number, a driver's photo and
+  more photos on a shop's profile; then the handover: user guides for shops and Cleany's team, Mart test data for
+  staging, the test report against the 17 release tests, a daily database backup, and the workflow PDF brought up to
+  date.
+- With the gateway: the real card gateway once it's chosen (its connector replaces the stand-in).
 
 ## Order steps (delivery 4, done)
 
@@ -682,6 +691,34 @@ The dashboard: Partners → Wallets has two tabs, Bank transfers and Payouts (wi
 owed now and coming, each shop's company with its bank account and last payout, Record payout (the bank details, the
 amount up to what's owed, the day, the bank's reference, a note), and the recent payouts.
 
+## API: after delivery 8, part 1: the shop's overview (done)
+
+The Companies API's `GET /shop/overview` (every login of a company that runs a shop; `NO_SHOP` otherwise): the company
+home's shop section, each part only for the roles that open it (null otherwise; a login kept to some branches counts
+those branches' orders, returns and drivers):
+
+- `needs` (shop orders): `orders { new, noDriver, failed, out }` (to accept or reject; ready for pickup with no driver;
+  back at the shop after a failed delivery; on the way) and `returns { decide, collect, withCleany }` (to accept or
+  reject; accepted with no driver yet; with Cleany).
+- `stock` (products and stock): `{ low, out, waiting, turnedDown }`, as Products & stock counts them (Cleany's own
+  company: none, its shop is kept in Cleany's dashboard).
+- `numbers` (reports): `today` against yesterday and `month` (this month so far) against the same number of days before
+  it, each with `cards` (`now`, `before`) counted as in `GET /shop/reports` (`definitions`), and `days`: the last 30
+  days (orders placed and delivered, sales, refunds). Shared with the report: `shopReportNumbers` in
+  `@cleany/server/shop-reports`.
+- `cards` (the wallet): `{ payableNow, coming, nextAt }`, as on the Wallet page (null: no card money yet).
+- `alerts`: `shops` (out of the app: `setup` with what's `missing`, `suspended` or `closed` with Cleany's `reason`, or
+  `active` while the company isn't), `documents` (owners and managers: the CR certificate and trade licence expired,
+  ending within 30 days, without a date, or a renewal turned down) and `drivers` (licences expired or ending within 30
+  days).
+
+The company dashboard: the Overview of a partner that runs a shop has its shop's section under the tiles: Needs you
+now, To look at, Stock and Card payments (each line opening Shop orders on the right tab, Products & stock on the right
+filter, Documents & agreement, Team or the Wallet), then Today and This month (the report's numbers with their meaning
+on hover and the change against the period before) and the last 30 days (sales or orders placed). Shop orders open on
+`?tab=` (and `&returns=` for the returns' tab), Products & stock on `?stock=`. Companies without a shop see the page as
+before.
+
 ## For the app team
 
 - The Mart page from `GET /shop/mart`; a shop's page from `GET /shop?store=…` (its categories, then subcategories,
@@ -738,6 +775,9 @@ amount up to what's owed, the day, the bank's reference, a note), and the recent
   your card") on a cancelled order or after a return. The Team app: a card order shows "Paid online" (the driver
   collects nothing); a return of one is refunded to the card (`refund.method` card: no cash to give).
 
+- After delivery 8, the Team app (optional): the shop's overview from `GET /shop/overview` on the home of a shop's
+  logins (only the parts that come for the login's role; each line opening the matching list).
+
 ## For the design team
 
 Customer: the Mart page (banner, big brands near you, all stores with distance, arrival time and fee), a shop's page
@@ -758,16 +798,17 @@ dashboards, the return's dialog with the customer's photos, what goes back in st
 ask for a return; Partners → Documents and the company's documents with their dates and renewals; Shop reports on both
 dashboards; the company's Change log, the company page's Change log and the audit log's Who and Company filters; Buy
 X, get Y free on the product form, its badge, "2 free" on order lines) and delivery 8 (the order's card payment and
-refunds; the Wallet page's Card sales panel; Partners → Wallets → Payouts and its dialog); more
-screens with each delivery. The customer app's return form and return screen, and the Team
+refunds; the Wallet page's Card sales panel; Partners → Wallets → Payouts and its dialog) and after delivery 8 (the company home's shop
+section: Needs you now, To look at, Stock, Card payments, Today, This month, the last 30 days); more screens with each
+delivery. The customer app's return form and return screen, and the Team
 app's returns and pickups, are the app team's. The Team app's invitation screen and the driver's Available switch are the app team's.
 
 ## Still open
 
 The card gateway (a gateway licensed in Qatar with a hosted payment page, notices and refunds by API: its connector
-replaces the stand-in), the shops' balances and payouts for card orders (delivery 8, part 2), the maps provider (routes, traffic,
-arrival times), the SMS provider (invitations by SMS), the Cleany Mart annex's final wording (a draft until Cleany
-approves it: `packages/rules/src/partner-kit.json` → `mart_annex`, then `draft: false`; its fee clause could add that
-Cleany's fee on returned and refunded items goes back to the wallet, as delivery 7 does), which documents become required
-for shops under Qatar's rules (and whether an expired one should suspend a company by itself: for now Cleany's team
-decides), the commission and payout terms, and whether Cleany's own drivers deliver for shops.
+replaces the stand-in), the maps provider (routes, traffic, arrival times), the SMS provider (invitations by SMS), the
+Cleany Mart annex's final wording (a draft until Cleany approves it: `packages/rules/src/partner-kit.json` →
+`mart_annex`, then `draft: false`; its fee clause could add that Cleany's fee on returned and refunded items goes back to
+the wallet, as delivery 7 does), which documents become required for shops under Qatar's rules (and whether an expired
+one should suspend a company by itself: for now Cleany's team decides), the commission percentages and payout days each
+company agrees, and whether Cleany's own drivers deliver for shops.

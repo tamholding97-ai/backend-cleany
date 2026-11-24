@@ -2067,6 +2067,106 @@ describe("[d75] Buy X, get Y free on a product: its days, one offer at a time, i
   });
 });
 
+describe("[o1] the shop's overview on the company's home: the lists' and the report's numbers, each part by role, a branch login's branches", () => {
+  // Sidra (sidra-mart; ops@sidra.qa its owner) with a branch of its own for a branch manager, and a login for each role
+  const MARIA = "5a1d0000-0000-4000-8002-000000000001";
+  const today = () => new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+  const plus = (n) => new Date(Date.parse(`${today()}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+  let owner, branch;
+  const logins = [];
+  /** A colleague invited with this role (and branches) who accepts: { id, token } */
+  async function colleague(role, branches) {
+    const email = `e2e-o1-${role.replace("_", "-")}-${randomUUID().slice(0, 8)}@example.qa`;
+    const since = mails.length;
+    const invited = data(await call("POST", "/api/v1/users", { token: owner, body: { email, name: `E2E ${role}`, role, ...(branches ? { branches } : {}) } }), 201);
+    const token = tokenIn(await latestMailTo(email, /accept-invite\?token=/, since));
+    const accepted = data(await call("POST", "/api/v1/auth/accept-invite", { body: { token, name: `E2E ${role}`, password: "overview2026x" } }));
+    logins.push(invited.user.id);
+    return { id: invited.user.id, token: accepted.accessToken };
+  }
+  const overview = async (token) => data(await call("GET", "/api/v1/shop/overview", { token }));
+  before(async () => {
+    owner = await signIn("ops@sidra.qa");
+    branch = data(await call("POST", "/api/v1/shop/branches", { token: owner, body: { store: "sidra-mart", nameEn: "E2E Overview Branch" } }), 201);
+  });
+  after(async () => {
+    for (const id of logins) await call("DELETE", `/api/v1/users/${id}`, { token: owner });
+    if (branch) await call("DELETE", `/api/v1/shop/branches/${branch.id}`, { token: owner });
+  });
+
+  test("the owner: what needs the shop as its lists count it, the report's numbers, its stock, card money and documents", async () => {
+    const o = await overview(owner);
+    assert.equal(o.today, today());
+    // Needs you now: the Shop orders and Returns tabs' own counts
+    const orders = data(await call("GET", "/api/v1/shop/orders?tab=new&pageSize=1", { token: owner })).counts;
+    assert.equal(o.needs.orders.new, orders.new);
+    assert.equal(o.needs.orders.out, orders.out);
+    assert.ok(o.needs.orders.noDriver + o.needs.orders.failed <= orders.ready);
+    const returns = data(await call("GET", "/api/v1/shop/returns?tab=new&pageSize=1", { token: owner })).counts;
+    assert.deepEqual([o.needs.returns.decide, o.needs.returns.withCleany], [returns.new, returns.escalated]);
+    assert.ok(o.needs.returns.collect <= returns.accepted);
+    // The numbers: today and this month as the report counts them, against the period before; the last 30 days
+    const day = data(await call("GET", `/api/v1/shop/reports?from=${today()}&to=${today()}`, { token: owner }));
+    const month = data(await call("GET", "/api/v1/shop/reports", { token: owner }));
+    assert.deepEqual(o.numbers.today.cards, day.cards);
+    assert.deepEqual([o.numbers.today.previous, o.numbers.month.cards, o.numbers.month.previous], [day.period.previous, month.cards, month.period.previous]);
+    assert.deepEqual([o.numbers.days.length, o.numbers.days[0].key, o.numbers.days.at(-1).key], [30, plus(-29), today()]);
+    assert.deepEqual(o.numbers.definitions.map((d) => d.key), Object.keys(day.cards));
+    // Stock: as Products & stock counts it
+    const products = data(await call("GET", "/api/v1/shop/products?pageSize=1", { token: owner })).counts;
+    assert.deepEqual([o.stock.low, o.stock.out, o.stock.waiting + o.stock.turnedDown], [products.low, products.out, products.review]);
+    // Card money: as on the Wallet page
+    const cards = data(await call("GET", "/api/v1/wallets", { token: owner })).cards;
+    assert.deepEqual(o.cards, cards ? { payableNow: cards.payableNow, coming: cards.coming, nextAt: cards.nextAt } : null);
+    // Documents: the ones Documents & agreement shows as expired, running out, without a date, or turned down
+    const docs = data(await call("GET", "/api/v1/documents", { token: owner })).expiring;
+    assert.deepEqual(
+      o.alerts.documents.map((d) => d.kind),
+      docs.filter((e) => e.current && (e.current.expiry !== "valid" || e.renewal?.status === "rejected")).map((e) => e.kind),
+    );
+    assert.ok(!o.alerts.shops.some((s) => s.key === "sidra-mart"), "Sidra Mart is in the app");
+  });
+
+  test("a driver's licence running out shows, with its days left", async () => {
+    const before_ = data(await call("GET", "/api/v1/team", { token: owner })).members.find((m) => m.id === MARIA).driver.licenceExpiry;
+    try {
+      data(await call("PATCH", `/api/v1/team/${MARIA}/driver`, { token: owner, body: { licenceExpiry: plus(1) } }));
+      const maria = (await overview(owner)).alerts.drivers.find((d) => d.id === MARIA);
+      assert.deepEqual([maria.name, maria.licence, maria.daysLeft, maria.licenceExpiry], ["Maria Santos", "expiring", 1, plus(1)]);
+    } finally {
+      data(await call("PATCH", `/api/v1/team/${MARIA}/driver`, { token: owner, body: { licenceExpiry: before_ } }));
+    }
+    assert.ok(!(await overview(owner)).alerts.drivers.some((d) => d.id === MARIA && d.licenceExpiry === plus(1)));
+  });
+
+  test("each role gets its parts only; a branch manager counts its branches' orders and returns", async () => {
+    const full = await overview(owner);
+    const parts = (o) => ["needs", "stock", "numbers", "cards"].filter((k) => o[k] !== null).concat(o.alerts.documents ? ["documents"] : [], o.alerts.drivers ? ["drivers"] : []);
+    const accounts = await colleague("accounts");
+    const a = await overview(accounts.token);
+    assert.deepEqual(parts(a), ["numbers", ...(full.cards ? ["cards"] : [])]);
+    assert.deepEqual([a.numbers.today.cards, a.cards], [full.numbers.today.cards, full.cards]);
+    const products = await colleague("products");
+    assert.deepEqual(parts(await overview(products.token)), ["stock"]);
+    const orders = await colleague("orders");
+    const o = await overview(orders.token);
+    assert.deepEqual(parts(o), ["needs", "drivers"]);
+    assert.deepEqual(o.needs, full.needs);
+    // A branch manager of a branch with no orders yet: none waiting there; the company's stock as Products & stock shows it
+    const bm = await colleague("branch_manager", [branch.id]);
+    const b = await overview(bm.token);
+    assert.deepEqual(parts(b), ["needs", "stock", "drivers"]);
+    assert.deepEqual(b.needs, { orders: { new: 0, noDriver: 0, failed: 0, out: 0 }, returns: { decide: 0, collect: 0, withCleany: 0 } });
+    assert.deepEqual(b.stock, full.stock);
+  });
+
+  test("Cleany's own company: its shop's orders and numbers; no stock, card money or documents (kept in Cleany's dashboard)", async () => {
+    const cleany = await overview(await signIn("ops@cleany.qa"));
+    assert.ok(cleany.needs && cleany.numbers);
+    assert.deepEqual([cleany.stock, cleany.cards, cleany.alerts.documents], [null, null, null]);
+  });
+});
+
 /** CRC-32 (a zip's entries) */
 function crc32(buf) {
   let c = 0xffffffff;

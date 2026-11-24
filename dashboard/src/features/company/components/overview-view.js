@@ -9,6 +9,7 @@ import { Link } from "@/i18n/navigation";
 import { cn } from "@/lib/cn";
 import { formatMoney } from "@/lib/money";
 import { ActivationChecklist } from "./checklist";
+import { ShopOverview } from "./shop-overview";
 
 function Tile({ icon: Icon, label, value, sub }) {
   return (
@@ -75,6 +76,9 @@ export function OverviewView() {
           </div>
         </Panel>
       )}
+
+      {/* Cleany Mart: a partner that runs a shop gets its shop's overview (Cleany's own shop is kept in the main dashboard) */}
+      {company.shop && company.kind !== "cleany" && <ShopOverview />}
 
       <Panel className="mt-5 p-5">
         <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-brand">{t("overview.nextTitle")}</p>

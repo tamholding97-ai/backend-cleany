@@ -17,6 +17,8 @@ const RULES: Array<[RegExp, Areas, Areas?]> = [
   [/^\/api\/v1\/shop\/products(\/|$)/, ["catalogue", "stock"], "catalogue"],
   [/^\/api\/v1\/shop\/(categories|subcategories)(\/|$)/, "shopView", "catalogue"],
   [/^\/api\/v1\/shop\/(stores|branches|areas|settings)(\/|$)/, "shopView", "shopSettings"],
+  // The company home's shop overview: every login of a shop's company (each part by its role: modules/shop/overview.ts)
+  [/^\/api\/v1\/shop\/overview$/, "shopView"],
   [/^\/api\/v1\/wallets(\/|$)/, "walletView", "money"],
   [/^\/api\/v1\/reports(\/|$)/, "reports"],
   [/^\/api\/v1\/team\/[^/]+\/driver$/, "drivers"],

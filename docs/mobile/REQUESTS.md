@@ -3,6 +3,21 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## Cleany Mart, after delivery 8: the shop's overview (24 November)
+
+From the requirements' merchant dashboard (its Overview: orders, sales, payments, returns, alerts and charts). README
+§5.6 (item 15).
+
+| Item | Done |
+| --- | --- |
+| What needs the shop now | `GET /shop/overview` → `needs`: new orders, ready ones with no driver, failed deliveries back at the shop, on the way; returns to decide, to collect, with Cleany (a branch login: its branches') |
+| Today's and this month's numbers, a chart | `numbers`: `today` against yesterday, `month` against the same number of days before it (counted as in `GET /shop/reports`, with `definitions`), `days`: the last 30 days |
+| Stock and alerts | `stock { low, out, waiting, turnedDown }`; `alerts`: a shop out of the app, documents and drivers' licences running out |
+| Card money | `cards { payableNow, coming, nextAt }`, as on the Wallet page |
+
+Each part comes only to the roles that open it (null otherwise). Optional in the Team app (its home for a shop's
+logins); in the company dashboard's Overview already.
+
 ## Cleany Mart, delivery 8, part 1 (23 November)
 
 Paying by card at checkout, ready for the card gateway. README §4.13 ("Paying by card") and §5.6 (item 14).

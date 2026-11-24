@@ -806,6 +806,14 @@ same page (Shop orders). Mart step 4, who does what:
    it was paid, never shows. The order's page has `card { provider, ref, amount, paidAt, refunded, refunds[] }`.
    Rejecting it refunds the whole amount to the card at once; a return of it is refunded to the card when it's marked
    refunded (the shop's Refunded, or the driver's Done: `refund.method` card, no cash to give).
+15. **The shop's overview** (after delivery 8; every login of a company that runs a shop; in the company dashboard's
+   Overview already, optional as the Team app's home): `GET /shop/overview` → what needs the shop now, `needs { orders
+   { new, noDriver, failed, out }, returns { decide, collect, withCleany } }` (each count opens its list: New, Ready for
+   pickup, On the way, the returns' tabs); `stock { low, out, waiting, turnedDown }`; `numbers` (today against
+   yesterday, this month against the same number of days before it, each with `cards` counted as in Shop reports, and
+   `days`: the last 30 days); `cards { payableNow, coming, nextAt }` (the card money Cleany owes the company); `alerts {
+   shops, documents, drivers }` (a shop out of the app, documents and drivers' licences running out). A part the
+   login's role doesn't open is null (show nothing for it); a login kept to some branches counts those branches'.
 
 ### 5.7 Cleany Mart: the driver and the visit's team (the employee)
 
@@ -1257,6 +1265,11 @@ pending, `payment.url`, `payment.payBy`, `can.pay`; `POST /shop/orders/{id}/pay`
 stand-in page). The Companies API (§5.6, item 14): card orders show once paid, with `card` on the order; refunds to the
 card. `GET /payments`: a shop order paid by card online has its payment's reference (`txn`) and `paidAt`, when it was
 paid (§4.12). Cleaning bookings don't change.
+
+### Cleany Mart, after delivery 8: the shop's overview (24 November)
+
+The Companies API (§5.6, item 15): `GET /shop/overview` for every login of a company that runs a shop (each part by
+role). Nothing changes in the customer app or the App API.
 
 ## 9. What comes next
 
