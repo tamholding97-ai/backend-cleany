@@ -867,7 +867,8 @@ shop sees it when giving an order to someone.
   - `POST /staff/deliveries/{id}/arrived` (optional, not with a visit): at the door (`stage: arrived`).
   - **The delivery photo** (Mart step 4): `POST /staff/deliveries/{id}/photo` as `multipart/form-data` with 1–4
     `photos` and `lat`, `lng` (where the phone is; without them its last position). Open the camera only. A driver's
-    delivery is refused without it (`PHOTO_REQUIRED`); the visit's team needs none.
+    delivery is refused without it (`PHOTO_REQUIRED`); the visit's team needs none. Since 24 November a photo counts
+    for its own delivery attempt: after a failed delivery, the next attempt needs a new one (`can.needsPhoto` says so).
   - `POST /staff/deliveries/{id}/delivered`: no body, JSON `{ collected?, method? }`, or `multipart/form-data` with the
     same fields, `lat`, `lng` and up to 4 `photos` (JPG, PNG or WebP, 10 MB each; send iPhone photos as JPEG). Paid on
     delivery: `collected` (true by default) marks the money taken; `false` leaves it owed and tells the admin

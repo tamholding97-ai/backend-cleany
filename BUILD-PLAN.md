@@ -535,7 +535,8 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
    camera, the upload, the customer doesn't want one, something else) they ask from the Team app; the shop's company or
    Cleany's team approves or refuses with why (bell and Team app; the order's dialog in both dashboards; a line on the
    Overview), each step on the order's timeline (migration 050); approved, that driver may mark it delivered without
-   the photo, for that attempt only; never delivered by itself. Next: complaints about a shop order,
+   the photo, for that attempt only; never delivered by itself. A delivery photo counts for its own attempt too (after
+   a failed delivery the next attempt needs a new one). Next: complaints about a shop order,
    which notices a company gets by email, extra preparation time for large orders, the trade licence's number, a
    driver's photo and more photos on a shop's profile; then the handover (user guides, Mart test data for staging, the
    test report, a daily database backup, the workflow PDF).

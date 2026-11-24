@@ -63,7 +63,10 @@ async function delivery(staff: StaffUser, id: string) {
   const list = items.get(r.id) ?? [];
   const [pictures, logos] = await Promise.all([productPhotos(list.map((i) => i.productId)), photosOf("shop_store", "logo", [r.store_id])]);
   const url = (f: BookingFile) => ({ ...f, url: `/api/v1/staff/deliveries/${r.id}/files/${f.id}` });
-  const steps = deliverySteps({ status: o.status, deliveryType: o.delivery.type, pickedUp: Boolean(o.times.pickedUp), arrived: Boolean(o.times.arrived), photos: photos.length, noPhoto: o.noPhoto });
+  // The photos of this attempt (taken since its last failed delivery: an earlier attempt's don't count)
+  const since = o.failed ? new Date(o.failed.at!).getTime() : 0;
+  const current = photos.filter((f) => new Date(f.createdAt).getTime() > since).length;
+  const steps = deliverySteps({ status: o.status, deliveryType: o.delivery.type, pickedUp: Boolean(o.times.pickedUp), arrived: Boolean(o.times.arrived), photos: current, noPhoto: o.noPhoto });
   const none = { pickUp: false, onTheWay: false, arrive: false, photo: false, deliver: false, fail: false };
   return {
     id: o.id,

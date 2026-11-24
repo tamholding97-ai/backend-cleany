@@ -3863,6 +3863,13 @@ describe("[n1] Cleany Mart: a delivery without its photo: the driver asks, the s
   /** Maria's notices about an order (the Team app) */
   const mariaTold = async (id) => data(await company("GET", "/api/v1/staff/notices?limit=50", { token: maria })).notices.filter((n) => n.data?.shopOrderId === id).map((n) => n.kind);
   const steps = async (id) => data(await company("GET", S(id), { token: sidra })).events.filter((e) => e.kind === "no_photo").map((e) => [e.status, e.note]);
+  /** Maria's delivery photo (multipart) -> the delivery */
+  const photo = async (id) => {
+    const form = new FormData();
+    form.append("photos", new Blob([png(640, 480)], { type: "image/png" }), "door.png");
+    const res = await fetch(`${PARTNER_API_URL}${D(id, "/photo")}`, { method: "POST", headers: { Authorization: `Bearer ${maria}` }, body: form });
+    return data({ status: res.status, body: await res.json() });
+  };
 
   before(async () => {
     adminToken = data(await admin("POST", "/api/v1/auth/login", { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).accessToken;
@@ -3926,25 +3933,24 @@ describe("[n1] Cleany Mart: a delivery without its photo: the driver asks, the s
     assert.deepEqual(await steps(order.id), [["asked", "camera: Screen cracked"], ["refused", "Use the shop's phone"], ["asked", "customer"], ["approved", null]]);
   });
 
-  test("[n1b] an approval counts for its delivery attempt only; a photo taken ends a request still waiting", async (t) => {
+  test("[n1b] an approval and a photo count for their delivery attempt only; a photo taken ends a request still waiting", async (t) => {
     if (!open) return t.skip("Sidra's shop is closed now");
     const order = await newOrder();
     data(await company("POST", D(order.id, "/picked-up"), { token: maria }));
     data(await ask(order.id, { reason: "upload" }));
     assert.equal(data(await decide(order.id, { decision: "approve", note: "OK this time" })).photoException.status, "approved");
-    // The delivery fails: back at the shop, the approval ends with that attempt
+    // A photo taken too, then the delivery fails: back at the shop, the approval and the photo end with that attempt
+    assert.equal((await photo(order.id)).can.needsPhoto, false);
     data(await company("POST", D(order.id, "/failed"), { token: maria, body: { reason: "no_answer" } }));
     const o = data(await company("GET", S(order.id), { token: sidra }));
     assert.deepEqual([o.stage, o.photoException, o.noPhoto], ["failed", null, null]);
     data(await company("POST", S(order.id, "/assign"), { token: sidra, body: { staffId: MARIA } }));
-    data(await company("POST", D(order.id, "/picked-up"), { token: maria }));
+    let d = data(await company("POST", D(order.id, "/picked-up"), { token: maria }));
+    assert.deepEqual([d.deliveryPhotos.length, d.can.needsPhoto, d.can.askNoPhoto], [1, true, true], "the earlier attempt's photo is kept, but doesn't count");
     expectError(await company("POST", D(order.id, "/delivered"), { token: maria }), 400, "PHOTO_REQUIRED");
     // Asked again, then the photo after all: the request ends, nothing to decide, delivered with it
     data(await ask(order.id, { reason: "camera" }));
-    const form = new FormData();
-    form.append("photos", new Blob([png(640, 480)], { type: "image/png" }), "door.png");
-    const res = await fetch(`${PARTNER_API_URL}${D(order.id, "/photo")}`, { method: "POST", headers: { Authorization: `Bearer ${maria}` }, body: form });
-    const d = data({ status: res.status, body: await res.json() });
+    d = await photo(order.id);
     assert.deepEqual([d.photoException.status, d.can.needsPhoto, d.can.askNoPhoto], ["withdrawn", false, false]);
     expectError(await decide(order.id, { decision: "approve" }), 400, "NO_PHOTO_NOT_ASKED");
     assert.equal(data(await company("POST", D(order.id, "/delivered"), { token: maria })).status, "delivered");

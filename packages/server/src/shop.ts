@@ -750,9 +750,19 @@ export async function acceptShopOrder(tx: Queryable, id: string, by: ShopActor, 
 /** The photos taken when it was delivered (kept private: each API serves them to who may see them) */
 export const shopDeliveryPhotos = (q: Queryable, orderId: string) => listBookingFiles(q, orderId, "delivery_photo", "shop_order");
 
-/** How many delivery photos an order has */
+/**
+ * How many delivery photos count for the order's delivery attempt now: the ones taken since its last failed delivery (a
+ * photo of an attempt that failed is old evidence, requirements 10B.2: the next attempt needs its own)
+ */
 export const photoCount = async (q: Queryable, orderId: string) =>
-  (await q.query<{ n: number }>(`SELECT count(*)::int AS n FROM attachments WHERE owner_type = 'shop_order' AND owner_id = $1 AND purpose = 'delivery_photo' AND status = 'active'`, [orderId])).rows[0].n;
+  (
+    await q.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM attachments a JOIN shop_orders o ON o.id = a.owner_id
+        WHERE a.owner_type = 'shop_order' AND a.owner_id = $1 AND a.purpose = 'delivery_photo' AND a.status = 'active'
+          AND (o.failed_at IS NULL OR a.created_at > o.failed_at)`,
+      [orderId],
+    )
+  ).rows[0].n;
 
 /**
  * Ready for pickup (Mart step 4: the shop marks it; confirmed → packed) inside a transaction. The customer isn't told

@@ -1895,7 +1895,8 @@ const ROUTES: RouteDoc[] = [
     summary: "The delivery photo (Mart step 4: needed before delivered): multipart/form-data with 1–4 `photos`, and `lat`, `lng` where the phone is",
     description:
       "Open the camera only (the server can't tell a camera photo from a gallery one). `lat` / `lng` (optional): where the phone is; without them the member's last position (from the last 2 minutes) is used. " +
-      "The shop sees how far that is from the address's pin (`proof.distanceM` on GET /shop/orders/{id}). Up to 4 photos in all (with the ones sent with delivered).",
+      "The shop sees how far that is from the address's pin (`proof.distanceM` on GET /shop/orders/{id}). Up to 4 photos in all (with the ones sent with delivered). " +
+      "A photo counts for its own delivery attempt: after a failed delivery the next attempt needs a new one (the earlier photos stay on the order).",
     multipart: { photos: "1–4 pictures (JPG, PNG or WebP, 10 MB each; iPhone photos as JPEG)", lat: "where the phone is (optional)", lng: "where the phone is (optional)" },
     example: { ...DELIVERY_EXAMPLE, deliveryPhotos: [{ id: "…", kind: "image", name: "door.webp", mimeType: "image/webp", sizeBytes: 96210, width: 1600, height: 1200, createdAt: "…", url: "/api/v1/staff/deliveries/…/files/…" }], can: { ...DELIVERY_EXAMPLE.can, needsPhoto: false } },
     errors: [
