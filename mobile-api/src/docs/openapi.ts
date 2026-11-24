@@ -3127,7 +3127,7 @@ export const openApiSpec = {
         description:
           "`source`: booking · shop. `kind`: charge · refund · cancellation_fee. `status`: pending · succeeded · failed · cancelled. `booking.paymentStatus`: due · collected · outstanding · " +
           "paid · refund_pending · refunded · partially_refunded · void. `collectedBy`: the team member who took it (else \"company\", or \"driver\" for a shop order). `hasReceipt` / " +
-          "`receiptNo`: open it with GET /bookings/{id}/receipt or /shop/orders/{id}/receipt. `card` and `txn` come with the card gateway.",
+          "`receiptNo`: open it with GET /bookings/{id}/receipt or /shop/orders/{id}/receipt. `txn`: the payment's reference (Mart delivery 8: a shop order paid by card online has its card payment's, and `paidAt` is when it was paid); `card` comes with the card gateway.",
         security: [{ bearerAuth: [] }],
         parameters: [{ name: "page", in: "query", schema: { type: "integer", minimum: 1, default: 1 } }, { name: "pageSize", in: "query", schema: { type: "integer", minimum: 1, maximum: 50, default: 20 } }],
         responses: { 200: ok("A page of payments", { type: "object" }, { items: [{ id: "…", source: "booking", bookingId: "…", shopOrderId: null, ref: "CLN-40012", kind: "charge", method: "cash", amount: 135, status: "succeeded", createdAt: "…", paidAt: "…", collectedAt: "…", collectedBy: "Ana Reyes", card: null, txn: null, hasReceipt: true, receiptNo: "CLN-40012", booking: { status: "completed", paymentStatus: "collected", startAt: "…", company: { id: "…", kind: "partner", name: "Sidra Cleaning Services" }, services: ["Regular home cleaning"] }, shopOrder: null }], total: 1, page: 1, pageSize: 20, pages: 1 }) },

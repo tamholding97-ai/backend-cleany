@@ -609,7 +609,8 @@ interface PaymentRow {
 
 /**
  * The customer's payments, newest first: the bookings' (each charge, refund or cancellation fee) and the Cleany Shop
- * orders' (paid on delivery or online), with what each was for
+ * orders' (paid on delivery or online), with what each was for. A shop order paid by card online (Mart delivery 8):
+ * its card payment's reference and when it was paid.
  */
 const PAYMENTS = `
   SELECT p.id, 'booking' AS source, b.id AS order_id, b.ref, p.kind, p.method, p.amount, p.status, p.provider_ref AS txn, st.name AS collected_by,
@@ -617,8 +618,10 @@ const PAYMENTS = `
     FROM booking_payments p JOIN bookings b ON b.id = p.booking_id LEFT JOIN company_staff st ON st.id = p.collected_by_staff
    WHERE b.member_id = $1
   UNION ALL
-  SELECT o.id, 'shop', o.id, o.ref, 'charge', o.pay_method, o.total, 'succeeded', NULL, NULL,
-         CASE WHEN o.payment_status = 'collected' THEN COALESCE(o.delivered_at, o.created_at) ELSE o.created_at END, o.status, o.payment_status, NULL, NULL
+  SELECT o.id, 'shop', o.id, o.ref, 'charge', o.pay_method, o.total, 'succeeded',
+         (SELECT sp.provider_ref FROM shop_payments sp WHERE sp.order_id = o.id AND sp.status = 'paid'), NULL,
+         CASE WHEN o.payment_status = 'collected' THEN COALESCE(o.delivered_at, o.created_at)
+              WHEN o.pay_method = 'online' THEN COALESCE(o.paid_at, o.created_at) ELSE o.created_at END, o.status, o.payment_status, NULL, NULL
     FROM shop_orders o WHERE o.member_id = $1 AND o.payment_status IN ('paid', 'collected', 'refunded')`;
 
 // GET /api/v1/payments?page&pageSize (signed in) -> { items: [{ id, source, bookingId, shopOrderId, ref, kind, method, amount, status, createdAt,
@@ -668,7 +671,7 @@ export const paymentsRoute = route(
             /** Taken by the team (cash or card on site / on delivery): when, and by whom (the team member's name, else "company") */
             collectedAt: done && ["cash", "card_on_site", "card_on_delivery"].includes(r.method) ? r.created_at.toISOString() : null,
             collectedBy: done && ["cash", "card_on_site", "card_on_delivery"].includes(r.method) ? (r.collected_by ?? (r.source === "shop" ? "driver" : "company")) : null,
-            /** With the card gateway: { brand, last4 }, and its transaction */
+            /** With the card gateway: { brand, last4 }. `txn`: the payment's reference (a shop order paid by card online: its card payment's) */
             card: null,
             txn: r.txn,
             hasReceipt,

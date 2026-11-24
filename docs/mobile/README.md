@@ -435,7 +435,8 @@ the whole address. `isDefault: true` makes it the default (the earlier one stops
 
 - **Payments:** `GET /payments` lists the bookings' and the Cleany Shop orders' payments (`source`), each with what it
   was for (`booking { status, paymentStatus, startAt, company, services }` or `shopOrder`), `paidAt`, `collectedAt`,
-  `collectedBy`, `hasReceipt` / `receiptNo`. `card` and `txn` come with the card gateway.
+  `collectedBy`, `hasReceipt` / `receiptNo`. `txn`: the payment's reference (a Cleany Mart order paid by card online:
+  its card payment's, and `paidAt` is when it was paid); `card` comes with the card gateway.
 - **Receipts:** both receipts (`/bookings/{id}/receipt`, `/shop/orders/{id}/receipt`) have **`htmlUrl`**: the printable
   page as a signed link that opens without the token for 7 days (open it in a browser, or share it). The booking's adds
   the company's address and phone, `visit.end`, each payment's `collectedBy` and `refunds[]`.
@@ -1254,7 +1255,8 @@ The App API (§4.13, "Paying by card"): `payMethod: "online"` at checkout with `
 pending, `payment.url`, `payment.payBy`, `can.pay`; `POST /shop/orders/{id}/pay`; `payment.txn` and
 `payment.refundedToCard`; `values.shopPaymentMethods`'s online `available` with the card gateway (on test servers, a
 stand-in page). The Companies API (§5.6, item 14): card orders show once paid, with `card` on the order; refunds to the
-card. Cleaning bookings don't change.
+card. `GET /payments`: a shop order paid by card online has its payment's reference (`txn`) and `paidAt`, when it was
+paid (§4.12). Cleaning bookings don't change.
 
 ## 9. What comes next
 

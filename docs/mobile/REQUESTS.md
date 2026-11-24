@@ -15,6 +15,7 @@ Paying by card at checkout, ready for the card gateway. README §4.13 ("Paying b
 | Refunds to the card | By themselves: a cancelled order's whole amount, a return's refund; `payment.refundedToCard` |
 | The shop's side | Card orders show once paid ("Paid online", nothing to collect), with `card` on the order |
 | Until the gateway | Test servers: a stand-in payment page (Pay, Fail, let the 15 minutes pass; no money taken). The live server: online stays off |
+| Payments list | `GET /payments`: a shop order paid by card online shows its payment's reference (`txn`) and when it was paid (`paidAt`) |
 
 Next: the shops' balances and payouts for card orders (delivery 8, part 2), then the real card gateway once it's chosen.
 

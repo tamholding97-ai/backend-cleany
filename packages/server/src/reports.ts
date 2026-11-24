@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Queryable } from "./db";
 import { AppError } from "./errors";
+import { SHOP_SEES } from "./shop";
 
 // Reports: bookings, revenue, payments, order fees, wallets, companies and Cleany Shop over a period (Qatar time), with
 // the period before it for comparison and a timeline by day (up to two months) or by month. Cleany's team reads every
@@ -278,13 +279,16 @@ export async function buildReport(q: Queryable, query: ReportQuery, opts: { forC
   };
 }
 
-/** Cleany Shop over the period: orders placed, delivered (sales and delivery fees), cancelled; the best sellers */
+/**
+ * Cleany Shop over the period: orders placed, delivered (sales and delivery fees), cancelled; the best sellers. An
+ * order paid by card online counts once it's paid: one never paid (cancelled after its 15 minutes) isn't an order.
+ */
 async function shopReport(q: Queryable, from: string, to: string, previous: { from: string; to: string }) {
   const one = async (a: string, b: string) => {
     const [r] = await rows<Record<string, string>>(
       q,
-      `SELECT (SELECT count(*) FROM shop_orders o WHERE ${within("o.created_at")}) AS placed,
-              (SELECT count(*) FROM shop_orders o WHERE o.status = 'cancelled' AND ${within("o.cancelled_at")}) AS cancelled,
+      `SELECT (SELECT count(*) FROM shop_orders o WHERE ${within("o.created_at")} AND ${SHOP_SEES}) AS placed,
+              (SELECT count(*) FROM shop_orders o WHERE o.status = 'cancelled' AND ${within("o.cancelled_at")} AND ${SHOP_SEES}) AS cancelled,
               (SELECT count(*) FROM shop_orders o WHERE o.status = 'delivered' AND ${within("o.delivered_at")}) AS delivered,
               (SELECT COALESCE(sum(o.total), 0) FROM shop_orders o WHERE o.status = 'delivered' AND ${within("o.delivered_at")}) AS sales,
               (SELECT COALESCE(sum(o.fee), 0) FROM shop_orders o WHERE o.status = 'delivered' AND ${within("o.delivered_at")}) AS fees`,

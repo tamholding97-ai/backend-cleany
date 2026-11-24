@@ -3460,7 +3460,13 @@ describe("[m10] Cleany Mart's card payments: paid on the payment page at checkou
   const shop = (method, path, opts) => call(method, `/api/v1/shop${path}`, opts);
   const BACK = "cleany://shop/orders";
   let on = false;
-  let token, sidra, adminToken, dish, qty, addressId;
+  let token, sidra, adminToken, dish, qty, addressId, counted;
+  /** Cleany's general reports (Dashboard API): Cleany Shop's orders from yesterday to tomorrow (Qatar days) */
+  const qday = (n) => new Date(Date.now() + n * 86_400_000).toLocaleDateString("en-CA", { timeZone: "Asia/Qatar" });
+  const shopCounted = async () => {
+    const { placed, delivered, cancelled } = data(await admin("GET", `/api/v1/reports?from=${qday(-1)}&to=${qday(1)}`, { token: adminToken })).shop.current;
+    return { placed, delivered, cancelled };
+  };
   const stockOf = async (id) => data(await company("GET", `/api/v1/shop/products/${id}`, { token: sidra })).stock;
   const kinds = async () => data(await call("GET", "/api/v1/notifications", { token })).items.map((n) => n.kind);
   const mine = async (id) => data(await shop("GET", `/orders/${id}`, { token }));
@@ -3558,10 +3564,17 @@ describe("[m10] Cleany Mart's card payments: paid on the payment page at checkou
     assert.equal(await stockOf(dish.id), stock);
     const card = data(await theirs(order.id)).card;
     assert.deepEqual([card.refunded, card.refunds.map((r) => [r.reason, r.status, r.amount, Boolean(r.ref)])], [order.total, [["cancelled", "done", order.total, true]]]);
+    // The customer's payments: with the card payment's reference and when it was paid
+    const paid = data(await call("GET", "/api/v1/payments", { token })).items.find((p) => p.shopOrderId === order.id);
+    assert.deepEqual(
+      [paid.method, paid.amount, paid.txn, paid.paidAt, paid.collectedBy, paid.shopOrder.paymentStatus],
+      ["online", order.total, order.payment.txn, order.payment.paidAt, null, "refunded"],
+    );
   });
 
   test("[m10b] not paid in 15 minutes: cancelled by the job, the stock back, the customer told why; paid too late: straight back to the card", async (t) => {
     if (!on) return t.skip("online payment is off on the App API");
+    counted = await shopCounted();
     const stock = await stockOf(dish.id);
     let order = await place();
     const url = order.payment.url;
@@ -3578,8 +3591,10 @@ describe("[m10] Cleany Mart's card payments: paid on the payment page at checkou
     assert.match((await press(url, "paid")).html, /Paid, too late/);
     order = await mine(order.id);
     assert.deepEqual([order.payment.status, order.payment.refundedToCard, /^test-/.test(order.payment.txn)], ["void", order.total, true]);
-    // The shop never saw it
+    // The shop never saw it, and Cleany's reports don't count it
     expectError(await theirs(order.id), 200, "SHOP_ORDER_NOT_FOUND");
+    assert.deepEqual(await shopCounted(), counted);
+    assert.ok(!data(await call("GET", "/api/v1/payments", { token })).items.some((p) => p.shopOrderId === order.id));
   });
 
   test("[m10c] paid twice (an older page too): the second payment back; delivered, a return refunded to the card; another order rejected by the shop, refunded", async (t) => {
@@ -3620,5 +3635,7 @@ describe("[m10] Cleany Mart's card payments: paid on the payment page at checkou
     const rejected = data(await company("POST", `/api/v1/shop/orders/${other.id}/reject`, { token: sidra, body: { reason: "Out of stock" } }));
     assert.deepEqual([rejected.status, rejected.payment.status], ["cancelled", "refunded"]);
     assert.equal((await mine(other.id)).payment.refundedToCard, other.total);
+    // Cleany's reports count both, once paid: one delivered, one cancelled
+    assert.deepEqual(await shopCounted(), { placed: counted.placed + 2, delivered: counted.delivered + 1, cancelled: counted.cancelled + 1 });
   });
 });

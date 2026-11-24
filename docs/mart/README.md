@@ -640,6 +640,10 @@ Dashboard API) cancels the orders not paid in time and sends again the refunds t
 The dashboards: the card payment's reference and what was refunded to the card (or is being refunded) on the order's
 payment, and the return's refund confirmation says the money goes back to the card.
 
+Outside Cleany Mart (agreed 24 November): Cleany's general reports count a card order once it's paid (one never paid
+isn't placed or cancelled there), and the customer's Payments list (`GET /payments`) shows a card order's payment
+reference (`txn`) and when it was paid.
+
 ## For the app team
 
 - The Mart page from `GET /shop/mart`; a shop's page from `GET /shop?store=…` (its categories, then subcategories,
