@@ -21,7 +21,7 @@ async function scopeOf(companyId: string): Promise<ShopReportScope> {
   return { stores: (await companyStores(db, companyId)).map((s) => s.key) };
 }
 
-// GET /api/v1/shop/reports?from&to&store&branch&method&driver -> the report
+// GET /api/v1/shop/reports?from&to&store&branch&method&driver&product&category&employee -> the report
 export const reportRoute = route(async ({ req, user }) => {
   const q = parseQuery(req, shopReportQuery);
   return ok(await buildShopReport(db, q, await scopeOf(user.companyId)));

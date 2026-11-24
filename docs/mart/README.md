@@ -47,6 +47,7 @@ Workflow (EN-AR)".
 | Joining | The partner application that exists today for cleaning companies; a shop is added by Cleany (delivery 6). |
 | A staging server (delivery 8, done; 24 November) | A test copy on the same VPS (the `dev` branch, its own database, folder, ports, PM2 names and staging-* addresses, card payments on the stand-in page, emails and SMS to the logs, noindex): `deploy/hostinger` (`deploy-staging.sh`, `ecosystem.staging.config.cjs`, `nginx.staging.conf`; README: Staging). Set up on the server by you, once. |
 | The shop's overview (after delivery 8, done; 24 November) | A shop's company sees its shop's overview on its home (the company dashboard's Overview): what needs it now (new orders, ready ones with no driver, failed deliveries back, returns to decide or collect), today and this month against the period before (counted as in Shop reports) and the last 30 days, the card money Cleany owes it, its stock (low, out, waiting for Cleany), and what to look at (a shop out of the app, documents and drivers' licences running out). Each part by role; each line opens the page and tab where it's dealt with. |
+| The reports' additions (after delivery 8, done; 24 November) | Shop reports filter by product, category and employee too. With a product or a category, the money is its lines (the orders are the ones that include it) and what's only counted per order (delivery fees, collected and owed, Cleany's fees, what the shop keeps) shows "—"; with an employee, the orders that login accepted or rejected. New parts: each employee's work (orders accepted with the minutes to accept, rejected, ready, given to a driver, cash recorded; returns decided and refunded; stock changes), card payments (paid, failed, not finished, orders cancelled before their payment, refunds to the card done and waiting; card brands with the gateway) and card money (for the whole company: card sales into the wallet, returns refunded to the card, payouts, and what Cleany owes now and later). In the Excel (an Employees sheet; card payments and card money in the Summary) and the PDF. |
 | Later | The database's own row-level security (set aside on 23 November, and again on 24 November: a separate database login for the Companies API would avoid changing the backups); the real card gateway once it's chosen. |
 
 The section's name, "Cleany Mart", is a text in the dashboard (Customer app → Home & pop-up → texts), not code.
@@ -232,8 +233,8 @@ Planned (each with its own migration):
 - Set aside (23 and 24 November): the database's row-level security (a separate database login for the Companies API
   would leave the backups as they are).
 - After delivery 8, what the requirements (21 November) still ask, one at a time: the shop's overview on the company's
-  home (done, 24 November); the reports' additions (filters by product, category and employee, each employee's work,
-  failed and pending card payments, card money paid out and still owed); delay alerts for late deliveries; a delivery
+  home (done, 24 November); the reports' additions (done, 24 November: filters by product, category and employee,
+  each employee's work, card payments, card money paid out and still owed); delay alerts for late deliveries; a delivery
   without its photo, approved by the shop or Cleany; complaints about a shop order in Help & Support; which notices a
   company also gets by email; extra preparation time for large orders; the trade licence's number, a driver's photo and
   more photos on a shop's profile; then the handover: user guides for shops and Cleany's team, Mart test data for
@@ -719,6 +720,32 @@ on hover and the change against the period before) and the last 30 days (sales o
 `?tab=` (and `&returns=` for the returns' tab), Products & stock on `?stock=`. Companies without a shop see the page as
 before.
 
+## API: after delivery 8, part 2: the reports' additions (done)
+
+Both APIs' `GET /shop/reports` (and `/orders`, `/file`) take `product`, `category` (their ids) and `employee` (a login
+of the shop's company; its orders: the ones it accepted or rejected). With a product or a category, `byLine` is true:
+the money is its lines (gross, discounts, returns and net sales, the timeline's sales and refunds, `byMethod`'s amount,
+the products, categories and branches) and the orders are the ones that include it; what's only counted per order is
+null: the cards `deliveryFees`, `collected`, `owed`, `cleanyFees`, `keeps`, `byMethod`'s `collected` and `owed`,
+`returns.deliveryFees` and `refunded`, `cleany`, the drivers' `cash` and `refunds`, the shops' `refunds` and
+`cleanyFees` (Cleany's team). New parts:
+
+- `employees`: each login of the shops' companies who did something in the period on the report's orders: `accepted`
+  (with `minutesToAccept`, the average from placed), `rejected`, `ready`, `drivers` (given a driver), `collected` (cash
+  recorded at the shop), `returnsDecided`, `refundsMarked`, `stockChanges` (by shop, branch, product and category).
+- `payments` (null with a product or a category): card payments online in the period, each `{ count, amount }`: `paid`,
+  `failed`, `waiting` (a payment page not finished), `unpaidOrders` (cancelled before their payment: the shop never
+  saw them), `refunded` and `refundsWaiting` (refunds to the card). Card brands come with the gateway.
+- `cardMoney` (null without a partner company's shop; Cleany's own shop keeps its money): for whole companies whatever
+  the other filters (a shop narrows it to its company): `sales` (card sales into the wallets), `returns` (refunded to
+  the card), `payouts` in the period, and now `payableNow`, `coming`, `nextAt`.
+- `notes` (how these are counted, in English and Arabic); `options.products` (up to 500), `categories`, `employees`.
+
+The files: Excel's Summary adds the card payments and card money, a new Employees sheet, the new filters and notes;
+the PDF adds Employees, Card payments and Card money. The dashboards' Shop reports (both): the Category, Product and
+Employee filters, "—" with "Counted per order" on the cards a product or category leaves out, Card payments (once
+they're on), Card money, and Employees (a name sets the Employee filter).
+
 ## For the app team
 
 - The Mart page from `GET /shop/mart`; a shop's page from `GET /shop?store=…` (its categories, then subcategories,
@@ -775,6 +802,8 @@ before.
   your card") on a cancelled order or after a return. The Team app: a card order shows "Paid online" (the driver
   collects nothing); a return of one is refunded to the card (`refund.method` card: no cash to give).
 
+- After delivery 8, the Team app (optional): Shop reports take `product`, `category` and `employee` too, with
+  `employees`, `payments` and `cardMoney` (null parts: not shown).
 - After delivery 8, the Team app (optional): the shop's overview from `GET /shop/overview` on the home of a shop's
   logins (only the parts that come for the login's role; each line opening the matching list).
 
@@ -799,8 +828,8 @@ ask for a return; Partners → Documents and the company's documents with their 
 dashboards; the company's Change log, the company page's Change log and the audit log's Who and Company filters; Buy
 X, get Y free on the product form, its badge, "2 free" on order lines) and delivery 8 (the order's card payment and
 refunds; the Wallet page's Card sales panel; Partners → Wallets → Payouts and its dialog) and after delivery 8 (the company home's shop
-section: Needs you now, To look at, Stock, Card payments, Today, This month, the last 30 days); more screens with each
-delivery. The customer app's return form and return screen, and the Team
+section: Needs you now, To look at, Stock, Card payments, Today, This month, the last 30 days; Shop reports' Category,
+Product and Employee filters, Card payments, Card money and Employees); more screens with each delivery. The customer app's return form and return screen, and the Team
 app's returns and pickups, are the app team's. The Team app's invitation screen and the driver's Available switch are the app team's.
 
 ## Still open

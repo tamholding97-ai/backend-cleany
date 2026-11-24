@@ -153,6 +153,26 @@ export const CARD_NOTE = both(
   "تظهر هنا مدفوعات البطاقات بعد تفعيلها: يدفع العملاء حاليًا نقدًا عند التوصيل.",
 );
 
+/** How the report's other parts are counted (on the page and in the files) */
+export const SHOP_REPORT_NOTES = {
+  byLine: both(
+    "With a product or a category chosen, the money is that product's (or category's) lines, and the orders are the ones that include it. Delivery fees, the money collected and still owed, Cleany's fees and what the shop keeps are counted per order, so they aren't shown.",
+    "عند اختيار منتج أو فئة، تُحسب الأموال من بنود ذلك المنتج (أو الفئة)، والطلبات هي التي تتضمنه. أما رسوم التوصيل والمبالغ المحصّلة والمستحقة ورسوم كليني وما يبقى للمتجر فتُحسب لكل طلب، لذلك لا تظهر.",
+  ),
+  employees: both(
+    "The shop company's logins, by what they did in the period on the orders in the report: orders accepted (with the average minutes from placed to accepted), rejected, marked ready and given to a driver, cash recorded at the shop; returns accepted or rejected, and marked refunded; stock changes. Each counts on the day it was done.",
+    "حسابات دخول شركة المتجر حسب ما قامت به خلال الفترة على طلبات التقرير: الطلبات المقبولة (مع متوسط الدقائق من وصول الطلب حتى قبوله)، والمرفوضة، والمجهزة للاستلام، والمسندة إلى سائق، والنقد المسجّل في المتجر؛ والمرتجعات المقبولة أو المرفوضة، والمسجّل ردّ مبلغها؛ وتغييرات المخزون. ويُحسب كل منها في اليوم الذي تم فيه.",
+  ),
+  payments: both(
+    "Card payments online, each on the day it happened: paid (taken from the card), failed (refused by the card), not finished yet (a payment page still open), orders cancelled before their payment came (the shop never saw them), and refunds to the card, done or still waiting. The card's brand (Visa, Mastercard) comes with the card gateway.",
+    "مدفوعات البطاقات عبر الإنترنت، كل منها في يوم حدوثه: المدفوعة (المأخوذة من البطاقة)، والفاشلة (التي رفضتها البطاقة)، وغير المكتملة (صفحة دفع ما زالت مفتوحة)، والطلبات الملغاة قبل وصول دفعها (لم يرها المتجر)، والمبالغ المردودة إلى البطاقة، المنجزة أو المنتظرة. ويظهر نوع البطاقة (فيزا، ماستركارد) مع بوابة الدفع.",
+  ),
+  cardMoney: both(
+    "For the whole company, whatever the other filters: the card sales that went into its wallet when they were delivered, the returns refunded to the card taken off them, the payouts Cleany made (by the transfer's day), and now, what Cleany can pay out and what's still to come.",
+    "للشركة كاملة، أيًّا كانت عوامل التصفية الأخرى: مبيعات البطاقات التي دخلت محفظتها عند توصيلها، والمرتجعات المستردة إلى البطاقة المخصومة منها، والدفعات التي حوّلتها كليني (حسب يوم التحويل)، والآن: ما يمكن لكليني دفعه وما سيستحق لاحقًا.",
+  ),
+} satisfies Record<string, Bilingual>;
+
 // ---------------------------------------------------------------- the files' words
 
 /** The Excel workbook's sheets and the PDF's headings */
@@ -167,6 +187,7 @@ export const SHOP_REPORT_TEXT = {
   branch: both("Branch", "الفرع"),
   method: both("Payment", "الدفع"),
   driver: both("Driver", "السائق"),
+  employee: both("Employee", "الموظف"),
   all: both("All", "الكل"),
   summary: both("Summary", "الملخص"),
   measure: both("Measure", "البند"),
@@ -247,6 +268,33 @@ export const SHOP_REPORT_TEXT = {
   mostReturned: both("Most returned", "الأكثر إرجاعًا"),
   nothing: both("Nothing in this period.", "لا شيء خلال هذه الفترة."),
   firstOnly: both("The first {n} shown.", "يظهر أول {n}."),
+  // Employees, card payments and card money
+  employees: both("Employees", "الموظفون"),
+  role: both("Role", "الدور"),
+  accepted: both("Accepted", "مقبولة"),
+  minutesToAccept: both("Minutes to accept (average)", "دقائق القبول (متوسط)"),
+  rejected: both("Rejected", "مرفوضة"),
+  markedReady: both("Marked ready", "مجهّزة للاستلام"),
+  givenToDriver: both("Given to a driver", "مسندة إلى سائق"),
+  cashRecorded: both("Cash recorded", "نقد مسجّل"),
+  returnsDecided: both("Returns decided", "مرتجعات بُتّ فيها"),
+  refundsMarked: both("Refunds marked", "مبالغ مردودة مسجّلة"),
+  stockChanges: both("Stock changes", "تغييرات المخزون"),
+  cardPayments: both("Card payments", "مدفوعات البطاقات"),
+  paidByCard: both("Paid", "مدفوعة"),
+  failedPayments: both("Failed", "فاشلة"),
+  notFinished: both("Not finished yet", "لم تكتمل بعد"),
+  unpaidOrders: both("Orders cancelled before their payment", "طلبات أُلغيت قبل دفعها"),
+  refundedToCard: both("Refunded to the card", "مُستردّة إلى البطاقة"),
+  refundsWaiting: both("Refunds to the card waiting", "مبالغ بانتظار الرد إلى البطاقة"),
+  cardMoney: both("Card money (the whole company)", "أموال البطاقات (للشركة كاملة)"),
+  cardSales: both("Card sales into the wallet", "مبيعات البطاقات إلى المحفظة"),
+  cardReturns: both("Returns refunded to the card", "مرتجعات مستردة إلى البطاقة"),
+  payouts: both("Payouts by Cleany", "دفعات كليني"),
+  payableNow: both("Cleany can pay out now", "يمكن لكليني دفعه الآن"),
+  comingLater: both("Still to come", "سيستحق لاحقًا"),
+  nextPayable: both("Next payable on", "التالي يستحق في"),
+  perOrder: both("Counted per order", "يُحسب لكل طلب"),
 } satisfies Record<string, Bilingual>;
 
 export type ShopReportWord = keyof typeof SHOP_REPORT_TEXT;

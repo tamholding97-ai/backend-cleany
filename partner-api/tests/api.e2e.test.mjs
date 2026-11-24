@@ -1907,7 +1907,7 @@ describe("[d73] the shop's reports: the numbers and how they add up, the filters
     assert.match(xlsx.name, new RegExp(`filename="cleany-shop-report-sidra-mart-2026-01-01-to-${today()}.xlsx"`));
     assert.equal(xlsx.body.subarray(0, 2).toString(), "PK");
     const sheets = [...entry(xlsx.body, "xl/workbook.xml").matchAll(/<sheet name="([^"]+)"/g)].map((m) => m[1]);
-    assert.deepEqual(sheets, ["Summary", "By month", "Orders", "Products", "Categories", "Branches", "Drivers", "Returns", "Low stock", "How each number is counted"]);
+    assert.deepEqual(sheets, ["Summary", "By month", "Orders", "Products", "Categories", "Branches", "Drivers", "Employees", "Returns", "Low stock", "How each number is counted"]);
     assert.match(entry(xlsx.body, "xl/worksheets/sheet1.xml"), /Shop report: Sidra Mart/);
     // In Arabic: the login's language, or `lang`
     const ar = await file(`/api/v1/shop/reports/file?format=xlsx&store=sidra-mart&${query}`, "ar");
@@ -2164,6 +2164,101 @@ describe("[o1] the shop's overview on the company's home: the lists' and the rep
     const cleany = await overview(await signIn("ops@cleany.qa"));
     assert.ok(cleany.needs && cleany.numbers);
     assert.deepEqual([cleany.stock, cleany.cards, cleany.alerts.documents], [null, null, null]);
+  });
+});
+
+describe("[r2] the shop's reports: by product, category or employee; each employee's work, card payments and card money", () => {
+  // Sidra (sidra-mart; ops@sidra.qa its owner), from the start of the year to today
+  const today = () => new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+  const r2 = (v) => Math.round((v + Number.EPSILON) * 100) / 100;
+  let owner, worker;
+  const report = async (q = "") => data(await call("GET", `/api/v1/shop/reports?from=2026-01-01&to=${today()}${q}`, { token: owner }));
+  before(async () => {
+    owner = await signIn("ops@sidra.qa");
+  });
+  after(async () => {
+    if (worker) await call("DELETE", `/api/v1/users/${worker.id}`, { token: owner });
+  });
+
+  test("a product or a category: the money of its lines, the numbers counted per order null; the card money stays the company's", async () => {
+    const all = await report();
+    assert.equal(all.byLine, false);
+    const top = all.products.top[0];
+    assert.ok(top, "a product was sold");
+    const one = await report(`&product=${top.id}`);
+    assert.equal(one.byLine, true);
+    for (const k of ["deliveryFees", "collected", "owed", "cleanyFees", "keeps"]) assert.deepEqual(one.cards[k], { now: null, before: null }, k);
+    assert.deepEqual(one.products.top.map((p) => p.id), [top.id]);
+    assert.equal(r2(one.cards.grossSales.now - one.cards.discounts.now), top.sales, "its lines at the price paid");
+    assert.equal(one.cards.netSales.now, r2(top.sales - top.returnedValue));
+    assert.ok(one.cards.orders.now <= all.cards.orders.now);
+    assert.ok(one.byMethod.every((m) => m.collected === null && m.owed === null) && one.drivers.every((d) => d.cash === null));
+    assert.deepEqual([one.payments, one.cardMoney, one.filters.product], [null, all.cardMoney, top.id]);
+    // A category: its products' lines
+    const cat = all.categories[0];
+    const id = all.options.categories.find((c) => c.store === cat.store && c.nameEn === cat.nameEn).id;
+    const byCat = await report(`&category=${id}`);
+    assert.deepEqual(byCat.categories.map((c) => c.key), [cat.key]);
+    assert.equal(r2(byCat.cards.grossSales.now - byCat.cards.discounts.now), cat.sales);
+    expectError(await call("GET", "/api/v1/shop/reports?product=nope", { token: owner }), 200, "VALIDATION_ERROR");
+  });
+
+  test("each employee's work: a products login's stock changes count; an employee's filter keeps to them", async () => {
+    const email = `e2e-r2-${randomUUID().slice(0, 8)}@example.qa`;
+    const since = mails.length;
+    const invited = data(await call("POST", "/api/v1/users", { token: owner, body: { email, name: "E2E Stock Keeper", role: "products" } }), 201);
+    const token = tokenIn(await latestMailTo(email, /accept-invite\?token=/, since));
+    worker = { id: invited.user.id, token: data(await call("POST", "/api/v1/auth/accept-invite", { body: { token, name: "E2E Stock Keeper", password: "reports2026x" } })).accessToken };
+    const product = (await report()).options.products[0];
+    data(await call("POST", `/api/v1/shop/products/${product.id}/stock`, { token: worker.token, body: { reason: "received", qty: 1 } }));
+    data(await call("POST", `/api/v1/shop/products/${product.id}/stock`, { token: worker.token, body: { reason: "damaged", qty: 1 } }));
+    const mine = await report(`&employee=${worker.id}`);
+    assert.deepEqual(
+      mine.employees.map((u) => [u.id, u.role, u.stockChanges, u.accepted]),
+      [[worker.id, "products", 2, 0]],
+    );
+    assert.equal(mine.cards.orders.now, 0, "the orders they accepted or rejected: none");
+    assert.ok(mine.options.employees.some((u) => u.id === worker.id));
+    const all = await report();
+    const hamad = all.employees.find((u) => u.role === "owner");
+    assert.ok(hamad && hamad.accepted > 0 && hamad.minutesToAccept !== null, "the owner accepted orders");
+    const theirs = await report(`&employee=${hamad.id}`);
+    assert.deepEqual(theirs.employees.map((u) => u.id), [hamad.id]);
+    assert.ok(theirs.cards.orders.now > 0 && theirs.cards.orders.now <= all.cards.orders.now);
+  });
+
+  test("card payments and card money: as the wallet shows them; the Excel has the employees and both", async () => {
+    const all = await report();
+    for (const k of ["paid", "failed", "waiting", "unpaidOrders", "refunded", "refundsWaiting"]) assert.ok(all.payments[k].count >= 0 && all.payments[k].amount >= 0, k);
+    // Paid in cash only: no card payments
+    const cash = await report("&method=cash");
+    assert.ok(Object.values(cash.payments).every((v) => v.count === 0));
+    // Card money: now as on the Wallet page; the payouts made in the period as in the wallet's history
+    const wallet = data(await call("GET", "/api/v1/wallets", { token: owner })).cards;
+    assert.deepEqual([all.cardMoney.payableNow, all.cardMoney.coming, all.cardMoney.nextAt], [wallet.payableNow, wallet.coming, wallet.nextAt]);
+    const payouts = data(await call("GET", "/api/v1/wallets/history?kind=payout&pageSize=100", { token: owner })).items.filter((x) => x.status === "successful" && x.paidOn >= "2026-01-01");
+    assert.deepEqual([all.cardMoney.payouts.count, all.cardMoney.payouts.amount], [payouts.length, r2(payouts.reduce((a, x) => a - x.amount, 0))]);
+    const xlsx = await fetch(`${API_URL}/api/v1/shop/reports/file?format=xlsx&from=2026-01-01&to=${today()}`, { headers: { Authorization: `Bearer ${owner}` } });
+    assert.equal(xlsx.status, 200);
+    const book = Buffer.from(await xlsx.arrayBuffer());
+    /** One file in the zip, as text */
+    const entry = (name) => {
+      for (let at = book.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])), n = book.readUInt16LE(at + 10), c = book.readUInt32LE(at + 16), i = 0; i < n; i++) {
+        const size = book.readUInt32LE(c + 20);
+        const nameLen = book.readUInt16LE(c + 28);
+        const local = book.readUInt32LE(c + 42);
+        const own = book.subarray(c + 46, c + 46 + nameLen).toString();
+        c += 46 + nameLen + book.readUInt16LE(c + 30) + book.readUInt16LE(c + 32);
+        if (own !== name) continue;
+        const start = local + 30 + book.readUInt16LE(local + 26) + book.readUInt16LE(local + 28);
+        const raw = book.subarray(start, start + size);
+        return (book.readUInt16LE(local + 8) === 8 ? zlib.inflateRawSync(raw) : raw).toString("utf8");
+      }
+      return null;
+    };
+    assert.match(entry("xl/workbook.xml"), /<sheet name="Drivers"[^>]*\/><sheet name="Employees"/);
+    const summary = entry("xl/worksheets/sheet1.xml");
+    for (const words of ["Card payments", "Card money (the whole company)", "Cleany can pay out now", "Employee"]) assert.ok(summary.includes(words), words);
   });
 });
 

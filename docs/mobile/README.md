@@ -787,6 +787,10 @@ same page (Shop orders). Mart step 4, who does what:
    period: `GET /shop/reports/orders?…&status&page&pageSize`. The files: `GET /shop/reports/file?format=xlsx|pdf&lang`
    (Excel: everything; PDF: the summary; open or share them). A sale counts on the day it's delivered, a refund on the
    day it's paid.
+   After delivery 8: `product`, `category` (ids) and `employee` filters (with a product or a category, `byLine` true:
+   its lines' money, and the numbers counted per order null: show "—"), and `employees` (each login's work),
+   `payments` (card payments: paid, failed, not finished, unpaid orders, refunds to the card) and `cardMoney` (what
+   Cleany owes the company: card sales, returns, payouts, payable now and later).
 12. **Change log** (delivery 7, part 4; owners and managers; in the company dashboard already, optional in the app):
    `GET /change-log?q&area&by&store&from&to&page&pageSize` → `items` (newest first: `at`, `area`, `action`,
    `actionText { en, ar }`, `entity { type, id, name }`, `store`, `by { type, id, name, label }`, `changes [{ field,
@@ -1270,6 +1274,12 @@ paid (§4.12). Cleaning bookings don't change.
 
 The Companies API (§5.6, item 15): `GET /shop/overview` for every login of a company that runs a shop (each part by
 role). Nothing changes in the customer app or the App API.
+
+### Cleany Mart, after delivery 8: the reports' additions (24 November)
+
+The Companies API (§5.6, item 11): Shop reports take `product`, `category` and `employee`; new `byLine`, `employees`,
+`payments`, `cardMoney`, `notes` and the filters' choices; some numbers are null with a product or a category. Nothing
+changes in the customer app or the App API.
 
 ## 9. What comes next
 

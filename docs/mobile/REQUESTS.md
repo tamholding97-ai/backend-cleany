@@ -3,6 +3,17 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## Cleany Mart, after delivery 8: the reports' additions (24 November)
+
+From the requirements' reports (12.1–12.3) and merchant dashboard (Payments, Wallet). README §5.6 (item 11).
+
+| Item | Done |
+| --- | --- |
+| Filters by product, category and employee | `GET /shop/reports?product&category&employee` (also `/orders` and `/file`): a product's or category's lines (`byLine`; per-order numbers null), an employee's orders (accepted or rejected) |
+| Employee performance | `employees`: accepted (minutes to accept), rejected, ready, drivers given, cash recorded, returns decided and refunded, stock changes |
+| Failed and pending card payments, refunds | `payments`: paid, failed, not finished, orders cancelled before their payment, refunds to the card done and waiting (brands with the gateway) |
+| Paid and unpaid settlements | `cardMoney`: card sales into the wallet, returns refunded to the card, payouts in the period; payable now and coming |
+
 ## Cleany Mart, after delivery 8: the shop's overview (24 November)
 
 From the requirements' merchant dashboard (its Overview: orders, sales, payments, returns, alerts and charts). README

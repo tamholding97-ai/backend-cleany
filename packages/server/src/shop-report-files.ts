@@ -1,3 +1,4 @@
+import { ROLE_TEXT } from "@cleany/rules/company-roles";
 import type { Bilingual, Lang } from "@cleany/rules/kits";
 import { RETURN_REASON_TEXT, type ReturnReason } from "@cleany/rules/returns";
 import {
@@ -27,9 +28,10 @@ import {
 import { buildXlsx, type XlsxCell, type XlsxColumn, type XlsxSheet } from "./xlsx";
 
 // The shop report's downloads (Cleany Mart, delivery 7, part 3), in the reader's language: an Excel workbook with
-// everything (the summary, each day or month, every order, the products, categories, branches, drivers, returns, low
-// stock, every shop for Cleany's team, how each number is counted) and a PDF of the summary, printed by the server's
-// browser like the agreements (PdfUnavailableError when it has none).
+// everything (the summary with the card payments and card money, each day or month, every order, the products,
+// categories, branches, drivers, employees, returns, low stock, every shop for Cleany's team, how each number is
+// counted) and a PDF of the summary, printed by the server's browser like the agreements (PdfUnavailableError when it
+// has none). A number counted only per order is "—" with a product or a category filter.
 
 type Returned = Awaited<ReturnType<typeof shopReportReturns>>;
 
@@ -68,6 +70,11 @@ function wordsOf(report: ShopReport, lang: Lang) {
   const branch = f.branch ? report.options.branches.find((b) => b.id === f.branch) : null;
   const driver = f.driver ? report.options.drivers.find((d) => d.id === f.driver) : null;
   const method = f.method ? report.options.methods.find((m) => m.key === f.method) : null;
+  const product = f.product ? report.options.products.find((p) => p.id === f.product) : null;
+  const category = f.category ? report.options.categories.find((c) => c.id === f.category) : null;
+  const employee = f.employee ? report.options.employees.find((u) => u.id === f.employee) : null;
+  /** A filter that names something the choices don't list any more: "—" */
+  const named = (on: string | null, found: unknown, name: () => string) => (!on ? w("all") : found ? name() : "—");
   return {
     w,
     t,
@@ -82,7 +89,11 @@ function wordsOf(report: ShopReport, lang: Lang) {
       [w("branch"), branch ? pickName(lang, branch.nameEn, branch.nameAr) : w("all")],
       [w("method"), method ? t(method.label) : w("all")],
       [w("driver"), driver ? pickName(lang, driver.name, driver.nameAr) : w("all")],
+      [w("product"), named(f.product, product, () => [pickName(lang, product!.nameEn, product!.nameAr), pickName(lang, product!.sizeEn, product!.sizeAr)].filter(Boolean).join(" · "))],
+      [w("category"), named(f.category, category, () => pickName(lang, category!.nameEn, category!.nameAr))],
+      [w("employee"), named(f.employee, employee, () => pickName(lang, employee!.name, employee!.nameAr))],
     ] as [string, string][],
+    role: (role: string) => (ROLE_TEXT[role as keyof typeof ROLE_TEXT] ? (lang === "ar" ? ROLE_TEXT[role as keyof typeof ROLE_TEXT].ar : ROLE_TEXT[role as keyof typeof ROLE_TEXT].en) : role),
     product: (p: { nameEn: string; nameAr: string | null; sizeEn: string | null; sizeAr: string | null }) => ({
       name: pickName(lang, p.nameEn, p.nameAr),
       size: pickName(lang, p.sizeEn, p.sizeAr),
@@ -102,6 +113,8 @@ export function shopReportSheets(report: ShopReport, orders: { total: number; it
   const money = (value: number) => ({ value, kind: "money" as const });
   const int = (value: number) => ({ value, kind: "int" as const });
   const pct = (value: number | null) => ({ value: value ?? "", kind: "pct" as const });
+  /** A number counted only per order: "—" with a product or a category */
+  const orMoney = (value: number | null): XlsxCell => (value === null ? "—" : money(value));
   const shopCol: XlsxColumn[] = x.several ? [{ header: w("shop"), width: 20 }] : [];
   const shopCell = (key: string): XlsxCell[] => (x.several ? [x.store(key)] : []);
 
@@ -117,14 +130,15 @@ export function shopReportSheets(report: ShopReport, orders: { total: number; it
   summary.push([], [bold(w("measure")), bold(w("thisPeriod")), bold(w("before")), bold(w("change"))]);
   for (const m of SHOP_REPORT_MEASURES) {
     const c = report.cards[m];
-    const v = m === "orders" ? int : money;
-    summary.push([t(SHOP_REPORT_DEFINITIONS[m].label), v(c.now), v(c.before), pct(reportChange(c.now, c.before))]);
+    const v = (n: number | null): XlsxCell => (n === null ? "—" : m === "orders" ? int(n) : money(n));
+    summary.push([t(SHOP_REPORT_DEFINITIONS[m].label), v(c.now), v(c.before), c.now === null || c.before === null ? "" : pct(reportChange(c.now, c.before))]);
   }
+  if (report.byLine) summary.push([t(report.notes.byLine)]);
   summary.push([], [bold(w("byStatus")), bold(w("count"))]);
   for (const g of REPORT_STATUS_GROUPS) summary.push([t(REPORT_STATUS_TEXT[g]), int(report.orders.byStatus[g])]);
   summary.push([t(REPORT_STATUS_TEXT.returned), int(report.orders.returned)]);
   summary.push([], [bold(w("byMethod")), bold(w("orders")), bold(w("amount")), bold(w("collectedCol")), bold(w("owedCol"))]);
-  for (const m of report.byMethod) summary.push([t(m.label), int(m.orders), money(m.amount), money(m.collected), money(m.owed)]);
+  for (const m of report.byMethod) summary.push([t(m.label), int(m.orders), money(m.amount), orMoney(m.collected), orMoney(m.owed)]);
   if (report.cardNote) summary.push([t(report.cardNote)]);
   summary.push(
     [],
@@ -132,11 +146,39 @@ export function shopReportSheets(report: ShopReport, orders: { total: number; it
     [w("fullReturns"), int(report.returns.whole)],
     [w("partReturns"), int(report.returns.partial)],
     [w("productsRefunded"), "", money(report.returns.products)],
-    [w("feesRefunded"), "", money(report.returns.deliveryFees)],
-    [w("totalRefunded"), "", money(report.returns.refunded)],
-    [w("feesCharged"), "", money(report.cleany.charged)],
-    [w("feesBack"), "", money(report.cleany.back)],
+    [w("feesRefunded"), "", orMoney(report.returns.deliveryFees)],
+    [w("totalRefunded"), "", orMoney(report.returns.refunded)],
+    [w("feesCharged"), "", orMoney(report.cleany.charged)],
+    [w("feesBack"), "", orMoney(report.cleany.back)],
   );
+  const pay = report.payments;
+  if (pay) {
+    summary.push(
+      [],
+      [bold(w("cardPayments")), bold(w("count")), bold(w("amount"))],
+      [w("paidByCard"), int(pay.paid.count), money(pay.paid.amount)],
+      [w("failedPayments"), int(pay.failed.count), money(pay.failed.amount)],
+      [w("notFinished"), int(pay.waiting.count), money(pay.waiting.amount)],
+      [w("unpaidOrders"), int(pay.unpaidOrders.count), money(pay.unpaidOrders.amount)],
+      [w("refundedToCard"), int(pay.refunded.count), money(pay.refunded.amount)],
+      [w("refundsWaiting"), int(pay.refundsWaiting.count), money(pay.refundsWaiting.amount)],
+      [t(report.notes.payments)],
+    );
+  }
+  const cm = report.cardMoney;
+  if (cm) {
+    summary.push(
+      [],
+      [bold(w("cardMoney")), bold(w("count")), bold(w("amount"))],
+      [w("cardSales"), int(cm.sales.count), money(cm.sales.amount)],
+      [w("cardReturns"), int(cm.returns.count), money(cm.returns.amount)],
+      [w("payouts"), int(cm.payouts.count), money(cm.payouts.amount)],
+      [w("payableNow"), "", money(cm.payableNow)],
+      [w("comingLater"), "", money(cm.coming)],
+      ...(cm.nextAt ? [[w("nextPayable"), qatarTime(cm.nextAt).slice(0, 10)]] : []),
+      [t(report.notes.cardMoney)],
+    );
+  }
 
   const byMonth = report.period.step === "month";
   const sheets: XlsxSheet[] = [
@@ -242,7 +284,37 @@ export function shopReportSheets(report: ShopReport, orders: { total: number; it
         { header: w("pickups"), width: 16, kind: "int" },
         { header: w("refundsPaid"), width: 18, kind: "money" },
       ],
-      rows: report.drivers.map((d) => [pickName(lang, d.name, d.nameAr), d.deliveries, d.cash, d.failed, d.pickups, d.refunds]),
+      rows: report.drivers.map((d) => [pickName(lang, d.name, d.nameAr), d.deliveries, d.cash ?? "—", d.failed, d.pickups, d.refunds ?? "—"]),
+    },
+    {
+      name: w("employees"),
+      rtl,
+      columns: [
+        { header: w("employee"), width: 24 },
+        { header: w("role"), width: 16 },
+        { header: w("accepted"), width: 11, kind: "int" },
+        { header: w("minutesToAccept"), width: 24, kind: "int" },
+        { header: w("rejected"), width: 11, kind: "int" },
+        { header: w("markedReady"), width: 14, kind: "int" },
+        { header: w("givenToDriver"), width: 16, kind: "int" },
+        { header: w("cashRecorded"), width: 14, kind: "int" },
+        { header: w("returnsDecided"), width: 16, kind: "int" },
+        { header: w("refundsMarked"), width: 16, kind: "int" },
+        { header: w("stockChanges"), width: 15, kind: "int" },
+      ],
+      rows: report.employees.map((u) => [
+        pickName(lang, u.name, u.nameAr),
+        x.role(u.role),
+        u.accepted,
+        u.minutesToAccept,
+        u.rejected,
+        u.ready,
+        u.drivers,
+        u.collected,
+        u.returnsDecided,
+        u.refundsMarked,
+        u.stockChanges,
+      ]),
     },
     {
       name: w("returnsSheet"),
@@ -290,7 +362,7 @@ export function shopReportSheets(report: ShopReport, orders: { total: number; it
         { header: w("refundsPaid"), width: 18, kind: "money" },
         { header: w("cleanyFee"), width: 16, kind: "money" },
       ],
-      rows: report.shops.map((s) => [pickName(lang, s.nameEn, s.nameAr), s.placed, s.delivered, s.sales, s.refunds, s.cleanyFees]),
+      rows: report.shops.map((s) => [pickName(lang, s.nameEn, s.nameAr), s.placed, s.delivered, s.sales, s.refunds ?? "—", s.cleanyFees ?? "—"]),
     });
   }
   sheets.push({
@@ -300,7 +372,13 @@ export function shopReportSheets(report: ShopReport, orders: { total: number; it
       { header: w("measure"), width: 24 },
       { header: w("meaning"), width: 110 },
     ],
-    rows: report.definitions.map((d) => [t(d.label), t(d.text)]),
+    rows: [
+      ...report.definitions.map((d) => [t(d.label), t(d.text)]),
+      [w("employees"), t(report.notes.employees)],
+      [w("cardPayments"), t(report.notes.payments)],
+      [w("cardMoney"), t(report.notes.cardMoney)],
+      ...(report.byLine ? [[w("perOrder"), t(report.notes.byLine)]] : []),
+    ],
   });
   return sheets;
 }
@@ -319,6 +397,8 @@ export function shopReportHtml(report: ShopReport, lang: Lang) {
   const money = (v: number) => `<bdi>${e(reportMoney(v, lang))}</bdi>`;
   const amount = (v: number) => e(new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v));
   const count = (v: number) => e(new Intl.NumberFormat("en-US").format(v));
+  /** A number counted only per order: "—" with a product or a category */
+  const orAmount = (v: number | null) => (v === null ? "—" : amount(v));
   const change = (now: number, before: number) => {
     const c = reportChange(now, before);
     if (c === null) return "";
@@ -341,8 +421,9 @@ export function shopReportHtml(report: ShopReport, lang: Lang) {
 
   const cards = SHOP_REPORT_MEASURES.map((m) => {
     const c = report.cards[m];
-    const v = m === "orders" ? count : money;
-    return `<div class="card${m === "keeps" || m === "netSales" ? " main" : ""}"><p class="k">${e(t(SHOP_REPORT_DEFINITIONS[m].label))}</p><p class="v">${v(c.now)}</p><p class="b">${e(w("before"))}: ${v(c.before)} ${change(c.now, c.before)}</p></div>`;
+    const v = (n: number | null) => (n === null ? "—" : m === "orders" ? count(n) : money(n));
+    const chg = c.now === null || c.before === null ? "" : change(c.now, c.before);
+    return `<div class="card${m === "keeps" || m === "netSales" ? " main" : ""}"><p class="k">${e(t(SHOP_REPORT_DEFINITIONS[m].label))}</p><p class="v">${v(c.now)}</p><p class="b">${e(w("before"))}: ${v(c.before)} ${chg}</p></div>`;
   }).join("");
 
   const status = table(
@@ -352,7 +433,7 @@ export function shopReportHtml(report: ShopReport, lang: Lang) {
   );
   const methods = table(
     [w("method"), w("orders"), w("amount"), w("collectedCol"), w("owedCol")],
-    report.byMethod.map((m) => [e(t(m.label)), count(m.orders), amount(m.amount), amount(m.collected), amount(m.owed)]),
+    report.byMethod.map((m) => [e(t(m.label)), count(m.orders), amount(m.amount), orAmount(m.collected), orAmount(m.owed)]),
     [1, 2, 3, 4],
   );
   const returnsAndFees = table(
@@ -361,10 +442,10 @@ export function shopReportHtml(report: ShopReport, lang: Lang) {
       [e(w("fullReturns")), count(report.returns.whole), ""],
       [e(w("partReturns")), count(report.returns.partial), ""],
       [e(w("productsRefunded")), "", amount(report.returns.products)],
-      [e(w("feesRefunded")), "", amount(report.returns.deliveryFees)],
-      [e(w("totalRefunded")), "", amount(report.returns.refunded)],
-      [e(w("feesCharged")), "", amount(report.cleany.charged)],
-      [e(w("feesBack")), "", amount(report.cleany.back)],
+      [e(w("feesRefunded")), "", orAmount(report.returns.deliveryFees)],
+      [e(w("totalRefunded")), "", orAmount(report.returns.refunded)],
+      [e(w("feesCharged")), "", orAmount(report.cleany.charged)],
+      [e(w("feesBack")), "", orAmount(report.cleany.back)],
     ],
     [1, 2],
   );
@@ -394,9 +475,47 @@ export function shopReportHtml(report: ShopReport, lang: Lang) {
   );
   const drivers = table(
     [w("driver"), w("deliveries"), w("cash"), w("failed"), w("pickups")],
-    report.drivers.slice(0, 12).map((d) => [e(pickName(lang, d.name, d.nameAr)), count(d.deliveries), amount(d.cash), count(d.failed), count(d.pickups)]),
+    report.drivers.slice(0, 12).map((d) => [e(pickName(lang, d.name, d.nameAr)), count(d.deliveries), orAmount(d.cash), count(d.failed), count(d.pickups)]),
     [1, 2, 3, 4],
   );
+  const employees = table(
+    [w("employee"), w("accepted"), w("rejected"), w("markedReady"), w("givenToDriver"), w("returnsDecided"), w("stockChanges")],
+    report.employees
+      .slice(0, 12)
+      .map((u) => [e(pickName(lang, u.name, u.nameAr)), count(u.accepted), count(u.rejected), count(u.ready), count(u.drivers), count(u.returnsDecided), count(u.stockChanges)]),
+    [1, 2, 3, 4, 5, 6],
+  );
+  const pay = report.payments;
+  const payments = pay
+    ? table(
+        [w("cardPayments"), w("count"), w("amount")],
+        (
+          [
+            ["paidByCard", pay.paid],
+            ["failedPayments", pay.failed],
+            ["notFinished", pay.waiting],
+            ["unpaidOrders", pay.unpaidOrders],
+            ["refundedToCard", pay.refunded],
+            ["refundsWaiting", pay.refundsWaiting],
+          ] as const
+        ).map(([k, v]) => [e(w(k)), count(v.count), amount(v.amount)]),
+        [1, 2],
+      )
+    : "";
+  const cm = report.cardMoney;
+  const cardMoney = cm
+    ? table(
+        [w("cardMoney"), w("count"), w("amount")],
+        [
+          [e(w("cardSales")), count(cm.sales.count), amount(cm.sales.amount)],
+          [e(w("cardReturns")), count(cm.returns.count), amount(cm.returns.amount)],
+          [e(w("payouts")), count(cm.payouts.count), amount(cm.payouts.amount)],
+          [e(w("payableNow")), "", amount(cm.payableNow)],
+          [e(w("comingLater")), cm.nextAt ? `${e(w("nextPayable"))} ${ltr(qatarTime(cm.nextAt).slice(0, 10))}` : "", amount(cm.coming)],
+        ],
+        [1, 2],
+      )
+    : "";
   const low = table(
     [w("product"), ...shopHead, w("stock"), w("lowAt")],
     report.lowStock.slice(0, 12).map((p) => [productCell(p), ...shopCell(p.store), count(p.stock), count(p.lowAt)]),
@@ -405,11 +524,19 @@ export function shopReportHtml(report: ShopReport, lang: Lang) {
   const shops = report.shops
     ? table(
         [w("shop"), w("placedCount"), w("deliveredCount"), w("sales"), w("refundsPaid"), w("cleanyFee")],
-        report.shops.slice(0, 20).map((s) => [e(pickName(lang, s.nameEn, s.nameAr)), count(s.placed), count(s.delivered), amount(s.sales), amount(s.refunds), amount(s.cleanyFees)]),
+        report.shops.slice(0, 20).map((s) => [e(pickName(lang, s.nameEn, s.nameAr)), count(s.placed), count(s.delivered), amount(s.sales), orAmount(s.refunds), orAmount(s.cleanyFees)]),
         [1, 2, 3, 4, 5],
       )
     : "";
-  const definitions = report.definitions.map((d) => `<div><dt>${e(t(d.label))}</dt><dd>${e(t(d.text))}</dd></div>`).join("");
+  const notes: Array<[string, Bilingual]> = [
+    [w("employees"), report.notes.employees],
+    [w("cardPayments"), report.notes.payments],
+    [w("cardMoney"), report.notes.cardMoney],
+    ...(report.byLine ? [[w("perOrder"), report.notes.byLine] as [string, Bilingual]] : []),
+  ];
+  const definitions = [...report.definitions.map((d) => [t(d.label), t(d.text)]), ...notes.map(([k, v]) => [k, t(v)])]
+    .map(([k, v]) => `<div><dt>${e(k)}</dt><dd>${e(v)}</dd></div>`)
+    .join("");
   const dir = lang === "ar" ? "rtl" : "ltr";
 
   return `<!doctype html>
@@ -473,6 +600,7 @@ export function shopReportHtml(report: ShopReport, lang: Lang) {
 </header>
 <p class="filters">${x.filters.map(([k, v]) => `${e(k)}: <b>${e(v)}</b>`).join(" · ")}</p>
 <div class="cards">${cards}</div>
+${report.byLine ? `<p class="note">${e(t(report.notes.byLine))}</p>` : ""}
 <div class="two">
   <section><h2>${e(w("byStatus"))}</h2>${status}</section>
   <section><h2>${e(w("byMethod"))}</h2>${methods}${report.cardNote ? `<p class="note">${e(t(report.cardNote))}</p>` : ""}</section>
@@ -486,6 +614,8 @@ export function shopReportHtml(report: ShopReport, lang: Lang) {
 ${shops ? `<section><h2>${e(w("shops"))}</h2>${shops}${first(20, report.shops?.length ?? 0)}</section>` : ""}
 <section><h2>${e(w("branches"))}</h2>${branches}${first(12, report.branches.length)}</section>
 <section><h2>${e(w("drivers"))}</h2>${drivers}${first(12, report.drivers.length)}</section>
+<section><h2>${e(w("employees"))}</h2>${employees}${first(12, report.employees.length)}</section>
+${payments || cardMoney ? `<div class="two">${payments ? `<section><h2>${e(w("cardPayments"))}</h2>${payments}</section>` : "<div></div>"}${cardMoney ? `<section><h2>${e(w("cardMoney"))}</h2>${cardMoney}</section>` : ""}</div>` : ""}
 <section class="defs"><h2>${e(w("definitions"))}</h2><dl>${definitions}</dl></section>
 </body>
 </html>`;

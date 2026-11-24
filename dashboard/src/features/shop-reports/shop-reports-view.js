@@ -5,6 +5,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { AlertCircle, FileSpreadsheet, FileText } from "lucide-react";
 import { toast } from "sonner";
+import { ROLE_TEXT } from "@cleany/rules/company-roles";
 import { PAYMENT_STATUS_TEXT, REPORT_METHOD_TEXT, REPORT_STATUS_GROUPS, REPORT_STATUS_TEXT } from "@cleany/rules/shop-reports";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
@@ -23,9 +24,11 @@ import { cn } from "@/lib/cn";
 import { saveBlob } from "@/lib/save-file";
 
 // The shop's reports (Cleany Mart, delivery 7, part 3): a period against the one before, filtered by shop, branch,
-// payment method and driver; the numbers (each one's meaning on hover and in the box at the end), orders and sales over
-// time, orders by status, payments, products, categories, branches, drivers, low stock, every order, and for Cleany's
-// team each shop. Downloads: Excel (everything) and PDF (the summary), in the dashboard's language.
+// payment method, driver, product, category and employee; the numbers (each one's meaning on hover and in the box at the
+// end), orders and sales over time, orders by status, payments, card payments and card money, products, categories,
+// branches, drivers, employees, low stock, every order, and for Cleany's team each shop. With a product or a category,
+// the money is its lines and what's only counted per order shows "—". Downloads: Excel (everything) and PDF (the
+// summary), in the dashboard's language.
 // `service`: { report, orders, file } (services/shop-reports.service.js); `company`: a shop's company (its own shops).
 
 const PRESETS = ["today", "yesterday", "thisWeek", "thisMonth", "lastMonth", "last30", "thisYear", "custom"];
@@ -68,11 +71,23 @@ export function ShopReportsView({ service, company = false }) {
   const [branch, setBranch] = useState("");
   const [method, setMethod] = useState("");
   const [driver, setDriver] = useState("");
+  const [product, setProduct] = useState("");
+  const [category, setCategory] = useState("");
+  const [employee, setEmployee] = useState("");
   const [measure, setMeasure] = useState("sales");
   const [products, setProducts] = useState("top");
   const [downloading, setDownloading] = useState(null);
   const range = preset === "custom" ? custom : presetRange(preset);
-  const query = { ...range, store: store || undefined, branch: branch || undefined, method: method || undefined, driver: driver || undefined };
+  const query = {
+    ...range,
+    store: store || undefined,
+    branch: branch || undefined,
+    method: method || undefined,
+    driver: driver || undefined,
+    product: product || undefined,
+    category: category || undefined,
+    employee: employee || undefined,
+  };
   const { data, isPending, isError, error, refetch, isFetching } = useQuery({
     queryKey: ["shop-reports", company ? "company" : "team", query],
     queryFn: () => service.report(query),
@@ -82,6 +97,8 @@ export function ShopReportsView({ service, company = false }) {
   const pick = (b) => (b ? b[locale] || b.en : "");
   const name = (r) => (locale === "ar" ? r.nameAr || r.nameEn || r.name : r.nameEn || r.name || r.nameAr) || "—";
   const money = useMemo(() => (v) => format.number(v, { style: "currency", currency: "QAR", minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 }), [format]);
+  /** A number counted only per order: "—" with a product or a category */
+  const orMoney = (v) => (v === null || v === undefined ? "—" : money(v));
   const day = (d, opts = { day: "numeric", month: "short", year: "numeric" }) => format.dateTime(new Date(`${d}T12:00:00`), opts);
   const options = data?.options;
   const several = Boolean(options && !store && options.stores.length > 1);
@@ -117,6 +134,12 @@ export function ShopReportsView({ service, company = false }) {
     </label>
   );
   const branches = (options?.branches ?? []).filter((b) => !store || b.store === store);
+  const inShop = (x) => (several ? `${name(x)} · ${storeName(x.store)}` : name(x));
+  const productLabel = (x) => {
+    const size = locale === "ar" ? x.sizeAr || x.sizeEn : x.sizeEn;
+    return `${name(x)}${size ? ` ${size}` : ""}${several ? ` · ${storeName(x.store)}` : ""}`;
+  };
+  const roleName = (role) => (ROLE_TEXT[role] ? ROLE_TEXT[role][locale === "ar" ? "ar" : "en"] : role);
   const filters = (
     <Panel className="mb-4 flex flex-wrap items-end gap-3 p-4">
       <label className="flex flex-col gap-1 text-[12.5px] font-medium">
@@ -145,13 +168,35 @@ export function ShopReportsView({ service, company = false }) {
         select(
           t("shop"),
           store,
-          (v) => (setStore(v), setBranch("")),
+          (v) => (setStore(v), setBranch(""), setProduct(""), setCategory("")),
           options.stores.map((s) => ({ value: s.key, label: name(s) })),
           t("allShops"),
         )}
       {branches.length > 0 && select(t("branch"), branch, setBranch, branches.map((b) => ({ value: b.id, label: several ? `${name(b)} · ${storeName(b.store)}` : name(b) })), t("allBranches"))}
       {options && select(t("method"), method, setMethod, options.methods.map((m) => ({ value: m.key, label: pick(m.label) })), t("allMethods"), "w-44")}
       {options && options.drivers.length > 0 && select(t("driver"), driver, setDriver, options.drivers.map((d) => ({ value: d.id, label: name(d) })), t("allDrivers"))}
+      {options &&
+        options.categories.length > 0 &&
+        select(
+          t("category"),
+          category,
+          setCategory,
+          options.categories.filter((c) => !store || c.store === store).map((c) => ({ value: c.id, label: inShop(c) })),
+          t("allCategories"),
+        )}
+      {options &&
+        options.products.length > 0 &&
+        select(
+          t("product"),
+          product,
+          setProduct,
+          options.products.filter((x) => !store || x.store === store).map((x) => ({ value: x.id, label: productLabel(x) })),
+          t("allProducts"),
+          "w-56",
+        )}
+      {options &&
+        options.employees.length > 0 &&
+        select(t("employee"), employee, setEmployee, options.employees.map((u) => ({ value: u.id, label: `${name(u)} · ${roleName(u.role)}` })), t("allEmployees"), "w-56")}
       {data && (
         <p className="text-muted ms-auto text-[12.5px]">
           {t("comparedWith", { from: day(data.period.previous.from), to: day(data.period.previous.to) })}
@@ -221,6 +266,8 @@ export function ShopReportsView({ service, company = false }) {
     </>
   );
   const nothing = <p className="text-muted text-[13px]">{t("nothing")}</p>;
+  // Card payments: once they're on (an online method in use), or when anything happened in the period
+  const showPayments = Boolean(data.payments && (data.byMethod.some((m) => m.key === "online") || Object.values(data.payments).some((v) => v.count > 0)));
 
   return (
     <>
@@ -228,18 +275,28 @@ export function ShopReportsView({ service, company = false }) {
       {filters}
       <div className={cn("flex flex-col gap-4", isFetching && "opacity-70")}>
         <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
-          {Object.keys(cards).map((k) => (
-            <Kpi
-              key={k}
-              label={label(k)}
-              value={k === "orders" ? format.number(cards[k].now) : money(cards[k].now)}
-              now={cards[k].now}
-              before={cards[k].before}
-              invert={INVERT.includes(k) || (company && k === "cleanyFees")}
-              note={note[k]}
-            />
-          ))}
+          {Object.keys(cards).map((k) =>
+            // With a product or a category: a number counted only per order isn't shown
+            cards[k].now === null ? (
+              <Panel key={k} className="px-4 py-3.5">
+                <p className="text-muted text-[12.5px]">{label(k)}</p>
+                <p className="text-muted text-[26px] leading-tight font-semibold">—</p>
+                <p className="text-muted text-[12px]">{t("perOrder")}</p>
+              </Panel>
+            ) : (
+              <Kpi
+                key={k}
+                label={label(k)}
+                value={k === "orders" ? format.number(cards[k].now) : money(cards[k].now)}
+                now={cards[k].now}
+                before={cards[k].before}
+                invert={INVERT.includes(k) || (company && k === "cleanyFees")}
+                note={note[k]}
+              />
+            ),
+          )}
         </div>
+        {data.byLine && <p className="text-muted -mt-1 text-[12.5px]">{pick(data.notes.byLine)}</p>}
 
         <Card
           title={t("overTime", { step: t(`step.${data.period.step}`) })}
@@ -259,9 +316,11 @@ export function ShopReportsView({ service, company = false }) {
           </Card>
           <Card title={t("byMethod")}>
             {data.orders.delivered === 0 ? nothing : <Bars rows={data.byMethod} value={(r) => r.amount} label={(r) => `${pick(r.label)} · ${format.number(r.orders)}`} show={money} />}
-            <p className={cn("mt-3 text-[13px]", cards.owed.now ? "text-ink" : "text-muted")}>
-              {cards.owed.now ? t("owedLine", { count: data.orders.owed, amount: money(cards.owed.now) }) : t("noOwed")}
-            </p>
+            {cards.owed.now !== null && (
+              <p className={cn("mt-3 text-[13px]", cards.owed.now ? "text-ink" : "text-muted")}>
+                {cards.owed.now ? t("owedLine", { count: data.orders.owed, amount: money(cards.owed.now) }) : t("noOwed")}
+              </p>
+            )}
             {data.cardNote && <p className="text-muted mt-1 text-[12.5px]">{pick(data.cardNote)}</p>}
           </Card>
           <Card title={t("returnsAndFees")}>
@@ -270,9 +329,9 @@ export function ShopReportsView({ service, company = false }) {
                 ["fullReturns", format.number(data.returns.whole)],
                 ["partReturns", format.number(data.returns.partial)],
                 ["productsRefunded", money(data.returns.products)],
-                ["feesRefunded", money(data.returns.deliveryFees)],
-                ["feesCharged", money(data.cleany.charged)],
-                ["feesGivenBack", money(data.cleany.back)],
+                ["feesRefunded", orMoney(data.returns.deliveryFees)],
+                ["feesCharged", orMoney(data.cleany.charged)],
+                ["feesGivenBack", orMoney(data.cleany.back)],
               ].map(([k, v]) => (
                 <div key={k} className="flex items-baseline justify-between gap-3">
                   <dt className="text-muted">{t(k)}</dt>
@@ -289,6 +348,65 @@ export function ShopReportsView({ service, company = false }) {
             )}
           </Card>
         </div>
+
+        {(showPayments || data.cardMoney) && (
+          <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+            {showPayments && (
+              <Card title={t("cardPayments")}>
+                <dl className="grid gap-y-2 text-[13px]">
+                  {[
+                    ["paidByCard", data.payments.paid],
+                    ["failedPayments", data.payments.failed, "text-danger"],
+                    ["notFinished", data.payments.waiting],
+                    ["unpaidOrders", data.payments.unpaidOrders],
+                    ["refundedToCard", data.payments.refunded],
+                    ["refundsWaiting", data.payments.refundsWaiting, "text-warning"],
+                  ].map(([k, v, tone]) => (
+                    <div key={k} className="flex items-baseline justify-between gap-3">
+                      <dt className="text-muted">{t(k)}</dt>
+                      <dd className={cn("text-ink font-semibold tabular-nums", v.count > 0 && tone)}>
+                        {format.number(v.count)}
+                        <span className="text-muted ms-2 font-normal">{money(v.amount)}</span>
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+                <p className="text-muted mt-3 text-[12px]">{t("brandsLater")}</p>
+              </Card>
+            )}
+            {data.cardMoney && (
+              <Card title={t("cardMoney")}>
+                <dl className="grid gap-y-2 text-[13px]">
+                  {[
+                    ["cardSales", data.cardMoney.sales],
+                    ["cardReturns", data.cardMoney.returns],
+                    ["payouts", data.cardMoney.payouts],
+                  ].map(([k, v]) => (
+                    <div key={k} className="flex items-baseline justify-between gap-3">
+                      <dt className="text-muted">{t(k)}</dt>
+                      <dd className="text-ink font-semibold tabular-nums">
+                        {money(v.amount)}
+                        <span className="text-muted ms-2 font-normal">{t("times", { count: v.count })}</span>
+                      </dd>
+                    </div>
+                  ))}
+                  <div className="border-line mt-1 flex items-baseline justify-between gap-3 border-t pt-2">
+                    <dt className="text-ink font-medium">{t("payableNow")}</dt>
+                    <dd className="text-ink font-semibold tabular-nums">{money(data.cardMoney.payableNow)}</dd>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-3">
+                    <dt className="text-muted">
+                      {t("comingLater")}
+                      {data.cardMoney.nextAt && <span className="ms-1.5 text-[12px]">· {t("nextOn", { date: day(data.cardMoney.nextAt.slice(0, 10)) })}</span>}
+                    </dt>
+                    <dd className="text-ink font-semibold tabular-nums">{money(data.cardMoney.coming)}</dd>
+                  </div>
+                </dl>
+                <p className="text-muted mt-3 text-[12px]">{t("cardMoneyWhole")}</p>
+              </Card>
+            )}
+          </div>
+        )}
 
         <Card title={t("products")} action={<StatusTabs label={t("products")} value={products} onChange={setProducts} options={["top", "fewest", "returned"].map((v) => ({ value: v, label: t(`p.${v}`) }))} />}>
           {productRows.length === 0 ? (
@@ -348,8 +466,8 @@ export function ShopReportsView({ service, company = false }) {
                     <Td className="text-end tabular-nums">{format.number(s.placed)}</Td>
                     <Td className="text-end tabular-nums">{format.number(s.delivered)}</Td>
                     <Td className="text-end tabular-nums">{money(s.sales)}</Td>
-                    <Td className="text-end tabular-nums">{money(s.refunds)}</Td>
-                    <Td className="text-end tabular-nums">{money(s.cleanyFees)}</Td>
+                    <Td className="text-end tabular-nums">{orMoney(s.refunds)}</Td>
+                    <Td className="text-end tabular-nums">{orMoney(s.cleanyFees)}</Td>
                   </tr>
                 ))}
               </tbody>
@@ -415,9 +533,54 @@ export function ShopReportsView({ service, company = false }) {
                   <tr key={d.id}>
                     <Td>{name(d)}</Td>
                     <Td className="text-end tabular-nums">{format.number(d.deliveries)}</Td>
-                    <Td className="text-end tabular-nums">{money(d.cash)}</Td>
+                    <Td className="text-end tabular-nums">{orMoney(d.cash)}</Td>
                     <Td className={cn("text-end tabular-nums", d.failed && "text-danger")}>{format.number(d.failed)}</Td>
-                    <Td className="text-end tabular-nums">{d.pickups ? `${format.number(d.pickups)} · ${money(d.refunds)}` : "0"}</Td>
+                    <Td className="text-end tabular-nums">{d.pickups ? (d.refunds === null ? format.number(d.pickups) : `${format.number(d.pickups)} · ${money(d.refunds)}`) : "0"}</Td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          )}
+        </Card>
+
+        <Card title={t("employees")}>
+          {data.employees.length === 0 ? (
+            nothing
+          ) : (
+            <Table dense>
+              <thead>
+                <tr>
+                  <Th>{t("employee")}</Th>
+                  <Th className="text-end">{t("accepted")}</Th>
+                  <Th className="text-end">{t("rejected")}</Th>
+                  <Th className="text-end">{t("markedReady")}</Th>
+                  <Th className="text-end">{t("givenToDriver")}</Th>
+                  <Th className="text-end">{t("cashRecorded")}</Th>
+                  <Th className="text-end">{t("returnsDecided")}</Th>
+                  <Th className="text-end">{t("refundsMarked")}</Th>
+                  <Th className="text-end">{t("stockChanges")}</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.employees.map((u) => (
+                  <tr key={u.id}>
+                    <Td>
+                      <button type="button" className="text-ink text-start font-medium hover:underline" onClick={() => setEmployee(u.id)}>
+                        {name(u)}
+                      </button>
+                      <span className="text-muted block text-[11.5px]">{roleName(u.role)}</span>
+                    </Td>
+                    <Td className="text-end tabular-nums">
+                      {format.number(u.accepted)}
+                      {u.minutesToAccept !== null && <span className="text-muted block text-[11.5px]">{t("minutesToAccept", { minutes: u.minutesToAccept })}</span>}
+                    </Td>
+                    <Td className="text-end tabular-nums">{format.number(u.rejected)}</Td>
+                    <Td className="text-end tabular-nums">{format.number(u.ready)}</Td>
+                    <Td className="text-end tabular-nums">{format.number(u.drivers)}</Td>
+                    <Td className="text-end tabular-nums">{format.number(u.collected)}</Td>
+                    <Td className="text-end tabular-nums">{format.number(u.returnsDecided)}</Td>
+                    <Td className="text-end tabular-nums">{format.number(u.refundsMarked)}</Td>
+                    <Td className="text-end tabular-nums">{format.number(u.stockChanges)}</Td>
                   </tr>
                 ))}
               </tbody>
@@ -457,10 +620,16 @@ export function ShopReportsView({ service, company = false }) {
         <Panel className="px-5 py-4">
           <h2 className="text-ink mb-3 text-[15px] font-semibold">{t("definitions")}</h2>
           <dl className="grid gap-x-8 gap-y-3 md:grid-cols-2">
-            {data.definitions.map((d) => (
-              <div key={d.key}>
-                <dt className="text-ink text-[13px] font-semibold">{pick(d.label)}</dt>
-                <dd className="text-muted text-[12.5px] leading-5">{pick(d.text)}</dd>
+            {[
+              ...data.definitions.map((d) => [d.key, pick(d.label), pick(d.text)]),
+              ["employees", t("employees"), pick(data.notes.employees)],
+              ["cardPayments", t("cardPayments"), pick(data.notes.payments)],
+              ["cardMoney", t("cardMoney"), pick(data.notes.cardMoney)],
+              ...(data.byLine ? [["perOrder", t("perOrder"), pick(data.notes.byLine)]] : []),
+            ].map(([k, l, text]) => (
+              <div key={k}>
+                <dt className="text-ink text-[13px] font-semibold">{l}</dt>
+                <dd className="text-muted text-[12.5px] leading-5">{text}</dd>
               </div>
             ))}
           </dl>

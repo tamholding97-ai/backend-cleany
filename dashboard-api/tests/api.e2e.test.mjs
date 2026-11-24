@@ -1122,6 +1122,29 @@ describe("lists: pages, sorting and filters; search in the app", () => {
     expectError(await call("GET", "/api/v1/shop/reports?branch=nope", { token }), 400, "VALIDATION_ERROR");
     expectError(await call("GET", "/api/v1/shop/reports/orders?status=lost", { token }), 400, "VALIDATION_ERROR");
   });
+
+  test("[r2] the shop reports by product or employee (each shop's row too), employees, card payments and card money", async () => {
+    const r2 = (v) => Math.round((v + Number.EPSILON) * 100) / 100;
+    const sidra = data(await call("GET", "/api/v1/shop/reports?from=2026-01-01&to=2026-11-30&store=sidra-mart", { token }));
+    assert.deepEqual([sidra.byLine, typeof sidra.cards.cleanyFees.now, sidra.cardMoney?.companies], [false, "number", 1]);
+    assert.ok(Array.isArray(sidra.employees) && sidra.payments && sidra.options.products.length && sidra.options.employees.length);
+    // Cleany's own shop keeps its card money: none to settle
+    const cleany = data(await call("GET", "/api/v1/shop/reports?from=2026-01-01&to=2026-11-30&store=cleany", { token }));
+    assert.equal(cleany.cardMoney, null);
+    // A product, every shop: its lines; each shop's refunds and fees aren't counted per product
+    const top = sidra.products.top[0];
+    const one = data(await call("GET", `/api/v1/shop/reports?from=2026-01-01&to=2026-11-30&product=${top.id}`, { token }));
+    assert.deepEqual([one.byLine, one.cards.cleanyFees.now, one.payments], [true, null, null]);
+    assert.ok(one.shops.every((s) => s.refunds === null && s.cleanyFees === null));
+    assert.equal(r2(one.cards.grossSales.now - one.cards.discounts.now), top.sales);
+    const who = sidra.employees.find((u) => u.accepted > 0);
+    if (who) {
+      const theirs = data(await call("GET", `/api/v1/shop/reports?from=2026-01-01&to=2026-11-30&store=sidra-mart&employee=${who.id}`, { token }));
+      assert.deepEqual(theirs.employees.map((u) => u.id), [who.id]);
+      assert.ok(theirs.cards.orders.now <= sidra.cards.orders.now);
+    }
+    expectError(await call("GET", "/api/v1/shop/reports?employee=nope", { token }), 400, "VALIDATION_ERROR");
+  });
 });
 
 describe("[d74] the change log: the team's changes to a shop, with its company; a company's page -> Change log; Audit log by who and company", () => {

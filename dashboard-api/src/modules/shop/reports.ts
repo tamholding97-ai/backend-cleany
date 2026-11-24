@@ -16,7 +16,7 @@ import { parseQuery, route } from "@/middleware/route";
 const EVERY_SHOP = { stores: null };
 const viewing = { permission: "reports.view" };
 
-// GET /api/v1/shop/reports?from&to&store&branch&method&driver -> the report (`shops`: each shop, without `store`)
+// GET /api/v1/shop/reports?from&to&store&branch&method&driver&product&category&employee -> the report (`shops`: each shop, without `store`)
 export const reportRoute = route(async ({ req }) => {
   const q = parseQuery(req, shopReportQuery);
   return ok(await buildShopReport(db, q, EVERY_SHOP, { shops: !q.store }));
