@@ -45,7 +45,8 @@ Workflow (EN-AR)".
 | Products | Live straight away; Cleany can hide any product; a "review new products" switch per shop. |
 | Baskets | One shop per basket (already so since C170). |
 | Joining | The partner application that exists today for cleaning companies; a shop is added by Cleany (delivery 6). |
-| Later | A staging server, and the database's own row-level security (set aside on 23 November: it needs the deploy's backup command changed, or a separate database login), in the plan's later deliveries. |
+| A staging server (delivery 8, done; 24 November) | A test copy on the same VPS (the `dev` branch, its own database, folder, ports, PM2 names and staging-* addresses, card payments on the stand-in page, emails and SMS to the logs, noindex): `deploy/hostinger` (`deploy-staging.sh`, `ecosystem.staging.config.cjs`, `nginx.staging.conf`; README: Staging). Set up on the server by you, once. |
+| Later | The database's own row-level security (set aside on 23 November: it needs the deploy's backup command changed, or a separate database login); the real card gateway once it's chosen. |
 
 The section's name, "Cleany Mart", is a text in the dashboard (Customer app → Home & pop-up → texts), not code.
 
@@ -229,7 +230,7 @@ Planned (each with its own migration):
 
 - Set aside (23 November): the database's row-level security (it needs the deploy's backup and restore commands
   changed, or a separate database login for the Companies API).
-- Next: the real card gateway once it's chosen; a staging server.
+- Next: the real card gateway once it's chosen.
 
 ## Order steps (delivery 4, done)
 

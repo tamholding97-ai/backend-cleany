@@ -214,7 +214,111 @@ arrives yet.
 (`048_mart_payouts`). Partners → Wallets → Payouts needs the wallets permissions your team already has (wallets.view to
 see it, wallets.manage to record a payout).
 
+**After Cleany Mart's delivery 8 (the staging server):** nothing changes on the live site; `deploy.sh` only refuses to
+run in a checkout whose settings name the staging database. To have a test server, follow **Staging** below.
+
 Each deploy backs up the database to `~/backups` (kept 14 days) before migrating. To restore one: `pg_restore --clean -d "$DATABASE_URL" ~/backups/<file>.dump`. Copy backups off the server now and then (Hostinger's VPS backups cover the whole disk weekly).
+
+## Staging (the test server)
+
+A second copy of Cleany on the same VPS, for trying a new version before the live site: the `dev` branch, its own
+database (test data), its own pictures and addresses, and Cleany Mart's card payments on the stand-in page (no money
+taken). The live copy is never touched: another folder (`~/cleany-staging`), database (`cleany_staging`), ports (the
+live ones + 10000) and PM2 names (`cleany-staging-*`). `deploy.sh` refuses to run in a checkout whose settings name the
+staging database, and `deploy-staging.sh` refuses any other database.
+
+```
+staging.cleany.qa              ─┐                 ┌─ website         127.0.0.1:13001
+staging-admin.cleany.qa         ├─ nginx (HTTPS) ─┼─ dashboard       127.0.0.1:13000
+staging-api.cleany.qa           │                 ├─ Dashboard API   127.0.0.1:14000 ─┐
+staging-app-api.cleany.qa       │                 ├─ App API         127.0.0.1:14100 ─┼─ PostgreSQL: cleany_staging
+staging-partner-api.cleany.qa  ─┘                 └─ Companies API   127.0.0.1:14200 ─┘  (live service 127.0.0.1:14300)
+```
+
+It needs about 2 GB more memory (fine on KVM 2), and a staging deploy keeps the processor busy for a few minutes while
+it builds: deploy it when the live site is quiet. (It can also go on a small VPS of its own with the same files: run
+`setup-server.sh` there first.)
+
+1. **DNS:** A records `staging`, `staging-admin`, `staging-api`, `staging-app-api` and `staging-partner-api` pointing
+   at the VPS IP.
+2. **The database and the pictures' folder** (once, as root):
+
+   ```bash
+   sudo -u postgres createdb -O cleany cleany_staging
+   mkdir -p /var/www/cleany-staging-media
+   chown cleany:cleany /var/www/cleany-staging-media
+   chmod 755 /var/www/cleany-staging-media
+   ```
+
+3. **The code and its settings** (as the `cleany` user):
+
+   ```bash
+   git clone git@github.com:your-account/cleany.git ~/cleany-staging
+   cd ~/cleany-staging
+   for app in website dashboard dashboard-api mobile-api partner-api realtime; do cp $app/.env.example $app/.env.production; done
+   chmod 600 */.env.production
+   mkdir -p ~/staging-uploads-private
+   ```
+
+   Fill them in as for the live site (section 3), with these values instead:
+
+   | File | Setting | Staging value |
+   | --- | --- | --- |
+   | `dashboard-api`, `mobile-api`, `partner-api`, `realtime` | `DATABASE_URL` | the live one with the database `cleany_staging` (the same user and password) |
+   | `website` | `SITE_URL` | `https://staging.cleany.qa`; `NEXT_PUBLIC_TIKTOK_PIXEL=off`, no `NEXT_PUBLIC_GA_ID` |
+   | `website` | `NEXT_PUBLIC_APP_API_URL`, `NEXT_PUBLIC_COMPANY_API_URL`, `NEXT_PUBLIC_DASHBOARD_URL` | `https://staging-app-api.cleany.qa`, `https://staging-partner-api.cleany.qa`, `https://staging-admin.cleany.qa` (**needed**: empty means the live ones) |
+   | `dashboard` | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_COMPANY_API_URL`, `NEXT_PUBLIC_WEBSITE_URL` | `https://staging-api.cleany.qa`, `https://staging-partner-api.cleany.qa`, `https://staging.cleany.qa` |
+   | the three APIs and `realtime` | `JWT_SECRET`, `TWO_FACTOR_ENCRYPTION_KEY`, `LIVE_SECRET` | **new ones, never the live ones** (a live sign-in must not work here); `LIVE_SECRET` the same in the four files |
+   | `dashboard-api` | `CORS_ORIGINS`, `DASHBOARD_URL` | `https://staging-admin.cleany.qa` |
+   | `mobile-api` | `CORS_ORIGINS`, `DASHBOARD_URL`, `PUBLIC_API_URL` | `https://staging.cleany.qa`, `https://staging-admin.cleany.qa`, `https://staging-app-api.cleany.qa` |
+   | `partner-api` | `CORS_ORIGINS`, `DASHBOARD_URL` | `https://staging-admin.cleany.qa,https://staging.cleany.qa`, `https://staging-admin.cleany.qa` |
+   | the three APIs | `LIVE_URL` | `https://staging-api.cleany.qa`, `https://staging-app-api.cleany.qa`, `https://staging-partner-api.cleany.qa` |
+   | the three APIs | `MEDIA_BASE_URL` | `https://staging-api.cleany.qa/media`; in `dashboard-api` also `STORAGE_DRIVER=local`, `UPLOADS_DIR=/var/www/cleany-staging-media` |
+   | `dashboard-api`, `mobile-api` | `PRIVATE_UPLOADS_DIR` | `/home/cleany/staging-uploads-private` |
+   | the three APIs | `PAYMENTS`, `PAYMENTS_TEST_SERVER` | `test`, `yes`: Cleany Mart's card payments on the stand-in page (Pay, Fail, let the 15 minutes pass) |
+   | the three APIs | `SMTP_*` | empty: emails are written to `pm2 logs` instead of sent, so the test server never emails real people (or a test mailbox) |
+   | `mobile-api` | `SMS_PROVIDER`, `SMS_FIXED_CODE` | empty, `123456`: every phone code is 123456, no SMS sent |
+   | `dashboard-api` | `FIREBASE_SERVICE_ACCOUNT_FILE` | empty: no pushes from the test server |
+   | the three APIs | `API_DOCS` | `on`: Swagger at `/api/docs` on the staging APIs |
+   | `dashboard-api` | `SEED_*` | the test server's own admin accounts and password |
+   | `realtime` | `PORT` | `14300` (PM2 sets it too) |
+
+   `deploy-staging.sh` checks the settings before it does anything: every `DATABASE_URL` must be `cleany_staging`, no
+   file may name a live address (`https://cleany.qa`, `admin.`, `api.`, `app-api.`, `partner-api.`), and the website's
+   three API addresses must be set.
+
+4. **First deploy** (as `cleany`):
+
+   ```bash
+   cd ~/cleany-staging
+   bash deploy/hostinger/deploy-staging.sh dev
+   NODE_ENV=production npm run db:seed        # the SEED_* admins, roles and permissions, Cleany's services and settings
+   NODE_ENV=production npm run db:seed:demo   # optional: demo companies, Sidra Mart, products, customers and orders to try things with
+   pm2 save
+   ```
+
+   The demo data's accounts use the demo passwords in the repository: fine for test data, never on the live site.
+
+5. **nginx and HTTPS** (as root):
+
+   ```bash
+   cp /home/cleany/cleany-staging/deploy/hostinger/nginx.staging.conf /etc/nginx/sites-available/cleany-staging
+   ln -s /etc/nginx/sites-available/cleany-staging /etc/nginx/sites-enabled/
+   nginx -t && systemctl reload nginx
+   certbot --nginx -d staging.cleany.qa -d staging-admin.cleany.qa -d staging-api.cleany.qa -d staging-app-api.cleany.qa -d staging-partner-api.cleany.qa
+   ```
+
+   Every staging answer carries `X-Robots-Tag: noindex`, so search engines leave it out.
+
+6. **Check:** `https://staging-api.cleany.qa/api/v1/health`, `https://staging-app-api.cleany.qa/api/v1/app/version`
+   and `https://staging-partner-api.cleany.qa/api/v1/health` answer JSON; `pm2 status` shows the `cleany-staging-*`
+   apps online next to the live ones. The app testers' builds use `https://staging-app-api.cleany.qa` (the customer
+   app) and `https://staging-partner-api.cleany.qa` (the Team app).
+
+**Updating staging:** `cd ~/cleany-staging && bash deploy/hostinger/deploy-staging.sh` (the `dev` branch; or name
+another branch). **Starting its data again:** `pm2 stop /cleany-staging-/`, then as root
+`sudo -u postgres dropdb cleany_staging && sudo -u postgres createdb -O cleany cleany_staging`, then the first deploy's
+commands again. **Taking it down:** `pm2 delete /cleany-staging-/ && pm2 save`, and remove the nginx file's link.
 
 ## Database load
 

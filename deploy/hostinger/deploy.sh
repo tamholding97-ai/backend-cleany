@@ -18,6 +18,12 @@ for app in "${APPS[@]}"; do
   [ ! -f "$app/.env.local" ] || { echo "Remove $app/.env.local: the server uses .env.production only"; exit 1; }
 done
 
+# Never the staging copy: its settings name the staging database (it has deploy-staging.sh)
+if grep -Eqs '^DATABASE_URL=.*/cleany_staging([?"]|$)' dashboard-api/.env.production mobile-api/.env.production partner-api/.env.production; then
+  echo "This checkout's settings name the staging database: use deploy/hostinger/deploy-staging.sh"
+  exit 1
+fi
+
 # The live service (Cleany Mart step 4) runs once it has its settings; without them the apps ask every few seconds
 if [ -f realtime/package.json ] && [ ! -f realtime/.env.production ]; then
   echo "Note: realtime/.env.production is missing, so the live service won't start (see deploy/hostinger/README.md)"
