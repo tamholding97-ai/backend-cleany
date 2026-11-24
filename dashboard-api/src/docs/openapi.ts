@@ -827,10 +827,12 @@ const ROUTES: RouteDoc[] = [
     summary: "Add one of the company's documents (Cleany Mart step 6: for a company Cleany added itself, or ones sent another way)",
     description:
       "`kind`: cr · trade (the municipality's trade licence) · profile · license · other; `file`: a PDF, JPG, PNG or WebP up to 10 MB. One CR certificate, trade licence and company profile each (a new one replaces it); 12 at most. A private file: open it with GET /api/v1/files/{id}. The timeline gets document_added. Delivery 7: `expiresOn` (YYYY-MM-DD, from 2000), the last valid day, is needed for the CR certificate and the trade licence (the reminders and Partners -> Documents follow it).",
-    form: ["kind", "file", "expiresOn"],
-    example: { id: "…", kind: "trade", name: "Trade-licence.pdf", mimeType: "application/pdf", sizeBytes: 182345, uploadedBy: "Cleany Admin", createdAt: "…", expiresOn: "2027-06-30" },
+    form: ["kind", "file", "expiresOn", "number"],
+    example: { id: "…", kind: "trade", name: "Trade-licence.pdf", mimeType: "application/pdf", sizeBytes: 182345, uploadedBy: "Cleany Admin", createdAt: "…", expiresOn: "2027-06-30", number: "TL-2025-48812" },
     errors: [
       ["EXPIRY_REQUIRED", "A CR certificate or trade licence without expiresOn"],
+      ["NUMBER_INVALID", "number (after delivery 8, the trade licence's): up to 40 letters, digits, spaces and - / ."],
+      ["NUMBER_NOT_TAKEN", "A number for another kind (the CR certificate's is the company's CR number)"],
       ["EXPIRY_INVALID", "expiresOn isn't a date (YYYY-MM-DD)"],
       ["EXPIRY_PAST", "Before 2000"],
       ["EXPIRY_TOO_FAR", "More than 10 years away"],
@@ -860,7 +862,7 @@ const ROUTES: RouteDoc[] = [
     query: ["tab", "kind", "q", "page", "pageSize"],
     description:
       "`tab`: review (the renewals the companies sent, the oldest first; the default) · expiring (the last valid day within 30 days, today included; the soonest first) · expired (the day has passed) · missing (in force, no date yet). `kind`: cr · trade. `q`: the company's name, legal name, CR number or ref. The companies that can sign in (from the approval on). " +
-      "Each item: the file (open it with GET /api/v1/files/{id}), `expiresOn`, `expiry` (missing · expired · expiring · valid), `daysLeft` (0: the last day), its company; a renewal's `current`: the one in force with its date. Review a renewal with POST /companies/{id}/documents/{docId}/review; set a date with PUT /companies/{id}/documents/{docId}/expiry. An expired document changes nothing by itself: the team decides (suspend the company: POST /companies/{id}/suspend). `counts`: each tab's.",
+      "Each item: the file (open it with GET /api/v1/files/{id}), `expiresOn`, `expiry` (missing · expired · expiring · valid), `daysLeft` (0: the last day), its company; a renewal's `current`: the one in force with its date. After delivery 8, `number`: the trade licence's number (null: not given; the CR certificate: always null), and `q` finds it too. Review a renewal with POST /companies/{id}/documents/{docId}/review; set a date with PUT /companies/{id}/documents/{docId}/expiry. An expired document changes nothing by itself: the team decides (suspend the company: POST /companies/{id}/suspend). `counts`: each tab's.",
     example: {
       items: [
         {
@@ -874,6 +876,7 @@ const ROUTES: RouteDoc[] = [
           expiresOn: "2027-12-15",
           expiry: "valid",
           daysLeft: 387,
+          number: null,
           company: { id: "…", ref: "CP-2026-0001", nameEn: "Sidra Cleaning", nameAr: "سدرة للتنظيف", partnerStatus: "active", accountStatus: "active" },
           current: { id: "…", expiresOn: "2026-12-15", expiry: "expiring", daysLeft: 22 },
         },
@@ -891,9 +894,9 @@ const ROUTES: RouteDoc[] = [
     tag: "Partners",
     access: "applications.manage, companies.manage or shop.add",
     summary: "Approve or reject a renewal the company sent (its CR certificate or trade licence): approved, it becomes the one in force with its date",
-    body: { decision: "approve", expiresOn: "2027-12-15" },
+    body: { decision: "approve", expiresOn: "2027-12-15", number: "TL-2025-48812" },
     description:
-      "`decision`: approve · reject. `note`: why, for the company (needed to reject). `expiresOn` (approve): the date as the document shows it, when the company's was wrong. The company is told (`document_renewed` / `document_rejected` with the note: its bell and an email); the timeline gets document_renewed / document_renewal_rejected. Rejected, the one in force stays and the company sends it again. Answers the company's `expiring` entries (as GET /companies/{id}).",
+      "`decision`: approve · reject. `note`: why, for the company (needed to reject). `expiresOn` (approve): the date as the document shows it, when the company's was wrong. `number` (approve, a trade licence; after delivery 8): its number as the licence shows it, when the company's was wrong or missing (none: the one sent stays). The company is told (`document_renewed` / `document_rejected` with the note: its bell and an email); the timeline gets document_renewed / document_renewal_rejected. Rejected, the one in force stays and the company sends it again. Answers the company's `expiring` entries (as GET /companies/{id}).",
     example: {
       companyId: "…",
       expiring: [
@@ -907,6 +910,8 @@ const ROUTES: RouteDoc[] = [
       ["EXPIRY_INVALID", "expiresOn isn't a date (YYYY-MM-DD)"],
       ["EXPIRY_PAST", "Before 2000"],
       ["EXPIRY_TOO_FAR", "More than 10 years away"],
+      ["NUMBER_INVALID", "number: up to 40 letters, digits, spaces and - / ."],
+      ["NUMBER_NOT_TAKEN", "A number for a CR certificate"],
     ],
   },
   {
@@ -923,6 +928,22 @@ const ROUTES: RouteDoc[] = [
       ["EXPIRY_INVALID", "Not a date (YYYY-MM-DD)"],
       ["EXPIRY_PAST", "Before 2000"],
       ["EXPIRY_TOO_FAR", "More than 10 years away"],
+    ],
+  },
+  {
+    method: "put",
+    path: "/api/v1/companies/{id}/documents/{docId}/number",
+    tag: "Partners",
+    access: "applications.manage, companies.manage or shop.add",
+    summary: "Add or correct the number of the company's trade licence in force (after delivery 8; null: not known)",
+    body: { number: "TL-2025-48812" },
+    description: "As the licence shows it: up to 40 letters, digits, spaces and - / .; the company sees it with its documents. The timeline gets document_number_set, the audit log company.document_number.",
+    example: { id: "…", kind: "trade", number: "TL-2025-48812" },
+    errors: [
+      ["DOCUMENT_NOT_FOUND", "Not this company's CR certificate or trade licence in force"],
+      ["NUMBER_NOT_TAKEN", "The CR certificate: its number is the company's CR number"],
+      ["NUMBER_REQUIRED", "An empty number (send null to remove it)"],
+      ["NUMBER_INVALID", "Up to 40 letters, digits, spaces and - / ."],
     ],
   },
   {

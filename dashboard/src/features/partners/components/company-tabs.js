@@ -25,8 +25,8 @@ import {
   useTimeline,
   useTransfers,
 } from "../hooks/use-partners";
-import { DocumentDateDialog, DOCUMENT_MANAGE, ReviewDialog } from "./partner-documents-view";
-import { EXPIRING_KINDS, ExpiryBadge, useDay } from "./document-expiry";
+import { DocumentDateDialog, DOCUMENT_MANAGE, DocumentNumberDialog, ReviewDialog } from "./partner-documents-view";
+import { EXPIRING_KINDS, ExpiryBadge, LicenceNumber, useDay } from "./document-expiry";
 import {
   AgreementPdfButton,
   AgreementReader,
@@ -239,6 +239,7 @@ export function DocumentsTab({ detail }) {
   // Delivery 7: the CR certificate's and the trade licence's dates, and the renewals the company sends
   const dates = DOCUMENT_MANAGE.some((p) => can(p));
   const [dating, setDating] = useState(null);
+  const [numbering, setNumbering] = useState(null);
   const id = detail.company.id;
   return (
     <Section title={t("documentsTitle")} actions={manage && <AddDocument companyId={id} />}>
@@ -250,10 +251,17 @@ export function DocumentsTab({ detail }) {
         empty={<p className="text-muted text-sm">{t("noDocuments")}</p>}
         extra={(f) => (
           <>
+            {/* After delivery 8: the trade licence's number */}
+            {f.kind === "trade" && <LicenceNumber number={f.number} className="text-muted me-1 text-[12.5px]" />}
             {EXPIRING_KINDS.includes(f.kind) && <ExpiryBadge doc={f} className="me-1" />}
             {dates && EXPIRING_KINDS.includes(f.kind) && (
               <Button variant="ghost" size="sm" onClick={() => setDating(f)}>
                 {f.expiresOn ? t("changeDate") : t("addDate")}
+              </Button>
+            )}
+            {dates && f.kind === "trade" && (
+              <Button variant="ghost" size="sm" onClick={() => setNumbering(f)}>
+                {f.number ? t("changeNumber") : t("addNumber")}
               </Button>
             )}
             {manage && (
@@ -286,6 +294,7 @@ export function DocumentsTab({ detail }) {
         )}
       />
       {dating && <DocumentDateDialog companyId={id} doc={dating} kindLabel={kit("docKinds", dating.kind)} onClose={() => setDating(null)} />}
+      {numbering && <DocumentNumberDialog companyId={id} doc={numbering} kindLabel={kit("docKinds", numbering.kind)} onClose={() => setNumbering(null)} />}
       {confirmDialog}
     </Section>
   );
@@ -319,7 +328,7 @@ function Renewals({ detail, canReview }) {
               <Button
                 size="sm"
                 onClick={() =>
-                  setReviewing({ id: r.id, kind: e.kind, name: r.name, mimeType: r.mimeType, createdAt: r.createdAt, expiresOn: r.expiresOn, company: detail.company, current: e.current })
+                  setReviewing({ id: r.id, kind: e.kind, name: r.name, mimeType: r.mimeType, createdAt: r.createdAt, expiresOn: r.expiresOn, number: r.number, company: detail.company, current: e.current })
                 }
               >
                 {t("reviewRenewal")}
@@ -341,6 +350,8 @@ function AddDocument({ companyId }) {
   const add = useAddDocument();
   const [kind, setKind] = useState("cr");
   const [expiresOn, setExpiresOn] = useState("");
+  // After delivery 8: the trade licence's number (optional)
+  const [number, setNumber] = useState("");
   const kinds = ["cr", "trade", "profile", "license", "other"];
   const dated = EXPIRING_KINDS.includes(kind);
   const ready = !dated || /^\d{4}-\d{2}-\d{2}$/.test(expiresOn);
@@ -371,6 +382,19 @@ function AddDocument({ companyId }) {
           onChange={(e) => setExpiresOn(e.target.value)}
         />
       )}
+      {kind === "trade" && (
+        <input
+          type="text"
+          aria-label={t("documentNumber")}
+          placeholder={t("documentNumber")}
+          maxLength={40}
+          dir="ltr"
+          autoComplete="off"
+          className={cn(controlClass, "h-8 w-44 py-0 text-[13px]")}
+          value={number}
+          onChange={(e) => setNumber(e.target.value)}
+        />
+      )}
       <label
         title={ready ? undefined : t("documentExpiresFirst")}
         className={cn(
@@ -389,9 +413,9 @@ function AddDocument({ companyId }) {
             e.target.value = "";
             if (!file) return;
             add.mutate(
-              { id: companyId, kind, file, ...(dated ? { expiresOn } : {}) },
+              { id: companyId, kind, file, ...(dated ? { expiresOn } : {}), ...(kind === "trade" && number.trim() ? { number: number.trim() } : {}) },
               {
-                onSuccess: () => (toast.success(t("documentAdded")), setExpiresOn("")),
+                onSuccess: () => (toast.success(t("documentAdded")), setExpiresOn(""), setNumber("")),
                 onError: (err) => toast.error(errorMessage(err)),
               },
             );

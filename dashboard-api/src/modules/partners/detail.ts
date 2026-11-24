@@ -17,7 +17,7 @@ import { activationChecklist, isVisible } from "@cleany/rules/statuses";
 import { documentExpires } from "@cleany/rules/documents";
 import { agreementParts } from "@cleany/server/agreement-parts";
 import { cardSettlement } from "@cleany/server/settlement";
-import { documentDates, expiringDocuments, expiryOf, todayInQatar } from "@cleany/server/documents";
+import { documentDates, documentNumbers, expiringDocuments, expiryOf, todayInQatar } from "@cleany/server/documents";
 import { db, queryOne, queryRows, type Queryable } from "@/lib/db";
 import { mediaUrl } from "@/lib/storage";
 import { areaNames, categoryNames, loadCompany, type CompanyRow } from "./common";
@@ -227,10 +227,16 @@ export async function loadDetail(companyId: string) {
   };
   // Delivery 7: the CR certificate's and the trade licence's dates, and their renewals
   const today = todayInQatar();
-  const [dates, expiring] = await Promise.all([documentDates(db, docs.map((d) => d.id)), expiringDocuments(db, c.id, today)]);
+  const [dates, numbers, expiring] = await Promise.all([documentDates(db, docs.map((d) => d.id)), documentNumbers(db, docs.map((d) => d.id)), expiringDocuments(db, c.id, today)]);
   const documents = docs.map((d) => {
     const kind = documentKind(d.purpose);
-    return { ...presentFile(d), kind, ...(documentExpires(kind) ? expiryOf(dates.get(d.id) ?? null, today) : { expiresOn: null, expiry: null, daysLeft: null }) };
+    return {
+      ...presentFile(d),
+      kind,
+      ...(documentExpires(kind) ? expiryOf(dates.get(d.id) ?? null, today) : { expiresOn: null, expiry: null, daysLeft: null }),
+      // After delivery 8: the trade licence's number (null: not given, or another kind)
+      number: numbers.get(d.id) ?? null,
+    };
   });
 
   // The agreement in progress, else the one in force

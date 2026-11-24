@@ -1,6 +1,8 @@
 import {
   daysLeft,
+  documentHasNumber,
   EXPIRING_DOCUMENTS,
+  LICENCE_NUMBER,
   expiryProblem,
   expiryState,
   LICENCE_BLOCK_CODE,
@@ -33,6 +35,7 @@ interface DocFileRow {
   created_at: Date;
   file_status: "active" | "removed";
   expires_on: string | null;
+  licence_no: string | null;
   status: DocumentStatus | null;
   review_note: string | null;
   reviewed_at: Date | null;
@@ -45,17 +48,19 @@ export const expiryOf = (expiresOn: string | null, today: string) => ({ expiresO
 
 export interface ExpiringEntry {
   kind: ExpiringDocument;
-  /** The document in force (none: never sent) */
-  current: (ReturnType<typeof fileOf> & ReturnType<typeof expiryOf>) | null;
+  /** The document in force (none: never sent); `number`: the trade licence's (null: not given; the CR certificate: always) */
+  current: (ReturnType<typeof fileOf> & ReturnType<typeof expiryOf> & { number: string | null }) | null;
   /** The renewal sent: waiting for Cleany's team, or turned down (with why) since the one in force */
-  renewal: (ReturnType<typeof fileOf> & { expiresOn: string; status: "pending" | "rejected"; note: string | null; reviewedAt: string | null; open: boolean }) | null;
+  renewal:
+    | (ReturnType<typeof fileOf> & { expiresOn: string; number: string | null; status: "pending" | "rejected"; note: string | null; reviewedAt: string | null; open: boolean })
+    | null;
 }
 
 /** A company's CR certificate and trade licence: the one in force and the renewal sent, by kind */
 export async function expiringDocuments(q: Queryable, companyId: string, today = todayInQatar()): Promise<ExpiringEntry[]> {
   const { rows } = await q.query<DocFileRow>(
     `SELECT a.id, a.purpose, a.original_name, a.mime_type, a.size_bytes, a.created_at, a.status AS file_status,
-            to_char(d.expires_on, 'YYYY-MM-DD') AS expires_on, d.status, d.review_note, d.reviewed_at
+            to_char(d.expires_on, 'YYYY-MM-DD') AS expires_on, d.licence_no, d.status, d.review_note, d.reviewed_at
        FROM attachments a LEFT JOIN company_documents d ON d.attachment_id = a.id
       WHERE a.owner_type = 'company' AND a.owner_id = $1 AND a.purpose = ANY($2::text[])
         AND (a.status = 'active' OR d.status = 'rejected')
@@ -71,11 +76,12 @@ export async function expiringDocuments(q: Queryable, companyId: string, today =
       null;
     return {
       kind,
-      current: current ? { ...fileOf(current), ...expiryOf(current.expires_on, today) } : null,
+      current: current ? { ...fileOf(current), ...expiryOf(current.expires_on, today), number: current.licence_no } : null,
       renewal: renewal
         ? {
             ...fileOf(renewal),
             expiresOn: renewal.expires_on!,
+            number: renewal.licence_no,
             status: renewal.status as "pending" | "rejected",
             note: renewal.review_note || null,
             reviewedAt: renewal.reviewed_at?.toISOString() ?? null,
@@ -96,11 +102,21 @@ export async function documentDates(q: Queryable, ids: string[]) {
   return new Map(rows.map((r) => [r.attachment_id, r.expires_on]));
 }
 
+/** After delivery 8: the trade licences' numbers, by file: { [attachmentId]: number } (none: not given) */
+export async function documentNumbers(q: Queryable, ids: string[]) {
+  if (!ids.length) return new Map<string, string>();
+  const { rows } = await q.query<{ attachment_id: string; licence_no: string }>(
+    `SELECT attachment_id, licence_no FROM company_documents WHERE attachment_id = ANY($1::uuid[]) AND licence_no IS NOT NULL`,
+    [ids],
+  );
+  return new Map(rows.map((r) => [r.attachment_id, r.licence_no]));
+}
+
 /** The CR certificate or trade licence in force, by its file (DOCUMENT_NOT_FOUND) */
 export async function documentInForce(q: Queryable, companyId: string, attachmentId: string) {
   const { rows } = /^[0-9a-f-]{36}$/i.test(attachmentId)
-    ? await q.query<{ id: string; purpose: string; original_name: string; expires_on: string | null }>(
-        `SELECT a.id, a.purpose, a.original_name, to_char(d.expires_on, 'YYYY-MM-DD') AS expires_on
+    ? await q.query<{ id: string; purpose: string; original_name: string; expires_on: string | null; licence_no: string | null }>(
+        `SELECT a.id, a.purpose, a.original_name, to_char(d.expires_on, 'YYYY-MM-DD') AS expires_on, d.licence_no
            FROM attachments a LEFT JOIN company_documents d ON d.attachment_id = a.id
           WHERE a.id = $1 AND a.owner_type = 'company' AND a.owner_id = $2 AND a.status = 'active' AND a.purpose = ANY($3::text[])
           FOR UPDATE OF a`,
@@ -119,6 +135,31 @@ export async function setDocumentDate(q: Queryable, companyId: string, attachmen
      ON CONFLICT (attachment_id) DO UPDATE SET expires_on = EXCLUDED.expires_on, updated_at = now()`,
     [attachmentId, companyId, kind, expiresOn],
   );
+}
+
+/** After delivery 8: records the trade licence's number (a file of the company's: in force, or a renewal), or clears it */
+export async function setLicenceNumber(q: Queryable, companyId: string, attachmentId: string, number: string | null) {
+  await q.query(
+    `INSERT INTO company_documents (attachment_id, company_id, kind, licence_no, status) VALUES ($1, $2, 'trade', $3, 'approved')
+     ON CONFLICT (attachment_id) DO UPDATE SET licence_no = EXCLUDED.licence_no, updated_at = now()`,
+    [attachmentId, companyId, number],
+  );
+}
+
+/**
+ * After delivery 8: the trade licence's number a request sends, trimmed (spaces in a row made one): null when it's not
+ * given and may be left out · NUMBER_REQUIRED · NUMBER_INVALID (up to 40 letters, digits, spaces and - / .) ·
+ * NUMBER_NOT_TAKEN (only a trade licence has one)
+ */
+export function checkLicenceNumber(raw: unknown, kind: string, required = false) {
+  const number = (typeof raw === "string" ? raw : raw == null ? "" : String(raw)).trim().replace(/\s+/g, " ");
+  if (!number) {
+    if (required) throw new AppError("NUMBER_REQUIRED", "Enter the trade licence's number");
+    return null;
+  }
+  if (!documentHasNumber(kind)) throw new AppError("NUMBER_NOT_TAKEN", "Only the trade licence has a number here (the CR number is the company's)");
+  if (!LICENCE_NUMBER.test(number)) throw new AppError("NUMBER_INVALID", "The licence number: up to 40 letters, digits, spaces and - / .");
+  return number;
 }
 
 // ---------------------------------------------------------------- drivers

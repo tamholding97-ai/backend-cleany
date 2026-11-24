@@ -547,8 +547,12 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
    (migration 052). **Part 7 done (24 November):** extra preparation time for large orders: each branch can set it
    next to its preparation time (from so many items, so many more minutes); a delivery now's arrival time adds it when
    the basket reaches it (cart, checkout, the order keeps it) and tells the customer why; windows don't change
-   (migration 053). Next: the trade licence's number, a driver's photo and more photos on a shop's profile; then the handover (user guides, Mart test data for staging, the
-   test report, a daily database backup, the workflow PDF).
+   (migration 053). **Part 8 done (24 November):** the trade licence's number, kept with the licence like its date and
+   optional: the company gives it with the renewed licence (or adds it once to the one in force), Cleany's team adds
+   or corrects it (the company page, Partners → Documents, Add shop with a new company); it shows wherever the licence
+   shows, Partners → Documents finds a company by it, and each change is on the company's timeline and in the audit
+   log (migration 054). Next: a driver's photo and more photos on a shop's profile; then the handover (user guides,
+   Mart test data for staging, the test report, a daily database backup, the workflow PDF).
 
 ## Connections to choose (each has a stand-in until then)
 

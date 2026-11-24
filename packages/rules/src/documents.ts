@@ -20,6 +20,13 @@ export const EXPIRING_DOCUMENTS = ["cr", "trade"] as const;
 export type ExpiringDocument = (typeof EXPIRING_DOCUMENTS)[number];
 export const documentExpires = (kind: string): kind is ExpiringDocument => (EXPIRING_DOCUMENTS as readonly string[]).includes(kind);
 
+/**
+ * After delivery 8: the trade licence's number, kept with its file like its date (optional). The CR certificate's
+ * number is the company's CR number. Up to 40 letters, digits, spaces and - / . as the licence shows it.
+ */
+export const documentHasNumber = (kind: string) => kind === "trade";
+export const LICENCE_NUMBER = /^[\p{L}\p{N}][\p{L}\p{N} ./-]{0,39}$/u;
+
 /** A renewal's file (attachments.purpose), kept apart from the document in force (doc_cr, doc_trade) until it's approved */
 export const renewalPurpose = (kind: ExpiringDocument) => `renew_${kind}`;
 export const RENEWAL_PURPOSES = EXPIRING_DOCUMENTS.map(renewalPurpose);

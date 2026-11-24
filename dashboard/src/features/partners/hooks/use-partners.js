@@ -82,6 +82,8 @@ function useDocumentDate(mutationFn) {
 }
 export const useReviewDocument = () => useDocumentDate(partnersService.reviewDocument);
 export const useSetDocumentDate = () => useDocumentDate(partnersService.setDocumentDate);
+/** After delivery 8: the trade licence's number ({ companyId, docId, number | null }) */
+export const useSetLicenceNumber = () => useDocumentDate(partnersService.setLicenceNumber);
 
 /** Add company: the new company's page comes back, and the lists show it */
 export function useAddCompany() {

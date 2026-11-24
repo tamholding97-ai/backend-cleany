@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
-import { AlertCircle, CalendarClock, FileCheck2, Search } from "lucide-react";
+import { AlertCircle, CalendarClock, FileCheck2, Hash, Search } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
@@ -20,9 +20,9 @@ import { useErrorMessage } from "@/hooks/use-error-message";
 import { Link } from "@/i18n/navigation";
 import { cn } from "@/lib/cn";
 import { partnersService } from "@/services/partners.service";
-import { usePartnerDocuments, useReviewDocument, useSetDocumentDate } from "../hooks/use-partners";
+import { usePartnerDocuments, useReviewDocument, useSetDocumentDate, useSetLicenceNumber } from "../hooks/use-partners";
 import { FilePreviewDialog, pickName, useKitLabel } from "../partners-ui";
-import { ExpiryBadge, ExpiryDialog, useDay } from "./document-expiry";
+import { ExpiryBadge, ExpiryDialog, LICENCE_NUMBER_RE, LicenceNumber, LicenceNumberDialog, useDay } from "./document-expiry";
 
 // Partners -> Documents (delivery 7, part 2): the partner companies' CR certificates and trade licences. Renewals to
 // review (the company sent the renewed one: approved, it becomes the one in force; rejected, the company reads why),
@@ -52,6 +52,7 @@ export function PartnerDocumentsView() {
   const [file, setFile] = useState(null);
   const [reviewing, setReviewing] = useState(null);
   const [dating, setDating] = useState(null);
+  const [numbering, setNumbering] = useState(null);
   // The search applies a moment after typing stops
   useEffect(() => {
     const id = setTimeout(() => (setQ(search.trim()), setPage(1)), 350);
@@ -123,6 +124,8 @@ export function PartnerDocumentsView() {
                       <button type="button" className="text-muted max-w-56 truncate text-start text-[12px] hover:underline" dir="auto" onClick={() => setFile({ ...r, kindLabel: kit("docKinds", r.kind) })}>
                         {r.name}
                       </button>
+                      {/* After delivery 8: the trade licence's number */}
+                      {r.kind === "trade" && <LicenceNumber number={r.number} className="text-muted block text-[12px]" />}
                       {tab === "review" && <p className="text-muted text-[12px]">{t("sentOn", { date: format.dateTime(new Date(r.createdAt), { dateStyle: "medium" }) })}</p>}
                     </Td>
                     <Td>
@@ -144,10 +147,18 @@ export function PartnerDocumentsView() {
                               {t("review")}
                             </Button>
                           ) : (
-                            <Button variant="secondary" size="sm" onClick={() => setDating(r)}>
-                              <CalendarClock className="size-4" aria-hidden />
-                              {r.expiresOn ? t("changeDate") : t("addDate")}
-                            </Button>
+                            <>
+                              <Button variant="secondary" size="sm" onClick={() => setDating(r)}>
+                                <CalendarClock className="size-4" aria-hidden />
+                                {r.expiresOn ? t("changeDate") : t("addDate")}
+                              </Button>
+                              {r.kind === "trade" && (
+                                <Button variant="secondary" size="sm" onClick={() => setNumbering(r)}>
+                                  <Hash className="size-4" aria-hidden />
+                                  {r.number ? t("changeNumber") : t("addNumber")}
+                                </Button>
+                              )}
+                            </>
                           ))}
                       </div>
                     </Td>
@@ -162,7 +173,30 @@ export function PartnerDocumentsView() {
       {file && <FilePreviewDialog file={file} load={partnersService.file} onClose={() => setFile(null)} />}
       {reviewing && <ReviewDialog item={reviewing} onClose={() => setReviewing(null)} />}
       {dating && <DocumentDateDialog companyId={dating.company.id} doc={dating} kindLabel={kit("docKinds", dating.kind)} onClose={() => setDating(null)} />}
+      {numbering && <DocumentNumberDialog companyId={numbering.company.id} doc={numbering} kindLabel={kit("docKinds", numbering.kind)} onClose={() => setNumbering(null)} />}
     </>
+  );
+}
+
+/** After delivery 8: a trade licence's number, added or corrected by the team (or removed: not known) */
+export function DocumentNumberDialog({ companyId, doc, kindLabel, onClose }) {
+  const t = useTranslations("partners.documents");
+  const errorMessage = useErrorMessage();
+  const setNumber = useSetLicenceNumber();
+  return (
+    <LicenceNumberDialog
+      title={doc.number ? t("changeNumberTitle", { kind: kindLabel }) : t("addNumberTitle", { kind: kindLabel })}
+      description={t("numberText")}
+      initial={doc.number ?? ""}
+      clearable
+      errorMessage={errorMessage}
+      onClose={onClose}
+      onSave={async (number) => {
+        await setNumber.mutateAsync({ companyId, docId: doc.id, number });
+        toast.success(number ? t("numberSaved") : t("numberCleared"));
+        onClose();
+      }}
+    />
   );
 }
 
@@ -192,7 +226,8 @@ export function DocumentDateDialog({ companyId, doc, kindLabel, onClose }) {
 /**
  * A renewal to review: the file the company sent and its date (correct it as the document shows it), the one in force.
  * Approve: it becomes the one in force. Reject: the company reads why and sends it again. `item`: { id, kind, name,
- * mimeType, createdAt, expiresOn, company: { id, nameEn, nameAr }, current }
+ * mimeType, createdAt, expiresOn, number, company: { id, nameEn, nameAr }, current }. After delivery 8, a trade
+ * licence's number too (correct it, or add it).
  */
 export function ReviewDialog({ item, onClose }) {
   const t = useTranslations("partners.documents");
@@ -204,6 +239,7 @@ export function ReviewDialog({ item, onClose }) {
   const errorMessage = useErrorMessage();
   const review = useReviewDocument();
   const [expiresOn, setExpiresOn] = useState(item.expiresOn ?? "");
+  const [number, setNumber] = useState(item.number ?? "");
   const [note, setNote] = useState("");
   const [errors, setErrors] = useState({});
   const [file, setFile] = useState(null);
@@ -211,15 +247,23 @@ export function ReviewDialog({ item, onClose }) {
   const decide = (decision) => {
     if (decision === "reject" && !note.trim()) return setErrors({ note: t("noteRequired") });
     if (decision === "approve" && !/^\d{4}-\d{2}-\d{2}$/.test(expiresOn)) return setErrors({ expiresOn: t("dateRequired") });
+    const no = number.trim().replace(/\s+/g, " ");
+    if (decision === "approve" && item.kind === "trade" && no && !LICENCE_NUMBER_RE.test(no)) return setErrors({ number: t("numberInvalid") });
     setErrors({});
+    const changes = decision === "reject" ? { note: note.trim() } : { ...(expiresOn !== item.expiresOn ? { expiresOn } : {}), ...(item.kind === "trade" && no && no !== (item.number ?? "") ? { number: no } : {}) };
     review.mutate(
-      { companyId: item.company.id, docId: item.id, decision, ...(decision === "reject" ? { note: note.trim() } : expiresOn !== item.expiresOn ? { expiresOn } : {}) },
+      { companyId: item.company.id, docId: item.id, decision, ...changes },
       {
         onSuccess: () => {
           toast.success(decision === "approve" ? t("approved") : t("rejected"));
           onClose();
         },
-        onError: (err) => (err.code?.startsWith("EXPIRY_") ? setErrors({ expiresOn: errorMessage(err) }) : toast.error(errorMessage(err))),
+        onError: (err) =>
+          err.code?.startsWith("EXPIRY_")
+            ? setErrors({ expiresOn: errorMessage(err) })
+            : err.code?.startsWith("NUMBER_")
+              ? setErrors({ number: errorMessage(err) })
+              : toast.error(errorMessage(err)),
       },
     );
   };
@@ -243,6 +287,11 @@ export function ReviewDialog({ item, onClose }) {
         <Field label={t("newDate")} htmlFor="rv-date" error={errors.expiresOn} hint={t("newDateHint")}>
           <Input id="rv-date" type="date" min="2000-01-01" max="2100-12-31" dir="ltr" value={expiresOn} onChange={(e) => (setExpiresOn(e.target.value), setErrors({}))} aria-invalid={!!errors.expiresOn} />
         </Field>
+        {item.kind === "trade" && (
+          <Field label={t("newNumber")} htmlFor="rv-number" error={errors.number} hint={t("newNumberHint")}>
+            <Input id="rv-number" maxLength={40} dir="ltr" autoComplete="off" value={number} onChange={(e) => (setNumber(e.target.value), setErrors({}))} aria-invalid={!!errors.number} />
+          </Field>
+        )}
         <Field label={t("note")} htmlFor="rv-note" error={errors.note} hint={t("noteHint")}>
           <textarea id="rv-note" rows={3} maxLength={500} className={cn(controlClass, "resize-y")} value={note} onChange={(e) => (setNote(e.target.value), setErrors({}))} dir="auto" aria-invalid={!!errors.note} />
         </Field>

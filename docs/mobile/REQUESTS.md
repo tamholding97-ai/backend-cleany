@@ -3,6 +3,18 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## Cleany Mart, after delivery 8: the trade licence's number (24 November)
+
+From the requirements' merchant details ("trade license number and expiry": the expiry came with delivery 7). README
+§5.6 (item 10). Optional in the app; in the company dashboard already.
+
+| Item | Done |
+| --- | --- |
+| The trade licence's number | Kept with the trade licence, optional: each document's `number` in `GET /documents` (and the `expiring` entries'); up to 40 letters, digits, spaces and `- / .` |
+| The company gives it | With the renewed licence (`POST /documents/renew`'s `number`; left out, the number of the licence in force), or once on the licence in force (`PUT /documents/{id}/number` while `can.addNumber`) |
+| Cleany's team corrects it | The company page, Partners → Documents (and when approving a renewal) and Add shop with a new company; each change on the company's timeline and in the audit log |
+| The CR certificate's number | The company's CR number, as before (`NUMBER_NOT_TAKEN` if one is sent with it) |
+
 ## Cleany Mart, after delivery 8: extra preparation time for large orders (24 November)
 
 From the requirements' delivery settings (each merchant sets its preparation time "and extra preparation time for large

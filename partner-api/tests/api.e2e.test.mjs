@@ -1692,7 +1692,7 @@ describe("[d7] documents that expire: dates, renewals Cleany reviews, the remind
     assert.ok(entry.current, "the sample's CR certificate");
     data(await setDate(entry.current.id, null));
     entry = await cr();
-    assert.deepEqual([entry.current.expiresOn, entry.current.expiry, entry.current.daysLeft, entry.can], [null, "missing", null, { renew: true, addDate: true }]);
+    assert.deepEqual([entry.current.expiresOn, entry.current.expiry, entry.current.daysLeft, entry.can], [null, "missing", null, { renew: true, addDate: true, addNumber: false }]);
     const all = await docs();
     assert.deepEqual([all.documents.find((d) => d.id === entry.current.id).expiry, all.today], ["missing", today()]);
     assert.deepEqual(all.expiring.map((e) => e.kind), ["cr", "trade"]);
@@ -1758,6 +1758,49 @@ describe("[d7] documents that expire: dates, renewals Cleany reviews, the remind
     assert.ok(!review.items.some((i) => i.id === second));
     const events = data(await call("GET", "/api/v1/timeline", { token: sidra })).events.map((e) => e.kind);
     for (const k of ["document_date_set", "document_renewal_sent", "document_renewal_rejected", "document_renewed"]) assert.ok(events.includes(k), k);
+  });
+
+  test("[d7c] the trade licence's number: sent with it, corrected by Cleany's team, kept by a renewal, added once by the company; never on the CR certificate", async (t) => {
+    if (!admin) return t.skip("set DASHBOARD_API_URL, ADMIN_EMAIL and ADMIN_PASSWORD");
+    const trade = async () => (await docs()).expiring.find((e) => e.kind === "trade");
+    const review = (id, body) => team("POST", `/api/v1/companies/${SIDRA}/documents/${id}/review`, { token: admin, body });
+    const setNumber = (id, number) => team("PUT", `/api/v1/companies/${SIDRA}/documents/${id}/number`, { token: admin, body: { number } });
+    const put = (id, number) => call("PUT", `/api/v1/documents/${id}/number`, { token: sidra, body: { number } });
+    // Sent with its number (spaces in a row made one); not for the CR certificate; letters, digits, spaces and - / . only
+    expectError(await renew({ kind: "cr", expiresOn: plus(365), number: "123" }), 400, "NUMBER_NOT_TAKEN");
+    expectError(await renew({ kind: "trade", expiresOn: plus(365), number: "TL#1" }, pdf("Trade licence.pdf")), 400, "NUMBER_INVALID");
+    let entry = data(await renew({ kind: "trade", expiresOn: plus(365), number: "TL 2026/001" }, pdf("Trade licence.pdf")), 201).expiring.find((e) => e.kind === "trade");
+    assert.equal(entry.renewal.number, "TL 2026/001");
+    // Cleany's team corrects it while approving (Partners -> Documents shows it, and finds it)
+    const found = data(await team("GET", "/api/v1/partners/documents?tab=review&q=TL%202026&pageSize=100", { token: admin })).items.find((i) => i.id === entry.renewal.id);
+    assert.deepEqual([found?.kind, found?.number], ["trade", "TL 2026/001"]);
+    expectError(await review(entry.renewal.id, { decision: "approve", number: "TL--" + "9".repeat(40) }), 400, "NUMBER_INVALID");
+    data(await review(entry.renewal.id, { decision: "approve", number: "TL-2026-001" }));
+    entry = await trade();
+    assert.deepEqual([entry.current.number, entry.can.addNumber], ["TL-2026-001", false]);
+    const licence = entry.current.id;
+    assert.equal((await docs()).documents.find((d) => d.id === licence).number, "TL-2026-001");
+    assert.equal(data(await team("GET", `/api/v1/companies/${SIDRA}`, { token: admin })).application.documents.find((d) => d.id === licence).number, "TL-2026-001");
+    // The company adds it once: it has one; the CR certificate takes none
+    expectError(await put(licence, "TL-X"), 400, "NUMBER_SET");
+    expectError(await put((await cr()).current.id, "123"), 400, "NUMBER_NOT_TAKEN");
+    expectError(await setNumber((await cr()).current.id, "123"), 400, "NUMBER_NOT_TAKEN");
+    // Not known (removed by the team): the company adds it
+    assert.equal(data(await setNumber(licence, null)).number, null);
+    entry = await trade();
+    assert.deepEqual([entry.current.number, entry.can.addNumber], [null, true]);
+    expectError(await put(licence, "   "), 400, "NUMBER_REQUIRED");
+    entry = data(await put(licence, "  TL-2026-002 ")).expiring.find((e) => e.kind === "trade");
+    assert.deepEqual([entry.current.number, entry.can.addNumber], ["TL-2026-002", false]);
+    // A renewal without a number keeps the one in force's; turned down, the one in force keeps its own
+    entry = data(await renew({ kind: "trade", expiresOn: plus(700) }, pdf("Trade licence 2028.pdf")), 201).expiring.find((e) => e.kind === "trade");
+    assert.equal(entry.renewal.number, "TL-2026-002");
+    data(await review(entry.renewal.id, { decision: "reject", note: "Test: not needed" }));
+    assert.equal((await trade()).current.number, "TL-2026-002");
+    // On the company's timeline
+    const events = data(await call("GET", "/api/v1/timeline", { token: sidra })).events;
+    assert.ok(events.some((e) => e.kind === "document_number_set" && e.data.number === "TL-2026-002"), "the company's own");
+    assert.ok(events.some((e) => e.kind === "document_renewed" && e.data.number === "TL-2026-001" && e.data.sentNumber === "TL 2026/001"), "corrected while approving");
   });
 
   test("[d7b] the reminders: within 30 days, 7 days, on the day, a late one; once each, none while a renewal waits; the drivers' licences", async (t) => {

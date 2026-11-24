@@ -221,6 +221,9 @@ job `shop-late-orders` every 5 minutes (Super Admin → Background jobs shows it
 **After Cleany Mart's delivery 8, a delivery without its photo:** nothing to set. The deploy runs the migration
 (`050_mart_no_photo`).
 
+**After Cleany Mart's delivery 8, the trade licence's number:** nothing to set (the companies and your team add the
+numbers). The deploy runs the migration (`054_trade_licence_number`).
+
 **After Cleany Mart's delivery 8, extra preparation time for large orders:** nothing to set (each shop sets it on its
 branches). The deploy runs the migration (`053_mart_large_orders`).
 

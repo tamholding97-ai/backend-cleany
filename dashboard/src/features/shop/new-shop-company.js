@@ -78,13 +78,16 @@ export function branchBody(b) {
   };
 }
 
-/** Uploads the chosen documents (with their last valid day: files.crOn, files.tradeOn) to the new company -> the kinds that failed, with why */
+/**
+ * Uploads the chosen documents (with their last valid day: files.crOn, files.tradeOn; after delivery 8, the trade
+ * licence's number: files.tradeNo) to the new company -> the kinds that failed, with why
+ */
 export async function uploadDocuments(companyId, files) {
   const failed = [];
   for (const kind of SHOP_DOC_KINDS) {
     if (!files[kind]) continue;
     try {
-      await partnersService.addDocument({ id: companyId, kind, file: files[kind], expiresOn: files[`${kind}On`] });
+      await partnersService.addDocument({ id: companyId, kind, file: files[kind], expiresOn: files[`${kind}On`], number: files[`${kind}No`]?.trim() || undefined });
     } catch (error) {
       failed.push({ kind, error });
     }
@@ -146,9 +149,11 @@ export function NewCompanyFields({ value, onChange, errors, files, onFiles }) {
               kind={kind}
               label={kit.docKinds?.[kind] ?? kind}
               file={files[kind] ?? null}
-              onChange={(file) => onFiles({ ...files, [kind]: file, ...(file ? {} : { [`${kind}On`]: "" }) })}
+              onChange={(file) => onFiles({ ...files, [kind]: file, ...(file ? {} : { [`${kind}On`]: "", [`${kind}No`]: "" }) })}
               expiresOn={files[`${kind}On`] ?? ""}
               onDate={(day) => onFiles({ ...files, [`${kind}On`]: day })}
+              number={kind === "trade" ? (files.tradeNo ?? "") : null}
+              onNumber={(no) => onFiles({ ...files, tradeNo: no })}
               error={errors[`${kind}On`]}
             />
           ))}
@@ -159,7 +164,7 @@ export function NewCompanyFields({ value, onChange, errors, files, onFiles }) {
   );
 }
 
-function DocumentChoice({ kind, label, file, onChange, expiresOn, onDate, error }) {
+function DocumentChoice({ kind, label, file, onChange, expiresOn, onDate, number, onNumber, error }) {
   const t = useTranslations("shop.stores.newCompany");
   const id = `nc-doc-${kind}`;
   return (
@@ -195,6 +200,12 @@ function DocumentChoice({ kind, label, file, onChange, expiresOn, onDate, error 
       {file && (
         <Field label={t("documentDate")} htmlFor={`${id}-on`} error={error}>
           <Input id={`${id}-on`} type="date" min="2000-01-01" max="2100-12-31" dir="ltr" value={expiresOn} onChange={(e) => onDate(e.target.value)} aria-invalid={!!error} />
+        </Field>
+      )}
+      {/* After delivery 8: the trade licence's number (optional) */}
+      {file && number !== null && (
+        <Field label={t("documentNumber")} htmlFor={`${id}-no`}>
+          <Input id={`${id}-no`} maxLength={40} dir="ltr" autoComplete="off" value={number} onChange={(e) => onNumber(e.target.value)} />
         </Field>
       )}
     </div>

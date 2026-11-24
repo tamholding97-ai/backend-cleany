@@ -379,6 +379,10 @@
     "EXPIRY_PAST": "Enter a date from 2000.",
     "EXPIRY_TOO_FAR": "This date is more than 10 years away: check it.",
     "EXPIRY_SET": "This document has its date already: send the renewed one, or ask Cleany's team to correct it.",
+    "NUMBER_REQUIRED": "Enter the trade licence's number.",
+    "NUMBER_INVALID": "The licence number: up to 40 letters, digits, spaces and - / .",
+    "NUMBER_NOT_TAKEN": "Only the trade licence has a number here (the CR number is the company's).",
+    "NUMBER_SET": "This licence has its number already: ask Cleany's team to correct it.",
     "RENEWAL_NOT_FOUND": "This renewal was reviewed already, or the company sent another: refresh the page.",
     "LICENCE_EXPIRED": "This driver's licence has expired: update it in Team, or choose another driver.",
     "NO_PHOTO_NOT_ASKED": "No request to deliver without the photo is waiting.",
@@ -2234,7 +2238,14 @@
       "dateRequired": "Enter the date",
       "datePassed": "Choose a day after today",
       "sendForReview": "Send for review",
-      "renewalSent": "Sent: Cleany's team will review it"
+      "renewalSent": "Sent: Cleany's team will review it",
+      "addNumber": "Add its number",
+      "addNumberTitle": "The {kind}'s number",
+      "addNumberText": "As the licence shows it. Once it's added, Cleany's team corrects it if needed.",
+      "numberAdded": "Number added",
+      "newNumber": "Licence number",
+      "newNumberHint": "As the renewed licence shows it (it often stays the same).",
+      "numberInvalid": "Up to 40 letters, digits, spaces and - / ."
     },
     "agreement": {
       "pageTitle": "Documents & agreement",
@@ -3267,7 +3278,10 @@
       "renewalRejected": "Renewal rejected: {kind}",
       "renewalSent": "Sent {date}, valid until {until}. The one in force stays until you review it.",
       "renewalWhy": "Why: {note}",
-      "reviewRenewal": "Review"
+      "reviewRenewal": "Review",
+      "addNumber": "Add number",
+      "changeNumber": "Change number",
+      "documentNumber": "Licence number (optional)"
     },
     "agreement": {
       "none": "No agreement yet",
@@ -3779,7 +3793,17 @@
       "approve": "Approve",
       "reject": "Reject",
       "approved": "Approved: it's the one in force now",
-      "rejected": "Rejected: the company is told why"
+      "rejected": "Rejected: the company is told why",
+      "addNumber": "Add number",
+      "changeNumber": "Change number",
+      "addNumberTitle": "The {kind}'s number",
+      "changeNumberTitle": "Change the {kind}'s number",
+      "numberText": "As the licence shows it. The company sees it with its documents.",
+      "numberSaved": "Number saved",
+      "numberCleared": "Number removed",
+      "newNumber": "Licence number",
+      "newNumberHint": "As the renewed licence shows it: correct it if the company's is wrong.",
+      "numberInvalid": "Up to 40 letters, digits, spaces and - / ."
     }
   },
   "partnerKit": {
@@ -3921,7 +3945,8 @@
       "document_renewal_sent": "Renewal sent",
       "document_renewed": "Renewal approved",
       "document_renewal_rejected": "Renewal rejected",
-      "document_date_set": "Document date set"
+      "document_date_set": "Document date set",
+      "document_number_set": "Licence number set"
     },
     "details": {
       "terms": "{pct} · payout after {days} days",
@@ -3938,7 +3963,9 @@
       "update": "Updated agreement",
       "shop": "{name} · {pct} fee",
       "validUntil": "valid until {date}",
-      "noDate": "no date"
+      "noDate": "no date",
+      "licenceNo": "No. {number}",
+      "noNumber": "No number"
     },
     "roles": {
       "owner": "owner",
@@ -4828,7 +4855,8 @@
         "added": "Shop and company added: the owner got the welcome email",
         "documentsFailed": "The shop was added, but a document didn't upload ({message}). Add it from the company's page.",
         "documentDate": "Last valid day",
-        "documentDateRequired": "Enter its last valid day"
+        "documentDateRequired": "Enter its last valid day",
+        "documentNumber": "Licence number (optional)"
       },
       "firstBranch": {
         "title": "Its first branch (optional)",
@@ -6206,6 +6234,13 @@
     "dateTooEarly": "Choose a later day",
     "clear": "No date",
     "save": "Save",
-    "saveFailed": "It couldn't be saved. Try again."
+    "saveFailed": "It couldn't be saved. Try again.",
+    "numberLabel": "No.",
+    "numberMissing": "Number missing",
+    "number": "Licence number",
+    "numberHint": "As the trade licence shows it.",
+    "numberInvalid": "Up to 40 letters, digits, spaces and - / .",
+    "numberRequired": "Enter the number",
+    "clearNumber": "No number"
   }
 }

@@ -811,7 +811,13 @@ same page (Shop orders). Mart step 4, who does what:
    date: `PUT /documents/{id}/expiry { expiresOn }` (once). The company is reminded 30 and 7 days before and on the day:
    `document_expiring`, `document_expired`, then `document_renewed` or `document_rejected`; its drivers' licences:
    `driver_licence_expiring`, `driver_licence_expired` (`data.staffId`). Nothing changes in the app when one expires,
-   except that a driver with an expired licence can't be given deliveries or return pickups.
+   except that a driver with an expired licence can't be given deliveries or return pickups. **The trade licence's
+   number** (after delivery 8, optional): each document's `number` (null: not given, or the CR certificate, whose
+   number is the company's CR number), `expiring[].current.number` and `renewal.number`, and `can.addNumber`;
+   `POST /documents/renew` takes `number` (left out, a trade licence's renewal keeps the number of the one in force);
+   `PUT /documents/{id}/number { number }` adds it once to the trade licence in force (then `NUMBER_SET`: Cleany's
+   team corrects it). Up to 40 letters, digits, spaces and `- / .` (`NUMBER_INVALID`; `NUMBER_REQUIRED`;
+   `NUMBER_NOT_TAKEN` for the CR certificate).
 11. **Shop reports** (delivery 7, part 3; owners, managers and accounts; in the company dashboard already, optional in
    the app): `GET /shop/reports?from&to&store&branch&method&driver` (Qatar days, this month so far by default, up to
    400) → `cards` (orders, grossSales, discounts, returns, netSales, deliveryFees, collected, owed, cleanyFees, keeps:
@@ -1372,6 +1378,12 @@ adds `branchId`. Nothing changes in the customer app or the App API.
 The App API (§4.13, "A large order"): the cart's and quote's `largeOrder`, `GET /shop/delivery`'s `now.largeOrder`, the
 extra minutes in their `eta` and in a delivered-now order's. The Companies API: a branch's `largeOrder { fromItems,
 extraMinutes }` (`GET|POST /shop/branches`, `PATCH /shop/branches/{id}`).
+
+### Cleany Mart, after delivery 8: the trade licence's number (24 November)
+
+The Companies API (§5.6 item 10, optional in the app): `GET /documents`'s `number` and `can.addNumber`, `number` on
+`POST /documents/renew`, the new `PUT /documents/{id}/number`; new codes `NUMBER_REQUIRED`, `NUMBER_INVALID`,
+`NUMBER_NOT_TAKEN`, `NUMBER_SET`. Nothing changes in the customer app or the App API.
 
 ## 9. What comes next
 

@@ -55,6 +55,7 @@ export const useSignAgreement = () => useChange(companyPartnerService.sign, { pu
 // Delivery 7: the renewed CR certificate or trade licence sent, a missing date added (the answer is the documents page)
 export const useRenewDocument = () => useChange(companyPartnerService.renewDocument, { put: KEYS.documents, refresh: [KEYS.application] });
 export const useAddDocumentDate = () => useChange(companyPartnerService.addDocumentDate, { put: KEYS.documents, refresh: [KEYS.application] });
+export const useAddLicenceNumber = () => useChange(companyPartnerService.addLicenceNumber, { put: KEYS.documents, refresh: [KEYS.application] });
 
 export const useSaveProfile = () => useChange(companyPartnerService.saveProfile, { put: KEYS.profile });
 export const useUploadPicture = () => useChange(companyPartnerService.uploadPicture, { put: KEYS.profile });

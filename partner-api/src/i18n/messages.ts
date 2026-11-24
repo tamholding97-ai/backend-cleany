@@ -98,6 +98,11 @@ const ERRORS: Record<string, Text> = {
   EXPIRY_PAST: { en: "This date has passed: send a document that's still valid.", ar: "هذا التاريخ مضى: أرسل مستندًا ما زال ساريًا." },
   EXPIRY_TOO_FAR: { en: "This date is more than 10 years away: check it.", ar: "هذا التاريخ بعد أكثر من 10 سنوات: تحقّق منه." },
   EXPIRY_SET: { en: "This document has its date already: send the renewed one, or ask Cleany's team to correct it.", ar: "لهذا المستند تاريخ بالفعل: أرسل النسخة المجدّدة، أو اطلب من فريق كليني تصحيحه." },
+  // After delivery 8: the trade licence's number
+  NUMBER_REQUIRED: { en: "Enter the trade licence's number.", ar: "أدخل رقم الرخصة التجارية." },
+  NUMBER_INVALID: { en: "The licence number: up to 40 letters, digits, spaces and - / .", ar: "رقم الرخصة: حتى 40 حرفًا أو رقمًا، مع المسافات و - / ." },
+  NUMBER_NOT_TAKEN: { en: "Only the trade licence has a number here (the CR number is the company's).", ar: "الرقم هنا للرخصة التجارية فقط (رقم السجل التجاري هو رقم الشركة)." },
+  NUMBER_SET: { en: "This licence has its number already: ask Cleany's team to correct it.", ar: "لهذه الرخصة رقم بالفعل: اطلب من فريق كليني تصحيحه." },
   APPLYING: { en: "You're still applying: change your documents in your application.", ar: "ما زلت في مرحلة التقديم: عدّل مستنداتك من طلبك." },
   APPLICATION_LOCKED: { en: "Your application is with Cleany's team, so it can't be changed now.", ar: "طلبك لدى فريق كليني، لذا لا يمكن تعديله الآن." },
   APPLICATION_INCOMPLETE: { en: "Your application isn't complete yet. Fill in what's missing, then send it.", ar: "طلبك غير مكتمل بعد. أكمل البيانات الناقصة ثم أرسله." },

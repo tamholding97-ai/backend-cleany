@@ -506,12 +506,14 @@ export function TimelineList({ events, team = false, categoryName }) {
         return [d.amount !== undefined ? money(d.amount) : null, d.ref, d.reference].filter(Boolean).join(" · ");
       case "document_added":
       case "document_removed":
-        return [d.name, d.expiresOn ? t("details.validUntil", { date: day(d.expiresOn) }) : null].filter(Boolean).join(" · ") || null;
-      // Delivery 7: documents that expire
+        return [d.name, d.expiresOn ? t("details.validUntil", { date: day(d.expiresOn) }) : null, d.number ? t("details.licenceNo", { number: d.number }) : null].filter(Boolean).join(" · ") || null;
+      // Delivery 7: documents that expire (after delivery 8: a trade licence's number too)
       case "document_renewal_sent":
       case "document_renewed":
       case "document_renewal_rejected":
-        return [d.name, d.expiresOn ? t("details.validUntil", { date: day(d.expiresOn) }) : null].filter(Boolean).join(" · ") || null;
+        return [d.name, d.expiresOn ? t("details.validUntil", { date: day(d.expiresOn) }) : null, d.number ? t("details.licenceNo", { number: d.number }) : null].filter(Boolean).join(" · ") || null;
+      case "document_number_set":
+        return [d.name, d.number ? t("details.licenceNo", { number: d.number }) : t("details.noNumber")].filter(Boolean).join(" · ");
       case "document_date_set":
         return [d.name, d.expiresOn ? t("details.validUntil", { date: day(d.expiresOn) }) : t("details.noDate")].filter(Boolean).join(" · ");
       case "info_replied":

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { DOCUMENT_TABS, DOCUMENT_TEXT, documentExpires, documentNotice, EXPIRING_DOCUMENTS, type DocumentTab, type ExpiringDocument } from "@cleany/rules/documents";
 import { PARTNER_KIT } from "@cleany/rules/kits";
 import { BEFORE_APPROVAL, DOCUMENT_KINDS, DOCUMENT_LIMITS, documentKind, documentPurpose } from "@cleany/rules/partners";
-import { checkExpiry, documentInForce, expiringDocuments, expiryOf, setDocumentDate, todayInQatar } from "@cleany/server/documents";
+import { checkExpiry, checkLicenceNumber, documentInForce, expiringDocuments, expiryOf, setDocumentDate, setLicenceNumber, todayInQatar } from "@cleany/server/documents";
 import { DOCUMENT_MIME, sniffDocument } from "@cleany/server/files";
 import { audit } from "@/lib/audit";
 import { db, queryOne, queryRows, withTransaction } from "@/lib/db";
@@ -23,10 +23,11 @@ const MANAGE = ["applications.manage", "shop.add"];
 const REVIEW = ["applications.manage", "companies.manage", "shop.add"];
 
 // POST /api/v1/companies/:id/documents (multipart: kind = cr · trade · profile · license · other; file: a PDF, JPG, PNG or WebP up
-//   to 10 MB; expiresOn: the CR certificate's and trade licence's last valid day, YYYY-MM-DD, needed for them) -> 201 { id, kind,
-//   name, mimeType, sizeBytes, uploadedBy, createdAt, expiresOn }. One CR certificate, trade licence and company profile each (a
-//   new one replaces it); 12 at most · FILE_REQUIRED · FILE_TOO_LARGE · FILE_NOT_ALLOWED · TOO_MANY_FILES · EXPIRY_REQUIRED ·
-//   EXPIRY_INVALID · EXPIRY_PAST (before 2000) · EXPIRY_TOO_FAR
+//   to 10 MB; expiresOn: the CR certificate's and trade licence's last valid day, YYYY-MM-DD, needed for them; number: the trade
+//   licence's, optional) -> 201 { id, kind, name, mimeType, sizeBytes, uploadedBy, createdAt, expiresOn, number }. One CR
+//   certificate, trade licence and company profile each (a new one replaces it); 12 at most · FILE_REQUIRED · FILE_TOO_LARGE ·
+//   FILE_NOT_ALLOWED · TOO_MANY_FILES · EXPIRY_REQUIRED · EXPIRY_INVALID · EXPIRY_PAST (before 2000) · EXPIRY_TOO_FAR ·
+//   NUMBER_INVALID · NUMBER_NOT_TAKEN
 export const addDocumentRoute = route<{ id: string }>(async ({ req, params, user }) => {
   requireAny(user, MANAGE);
   const form = await req.formData().catch(() => null);
@@ -36,6 +37,8 @@ export const addDocumentRoute = route<{ id: string }>(async ({ req, params, user
   if (!spec) throw new AppError("VALIDATION_ERROR", `kind: ${DOCUMENT_KINDS.join(", ")}`);
   // Delivery 7: the CR certificate and the trade licence come with their date
   const expiresOn = documentExpires(kind) ? checkExpiry(form.get("expiresOn"), "cleany", true) : null;
+  // After delivery 8: the trade licence's number (optional)
+  const number = checkLicenceNumber(form.get("number"), kind);
   const file = form.get("file");
   if (!(file instanceof File) || file.size === 0) throw new AppError("FILE_REQUIRED", "Choose the file");
   if (file.size > DOCUMENT_LIMITS.maxMb * 1024 * 1024) throw new AppError("FILE_TOO_LARGE", `The file is too big. The limit is ${DOCUMENT_LIMITS.maxMb} MB.`);
@@ -71,11 +74,17 @@ export const addDocumentRoute = route<{ id: string }>(async ({ req, params, user
       tx,
     );
     if (expiresOn) await setDocumentDate(tx, c.id, id, kind as ExpiringDocument, expiresOn);
-    await addEvent(tx, user, { companyId: c.id, kind: "document_added", data: { documentId: id, kind, name, ...(expiresOn ? { expiresOn } : {}) } });
+    if (number) await setLicenceNumber(tx, c.id, id, number);
+    await addEvent(tx, user, { companyId: c.id, kind: "document_added", data: { documentId: id, kind, name, ...(expiresOn ? { expiresOn } : {}), ...(number ? { number } : {}) } });
     return row!;
   });
-  await audit(req, user.id, { action: "company.document_add", entityType: "company", entityId: params.id, summary: `${label}: ${kind} · ${name}${expiresOn ? ` · ${expiresOn}` : ""}` });
-  return created({ id: saved.id, kind, name, mimeType: DOCUMENT_MIME[type], sizeBytes: body.length, uploadedBy: user.name || user.email, createdAt: saved.created_at.toISOString(), expiresOn });
+  await audit(req, user.id, {
+    action: "company.document_add",
+    entityType: "company",
+    entityId: params.id,
+    summary: `${label}: ${kind} · ${name}${expiresOn ? ` · ${expiresOn}` : ""}${number ? ` · No. ${number}` : ""}`,
+  });
+  return created({ id: saved.id, kind, name, mimeType: DOCUMENT_MIME[type], sizeBytes: body.length, uploadedBy: user.name || user.email, createdAt: saved.created_at.toISOString(), expiresOn, number });
 });
 
 // DELETE /api/v1/companies/:id/documents/:docId -> { id, removed: true } (kept, marked removed) · DOCUMENT_NOT_FOUND
@@ -115,13 +124,16 @@ export const reviewBody = z
     note: z.preprocess(blank, z.string().trim().max(500).optional()),
     /** approve: the date as the document shows it, when the company's was wrong (YYYY-MM-DD) */
     expiresOn: z.preprocess(blank, z.string().trim().max(20).optional()),
+    /** approve, a trade licence: its number as the licence shows it, when the company's was wrong or missing */
+    number: z.preprocess(blank, z.string().trim().max(60).optional()),
   })
   .refine((b) => b.decision === "approve" || Boolean(b.note), { message: "Write why, for the company", path: ["note"] });
 
-// POST /api/v1/companies/:id/documents/:docId/review { decision: approve|reject, note?, expiresOn? } -> { companyId, expiring }
-//   (approved: the renewal becomes the CR certificate or trade licence in force, with its date; rejected: the one in force
-//   stays and the company reads why. The company is told: its bell and an email.) · RENEWAL_NOT_FOUND (none waiting) ·
-//   EXPIRY_INVALID · EXPIRY_PAST · EXPIRY_TOO_FAR
+// POST /api/v1/companies/:id/documents/:docId/review { decision: approve|reject, note?, expiresOn?, number? } -> { companyId,
+//   expiring } (approved: the renewal becomes the CR certificate or trade licence in force, with its date and (a trade
+//   licence) its number; rejected: the one in force stays and the company reads why. The company is told: its bell and an
+//   email.) · RENEWAL_NOT_FOUND (none waiting) · EXPIRY_INVALID · EXPIRY_PAST · EXPIRY_TOO_FAR · NUMBER_INVALID ·
+//   NUMBER_NOT_TAKEN
 export const reviewRoute = route<{ id: string; docId: string }>(async ({ req, params, user }) => {
   requireAny(user, REVIEW);
   const b = await parseBody(req, reviewBody);
@@ -133,8 +145,8 @@ export const reviewRoute = route<{ id: string; docId: string }>(async ({ req, pa
     const c = await loadCompany(params.id, tx, true);
     label = companyLabel(c);
     const r = UUID.test(params.docId)
-      ? await queryOne<{ id: string; original_name: string; kind: ExpiringDocument; expires_on: string }>(
-          `SELECT a.id, a.original_name, d.kind, to_char(d.expires_on, 'YYYY-MM-DD') AS expires_on
+      ? await queryOne<{ id: string; original_name: string; kind: ExpiringDocument; expires_on: string; licence_no: string | null }>(
+          `SELECT a.id, a.original_name, d.kind, to_char(d.expires_on, 'YYYY-MM-DD') AS expires_on, d.licence_no
              FROM attachments a JOIN company_documents d ON d.attachment_id = a.id
             WHERE a.id = $1 AND a.owner_type = 'company' AND a.owner_id = $2 AND a.status = 'active' AND d.status = 'pending'
             FOR UPDATE OF a, d`,
@@ -146,20 +158,24 @@ export const reviewRoute = route<{ id: string; docId: string }>(async ({ req, pa
     const data = { documentId: r.id, kind: r.kind, name: r.original_name };
     if (b.decision === "approve") {
       const expiresOn = corrected ?? r.expires_on;
+      const number = b.number !== undefined ? checkLicenceNumber(b.number, r.kind) : r.licence_no;
       // The one in force goes; the renewal takes its place
       await tx.query(
         `UPDATE attachments SET status = 'removed', removed_at = now(), removed_by = $3 WHERE owner_type = 'company' AND owner_id = $1 AND purpose = $2 AND status = 'active'`,
         [c.id, documentPurpose(r.kind), user.id],
       );
       await tx.query(`UPDATE attachments SET purpose = $2 WHERE id = $1`, [r.id, documentPurpose(r.kind)]);
-      await tx.query(`UPDATE company_documents SET status = 'approved', expires_on = $2::date, reviewed_by = $3, reviewed_at = now(), updated_at = now() WHERE attachment_id = $1`, [
-        r.id,
-        expiresOn,
-        user.id,
-      ]);
-      await addEvent(tx, user, { companyId: c.id, kind: "document_renewed", data: { ...data, expiresOn, ...(expiresOn !== r.expires_on ? { sentDate: r.expires_on } : {}) } });
+      await tx.query(
+        `UPDATE company_documents SET status = 'approved', expires_on = $2::date, licence_no = $4, reviewed_by = $3, reviewed_at = now(), updated_at = now() WHERE attachment_id = $1`,
+        [r.id, expiresOn, user.id, number],
+      );
+      await addEvent(tx, user, {
+        companyId: c.id,
+        kind: "document_renewed",
+        data: { ...data, expiresOn, ...(expiresOn !== r.expires_on ? { sentDate: r.expires_on } : {}), ...(number ? { number } : {}), ...(number !== r.licence_no ? { sentNumber: r.licence_no } : {}) },
+      });
       tell = await noticeCompany(tx, c.id, documentNotice("document_renewed", { document: r.kind, expiresOn }), data);
-      summary = `${r.kind} renewal approved · ${expiresOn}`;
+      summary = `${r.kind} renewal approved · ${expiresOn}${number ? ` · No. ${number}` : ""}`;
     } else {
       await tx.query(`UPDATE attachments SET status = 'removed', removed_at = now(), removed_by = $2 WHERE id = $1`, [r.id, user.id]);
       await tx.query(`UPDATE company_documents SET status = 'rejected', review_note = $2, reviewed_by = $3, reviewed_at = now(), updated_at = now() WHERE attachment_id = $1`, [
@@ -204,6 +220,37 @@ export const dateRoute = route<{ id: string; docId: string }>(async ({ req, para
   return ok({ id: doc.id, kind: doc.kind, ...expiryOf(expiresOn, todayInQatar()) });
 });
 
+export const numberBody = z.object({
+  /** After delivery 8: the trade licence's number as the licence shows it; null: not known */
+  number: z.string().trim().max(60).nullable(),
+});
+
+// PUT /api/v1/companies/:id/documents/:docId/number { number | null } -> { id, kind, number } (after delivery 8: adds or
+//   corrects the number of the company's trade licence in force) · DOCUMENT_NOT_FOUND · NUMBER_REQUIRED · NUMBER_INVALID ·
+//   NUMBER_NOT_TAKEN (the CR certificate: its number is the company's CR number)
+export const numberRoute = route<{ id: string; docId: string }>(async ({ req, params, user }) => {
+  requireAny(user, REVIEW);
+  const b = await parseBody(req, numberBody);
+  let label = "";
+  let before: string | null = null;
+  let number: string | null = null;
+  const doc = await withTransaction(async (tx) => {
+    const c = await loadCompany(params.id, tx, true);
+    label = companyLabel(c);
+    const d = await documentInForce(tx, c.id, params.docId);
+    if (d.kind !== "trade") throw new AppError("NUMBER_NOT_TAKEN", "Only the trade licence has a number here (the CR number is the company's)");
+    number = b.number === null ? null : checkLicenceNumber(b.number, d.kind, true);
+    before = d.licence_no;
+    if (before !== number) {
+      await setLicenceNumber(tx, c.id, d.id, number);
+      await addEvent(tx, user, { companyId: c.id, kind: "document_number_set", data: { documentId: d.id, kind: d.kind, name: d.original_name, number, before } });
+    }
+    return d;
+  });
+  await audit(req, user.id, { action: "company.document_number", entityType: "company", entityId: params.id, summary: `${label}: trade licence No. ${before ?? "none"} -> ${number ?? "none"}` });
+  return ok({ id: doc.id, kind: doc.kind, number });
+});
+
 // ---------------------------------------------------------------- Partners -> Documents
 
 /** Where a document belongs: a renewal waits for review; the ones in force go by their date */
@@ -225,7 +272,7 @@ export const listQuery = z.object({
   tab: z.preprocess(blank, z.enum(DOCUMENT_TABS).default("review")),
   /** cr · trade */
   kind: z.preprocess(blank, z.enum(EXPIRING_DOCUMENTS).optional()),
-  /** The company's name, legal name, CR number or ref */
+  /** The company's name, legal name, CR number or ref (after delivery 8: or the trade licence's number) */
   q: z.preprocess(blank, z.string().trim().max(100).optional()),
   page: z.preprocess(blank, z.coerce.number().int().min(1).default(1)),
   pageSize: z.preprocess(blank, z.coerce.number().int().min(1).max(100).default(20)),
@@ -245,15 +292,17 @@ interface ListRow {
   size_bytes: number;
   created_at: Date;
   expires_on: string | null;
+  licence_no: string | null;
   current_id: string | null;
   current_expires_on: string | null;
 }
 
 // GET /api/v1/partners/documents?tab=review|expiring|expired|missing&kind&q&page&pageSize -> { items, counts, total, page,
 //   pageSize, today }: the partner companies' CR certificates and trade licences (the companies that can sign in). Each item:
-//   { id, kind, label, name, mimeType, sizeBytes, createdAt, expiresOn, expiry, daysLeft, company: { id, ref, nameEn, nameAr,
+//   { id, kind, label, name, mimeType, sizeBytes, createdAt, expiresOn, expiry, daysLeft, number, company: { id, ref, nameEn, nameAr,
 //   partnerStatus, accountStatus }, current } (a renewal's `current`: the one in force, with its date). The file opens with
-//   GET /files/{id}; a renewal is reviewed, a date set, on the company's routes.
+//   GET /files/{id}; a renewal is reviewed, a date set, on the company's routes. After delivery 8: `number` (the trade
+//   licence's), found by the search too.
 export const listRoute = route(
   async ({ req }) => {
     const q = parseQuery(req, listQuery);
@@ -262,13 +311,13 @@ export const listRoute = route(
     const base = `
       SELECT a.id, c.id AS company_id, c.ref, c.name_en AS company_name, c.name_ar, c.partner_status, c.account_status,
              regexp_replace(a.purpose, '^(doc|renew)_', '') AS kind, a.original_name, a.mime_type, a.size_bytes, a.created_at,
-             to_char(d.expires_on, 'YYYY-MM-DD') AS expires_on, d.expires_on AS expires_day, ${TAB_OF} AS tab
+             to_char(d.expires_on, 'YYYY-MM-DD') AS expires_on, d.licence_no, d.expires_on AS expires_day, ${TAB_OF} AS tab
         FROM attachments a
         JOIN companies c ON c.id = a.owner_id AND c.kind = 'partner' AND c.deleted_at IS NULL AND NOT (c.partner_status = ANY($2::text[]))
         LEFT JOIN company_documents d ON d.attachment_id = a.id
        WHERE a.owner_type = 'company' AND a.status = 'active' AND a.purpose = ANY($3::text[])
          AND ($4::text IS NULL OR regexp_replace(a.purpose, '^(doc|renew)_', '') = $4)
-         AND ($5::text IS NULL OR c.name_en ILIKE $5 OR c.name_ar ILIKE $5 OR c.legal_name ILIKE $5 OR c.ref ILIKE $5 OR c.cr_number ILIKE $5)`;
+         AND ($5::text IS NULL OR c.name_en ILIKE $5 OR c.name_ar ILIKE $5 OR c.legal_name ILIKE $5 OR c.ref ILIKE $5 OR c.cr_number ILIKE $5 OR d.licence_no ILIKE $5)`;
     const purposes = EXPIRING_DOCUMENTS.flatMap((k) => [`doc_${k}`, `renew_${k}`]);
     const args = [today, [...BEFORE_APPROVAL, "declined"], purposes, q.kind ?? null, like];
     const [rows, counts] = await Promise.all([
@@ -297,6 +346,8 @@ export const listRoute = route(
       sizeBytes: r.size_bytes,
       createdAt: r.created_at.toISOString(),
       ...expiryOf(r.expires_on, today),
+      /** After delivery 8: the trade licence's number (null: not given; the CR certificate: always) */
+      number: r.licence_no,
       company: { id: r.company_id, ref: r.ref, nameEn: r.company_name, nameAr: r.name_ar || null, partnerStatus: r.partner_status, accountStatus: r.account_status },
       current: q.tab === "review" ? (r.current_id ? { id: r.current_id, ...expiryOf(r.current_expires_on, today) } : null) : undefined,
     }));

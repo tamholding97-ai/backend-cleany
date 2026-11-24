@@ -379,6 +379,10 @@
     "EXPIRY_PAST": "أدخل تاريخًا من عام 2000 أو بعده.",
     "EXPIRY_TOO_FAR": "هذا التاريخ بعد أكثر من 10 سنوات: تحقّق منه.",
     "EXPIRY_SET": "لهذا المستند تاريخ بالفعل: أرسل النسخة المجدّدة، أو اطلب من فريق كليني تصحيحه.",
+    "NUMBER_REQUIRED": "أدخل رقم الرخصة التجارية.",
+    "NUMBER_INVALID": "رقم الرخصة: حتى 40 حرفًا أو رقمًا، مع المسافات و - / .",
+    "NUMBER_NOT_TAKEN": "الرقم هنا للرخصة التجارية فقط (رقم السجل التجاري هو رقم الشركة).",
+    "NUMBER_SET": "لهذه الرخصة رقم بالفعل: اطلب من فريق كليني تصحيحه.",
     "RENEWAL_NOT_FOUND": "رُوجع هذا التجديد بالفعل، أو أرسلت الشركة نسخة أخرى: حدّث الصفحة.",
     "LICENCE_EXPIRED": "انتهت رخصة قيادة هذا السائق: حدّثها في صفحة الفريق أو اختر سائقًا آخر.",
     "NO_PHOTO_NOT_ASKED": "لا يوجد طلب بانتظار القرار للتسليم دون صورة.",
@@ -2234,7 +2238,14 @@
       "dateRequired": "أدخل التاريخ",
       "datePassed": "اختر يومًا بعد اليوم",
       "sendForReview": "إرسال للمراجعة",
-      "renewalSent": "أُرسلت: سيراجعها فريق كليني"
+      "renewalSent": "أُرسلت: سيراجعها فريق كليني",
+      "addNumber": "أضف رقمها",
+      "addNumberTitle": "رقم {kind}",
+      "addNumberText": "كما يظهر في الرخصة. بعد إضافته يصحّحه فريق كليني عند الحاجة.",
+      "numberAdded": "أُضيف الرقم",
+      "newNumber": "رقم الرخصة",
+      "newNumberHint": "كما يظهر في الرخصة المجدّدة (غالبًا يبقى كما هو).",
+      "numberInvalid": "حتى 40 حرفًا أو رقمًا، مع المسافات و - / ."
     },
     "agreement": {
       "pageTitle": "المستندات والاتفاقية",
@@ -3267,7 +3278,10 @@
       "renewalRejected": "تجديد مرفوض: {kind}",
       "renewalSent": "أُرسل في {date}، صالح حتى {until}. يبقى المستند الساري حتى تراجعه.",
       "renewalWhy": "السبب: {note}",
-      "reviewRenewal": "مراجعة"
+      "reviewRenewal": "مراجعة",
+      "addNumber": "أضف الرقم",
+      "changeNumber": "غيّر الرقم",
+      "documentNumber": "رقم الرخصة (اختياري)"
     },
     "agreement": {
       "none": "لا توجد اتفاقية بعد",
@@ -3779,7 +3793,17 @@
       "approve": "موافقة",
       "reject": "رفض",
       "approved": "تمت الموافقة: أصبح المستند الساري",
-      "rejected": "رُفض: أُبلغت الشركة بالسبب"
+      "rejected": "رُفض: أُبلغت الشركة بالسبب",
+      "addNumber": "أضف الرقم",
+      "changeNumber": "غيّر الرقم",
+      "addNumberTitle": "رقم {kind}",
+      "changeNumberTitle": "تغيير رقم {kind}",
+      "numberText": "كما يظهر في الرخصة. تراه الشركة مع مستنداتها.",
+      "numberSaved": "حُفظ الرقم",
+      "numberCleared": "حُذف الرقم",
+      "newNumber": "رقم الرخصة",
+      "newNumberHint": "كما يظهر في الرخصة المجدّدة: صحّحه إن كان رقم الشركة خاطئًا.",
+      "numberInvalid": "حتى 40 حرفًا أو رقمًا، مع المسافات و - / ."
     }
   },
   "partnerKit": {
@@ -3921,7 +3945,8 @@
       "document_renewal_sent": "أُرسل تجديد",
       "document_renewed": "تمت الموافقة على التجديد",
       "document_renewal_rejected": "رُفض التجديد",
-      "document_date_set": "أُضيف تاريخ مستند"
+      "document_date_set": "أُضيف تاريخ مستند",
+      "document_number_set": "أُضيف رقم الرخصة"
     },
     "details": {
       "terms": "{pct} · الدفع بعد {days} يومًا",
@@ -3938,7 +3963,9 @@
       "update": "اتفاقية محدّثة",
       "shop": "{name} · عمولة {pct}",
       "validUntil": "صالح حتى {date}",
-      "noDate": "بدون تاريخ"
+      "noDate": "بدون تاريخ",
+      "licenceNo": "رقم {number}",
+      "noNumber": "بلا رقم"
     },
     "roles": {
       "owner": "مالك",
@@ -4828,7 +4855,8 @@
         "added": "تمت إضافة المتجر والشركة، ووصلت رسالة الترحيب إلى المالك",
         "documentsFailed": "تمت إضافة المتجر، لكن لم يُرفع أحد المستندات ({message}). أضفه من صفحة الشركة.",
         "documentDate": "آخر يوم صلاحية",
-        "documentDateRequired": "أدخل آخر يوم صلاحية"
+        "documentDateRequired": "أدخل آخر يوم صلاحية",
+        "documentNumber": "رقم الرخصة (اختياري)"
       },
       "firstBranch": {
         "title": "فرعه الأول (اختياري)",
@@ -6206,6 +6234,13 @@
     "dateTooEarly": "اختر يومًا لاحقًا",
     "clear": "بدون تاريخ",
     "save": "حفظ",
-    "saveFailed": "تعذّر الحفظ. حاول مجددًا."
+    "saveFailed": "تعذّر الحفظ. حاول مجددًا.",
+    "numberLabel": "رقم",
+    "numberMissing": "الرقم غير مضاف",
+    "number": "رقم الرخصة",
+    "numberHint": "كما يظهر في الرخصة التجارية.",
+    "numberInvalid": "حتى 40 حرفًا أو رقمًا، مع المسافات و - / .",
+    "numberRequired": "أدخل الرقم",
+    "clearNumber": "بلا رقم"
   }
 }

@@ -42,6 +42,7 @@ Workflow (EN-AR)".
 | A shop's documents (delivery 6, done) | Optional: the CR certificate and the municipality's trade licence (a new document kind), added with the shop or later from the company's page. |
 | Documents that expire (delivery 7, done) | The CR certificate and the trade licence carry their last valid day, entered whenever one is added (the website's application form doesn't ask it, decided 23 November: the company or Cleany's team adds it). The company is reminded 30 and 7 days before and on that day, in its bell and by email; from the next day the document shows Expired. Nothing changes in the app by itself: Cleany's team decides (it can suspend the company). One sent before the dates came in shows Date missing until the company (once) or Cleany's team adds it. |
 | Renewals (delivery 7, done) | The company sends the renewed one from Documents & agreement with its new date; the one in force stays until Cleany's team approves it (Partners → Documents, or the company's page; the team can correct the date). Rejected, the company reads why and sends it again. |
+| The trade licence's number (after delivery 8, done; 24 November) | Kept with the trade licence, like its date, and optional: the company types it when it sends the renewed licence (left empty, the renewal keeps the number of the licence in force), or adds it once to the licence in force; Cleany's team adds or corrects it on the company page, in Partners → Documents (also when approving a renewal) and in Add shop with a new company. It shows wherever the licence and its date show, and Partners → Documents finds a company by it. Each change is on the company's timeline and in the audit log. The CR certificate's number stays the company's CR number; the website's application form doesn't ask it. |
 | Drivers' licences (delivery 7, done) | A driver whose licence has expired can't be given deliveries or return pickups (greyed out in the lists, refused by the server); the company is reminded of each driver's licence 30 and 7 days before and on its last day. |
 | The shop's reports (delivery 7, done) | A page for the shop's company (Shop reports: its owner, managers and accounts) and for Cleany's team (Cleany Shop → Shop reports: every shop or one, with a row per shop). A period (today to this year, or chosen dates) against the one before; filters: the shop, branch, payment method, driver. An order counts as a sale on the day it's delivered, a refund comes off on the day it's paid; orders placed count by the day they were placed, with their status today. Orders keep each item's price before an offer from 23 November 2026, so the discounts show from then. Every number says how it's counted, on the page and in the files. Downloads: Excel (everything: every order, products, branches, drivers, returns, low stock) and PDF (the summary), in the dashboard's language. |
 | The change log (delivery 7, done) | Every change a shop company's logins make is recorded: products (added, changed, removed, photos, imports), prices and offers, stock (each change with its reason), categories and subcategories, branches, the shop's profile and delivery settings, logins and roles, team members, Team app sign-ins and invitations, drivers. Each entry says who, when, which shop, what, and each field before → after; never passwords or codes; kept for good, never edited. Cleany's team's changes to a shop go in the same log, and the company reads them as "Cleany". The owner and managers read it (Change log); Cleany's team on the company's page (Change log) and in System → Audit log (by who and by company). Order and return steps keep their own timelines. |
@@ -264,18 +265,24 @@ After delivery 8, part 7 (migration `053_mart_large_orders`):
 - `shop_branches.large_from_items` (2 to 1000) and `large_extra_minutes` (5 to 240): a large order's extra preparation
   time; both or neither (none).
 
+After delivery 8, part 8 (migration `054_trade_licence_number`):
+
+- `company_documents.licence_no` (1 to 40 characters): the trade licence's number, on the licence in force and on a
+  renewal (approved, the number comes with it); the trade licence only (`kind = 'trade'`); null: not given.
+
 Planned (each with its own migration):
 
 - Set aside (23 and 24 November): the database's row-level security (a separate database login for the Companies API
   would leave the backups as they are).
 - After delivery 8, what the requirements (21 November) still ask, one at a time: the shop's overview on the company's
-  home (done, 24 November); the reports' additions (done, 24 November: filters by product, category and employee,
-  each employee's work, card payments, card money paid out and still owed); delay alerts for late deliveries (done, 24
-  November); a delivery without its photo, approved by the shop or Cleany (done, 24 November); complaints about a shop order in Help & Support (done, 24 November); which notices a
-  company also gets by email (done, 24 November); extra preparation time for large orders (done, 24 November); the trade licence's number, a driver's photo and
-  more photos on a shop's profile; then the handover: user guides for shops and Cleany's team, Mart test data for
-  staging, the test report against the 17 release tests, a daily database backup, and the workflow PDF brought up to
-  date.
+  home (done, 24 November); the reports' additions (done, 24 November: filters by product, category and employee, each
+  employee's work, card payments, card money paid out and still owed); delay alerts for late deliveries (done, 24
+  November); a delivery without its photo, approved by the shop or Cleany (done, 24 November); complaints about a shop
+  order in Help & Support (done, 24 November); which notices a company also gets by email (done, 24 November); extra
+  preparation time for large orders (done, 24 November); the trade licence's number (done, 24 November); a driver's
+  photo and more photos on a shop's profile; then the handover: user guides for shops and Cleany's team, Mart test
+  data for staging, the test report against the 17 release tests, a daily database backup, and the workflow PDF
+  brought up to date.
 - With the gateway: the real card gateway once it's chosen (its connector replaces the stand-in).
 
 ## Order steps (delivery 4, done)
@@ -891,6 +898,33 @@ answer, checks, adding and changing; the customer's branch, `Serving.largeOrder`
 The dashboards' branch form (both): "Large orders take longer to get ready", from (items) and more minutes, and the
 branch's line in the list ("large orders from 20 items: +15 min").
 
+## API: after delivery 8, part 8: the trade licence's number (done)
+
+The rule: `@cleany/rules/documents` (`documentHasNumber`: the trade licence only; `LICENCE_NUMBER`: up to 40 letters,
+digits, spaces and `- / .`, starting with a letter or digit); `@cleany/server/documents` (`checkLicenceNumber`: the
+spaces trimmed and joined; `documentNumbers`, `setLicenceNumber`). Codes: `NUMBER_REQUIRED`, `NUMBER_INVALID`,
+`NUMBER_NOT_TAKEN` (the CR certificate: its number is the company's CR number), `NUMBER_SET`.
+
+- The Companies API (owners and managers): `GET /documents` gives each document's `number` (the trade licence's; null:
+  not given, or another kind), `expiring[].current.number` and `renewal.number`, and `can.addNumber` (the trade licence
+  in force has none). `POST /documents/renew` takes `number` (optional: a trade licence's renewal without one keeps the
+  number of the licence in force). `PUT /documents/{id}/number { number }`: the number of the trade licence in force
+  that has none, once (`NUMBER_SET` after that: Cleany's team corrects it).
+- The Dashboard API: `POST /companies/{id}/documents` takes `number` (a trade licence, optional);
+  `POST /companies/{id}/documents/{docId}/review` takes `number` when approving (otherwise the renewal's, as the company
+  sent it); `PUT /companies/{id}/documents/{docId}/number { number | null }` adds, corrects or clears the number of the
+  trade licence in force (applications.manage, companies.manage or shop.add, as the date). The company page's documents
+  and `expiring` carry `number`; `GET /partners/documents` gives `number` and its `q` finds it.
+- Each change is on the company's timeline (`document_number_set`, with the number before) and in the audit log
+  (`company.document_number`); the other document events carry the number (`document_added`, `document_renewal_sent`,
+  a renewal's approval with `sentNumber` when the team corrected it).
+
+The dashboards: the company's Documents & agreement (the number on the trade licence's card and in its list, Add its
+number, the number in Send the renewed one, filled in from the licence in force); the company page's Documents (the
+number, Add number or Change number with No number to clear it, the number when adding a trade licence); Partners →
+Documents (each row's number, Add number or Change number, the number in the review dialog); Add shop with a new
+company (the trade licence's number); the timeline's line.
+
 ## For the app team
 
 - The Mart page from `GET /shop/mart`; a shop's page from `GET /shop?store=…` (its categories, then subcategories,
@@ -962,6 +996,8 @@ branch's line in the list ("large orders from 20 items: +15 min").
   `noPhotoReasons`, a note), then its state from `photoException` (waiting; approved: Delivered without the photo;
   refused: the shop's words, then the photo, Failed or ask again). For the shop's logins: `shop_no_photo` opens the
   order, with Approve and Refuse (`POST /shop/orders/{id}/no-photo`).
+- After delivery 8, the Team app (optional, if it shows the company's documents): the trade licence's `number`, Add its
+  number while `can.addNumber` (`PUT /documents/{id}/number`), and the number when sending the renewed one.
 
 ## For the design team
 

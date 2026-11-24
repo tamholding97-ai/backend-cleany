@@ -67,6 +67,8 @@ export const COMPANY_EVENT_KINDS = [
   "document_renewed",
   "document_renewal_rejected",
   "document_date_set",
+  // After delivery 8: the trade licence's number added or corrected
+  "document_number_set",
 ] as const;
 export type CompanyEventKind = (typeof COMPANY_EVENT_KINDS)[number];
 

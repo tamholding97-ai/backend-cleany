@@ -95,3 +95,71 @@ export function ExpiryDialog({ title, description, initial = "", min, clearable 
     </Dialog>
   );
 }
+
+// ---------------------------------------------------------------- the trade licence's number (after delivery 8)
+
+/** As the server takes it: up to 40 letters, digits, spaces and - / . (@cleany/rules/documents LICENCE_NUMBER) */
+export const LICENCE_NUMBER_RE = /^[\p{L}\p{N}][\p{L}\p{N} ./-]{0,39}$/u;
+
+/** The trade licence's number, small, under its name ("No. 12345", or "Number missing") */
+export function LicenceNumber({ number, className }) {
+  const t = useTranslations("documentExpiry");
+  return (
+    <span className={className ?? "text-muted text-[12.5px]"}>
+      {number ? (
+        <>
+          {t("numberLabel")} <bdi dir="ltr">{number}</bdi>
+        </>
+      ) : (
+        t("numberMissing")
+      )}
+    </span>
+  );
+}
+
+/**
+ * The trade licence's number to enter, as the licence shows it. `clearable`: the team can remove it. onSave(number |
+ * null) returns a promise; when it fails, the dialog stays open with `errorMessage(error)`.
+ */
+export function LicenceNumberDialog({ title, description, initial = "", clearable = false, onSave, onClose, errorMessage }) {
+  const t = useTranslations("documentExpiry");
+  const tc = useTranslations("common");
+  const [number, setNumber] = useState(initial ?? "");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const save = async (value) => {
+    const v = value === null ? null : value.trim().replace(/\s+/g, " ");
+    if (v !== null && !LICENCE_NUMBER_RE.test(v)) return setError(v ? t("numberInvalid") : t("numberRequired"));
+    setBusy(true);
+    try {
+      await onSave(v);
+    } catch (err) {
+      setError(errorMessage ? errorMessage(err) : t("saveFailed"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open onClose={onClose} title={title} description={description} closeLabel={tc("close")}>
+      <form noValidate className="flex flex-col gap-4" onSubmit={(e) => (e.preventDefault(), save(number))}>
+        <Field label={t("number")} htmlFor="licence-number" error={error} hint={t("numberHint")}>
+          <Input id="licence-number" maxLength={40} value={number} onChange={(e) => (setNumber(e.target.value), setError(""))} aria-invalid={!!error} dir="ltr" autoComplete="off" />
+        </Field>
+        <div className="flex flex-wrap justify-end gap-2">
+          {clearable && initial && (
+            <Button type="button" variant="ghost" disabled={busy} onClick={() => save(null)}>
+              {t("clearNumber")}
+            </Button>
+          )}
+          <Button type="button" variant="secondary" onClick={onClose} disabled={busy}>
+            {tc("cancel")}
+          </Button>
+          <Button type="submit" disabled={busy}>
+            {busy && <Spinner label={t("save")} />}
+            {t("save")}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}

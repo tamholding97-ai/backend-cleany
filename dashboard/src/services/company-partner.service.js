@@ -58,12 +58,14 @@ export const companyPartnerService = {
   removeServicePhoto: (id) => companyFetch(`/api/v1/services/${id}/photo`, { method: "DELETE" }),
 
   // Delivery 7: the documents in force, and the CR certificate's and trade licence's dates and renewals
-  // -> { documents, expiring: [{ kind, current, renewal, can: { renew, addDate } }], today }
+  // -> { documents, expiring: [{ kind, current, renewal, can: { renew, addDate, addNumber } }], today }
   documents: () => companyFetch("/api/v1/documents"),
-  // The renewed one, with its last valid day: { kind: cr | trade, file, expiresOn } -> the same (Cleany's team reviews it)
-  renewDocument: ({ kind, file, expiresOn }) => companyFetch("/api/v1/documents/renew", { method: "POST", body: form({ kind, expiresOn, file }) }),
+  // The renewed one, with its last valid day (a trade licence: its number too): { kind: cr | trade, file, expiresOn, number? } -> the same
+  renewDocument: ({ kind, file, expiresOn, number }) => companyFetch("/api/v1/documents/renew", { method: "POST", body: form({ kind, expiresOn, ...(number ? { number } : {}), file }) }),
   // The missing date of the one in force (once): { id, expiresOn } -> the same
   addDocumentDate: ({ id, expiresOn }) => companyFetch(`/api/v1/documents/${id}/expiry`, { method: "PUT", body: { expiresOn } }),
+  // After delivery 8: the missing number of the trade licence in force (once): { id, number } -> the same
+  addLicenceNumber: ({ id, number }) => companyFetch(`/api/v1/documents/${id}/number`, { method: "PUT", body: { number } }),
 
   // The company's private file (a document, the agreement's signature, a transfer slip) -> Blob
   file: (id) => companyBlob(`/api/v1/files/${id}`),

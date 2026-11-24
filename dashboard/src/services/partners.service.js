@@ -41,19 +41,23 @@ export const partnersService = {
   file: (id) => apiBlob(`/api/v1/files/${id}`),
   // Cleany Mart step 6: a document the team adds ({ id, kind: cr · trade · profile · license · other, file, expiresOn }) or
   // removes (delivery 7: the CR certificate and the trade licence come with their last valid day, YYYY-MM-DD)
-  addDocument: ({ id, kind, file, expiresOn }) => {
+  addDocument: ({ id, kind, file, expiresOn, number }) => {
     const form = new FormData();
     form.set("kind", kind);
     if (expiresOn) form.set("expiresOn", expiresOn);
+    // After delivery 8: the trade licence's number (optional)
+    if (number) form.set("number", number);
     form.set("file", file);
     return apiFetch(`/api/v1/companies/${id}/documents`, { method: "POST", body: form });
   },
   // Delivery 7, Partners -> Documents: { tab: review | expiring | expired | missing, kind?, q?, page, pageSize } -> { items, counts, total, today }
   documents: (query) => apiFetch("/api/v1/partners/documents", { query }),
-  // A renewal the company sent: { companyId, docId, decision: approve | reject, note?, expiresOn? } -> { companyId, expiring }
+  // A renewal the company sent: { companyId, docId, decision: approve | reject, note?, expiresOn?, number? } -> { companyId, expiring }
   reviewDocument: ({ companyId, docId, ...body }) => apiFetch(`/api/v1/companies/${companyId}/documents/${docId}/review`, { method: "POST", body }),
   // The last valid day of a CR certificate or trade licence in force: { companyId, docId, expiresOn: YYYY-MM-DD | null }
   setDocumentDate: ({ companyId, docId, expiresOn }) => apiFetch(`/api/v1/companies/${companyId}/documents/${docId}/expiry`, { method: "PUT", body: { expiresOn } }),
+  // After delivery 8: the trade licence's number, added or corrected: { companyId, docId, number | null } -> { id, kind, number }
+  setLicenceNumber: ({ companyId, docId, number }) => apiFetch(`/api/v1/companies/${companyId}/documents/${docId}/number`, { method: "PUT", body: { number } }),
   removeDocument: ({ id, documentId }) => apiFetch(`/api/v1/companies/${id}/documents/${documentId}`, { method: "DELETE" }),
   // The signed agreement as a PDF (the current one, or `agreementId`) -> Blob
   agreementPdf: (id, agreementId) => apiBlob(`/api/v1/companies/${id}/agreement/pdf${agreementId ? `?agreementId=${agreementId}` : ""}`),

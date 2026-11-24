@@ -31,7 +31,7 @@ import { createBody as productCreateBody, patchBody as productPatchBody, stockBo
 import { failedBody, noPhotoBody, positionBody } from "@/modules/staff/deliveries";
 import { acceptBody as returnAcceptBody, assignBody as returnAssignBody, refundedBody as returnRefundedBody, rejectBody as returnRejectBody } from "@/modules/shop/returns";
 import { failedBody as returnFailedBody } from "@/modules/staff/returns";
-import { dateBody as documentDateBody } from "@/modules/partner/documents";
+import { dateBody as documentDateBody, numberBody as documentNumberBody } from "@/modules/partner/documents";
 import { availabilityBody, issueBody, joinBody, loginBody as staffLoginBody, passwordBody as staffPasswordBody, refreshBody as staffRefreshBody } from "@/modules/staff/staff";
 
 /** The bodies whose schema is the server's own rules (every limit: maxLength, minimum, maximum, patterns) */
@@ -92,6 +92,7 @@ const RULES: Record<string, ZodTypeAny> = {
   "patch /api/v1/shop/stores/{key}": storeProfileBody,
   "put /api/v1/shop/settings": shopSettingsBody,
   "put /api/v1/documents/{id}/expiry": documentDateBody,
+  "put /api/v1/documents/{id}/number": documentNumberBody,
 };
 
 type Method = "get" | "post" | "put" | "patch" | "delete";
@@ -961,19 +962,27 @@ const ROUTES: RouteDoc[] = [
     access: "signedIn",
     summary: "The company's documents in force, and its CR certificate's and trade licence's dates and renewals (owners and managers)",
     description:
-      "`documents`: every document in force (open one with GET /files/{id}); the CR certificate and the trade licence with `expiresOn` (their last valid day; null: not given yet), `expiry` (missing · expired · expiring: within 30 days, its last day included · valid) and `daysLeft` (0 on the last day; negative once it has passed). " +
-      "`expiring`: one entry each for `cr` and `trade`: `current` (the one in force, or null), `renewal` (the one sent: `pending` while Cleany's team reviews it, or `rejected` with `note` saying why; null) and `can` (`renew`: send the renewed one; `addDate`: add the missing date). " +
+      "`documents`: every document in force (open one with GET /files/{id}); the CR certificate and the trade licence with `expiresOn` (their last valid day; null: not given yet), `expiry` (missing · expired · expiring: within 30 days, its last day included · valid) and `daysLeft` (0 on the last day; negative once it has passed); after delivery 8, `number`: the trade licence's number (null: not given; always null for the CR certificate, whose number is the company's CR number). " +
+      "`expiring`: one entry each for `cr` and `trade`: `current` (the one in force, or null), `renewal` (the one sent: `pending` while Cleany's team reviews it, or `rejected` with `note` saying why; null) and `can` (`renew`: send the renewed one; `addDate`: add the missing date; `addNumber`: add the trade licence's missing number). `current` and `renewal` have `number` too. " +
       "The company is reminded 30 and 7 days before and on the last day (notices `document_expiring`, `document_expired` when the date came late; `document_renewed`, `document_rejected` after the review). An expired document changes nothing by itself: Cleany's team decides. `today`: Qatar's day.",
     example: {
-      documents: [{ id: "…", kind: "cr", name: "CR 2026.pdf", mimeType: "application/pdf", sizeBytes: 182044, createdAt: "…", expiresOn: "2026-12-15", expiry: "expiring", daysLeft: 22 }],
+      documents: [
+        { id: "…", kind: "cr", name: "CR 2026.pdf", mimeType: "application/pdf", sizeBytes: 182044, createdAt: "…", expiresOn: "2026-12-15", expiry: "expiring", daysLeft: 22, number: null },
+        { id: "…", kind: "trade", name: "Trade licence.pdf", mimeType: "application/pdf", sizeBytes: 120400, createdAt: "…", expiresOn: "2027-06-30", expiry: "valid", daysLeft: 218, number: "TL-2025-48812" },
+      ],
       expiring: [
         {
           kind: "cr",
-          current: { id: "…", name: "CR 2026.pdf", mimeType: "application/pdf", sizeBytes: 182044, createdAt: "…", expiresOn: "2026-12-15", expiry: "expiring", daysLeft: 22 },
-          renewal: { id: "…", name: "CR 2027.pdf", mimeType: "application/pdf", sizeBytes: 190210, createdAt: "…", expiresOn: "2027-12-15", status: "pending", note: null, reviewedAt: null, open: true },
-          can: { renew: true, addDate: false },
+          current: { id: "…", name: "CR 2026.pdf", mimeType: "application/pdf", sizeBytes: 182044, createdAt: "…", expiresOn: "2026-12-15", expiry: "expiring", daysLeft: 22, number: null },
+          renewal: { id: "…", name: "CR 2027.pdf", mimeType: "application/pdf", sizeBytes: 190210, createdAt: "…", expiresOn: "2027-12-15", number: null, status: "pending", note: null, reviewedAt: null, open: true },
+          can: { renew: true, addDate: false, addNumber: false },
         },
-        { kind: "trade", current: null, renewal: null, can: { renew: true, addDate: false } },
+        {
+          kind: "trade",
+          current: { id: "…", name: "Trade licence.pdf", mimeType: "application/pdf", sizeBytes: 120400, createdAt: "…", expiresOn: "2027-06-30", expiry: "valid", daysLeft: 218, number: "TL-2025-48812" },
+          renewal: null,
+          can: { renew: true, addDate: false, addNumber: false },
+        },
       ],
       today: "2026-11-23",
     },
@@ -985,14 +994,22 @@ const ROUTES: RouteDoc[] = [
     access: "signedIn",
     status: 201,
     summary: "Send the renewed CR certificate or trade licence, with its new date: Cleany's team reviews it (the one in force stays until then)",
-    multipart: { kind: "cr · trade", file: "the document: PDF, JPG, PNG or WebP, 10 MB", expiresOn: "its last valid day, YYYY-MM-DD, after today" },
-    description: "A renewal sent before and still waiting is replaced. Approved, it becomes the document in force with its date (`document_renewed`); rejected, the company reads why (`document_rejected`, and `renewal.note`) and sends it again. A company without one in force sends its first one the same way.",
+    multipart: {
+      kind: "cr · trade",
+      file: "the document: PDF, JPG, PNG or WebP, 10 MB",
+      expiresOn: "its last valid day, YYYY-MM-DD, after today",
+      number: "after delivery 8, a trade licence's number as it shows it (optional; none: the one in force's)",
+    },
+    description:
+      "A renewal sent before and still waiting is replaced. Approved, it becomes the document in force with its date (`document_renewed`); rejected, the company reads why (`document_rejected`, and `renewal.note`) and sends it again. A company without one in force sends its first one the same way. A trade licence's `number`: up to 40 letters, digits, spaces and - / . (Cleany's team can correct it when it reviews it).",
     example: "the same as GET /documents",
     errors: [
       ["EXPIRY_REQUIRED", "No expiresOn"],
       ["EXPIRY_INVALID", "expiresOn isn't a date (YYYY-MM-DD)"],
       ["EXPIRY_PAST", "expiresOn is today or before"],
       ["EXPIRY_TOO_FAR", "expiresOn is more than 10 years away"],
+      ["NUMBER_INVALID", "number: up to 40 letters, digits, spaces and - / ."],
+      ["NUMBER_NOT_TAKEN", "A number for the CR certificate (its number is the company's CR number)"],
       ["FILE_REQUIRED", "No file"],
       ["FILE_NOT_ALLOWED", "Not a PDF or a picture"],
       ["FILE_TOO_LARGE", "Over 10 MB"],
@@ -1013,6 +1030,22 @@ const ROUTES: RouteDoc[] = [
       ["EXPIRY_INVALID", "Not a date (YYYY-MM-DD)"],
       ["EXPIRY_PAST", "Today or before: send the renewed one"],
       ["EXPIRY_TOO_FAR", "More than 10 years away"],
+    ],
+  },
+  {
+    method: "put",
+    path: "/api/v1/documents/{id}/number",
+    tag: "Documents",
+    access: "signedIn",
+    summary: "Add the missing number of the trade licence in force (after delivery 8; once: then Cleany's team corrects it)",
+    body: { number: "TL-2025-48812" },
+    example: "the same as GET /documents",
+    errors: [
+      ["DOCUMENT_NOT_FOUND", "Not the company's CR certificate or trade licence in force"],
+      ["NUMBER_SET", "It has its number already"],
+      ["NUMBER_REQUIRED", "No number"],
+      ["NUMBER_INVALID", "Up to 40 letters, digits, spaces and - / ."],
+      ["NUMBER_NOT_TAKEN", "The CR certificate: its number is the company's CR number"],
     ],
   },
   // ---------------------------------------------------------------- the agreement

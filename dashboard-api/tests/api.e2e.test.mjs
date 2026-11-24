@@ -898,10 +898,12 @@ describe("Cleany Shop: products & stock, delivery & drivers, orders", () => {
       // The same contact email again: another company's
       expectError(await call("POST", "/api/v1/shop/stores", { token, body: { key: `${key}x`.slice(0, 40), nameEn: "X", company } }), 400, "EMAIL_IN_USE");
       // Its documents: a trade licence (one: a new one replaces it; with its last valid day, delivery 7), removed
-      const upload = async (kind, body = "%PDF-1.4\n%%EOF\n", as = token, expiresOn = "2027-06-30") => {
+      const upload = async (kind, body = "%PDF-1.4\n%%EOF\n", as = token, expiresOn = "2027-06-30", number = null) => {
         const form = new FormData();
         form.set("kind", kind);
         if (expiresOn) form.set("expiresOn", expiresOn);
+        // After delivery 8: the trade licence's number
+        if (number) form.set("number", number);
         form.append("file", new Blob([body], { type: "application/pdf" }), "licence.pdf");
         const res = await fetch(`${API_URL}/api/v1/companies/${id}/documents`, { method: "POST", headers: { Authorization: `Bearer ${as}` }, body: form });
         return { status: res.status, body: await res.json() };
@@ -914,12 +916,13 @@ describe("Cleany Shop: products & stock, delivery & drivers, orders", () => {
       assert.equal(data(await upload("profile", undefined, token, null), 201).expiresOn, null, "a company profile doesn't expire");
       const added = data(await upload("trade"), 201);
       assert.deepEqual([added.kind, added.expiresOn], ["trade", "2027-06-30"]);
-      data(await upload("trade", undefined, token, "2027-07-31"), 201);
+      expectError(await upload("profile", undefined, token, null, "TL 555"), 400, "NUMBER_NOT_TAKEN");
+      assert.equal(data(await upload("trade", undefined, token, "2027-07-31", "TL  555"), 201).number, "TL 555");
       const detail = data(await call("GET", `/api/v1/companies/${id}`, { token }));
       const docs = detail.application.documents.filter((d) => d.kind === "trade");
-      assert.deepEqual(docs.map((d) => [d.kind, d.uploadedBy !== null, d.expiresOn, d.expiry]), [["trade", true, "2027-07-31", "valid"]]);
+      assert.deepEqual(docs.map((d) => [d.kind, d.uploadedBy !== null, d.expiresOn, d.expiry, d.number]), [["trade", true, "2027-07-31", "valid", "TL 555"]]);
       const trade = detail.expiring.find((e) => e.kind === "trade");
-      assert.deepEqual([trade.current.id, trade.renewal], [docs[0].id, null]);
+      assert.deepEqual([trade.current.id, trade.current.number, trade.renewal], [docs[0].id, "TL 555", null]);
       data(await call("DELETE", `/api/v1/companies/${id}/documents/${docs[0].id}`, { token }));
       expectError(await call("DELETE", `/api/v1/companies/${id}/documents/${docs[0].id}`, { token }), 400, "DOCUMENT_NOT_FOUND");
       // Only the super admin by default: a role with shop.manage but not shop.add adds shops for a partner, not with a company
