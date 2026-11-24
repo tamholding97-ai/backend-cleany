@@ -32,6 +32,10 @@ export const partnersService = {
   rejectTransfer: ({ id, reason }) => apiFetch(`/api/v1/transfers/${id}/reject`, { method: "POST", body: { reason } }),
   // -> { activationAmount, minDeposit, maxPendingTransfers, lowBalance, methods, bank: { bank, name, iban, swift } }
   walletSettings: () => apiFetch("/api/v1/wallets/settings"),
+  // Mart delivery 8: -> { totals, companies: [{ company, shops, cards, bank, lastPayout }], recent }
+  payouts: () => apiFetch("/api/v1/payouts"),
+  // { companyId, amount, reference, paidOn, note? } -> { payout, cards }
+  recordPayout: (body) => apiFetch("/api/v1/payouts", { method: "POST", body }),
   saveWalletSettings: (body) => apiFetch("/api/v1/wallets/settings", { method: "PUT", body }),
   // A company's private file (a document, its agreement's signature, a transfer slip) -> Blob
   file: (id) => apiBlob(`/api/v1/files/${id}`),

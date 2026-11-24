@@ -16,6 +16,7 @@ const KEYS = {
   settings: ["partner-settings"],
   transfers: ["partner-transfers"],
   walletSettings: ["wallet-settings"],
+  payouts: ["partner-payouts"],
   reviews: ["service-reviews"],
   documents: ["partner-documents"],
 };
@@ -34,6 +35,7 @@ export const usePartnerSettings = (options = {}) => {
 };
 export const useTransfers = (query, options = {}) => useQuery({ queryKey: [...KEYS.transfers, query], queryFn: () => partnersService.transfers(query), placeholderData: keepPreviousData, ...options });
 export const useWalletSettings = (options = {}) => useQuery({ queryKey: KEYS.walletSettings, queryFn: partnersService.walletSettings, ...options });
+export const usePayouts = (options = {}) => useQuery({ queryKey: KEYS.payouts, queryFn: partnersService.payouts, ...options });
 
 function useRefresh() {
   const queryClient = useQueryClient();
@@ -117,6 +119,11 @@ function useTransferDecision(mutationFn) {
   return useMutation({ mutationFn, onSuccess: () => refresh([KEYS.transfers, KEYS.counts, KEYS.company, KEYS.companies, KEYS.timeline]) });
 }
 export const useConfirmTransfer = () => useTransferDecision(partnersService.confirmTransfer);
+/** A payout recorded changes the company's wallet and timeline too */
+export function useRecordPayout() {
+  const refresh = useRefresh();
+  return useMutation({ mutationFn: partnersService.recordPayout, onSuccess: () => refresh([KEYS.payouts, KEYS.company, KEYS.timeline]) });
+}
 export const useRejectTransfer = () => useTransferDecision(partnersService.rejectTransfer);
 
 /** After a photo decision on Services to review, the company pages follow */

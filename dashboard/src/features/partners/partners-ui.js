@@ -425,6 +425,7 @@ const EVENT_TONE = {
   activated: "success",
   shop_added: "success",
   deposit_confirmed: "success",
+  payout_sent: "success",
   reinstated: "success",
   declined: "danger",
   suspended: "danger",
@@ -501,6 +502,8 @@ export function TimelineList({ events, team = false, categoryName }) {
       case "deposit_confirmed":
       case "deposit_rejected":
         return [d.amount !== undefined ? money(d.amount) : null, d.ref].filter(Boolean).join(" · ");
+      case "payout_sent":
+        return [d.amount !== undefined ? money(d.amount) : null, d.ref, d.reference].filter(Boolean).join(" · ");
       case "document_added":
       case "document_removed":
         return [d.name, d.expiresOn ? t("details.validUntil", { date: day(d.expiresOn) }) : null].filter(Boolean).join(" · ") || null;

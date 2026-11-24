@@ -1064,6 +1064,43 @@ const ROUTES: RouteDoc[] = [
   },
   { method: "post", path: "/api/v1/transfers/{id}/confirm", tag: "Wallets", access: "wallets.manage", summary: "Confirm: the money reached Cleany's account and goes into the company's main wallet", errors: [["TRANSFER_NOT_FOUND", "No such transfer"], ["ALREADY_DECIDED", "Decided already"]] },
   { method: "post", path: "/api/v1/transfers/{id}/reject", tag: "Wallets", access: "wallets.manage", summary: "Reject, with the reason the company reads", body: { reason: "We can't find this transfer in our account." }, errors: [["TRANSFER_NOT_FOUND", "No such transfer"], ["ALREADY_DECIDED", "Decided already"]] },
+  {
+    method: "get",
+    path: "/api/v1/payouts",
+    tag: "Wallets",
+    access: "wallets.view",
+    summary: "Payouts (Mart delivery 8, part 2): what Cleany owes each shop's company for its card sales, and the payouts recorded",
+    description:
+      "Every company with a shop's card money, owed now first. `cards` as on its Wallet page: `payableNow` (the card money whose payout days since delivery have passed, less returns and the payouts so far, at most the main wallet's balance), `due`, `coming` and `nextAt`, `paidOut`, `orders`. " +
+      "`bank`: the bank account in its agreement in force (null: none on file). `lastPayout`, and `recent`: the last 20 payouts. `totals`: `payableNow` and `coming` over every company, `owed` (companies owed now).",
+    example: {
+      totals: { payableNow: 92, coming: 46, owed: 1 },
+      companies: [
+        {
+          company: { id: "…", ref: "CP-2026-0001", nameEn: "Sidra Cleaning Services", nameAr: "سدرة لخدمات التنظيف" },
+          shops: [{ key: "sidra-mart", nameEn: "Sidra Mart", nameAr: "سدرة مارت" }],
+          cards: { payableNow: 92, due: 92, coming: 46, nextAt: "2026-12-08T10:12:00.000Z", paidOut: 0, orders: 3 },
+          bank: { bankName: "Qatar National Bank", accountName: "Sidra Cleaning Services W.L.L.", iban: "QA58 QNBA 0000 0000 0000 0012 3456 7", swift: "QNBAQAQA" },
+          lastPayout: null,
+        },
+      ],
+      recent: [],
+    },
+  },
+  {
+    method: "post",
+    path: "/api/v1/payouts",
+    tag: "Wallets",
+    access: "wallets.manage",
+    summary: "Record a payout: Cleany paid a company its card money by bank transfer (a payout row in its main wallet; the company is told by its bell and an email)",
+    description: "`amount` up to the company's `payableNow`; `reference`: the bank's reference of the transfer; `paidOn` (YYYY-MM-DD, Qatar): the day it was made (today by default, never later); `note` optional. The company sees it in its wallet's history with a receipt; it goes in the audit log.",
+    body: { companyId: "…", amount: 92, reference: "QNB-TRF-55120", paidOn: "2026-11-24", note: "November card sales" },
+    example: {
+      payout: { id: "…", ref: "TX-2026-00112", company: { id: "…", ref: "CP-2026-0001", nameEn: "Sidra Cleaning Services", nameAr: "سدرة لخدمات التنظيف" }, amount: 92, reference: "QNB-TRF-55120", paidOn: "2026-11-24", note: "November card sales", by: "Sara", at: "…" },
+      cards: { payableNow: 0, due: 92, coming: 46, nextAt: "2026-12-08T10:12:00.000Z", paidOut: 92, orders: 3 },
+    },
+    errors: [["COMPANY_NOT_FOUND", "No such company"], ["NOTHING_TO_PAY", "Cleany owes it nothing now"], ["PAYOUT_TOO_MUCH", "More than it's owed now"], ["INVALID_DATE", "`paidOn` after today"]],
+  },
   { method: "get", path: "/api/v1/wallets/settings", tag: "Wallets", access: "wallets.view", summary: "The activation amount, the smallest transfer, how many can wait at once, the low-balance alert and Cleany's bank details", example: { activationAmount: 500, minDeposit: 100, maxPendingTransfers: 3, lowBalance: 100, methods: ["bank_transfer"], bank: { bank: "Qatar National Bank", name: "Cleany Facility Services W.L.L.", iban: "QA…", swift: "QNBAQAQA" } } },
   {
     method: "put",
@@ -1107,7 +1144,7 @@ const ROUTES: RouteDoc[] = [
   {"method":"get","path":"/api/v1/support-requests/{id}","tag":"Operations","access":"supportRequests.manage","summary":"One request: the customer, the booking and company, the photos and the conversation with internal notes","errors":[["REQUEST_NOT_FOUND","No such request"]]},
   {"method":"post","path":"/api/v1/support-requests/{id}/messages","tag":"Operations","access":"supportRequests.manage","summary":"Reply (the customer is told in the app, by push and email), add an internal note (`internal: true`), change the status and/or set the resolution","description":"`resolution`: reclean · refund · partial_refund · credit · explained · no_action · other (null clears it; the customer sees it). A reply's photos from the customer are on its event (`events[].photos`).","body":{"body":"Sorry about that: we have asked the team.","internal":false,"status":"resolved","resolution":"reclean"},"errors":[["REQUEST_NOT_FOUND","No such request"],["VALIDATION_ERROR","Nothing to send"]]},
   {"method":"get","path":"/api/v1/support-requests/{id}/photos/{photoId}","tag":"Operations","access":"supportRequests.manage","summary":"A request's photo (WebP, private)","errors":[["FILE_NOT_FOUND","No such photo"]]},
-  {"method":"get","path":"/api/v1/companies/{id}/wallet/history","tag":"Wallets","access":"wallets.view","summary":"A company's wallet history, month by month","description":"Query: `month` (YYYY-MM), `kind` (deposit · move · order_fee · order_payment · payout · refund · adjustment), `wallet` (main or a category's key), `status`, `page`, `pageSize`. `months`: each month's money in and out (successful rows; moves stay inside the wallets). `payableAt`: a shop's card sale, when Cleany can pay it out (Mart delivery 8; null for other rows).","example":{"months":[{"month":"2026-11","in":500,"out":251.41,"count":17}],"items":[{"id":"…","ref":"TX-2026-00057","kind":"order_fee","method":"wallet","amount":-16.29,"status":"successful","wallet":{"key":"residential_cleaning","nameEn":"Residential Cleaning"},"booking":{"id":"…","ref":"CLN-40012","total":108.6,"pct":15},"receipt":true}],"total":30,"page":1,"pageSize":20,"pages":2},"errors":[["COMPANY_NOT_FOUND","No such company"]]},
+  {"method":"get","path":"/api/v1/companies/{id}/wallet/history","tag":"Wallets","access":"wallets.view","summary":"A company's wallet history, month by month","description":"Query: `month` (YYYY-MM), `kind` (deposit · move · order_fee · order_payment · payout · refund · adjustment), `wallet` (main or a category's key), `status`, `page`, `pageSize`. `months`: each month's money in and out (successful rows; moves stay inside the wallets). `payableAt`: a shop's card sale, when Cleany can pay it out (Mart delivery 8; null for other rows); `paidOn`: a payout's day.","example":{"months":[{"month":"2026-11","in":500,"out":251.41,"count":17}],"items":[{"id":"…","ref":"TX-2026-00057","kind":"order_fee","method":"wallet","amount":-16.29,"status":"successful","wallet":{"key":"residential_cleaning","nameEn":"Residential Cleaning"},"booking":{"id":"…","ref":"CLN-40012","total":108.6,"pct":15},"receipt":true}],"total":30,"page":1,"pageSize":20,"pages":2},"errors":[["COMPANY_NOT_FOUND","No such company"]]},
   {"method":"get","path":"/api/v1/companies/{id}/wallet/history/{txId}/receipt","tag":"Wallets","access":"wallets.view","summary":"A successful row's printable receipt (HTML)","errors":[["TX_NOT_FOUND","Not this company's"],["NO_RECEIPT","Not a successful row"]]},
   {"method":"post","path":"/api/v1/companies/{id}/wallet/adjustments","tag":"Wallets","access":"wallets.manage","summary":"Credit (+) or debit (−) a company's main wallet or a category's, with the reason: in its history and bell, and the audit log","body":{"amount":-25,"category":"residential_cleaning","reason":"Order fee charged twice on CLN-40012"},"example":{"id":"…","ref":"TX-2026-00058"},"errors":[["NO_WALLET","Cleany's own company"],["CATEGORY_NOT_FOUND","No such category"],["COMPANY_NOT_FOUND","No such company"]]},
   {"method":"get","path":"/api/v1/app-home","tag":"Customer app","access":"appContent.manage","summary":"The app's Home: the categories in order (shown or hidden), the next free times pop-up's rules and the Shop switches; with the categories' names","example":{"home":{"categories":[{"key":"residential_cleaning","visible":true},{"key":"pest_control","visible":false}],"nextAvailable":{"enabled":true,"when":"open","who":"no_upcoming","everyDays":1,"aheadDays":3,"max":4},"shop":{"enabled":true,"homeBanner":true}},"categories":[{"key":"residential_cleaning","nameEn":"Residential Cleaning","nameAr":"تنظيف المنازل","active":true}],"updatedAt":null}},

@@ -210,6 +210,10 @@ minutes and sends again the refunds the gateway refused; Super Admin → Backgro
 deploy runs the migration (`047_mart_card_settlement`); with online payment off on the live server, no card money
 arrives yet.
 
+**After Cleany Mart's delivery 8, part 2, step 2b (payouts):** nothing to set. The deploy runs the migration
+(`048_mart_payouts`). Partners → Wallets → Payouts needs the wallets permissions your team already has (wallets.view to
+see it, wallets.manage to record a payout).
+
 Each deploy backs up the database to `~/backups` (kept 14 days) before migrating. To restore one: `pg_restore --clean -d "$DATABASE_URL" ~/backups/<file>.dump`. Copy backups off the server now and then (Hostinger's VPS backups cover the whole disk weekly).
 
 ## Database load

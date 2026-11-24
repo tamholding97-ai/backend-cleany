@@ -47,6 +47,8 @@ export const COMPANY_EVENT_KINDS = [
   "deposit_sent",
   "deposit_confirmed",
   "deposit_rejected",
+  // Cleany Mart delivery 8: Cleany's team paid the company its card money (a payout)
+  "payout_sent",
   // logins
   "user_invited",
   // Cleany's team's own notes (never shown to the company)
@@ -463,7 +465,7 @@ export function depositProblem(amount: number, settings: Pick<WalletSettings, "m
 
 /** The wallet's notices (transfers, funds, adjustments, low balance, order fees): the dashboard's, never the Team
  *  app's (it has no wallet; decided 15 November) */
-export const WALLET_NOTICE_KINDS = ["transfer_received", "funds_added", "transfer_rejected", "wallet_adjustment", "low_balance", "order_charged", "order_fee", "fee_refunded"];
+export const WALLET_NOTICE_KINDS = ["transfer_received", "funds_added", "transfer_rejected", "wallet_adjustment", "low_balance", "order_charged", "order_fee", "fee_refunded", "payout_sent"];
 
 export interface CompanyNotice {
   /** company_notices.kind */
@@ -802,6 +804,16 @@ export function companyNotice(kind: string, v: NoticeValues = {}): CompanyNotice
         body: {
           en: `${money("en")}${ref} is in your main wallet. Your balance is ${formatMoney(v.balance ?? 0, "en")}.`,
           ar: `أُضيف ${money("ar")}${ref} إلى محفظتك الرئيسية. رصيدك الآن ${formatMoney(v.balance ?? 0, "ar")}.`,
+        },
+        link: WALLET,
+      };
+    case "payout_sent":
+      return {
+        kind,
+        title: { en: "Cleany sent you a payout", ar: "أرسلت كليني إليك دفعة" },
+        body: {
+          en: `${money("en")}${ref} was sent to your bank account: your shop's card sales. It's in your wallet's history.`,
+          ar: `أُرسل ${money("ar")}${ref} إلى حسابك البنكي: من مبيعات متجرك بالبطاقة. تجده في سجل محفظتك.`,
         },
         link: WALLET,
       };

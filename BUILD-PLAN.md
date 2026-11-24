@@ -504,7 +504,12 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
    **Part 2, step 2a done (24 November):** a partner shop's card order, once delivered, goes into its company's main
    wallet (it can pay Cleany's fees), payable after the company's payout days from delivery; a return refunded to the
    card comes off it; the shop's Wallet page and the team's company Wallet tab show what's payable now and what's
-   coming. Cleany pays the card gateway's fee. Next: step 2b, payouts (Partners → Wallets → Payouts).
+   coming. Cleany pays the card gateway's fee.
+   **Part 2, step 2b done (24 November):** payouts. Partners → Wallets → Payouts lists what each shop's company is owed
+   now and what's coming, with its bank account; once the team has paid by bank transfer, Record payout (amount up to
+   what's owed, the bank's reference, the day) takes it out of the company's wallet, tells the company (bell and email)
+   and puts it in the wallet's history with a receipt and in the audit log. Next: the real card gateway once it's
+   chosen.
 
 ## Connections to choose (each has a stand-in until then)
 

@@ -3462,7 +3462,7 @@ describe("[m10] Cleany Mart's card payments: paid on the payment page at checkou
   const BACK = "cleany://shop/orders";
   const r2 = (v) => Math.round(v * 100) / 100;
   let on = false;
-  let token, sidra, adminToken, dish, qty, addressId, counted;
+  let token, sidra, adminToken, dish, qty, addressId, counted, terms;
   /** Cleany's general reports (Dashboard API): Cleany Shop's orders from yesterday to tomorrow (Qatar days) */
   const qday = (n) => new Date(Date.now() + n * 86_400_000).toLocaleDateString("en-CA", { timeZone: "Asia/Qatar" });
   const shopCounted = async () => {
@@ -3499,6 +3499,8 @@ describe("[m10] Cleany Mart's card payments: paid on the payment page at checkou
 
   after(async () => {
     if (sidra) await company("PATCH", "/api/v1/shop/stores/sidra-mart", { token: sidra, body: { opensAt: "07:00", closesAt: "23:00" } });
+    // [m10d] changed Sidra's payout days: back as they were
+    if (terms) await admin("PUT", `/api/v1/companies/${SIDRA}/terms`, { token: adminToken, body: { ...terms, reason: "Back as before (tests)" } });
   });
 
   test("[m10a] waiting for its payment: stock held, unseen by the shop and Cleany's team; failed, paid on a new page; the shop's new order; cancelled, refunded to the card", async (t) => {
@@ -3659,5 +3661,62 @@ describe("[m10] Cleany Mart's card payments: paid on the payment page at checkou
     assert.equal((await mine(other.id)).payment.refundedToCard, other.total);
     // Cleany's reports count both, once paid: one delivered, one cancelled
     assert.deepEqual(await shopCounted(), { placed: counted.placed + 2, delivered: counted.delivered + 1, cancelled: counted.cancelled + 1 });
+  });
+
+  test("[m10d] payouts: a card sale payable at once (payout days 0), the shops owed, a payout recorded (its limits), out of the wallet, in its history with a receipt, the company told", async (t) => {
+    if (!on) return t.skip("online payment is off on the App API");
+    const page = data(await admin("GET", `/api/v1/companies/${SIDRA}`, { token: adminToken }));
+    terms = { commissionPct: page.company.commissionPct, settlementDays: page.company.settlementDays };
+    data(await admin("PUT", `/api/v1/companies/${SIDRA}/terms`, { token: adminToken, body: { ...terms, settlementDays: 0, reason: "Card money payable at once (tests)" } }));
+    // A card order, paid and delivered by Maria
+    const order = await place();
+    await press(order.payment.url, "paid");
+    data(await company("POST", `/api/v1/shop/orders/${order.id}/accept`, { token: sidra }));
+    data(await company("POST", `/api/v1/shop/orders/${order.id}/assign`, { token: sidra, body: { staffId: MARIA } }));
+    const login = data(await company("POST", `/api/v1/team/${MARIA}/login`, { token: sidra, body: { password: "sidra123" } }));
+    const maria = data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: login.employeeId, password: "sidra123" } })).accessToken;
+    data(await company("POST", `/api/v1/staff/deliveries/${order.id}/picked-up`, { token: maria }));
+    const form = new FormData();
+    form.append("photos", new Blob([png(640, 480)], { type: "image/png" }), "door.png");
+    const res = await fetch(`${PARTNER_API_URL}/api/v1/staff/deliveries/${order.id}/delivered`, { method: "POST", headers: { Authorization: `Bearer ${maria}` }, body: form });
+    assert.equal(data({ status: res.status, body: await res.json() }).status, "delivered");
+
+    // Partners -> Wallets -> Payouts: Sidra owed now
+    const list = data(await admin("GET", "/api/v1/payouts", { token: adminToken }));
+    const row = list.companies.find((c) => c.company.id === SIDRA);
+    assert.ok(row && row.cards.payableNow >= order.total && row.shops.some((x) => x.key === "sidra-mart"), "Sidra is owed its card sale");
+    assert.ok(list.totals.owed >= 1 && list.totals.payableNow >= row.cards.payableNow);
+    const wallet = async () => data(await company("GET", "/api/v1/wallets", { token: sidra }));
+    const before = await wallet();
+    assert.deepEqual(before.cards, row.cards);
+    // Its limits
+    const pay = (body) => admin("POST", "/api/v1/payouts", { token: adminToken, body: { companyId: SIDRA, reference: "E2E-PAYOUT", ...body } });
+    expectError(await pay({ amount: r2(row.cards.payableNow + 1) }), 400, "PAYOUT_TOO_MUCH");
+    expectError(await pay({ amount: order.total, reference: " " }), 400, "VALIDATION_ERROR");
+    expectError(await pay({ amount: order.total, paidOn: qday(2) }), 400, "INVALID_DATE");
+    expectError(await pay({ amount: 0 }), 400, "VALIDATION_ERROR");
+    expectError(await pay({ amount: 1, companyId: "00000000-0000-4000-8000-000000000000" }), 400, "COMPANY_NOT_FOUND");
+    // Recorded: out of the main wallet, payable now down, paid out up
+    const reference = `E2E-PAYOUT-${Date.now()}`;
+    const done = data(await pay({ amount: order.total, reference, note: "Card sales (tests)" }));
+    assert.deepEqual([done.payout.amount, done.payout.reference, done.payout.paidOn, done.payout.company.id, Boolean(done.payout.by)], [order.total, reference, qday(0), SIDRA, true]);
+    const after = await wallet();
+    assert.equal(r2(before.main.balance - after.main.balance), order.total);
+    assert.deepEqual([after.cards.paidOut, after.cards.payableNow], [r2(before.cards.paidOut + order.total), r2(before.cards.payableNow - order.total)]);
+    assert.deepEqual(done.cards, after.cards);
+    // In Sidra's wallet history, with its receipt; Sidra is told; its timeline has it
+    const out = data(await company("GET", "/api/v1/wallets/history?kind=payout&pageSize=10", { token: sidra })).items.find((r) => r.reference === reference);
+    assert.deepEqual([out.amount, out.method, out.paidOn, out.status, out.wallet], [-order.total, "bank_transfer", qday(0), "successful", null]);
+    const receipt = await fetch(`${PARTNER_API_URL}/api/v1/wallets/history/${out.id}/receipt`, { headers: { Authorization: `Bearer ${sidra}` } });
+    const html = await receipt.text();
+    assert.ok(receipt.status === 200 && html.includes(reference) && html.includes("Paid on"), "the payout's receipt");
+    // A wallet notice: the dashboard's bell (never the Team app's)
+    const bell = await fetch(`${PARTNER_API_URL}/api/v1/notices?limit=20`, { headers: { Authorization: `Bearer ${sidra}`, "X-Client": "dashboard" } });
+    const notices = data({ status: bell.status, body: await bell.json() }).notices;
+    assert.ok(notices.some((n) => n.kind === "payout_sent" && n.body.includes(reference)), "Sidra is told");
+    assert.ok(!data(await company("GET", "/api/v1/notices?limit=20", { token: sidra })).notices.some((n) => n.kind === "payout_sent"), "not in the Team app");
+    const { events } = data(await admin("GET", `/api/v1/companies/${SIDRA}/timeline`, { token: adminToken }));
+    assert.ok(events.some((e) => e.kind === "payout_sent" && e.data.reference === reference));
+    assert.ok(data(await admin("GET", "/api/v1/payouts", { token: adminToken })).recent.some((p) => p.reference === reference && p.amount === order.total));
   });
 });

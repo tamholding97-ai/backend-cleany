@@ -42,6 +42,7 @@ interface TxRow {
   reason: string | null;
   refund_of_ref: string | null;
   payable_at: Date | null;
+  paid_on: string | null;
   created_by_type: string;
   created_at: Date;
   decided_at: Date | null;
@@ -49,7 +50,7 @@ interface TxRow {
 
 const SELECT = `SELECT t.id, t.ref, t.kind, t.method, t.amount, t.status, t.category_key, c.name_en AS category_en, c.name_ar AS category_ar,
                        t.booking_id, b.ref AS booking_ref, t.shop_order_id, so.ref AS shop_order_ref, t.order_total, t.pct, t.reference, t.note, t.reason, o.ref AS refund_of_ref,
-                       t.payable_at, t.created_by_type, t.created_at, t.decided_at
+                       t.payable_at, to_char(t.paid_on, 'YYYY-MM-DD') AS paid_on, t.created_by_type, t.created_at, t.decided_at
                   FROM wallet_tx t
                   LEFT JOIN service_categories c ON c.key = t.category_key
                   LEFT JOIN bookings b ON b.id = t.booking_id
@@ -74,6 +75,8 @@ const present = (r: TxRow) => ({
   refundOf: r.refund_of_ref,
   /** A shop's card sale (Mart delivery 8): when Cleany can pay it out (null: other rows) */
   payableAt: r.payable_at?.toISOString() ?? null,
+  /** A payout (Mart delivery 8): the day Cleany's bank transfer was made */
+  paidOn: r.paid_on,
   by: r.created_by_type,
   createdAt: r.created_at.toISOString(),
   decidedAt: r.decided_at?.toISOString() ?? null,
@@ -152,6 +155,7 @@ export function walletReceiptHtml(r: Awaited<ReturnType<typeof walletReceipt>>) 
   const date = new Date(t.decidedAt ?? t.createdAt).toLocaleString("en-GB", { timeZone: "Asia/Qatar", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
   const [en, ar] = LABEL[t.kind] ?? [t.kind, t.kind];
   const [men, mar] = METHOD[t.method] ?? [t.method, t.method];
+  const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { timeZone: "Asia/Qatar", day: "numeric", month: "short", year: "numeric" });
   const row = (label: string, labelAr: string, value: string) => `<tr><td>${esc(label)} <span class="ar">${esc(labelAr)}</span></td><td class="v">${esc(value)}</td></tr>`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -179,6 +183,9 @@ export function walletReceiptHtml(r: Awaited<ReturnType<typeof walletReceipt>>) 
   ${row("Method", "الطريقة", `${men} · ${mar}`)}
   ${row("Wallet", "المحفظة", t.wallet ? `${t.wallet.nameEn}` : "Main wallet")}
   ${t.booking ? row("Order", "الطلب", `${t.booking.ref}${t.booking.total !== null ? ` · QAR ${t.booking.total.toFixed(2)}${t.booking.pct !== null ? ` × ${t.booking.pct}%` : ""}` : ""}`) : ""}
+  ${t.shopOrder ? row("Shop order", "طلب المتجر", `${t.shopOrder.ref}${t.shopOrder.total !== null ? ` · QAR ${t.shopOrder.total.toFixed(2)}${t.shopOrder.pct !== null ? ` × ${t.shopOrder.pct}%` : ""}` : ""}`) : ""}
+  ${t.payableAt ? row("Payable from", "مستحق من", day(t.payableAt)) : ""}
+  ${t.paidOn ? row("Paid on", "تاريخ الدفع", day(`${t.paidOn}T12:00:00+03:00`)) : ""}
   ${t.reference ? row("Bank reference", "مرجع البنك", t.reference) : ""}
   ${t.refundOf ? row("Refund of", "استرداد لـ", t.refundOf) : ""}
   ${t.reason ? row("Reason", "السبب", t.reason) : ""}
