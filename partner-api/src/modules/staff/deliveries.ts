@@ -1,7 +1,8 @@
 import { z } from "zod";
-import { canCollectLater, deliverySteps, FAIL_REASON_TEXT, FAIL_REASONS, POSITION_EVERY_SECONDS } from "@cleany/rules/shop";
+import { canCollectLater, deliverySteps, FAIL_REASON_TEXT, FAIL_REASONS, NO_PHOTO_REASON_TEXT, NO_PHOTO_REASONS, POSITION_EVERY_SECONDS } from "@cleany/rules/shop";
 import { bookingFileFor, fileResponse, readStepForm, type BookingFile } from "@cleany/server/booking-files";
 import { liveTicket } from "@cleany/server/live";
+import { askNoPhoto, noPhotoRequest } from "@cleany/server/shop-no-photo";
 import { collectShopPayment, presentShopOrder, recordPosition, SHOP_ORDER_SELECT, shopDeliveryPhotos, shopDeliveryStep, shopOrderItems, type DeliveryStep, type ShopOrderRow } from "@cleany/server/shop";
 import { env } from "@/config/env";
 import { db, queryOne, withTransaction, type Queryable } from "@/lib/db";
@@ -48,6 +49,8 @@ const mayRun = async (q: Queryable, staff: StaffUser, id: string) => {
 
 /** Why a delivery can fail, for the app's choice (`other` needs a note) */
 const FAIL_CHOICES = FAIL_REASONS.map((key) => ({ key, name: FAIL_REASON_TEXT[key], noteRequired: key === "other" }));
+/** After delivery 8: why the photo can't be taken, for the app's choice (`other` needs a note) */
+const NO_PHOTO_CHOICES = NO_PHOTO_REASONS.map((key) => ({ key, name: NO_PHOTO_REASON_TEXT[key], noteRequired: key === "other" }));
 
 /** The delivery as the member sees it: whom and where, what to bring, the money to collect, and their steps */
 async function delivery(staff: StaffUser, id: string) {
@@ -56,11 +59,11 @@ async function delivery(staff: StaffUser, id: string) {
   const r = await queryOne<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE o.id = $1`, [id]);
   if (!r) throw notMine();
   const o = presentShopOrder(r);
-  const [items, photos] = await Promise.all([shopOrderItems(db, [r.id]), shopDeliveryPhotos(db, r.id)]);
+  const [items, photos, asked] = await Promise.all([shopOrderItems(db, [r.id]), shopDeliveryPhotos(db, r.id), noPhotoRequest(db, r)]);
   const list = items.get(r.id) ?? [];
   const [pictures, logos] = await Promise.all([productPhotos(list.map((i) => i.productId)), photosOf("shop_store", "logo", [r.store_id])]);
   const url = (f: BookingFile) => ({ ...f, url: `/api/v1/staff/deliveries/${r.id}/files/${f.id}` });
-  const steps = deliverySteps({ status: o.status, deliveryType: o.delivery.type, pickedUp: Boolean(o.times.pickedUp), arrived: Boolean(o.times.arrived), photos: photos.length });
+  const steps = deliverySteps({ status: o.status, deliveryType: o.delivery.type, pickedUp: Boolean(o.times.pickedUp), arrived: Boolean(o.times.arrived), photos: photos.length, noPhoto: o.noPhoto });
   const none = { pickUp: false, onTheWay: false, arrive: false, photo: false, deliver: false, fail: false };
   return {
     id: o.id,
@@ -90,15 +93,25 @@ async function delivery(staff: StaffUser, id: string) {
     deliveryPhotos: photos.map(url),
     /** The last failed delivery (null: none) */
     failed: o.failed,
+    /**
+     * After delivery 8: this attempt's request to deliver without the photo (null: none): `status` pending (waiting for
+     * the shop) · approved (deliver it without the photo) · refused (`decisionNote`: why; take the photo or mark it
+     * failed) · withdrawn (the photo was taken), `reason`, `reasonText`, `note`, `decidedBy { type: shop · cleany, name }`
+     */
+    photoException: asked,
     can: {
       ...(o.status === "cancelled" || role === "was_driver" ? none : { pickUp: steps.pickUp, onTheWay: steps.onTheWay, arrive: steps.arrive, photo: steps.photo, deliver: steps.deliver, fail: steps.fail }),
-      /** Delivered is refused until the delivery photo is up (PHOTO_REQUIRED); not for the visit's team */
+      /** Delivered is refused until the delivery photo is up (PHOTO_REQUIRED), unless delivering without it was approved; not for the visit's team */
       needsPhoto: steps.needsPhoto,
+      /** After delivery 8: the photo can't be taken: ask the shop (POST …/no-photo { reason, note }) */
+      askNoPhoto: role === "driver" && o.status !== "cancelled" && steps.askNoPhoto,
       /** Delivered without the money: record it now (POST /staff/deliveries/{id}/payment) */
       collect: role !== "was_driver" && canCollectLater(o),
     },
     /** Why it can fail (POST …/failed { reason, note }) */
     failReasons: FAIL_CHOICES,
+    /** After delivery 8: why the photo can't be taken (POST …/no-photo { reason, note }) */
+    noPhotoReasons: NO_PHOTO_CHOICES,
   };
 }
 
@@ -166,6 +179,29 @@ export const failedRoute = staffRoute<{ id: string }>(async ({ req, params, staf
     if (role === "was_driver") return;
     if (!role) throw notMine();
     await shopDeliveryStep(q, params.id, actorOf(staff), "fail", { fail: { reason: b.reason, note: b.note ?? null } });
+  });
+  return ok(await delivery(staff, params.id));
+});
+
+export const noPhotoBody = z
+  .object({
+    reason: z.enum(NO_PHOTO_REASONS),
+    /** The driver's words for the shop (needed with `other`) */
+    note: z.preprocess(blank, z.string().trim().max(500).optional()),
+  })
+  .refine((b) => b.reason !== "other" || Boolean(b.note), { message: "Write why", path: ["note"] });
+
+// POST /api/v1/staff/deliveries/:id/no-photo { reason: camera|upload|customer|other, note? } -> the delivery (after
+// delivery 8: the photo can't be taken, so the shop is asked: `photoException` pending; approved, delivered needs no
+// photo; refused, take it or mark the delivery failed; sent again while it waits or once approved: as it is) ·
+// PHOTO_TAKEN (the photo is up: mark it delivered) · WRONG_STEP (not picked up yet; the visit's team needs no photo)
+export const noPhotoRoute = staffRoute<{ id: string }>(async ({ req, params, staff }) => {
+  const b = await parseJson(req, noPhotoBody);
+  await withTransaction(async (q) => {
+    const role = await myRole(q, staff, params.id);
+    if (!role) throw notMine();
+    if (role !== "driver") throw new AppError("WRONG_STEP", role === "visit_team" ? "The visit's team hands it over without a photo" : "This step isn't open now");
+    await askNoPhoto(q, staff.id, params.id, { reason: b.reason, note: b.note ?? null });
   });
   return ok(await delivery(staff, params.id));
 });

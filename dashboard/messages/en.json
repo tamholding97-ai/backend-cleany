@@ -381,6 +381,7 @@
     "EXPIRY_SET": "This document has its date already: send the renewed one, or ask Cleany's team to correct it.",
     "RENEWAL_NOT_FOUND": "This renewal was reviewed already, or the company sent another: refresh the page.",
     "LICENCE_EXPIRED": "This driver's licence has expired: update it in Team, or choose another driver.",
+    "NO_PHOTO_NOT_ASKED": "No request to deliver without the photo is waiting.",
     "APPLYING": "Still applying: the documents go with the application.",
     "DOCUMENT_NOT_FOUND": "This document doesn't exist anymore: refresh the page."
   },
@@ -1844,6 +1845,7 @@
         "newOrders": "{count, plural, one {# new order} other {# new orders}} to accept",
         "noDriver": "{count, plural, one {# order is} other {# orders are}} ready for pickup with no driver",
         "late": "{count, plural, one {# order is} other {# orders are}} running late",
+        "noPhoto": "{count, plural, one {# driver asks} other {# drivers ask}} to deliver without the photo",
         "failed": "{count, plural, one {# failed delivery is} other {# failed deliveries are}} back at the shop",
         "returnsDecide": "{count, plural, one {# return} other {# returns}} to accept or reject",
         "returnsCollect": "{count, plural, one {# accepted return needs} other {# accepted returns need}} a driver",
@@ -5108,6 +5110,7 @@
       "status": "Status",
       "items": "{count, plural, one {# item} other {# items}}",
       "lateBy": "{minutes} min late",
+      "noPhotoWaiting": "No photo: waiting for a decision",
       "withVisit": "With the visit {ref}",
       "types": {
         "now": "Now (Mart)",
@@ -5410,6 +5413,37 @@
       "failedCount": "{count, plural, one {once} other {# times}}",
       "failedHint": "It's back with you, ready for pickup: give it to a driver again, or reject it."
     },
+    "noPhoto": {
+      "asked": "{driver} can't take the delivery photo",
+      "waiting": "Waiting for the shop to approve or refuse.",
+      "approve": "Approve without the photo",
+      "refuse": "Refuse",
+      "refuseWhy": "Why (the driver reads it)",
+      "refuseHint": "They take the photo, or mark the delivery failed.",
+      "approved": "Approved by {by}: the driver can deliver it without the photo.",
+      "deliveredWithout": "Delivered without the photo, approved by {by}.",
+      "refused": "Refused by {by}.",
+      "byCleany": "Cleany ({name})",
+      "approvedDone": "Approved: the driver can deliver it without the photo",
+      "refusedDone": "Refused: the driver was told",
+      "reasons": {
+        "camera": "The phone's camera isn't working",
+        "upload": "The photo won't upload",
+        "customer": "The customer doesn't want a photo taken",
+        "other": "Another reason"
+      },
+      "ended": {
+        "photo": "The photo was taken",
+        "failed": "The delivery failed",
+        "cancelled": "The order was cancelled"
+      },
+      "steps": {
+        "asked": "Asked to deliver without the photo",
+        "approved": "Delivery without the photo approved",
+        "refused": "Delivery without the photo refused",
+        "withdrawn": "Request to deliver without the photo ended"
+      }
+    },
     "failReasons": {
       "no_answer": "The customer didn't answer",
       "wrong_address": "The address is wrong or incomplete",
@@ -5443,6 +5477,7 @@
       "noDriver": "No driver yet",
       "visitTeam": "With the visit's team",
       "lateBy": "{minutes} min late",
+      "noPhotoWaiting": "No photo: approve or refuse",
       "failedBefore": "{count, plural, one {Failed once before} other {Failed # times before}}",
       "fromBranch": "From {name}",
       "accept": "Accept",

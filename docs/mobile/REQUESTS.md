@@ -3,6 +3,19 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## Cleany Mart, after delivery 8: a delivery without its photo (24 November)
+
+From the requirements' proof of delivery (10B.2: "When photography cannot be completed, open a delivery exception
+requiring authorized review and logged resolution; never silently auto-confirm Delivered"). README §5.5, §5.6 (items
+1, 15 and 16) and §5.7.
+
+| Item | Done |
+| --- | --- |
+| A delivery exception when the photo can't be taken | The driver: `POST /staff/deliveries/{id}/no-photo { reason, note }` (camera · upload · customer · other), `can.askNoPhoto`, `photoException` |
+| An authorised review | The shop's company (owner, managers, branch and orders logins) or Cleany's team: `POST /shop/orders/{id}/no-photo { decision, note }` (a note to refuse); `shop_no_photo` in the bell and the Team app |
+| A logged resolution | Each step on the order's timeline (`no_photo`: asked · approved · refused · withdrawn, who and why); Cleany's team's decisions in the audit log |
+| Never delivered by itself | Delivered still answers `PHOTO_REQUIRED` until a photo is up or the request is approved, for that attempt only; a photo taken withdraws a request waiting |
+
 ## Cleany Mart, after delivery 8: delay alerts (24 November)
 
 From the requirements' live tracking and ETA (10A: "proactively notify customers of material delays"; the admin

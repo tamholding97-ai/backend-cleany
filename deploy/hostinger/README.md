@@ -218,6 +218,9 @@ see it, wallets.manage to record a payout).
 which marks the orders already running late so nobody is told about them; then the Dashboard API's `JOBS=on` runs the
 job `shop-late-orders` every 5 minutes (Super Admin → Background jobs shows its runs).
 
+**After Cleany Mart's delivery 8, a delivery without its photo:** nothing to set. The deploy runs the migration
+(`050_mart_no_photo`).
+
 **After Cleany Mart's delivery 8 (the staging server):** nothing changes on the live site; `deploy.sh` only refuses to
 run in a checkout whose settings name the staging database. To have a test server, follow **Staging** below.
 

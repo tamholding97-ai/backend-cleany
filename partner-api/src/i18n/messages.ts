@@ -68,6 +68,9 @@ const ERRORS: Record<string, Text> = {
   NOT_A_DRIVER: { en: "Your company hasn't made you a driver.", ar: "لم تجعلك شركتك سائقًا بعد." },
   // Cleany Mart step 4: the driver's delivery photo, the live service
   PHOTO_REQUIRED: { en: "Take the delivery photo first.", ar: "التقط صورة التوصيل أولًا." },
+  // After delivery 8: a delivery without its photo
+  PHOTO_TAKEN: { en: "The delivery photo is up already: mark it delivered.", ar: "صورة التوصيل مرفوعة بالفعل: سجّل التسليم." },
+  NO_PHOTO_NOT_ASKED: { en: "No request to deliver without the photo is waiting.", ar: "لا يوجد طلب بانتظار القرار للتسليم دون صورة." },
   LIVE_OFF: { en: "Live updates aren't on yet: check the order every few seconds instead.", ar: "التحديثات المباشرة غير مفعّلة بعد: تحقّق من الطلب كل بضع ثوانٍ بدلًا من ذلك." },
   NO_CANCEL_REQUEST: { en: "There's no cancellation request waiting: refresh the page.", ar: "لا يوجد طلب إلغاء بانتظار الرد: حدّث الصفحة." },
   TX_NOT_FOUND: { en: "This transaction doesn't exist.", ar: "هذه العملية غير موجودة." },

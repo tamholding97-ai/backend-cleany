@@ -371,7 +371,13 @@ export interface ShopOrderRow {
   proof_m: number | null;
   /** After delivery 8: when the customer and the shop were told it's running late (null: not yet, or never late) */
   late_at: Date | null;
+  /** After delivery 8: this attempt's request to deliver without the photo (pending · approved · refused · withdrawn; null: none) */
+  no_photo: string | null;
 }
+
+/** SQL: an order's (alias o) request to deliver without the photo for this attempt (its driver, its fail_count): the latest one's status */
+export const NO_PHOTO_SQL = `(SELECT e.status FROM shop_photo_exceptions e WHERE e.order_id = o.id AND e.staff_id = o.staff_id AND e.attempt = o.fail_count
+    ORDER BY e.created_at DESC LIMIT 1)`;
 
 export const SHOP_ORDER_SELECT = `
   SELECT o.id, o.ref, o.member_id, m.name AS member_name, m.phone AS member_phone, m.email AS member_email, o.status, o.delivery_type,
@@ -383,7 +389,8 @@ export const SHOP_ORDER_SELECT = `
          (SELECT COALESCE(sum(i.qty), 0)::int FROM shop_order_items i WHERE i.order_id = o.id) AS items,
          o.store_key, ss.id AS store_id, ss.name_en AS store_en, ss.name_ar AS store_ar, COALESCE(ss.company_id, ${CLEANY_COMPANY_SQL}) AS company_id, o.fee_amount,
          o.branch_id, br.name_en AS branch_en, br.name_ar AS branch_ar, br.phone AS branch_phone, o.distance_km, o.eta_min, o.eta_max,
-         o.assigned_at, o.arrived_at, o.failed_at, o.fail_reason, o.fail_note, o.fail_count, o.failed_by, o.proof_lat, o.proof_lng, o.proof_m, o.late_at
+         o.assigned_at, o.arrived_at, o.failed_at, o.fail_reason, o.fail_note, o.fail_count, o.failed_by, o.proof_lat, o.proof_lng, o.proof_m, o.late_at,
+         ${NO_PHOTO_SQL} AS no_photo
     FROM shop_orders o
     JOIN shop_stores ss ON ss.key = o.store_key
     JOIN members m ON m.id = o.member_id
@@ -483,6 +490,11 @@ export function presentShopOrder(r: ShopOrderRow, now = new Date()) {
       const l = shopOrderLate({ status: r.status, deliveryType: r.delivery_type, day: r.delivery_day, slot: r.delivery_slot, placedAt: r.created_at, etaMax: r.eta_max }, now);
       return l ? { minutes: l.minutes, toldAt: iso(r.late_at) } : null;
     })(),
+    /**
+     * After delivery 8: this delivery attempt's request to deliver without the photo: pending (waiting for the shop or
+     * Cleany's team) · approved (delivered, or to be, without it) · refused · withdrawn; null: none
+     */
+    noPhoto: r.no_photo,
     cancel: r.cancelled_at ? { at: iso(r.cancelled_at), by: r.cancelled_by, reason: r.cancel_reason } : null,
     times: {
       placed: iso(r.created_at),
@@ -637,7 +649,7 @@ export async function refundShopFee(q: Queryable, orderId: string) {
   return rows.length > 0;
 }
 
-export type ShopCompanyNoticeKind = "shop_new" | "shop_cancelled" | "shop_moved" | "shop_unpaid" | "shop_failed" | "shop_late";
+export type ShopCompanyNoticeKind = "shop_new" | "shop_cancelled" | "shop_moved" | "shop_unpaid" | "shop_failed" | "shop_late" | "shop_no_photo";
 
 /** The bell of the company that runs the order's shop (its dashboard and the Team app) */
 export async function noticeShopCompany(q: Queryable, kind: ShopCompanyNoticeKind, o: { id: string; ref: string }, when?: { en: string; ar: string }) {
@@ -656,6 +668,11 @@ export async function noticeShopCompany(q: Queryable, kind: ShopCompanyNoticeKin
     },
     // After delivery 8: `when` says how late and where it is
     shop_late: { title: { en: "Order running late", ar: "طلب متأخر" }, body: { en: `${o.ref}: ${w.en}.`, ar: `${o.ref}: ${w.ar}.` } },
+    // After delivery 8: `when` says who can't take the delivery photo, and why
+    shop_no_photo: {
+      title: { en: "Delivery without the photo?", ar: "تسليم دون صورة؟" },
+      body: { en: `${o.ref}: ${w.en}. Approve delivering it without the photo, or refuse.`, ar: `${o.ref}: ${w.ar}. وافق على تسليمه دون صورة، أو ارفض.` },
+    },
   }[kind];
   await q.query(`INSERT INTO company_notices (company_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [
     companyId,
@@ -733,7 +750,8 @@ export async function acceptShopOrder(tx: Queryable, id: string, by: ShopActor, 
 /** The photos taken when it was delivered (kept private: each API serves them to who may see them) */
 export const shopDeliveryPhotos = (q: Queryable, orderId: string) => listBookingFiles(q, orderId, "delivery_photo", "shop_order");
 
-const photoCount = async (q: Queryable, orderId: string) =>
+/** How many delivery photos an order has */
+export const photoCount = async (q: Queryable, orderId: string) =>
   (await q.query<{ n: number }>(`SELECT count(*)::int AS n FROM attachments WHERE owner_type = 'shop_order' AND owner_id = $1 AND purpose = 'delivery_photo' AND status = 'active'`, [orderId])).rows[0].n;
 
 /**
@@ -771,6 +789,28 @@ async function lastPosition(q: Queryable, staffId: string, withinMinutes: number
   return rows[0] ? { lat: Number(rows[0].lat), lng: Number(rows[0].lng) } : null;
 }
 
+// ---------------------------------------------------------------- a delivery without its photo (after delivery 8)
+
+/** This attempt's request to deliver without the photo (pending · approved · refused · withdrawn), or null */
+export async function noPhotoNow(q: Queryable, o: { id: string; staff_id: string | null; fail_count: number }) {
+  if (!o.staff_id) return null;
+  const { rows } = await q.query<{ status: string }>(
+    `SELECT status FROM shop_photo_exceptions WHERE order_id = $1 AND staff_id = $2 AND attempt = $3 ORDER BY created_at DESC LIMIT 1`,
+    [o.id, o.staff_id, o.fail_count],
+  );
+  return rows[0]?.status ?? null;
+}
+
+/**
+ * Ends an order's request waiting for a decision (inside a transaction): the photo was taken, the delivery failed, or the
+ * order was cancelled (`why`, the timeline's note). An approval isn't touched: it counts for its own attempt only.
+ */
+export async function withdrawNoPhoto(q: Queryable, orderId: string, why: "photo" | "failed" | "cancelled", by: ShopActor) {
+  const { rowCount } = await q.query(`UPDATE shop_photo_exceptions SET status = 'withdrawn', closed_at = now() WHERE order_id = $1 AND status = 'pending'`, [orderId]);
+  if (!rowCount) return;
+  await q.query(`INSERT INTO shop_order_events (order_id, kind, status, note, actor_type, actor_id) VALUES ($1, 'no_photo', 'withdrawn', $2, $3, $4)`, [orderId, why, actorType(by), by.id]);
+}
+
 /**
  * A delivery's step in a transaction (its driver in the Team app, or the visit's team for an order coming with a visit;
  * WRONG_STEP when it isn't open): picked up (ready then, if the shop didn't mark it), on the way (the customer is told
@@ -804,12 +844,18 @@ export async function shopDeliveryStep(
     picked_up_at: Date | null;
     arrived_at: Date | null;
     staff_id: string | null;
+    fail_count: number;
     address: Record<string, unknown> | null;
-  }>(`SELECT id, ref, member_id, status, delivery_type, payment_status, pay_method, picked_up_at, arrived_at, staff_id, address FROM shop_orders WHERE id = $1 FOR UPDATE`, [id]);
+  }>(
+    `SELECT id, ref, member_id, status, delivery_type, payment_status, pay_method, picked_up_at, arrived_at, staff_id, fail_count, address FROM shop_orders WHERE id = $1 FOR UPDATE`,
+    [id],
+  );
   const o = rows[0];
   if (!o) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
   const photos = await photoCount(tx, o.id);
-  const can = deliverySteps({ status: o.status, deliveryType: o.delivery_type, pickedUp: Boolean(o.picked_up_at), arrived: Boolean(o.arrived_at), photos });
+  // After delivery 8: delivering without the photo, asked for this attempt (approved: no photo needed)
+  const noPhoto = await noPhotoNow(tx, o);
+  const can = deliverySteps({ status: o.status, deliveryType: o.delivery_type, pickedUp: Boolean(o.picked_up_at), arrived: Boolean(o.arrived_at), photos, noPhoto });
   const wrong = () => new AppError("WRONG_STEP", o.status === "cancelled" ? "This order was cancelled" : o.status === "delivered" ? "This order is delivered already" : "This step isn't open now");
   const event = (kind: string, status: string | null, note: string | null = null) =>
     tx.query(`INSERT INTO shop_order_events (order_id, kind, status, note, actor_type, actor_id) VALUES ($1, $2, $3, $4, $5, $6)`, [o.id, kind, status, note, actorType(by), by.id]);
@@ -841,6 +887,10 @@ export async function shopDeliveryStep(
     const pin = pinOf(o.address);
     await tx.query(`UPDATE shop_orders SET proof_lat = $2, proof_lng = $3, proof_m = $4 WHERE id = $1`, [o.id, here.lat, here.lng, pin ? Math.round(distanceKm(here, pin) * 1000) : null]);
   };
+  /** After delivery 8: the photo is up, so a request to deliver without it is withdrawn */
+  const photoTaken = async () => {
+    if (opts.photos?.files.length) await withdrawNoPhoto(tx, o.id, "photo", by);
+  };
   if (step === "pick_up") {
     if (!can.pickUp) throw wrong();
     await pack();
@@ -860,6 +910,7 @@ export async function shopDeliveryStep(
     if (!can.photo) throw wrong();
     if (!opts.photos?.files.length) throw new AppError("PHOTO_REQUIRED", "Send the delivery photo");
     await addPhotos();
+    await photoTaken();
   } else if (step === "fail") {
     if (!can.fail || !opts.fail) throw wrong();
     const why = FAIL_REASON_TEXT[opts.fail.reason];
@@ -870,13 +921,17 @@ export async function shopDeliveryStep(
       [o.id, opts.fail.reason, opts.fail.note, by.type === "staff" ? by.id : null],
     );
     await event("failed", "packed", [opts.fail.reason, opts.fail.note].filter(Boolean).join(": "));
+    // A request to deliver without the photo ends with the attempt (an approval doesn't carry over to the next one)
+    await withdrawNoPhoto(tx, o.id, "failed", by);
     await noticeShopCustomer(tx, o.member_id, "shop_failed", { ref: o.ref, why }, o.id);
     await noticeShopCompany(tx, "shop_failed", o, why);
   } else {
     if (!can.deliver) throw wrong();
     await addPhotos();
-    // A driver's delivery: its photo first (the visit's team hands it over without one)
-    if (by.type === "staff" && !visit && !(await photoCount(tx, o.id))) throw new AppError("PHOTO_REQUIRED", "Take the delivery photo first");
+    await photoTaken();
+    // A driver's delivery: its photo first (the visit's team hands it over without one), unless delivering without it
+    // was approved for this attempt (after delivery 8)
+    if (by.type === "staff" && !visit && noPhoto !== "approved" && !(await photoCount(tx, o.id))) throw new AppError("PHOTO_REQUIRED", "Take the delivery photo first");
     const onDelivery = o.pay_method !== "online";
     const method = onDelivery && opts.method && opts.method !== o.pay_method ? opts.method : null;
     const pay = opts.collected === false ? o.payment_status : paymentOnDeliver(o.payment_status);
@@ -1098,6 +1153,8 @@ export async function cancelShopOrder(tx: Queryable, id: string, by: ShopActor &
     reason,
   ]);
   await tx.query(`INSERT INTO shop_order_events (order_id, kind, status, note, actor_type, actor_id) VALUES ($1, 'status', 'cancelled', $2, $3, $4)`, [o.id, reason, actorType(by), by.id]);
+  // After delivery 8: a request to deliver it without the photo ends with it
+  await withdrawNoPhoto(tx, o.id, "cancelled", by);
   if (payment !== o.payment_status) await tx.query(`INSERT INTO shop_order_events (order_id, kind, status, actor_type, actor_id) VALUES ($1, 'payment', $2, $3, $4)`, [o.id, payment, actorType(by), by.id]);
   // Mart delivery 8: waiting for its card payment, the shop never saw it: nobody else to tell
   if (o.payment_status === "pending") {

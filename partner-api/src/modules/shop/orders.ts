@@ -27,6 +27,7 @@ import {
 } from "@cleany/server/shop";
 import { orderCardPayment, runRefunds } from "@cleany/server/payments";
 import { orderReturns, orderReturnSummaries } from "@cleany/server/returns";
+import { decideNoPhoto, noPhotoRequest } from "@cleany/server/shop-no-photo";
 import { availabilityInputs } from "@cleany/server/team";
 import type { AuthUser } from "@/modules/auth/auth.types";
 import { env } from "@/config/env";
@@ -140,6 +141,8 @@ function row(r: ShopOrderRow, storeLogos: Logos, returnsOf?: ReturnsOf) {
     returns: returned ? { state: returned.state, open: returned.open, refunded: returned.refunded } : { state: "none", open: null, refunded: 0 },
     /** After delivery 8: running late (10 minutes past the latest time the customer was given): { minutes, toldAt }; null: not late */
     late: o.late,
+    /** After delivery 8: its driver's request to deliver it without the photo (pending: waiting for you · approved · refused · withdrawn; null: none) */
+    noPhoto: o.noPhoto,
     createdAt: o.createdAt,
   };
 }
@@ -201,7 +204,7 @@ async function detail(id: string, user: AuthUser) {
     : null;
   if (!r) throw notFound();
   const logos = await logosOf([r]);
-  const [items, events, delivered, live, returnsOf, returns, card] = await Promise.all([
+  const [items, events, delivered, live, returnsOf, returns, card, asked] = await Promise.all([
     shopOrderItems(db, [r.id]),
     shopOrderEvents(db, r.id),
     shopDeliveryPhotos(db, r.id),
@@ -209,6 +212,7 @@ async function detail(id: string, user: AuthUser) {
     orderReturnSummaries(db, [r.id]),
     orderReturns(db, r.id),
     orderCardPayment(db, r.id),
+    noPhotoRequest(db, r),
   ]);
   const list = items.get(r.id) ?? [];
   const photos = await productPhotos(list.map((i) => i.productId));
@@ -240,6 +244,11 @@ async function detail(id: string, user: AuthUser) {
     events,
     /** Mart delivery 7: its return state and its returns, newest first (`list`; each: GET /shop/returns/{id}) */
     returns: { ...base.returns, list: returns },
+    /**
+     * After delivery 8: its driver's request to deliver it without the photo, this attempt's (null: none): `status`,
+     * `reason`, `reasonText`, `note`, `driver`, `askedAt`, `decidedAt`, `decidedBy { type: shop · cleany, name }`, `decisionNote`
+     */
+    photoException: asked,
     can: {
       accept: o.status === "placed",
       reject: companyCanReject(o.status, Boolean(o.times.pickedUp)),
@@ -247,6 +256,8 @@ async function detail(id: string, user: AuthUser) {
       ready: o.status === "confirmed",
       assign: canAssign(o),
       collect: canCollectLater(o),
+      /** After delivery 8: approve or refuse delivering it without the photo (POST …/no-photo) */
+      decideNoPhoto: asked?.status === "pending",
     },
   };
 }
@@ -258,6 +269,24 @@ export const detailRoute = route<{ id: string }>(async ({ params, user }) => ok(
 export const acceptRoute = route<{ id: string }>(async ({ params, user }) => {
   await ownOrder(params.id, user);
   await withTransaction((tx) => acceptShopOrder(tx, params.id, { type: "company", id: user.id }));
+  return ok(await detail(params.id, user));
+}, shopOnly);
+
+export const noPhotoBody = z
+  .object({
+    decision: z.enum(["approve", "refuse"]),
+    /** The driver reads it (needed to refuse) */
+    note: z.preprocess((v) => (v === "" || v === null ? undefined : v), z.string().trim().max(500).optional()),
+  })
+  .refine((b) => b.decision !== "refuse" || Boolean(b.note), { message: "Write why", path: ["note"] });
+
+// POST /api/v1/shop/orders/:id/no-photo { decision: approve|refuse, note? } -> the order (after delivery 8: its driver
+// can't take the delivery photo; approved, they may deliver it without one; refused (with why), they take it or mark the
+// delivery failed; the driver is told; the same decision sent twice: as it is) · NO_PHOTO_NOT_ASKED (nothing waiting)
+export const noPhotoRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const b = await parseBody(req, noPhotoBody);
+  await ownOrder(params.id, user);
+  await withTransaction((tx) => decideNoPhoto(tx, { type: "company", id: user.id }, params.id, { decision: b.decision, note: b.note ?? null }));
   return ok(await detail(params.id, user));
 }, shopOnly);
 

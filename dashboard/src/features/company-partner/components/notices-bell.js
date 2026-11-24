@@ -17,6 +17,9 @@ const PAGE = [
   [/^(profile_|changes_)/, "/company/profile"],
   [/^(transfer_|funds_added)/, "/company/wallet"],
   [/^(service_|categories_changed)/, "/company/services"],
+  // After delivery 8: an order running late, and a driver asking to deliver without the photo, open their tabs
+  [/^shop_late$/, "/company/shop-orders?tab=late"],
+  [/^shop_no_photo$/, "/company/shop-orders?tab=out"],
   // Cleany Mart: the shop's orders and (delivery 7) its returns
   [/^shop_(new|cancelled|moved|unpaid|failed|return_)/, "/company/shop-orders"],
 ];

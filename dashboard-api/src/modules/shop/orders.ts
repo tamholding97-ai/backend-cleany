@@ -4,6 +4,7 @@ import { bookingFileFor, fileResponse } from "@cleany/server/booking-files";
 import { liveTicket } from "@cleany/server/live";
 import { orderCardPayment, runRefunds } from "@cleany/server/payments";
 import { orderReturns, orderReturnSummaries } from "@cleany/server/returns";
+import { decideNoPhoto, noPhotoRequest } from "@cleany/server/shop-no-photo";
 import {
   acceptShopOrder,
   cancelShopOrder,
@@ -106,7 +107,7 @@ async function load(id: string) {
   // Mart delivery 8: like the shop, not an order waiting for (or cancelled before) its card payment
   const r = UUID.test(id) ? await queryOne<ShopOrderRow>(`${SHOP_ORDER_SELECT} WHERE o.id = $1 AND ${SHOP_SEES}`, [id]) : null;
   if (!r) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
-  const [items, events, photos, live, returnsOf, returns, card] = await Promise.all([
+  const [items, events, photos, live, returnsOf, returns, card, asked] = await Promise.all([
     shopOrderItems(db, [r.id]),
     shopOrderEvents(db, r.id),
     shopDeliveryPhotos(db, r.id),
@@ -114,6 +115,7 @@ async function load(id: string) {
     orderReturnSummaries(db, [r.id]),
     orderReturns(db, r.id),
     orderCardPayment(db, r.id),
+    noPhotoRequest(db, r),
   ]);
   const o = presentShopOrder(r);
   const returned = returnsOf.get(r.id);
@@ -131,6 +133,12 @@ async function load(id: string) {
     events,
     next: SHOP_NEXT[o.status as ShopOrderStatus] ?? null,
     canCancel: teamCanCancel(o.status),
+    /**
+     * After delivery 8: its driver's request to deliver it without the photo, this attempt's (null: none), and whether
+     * Cleany's team can decide it now (`canDecideNoPhoto`: waiting; POST …/no-photo)
+     */
+    photoException: asked,
+    canDecideNoPhoto: asked?.status === "pending",
   };
 }
 
@@ -204,6 +212,28 @@ export const statusRoute = route<{ id: string }>(
 );
 
 const cancelBody = z.object({ reason: z.string().trim().min(1, "Write why").max(500) });
+
+const noPhotoBody = z
+  .object({
+    decision: z.enum(["approve", "refuse"]),
+    /** The driver reads it (needed to refuse) */
+    note: z.preprocess((v) => (v === "" || v === null ? undefined : v), z.string().trim().max(500).optional()),
+  })
+  .refine((b) => b.decision !== "refuse" || Boolean(b.note), { message: "Write why", path: ["note"] });
+
+// POST /api/v1/shop/orders/:id/no-photo { decision: approve|refuse, note? } -> the order (after delivery 8: Cleany's team
+// decides its driver's request to deliver it without the photo, as the shop can; the driver is told) · NO_PHOTO_NOT_ASKED
+export const noPhotoRoute = route<{ id: string }>(
+  async ({ req, params, user }) => {
+    const b = await parseBody(req, noPhotoBody);
+    if (!UUID.test(params.id) || !(await queryOne(`SELECT 1 FROM shop_orders o WHERE o.id = $1 AND ${SHOP_SEES}`, [params.id]))) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
+    await withTransaction((tx) => decideNoPhoto(tx, { type: "admin", id: user.id }, params.id, { decision: b.decision, note: b.note ?? null }));
+    const o = await load(params.id);
+    await audit(req, user.id, { action: `shop_order.no_photo_${b.decision}`, entityType: "shop_order", entityId: o.id, summary: [o.ref, b.note].filter(Boolean).join(": ") });
+    return ok(o);
+  },
+  { permission: "shopOrders.manage" },
+);
 
 // POST /api/v1/shop/orders/:id/cancel { reason } -> the order (stock back; an online payment refunded) · TOO_LATE once delivered
 export const cancelRoute = route<{ id: string }>(

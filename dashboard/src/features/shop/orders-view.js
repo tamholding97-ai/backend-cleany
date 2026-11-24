@@ -21,7 +21,7 @@ import { Table, Td, Th } from "@/components/ui/table";
 import { useErrorMessage } from "@/hooks/use-error-message";
 import { cn } from "@/lib/cn";
 import { shopService } from "@/services/shop.service";
-import { FailedNote, Info, LiveDriver, PrivatePhoto, ProofNote, StageBadge, Stages, useEventNote, useLiveOrders } from "./order-parts";
+import { FailedNote, Info, LiveDriver, NoPhotoRequest, PrivatePhoto, ProofNote, StageBadge, Stages, useEventNote, useLiveOrders } from "./order-parts";
 import { OrderReturns, ReturnsList, ReturnStateBadge } from "./returns-parts";
 
 // Cleany Shop -> Shop orders: by delivery day and time, the waiting ones soonest first. Each order moves on one step at
@@ -158,6 +158,7 @@ export function ShopOrdersView() {
                     <Td>
                       <StageBadge stage={o.stage} />
                       {o.late && <p className="text-danger mt-1 text-[12px] font-medium">{t("lateBy", { minutes: o.late.minutes })}</p>}
+                      {o.noPhoto === "pending" && <p className="text-warning mt-1 text-[12px] font-medium">{t("noPhotoWaiting")}</p>}
                       {o.returnState && o.returnState !== "none" && (
                         <div className="mt-1">
                           <ReturnStateBadge state={o.returnState} />
@@ -180,6 +181,7 @@ export function ShopOrdersView() {
 function OrderDialog({ id, onClose, live }) {
   const t = useTranslations("shop.orders");
   const tr = useTranslations("shop.returns");
+  const tn = useTranslations("shop.noPhoto");
   const tc = useTranslations("common");
   const locale = useLocale();
   const format = useFormatter();
@@ -209,6 +211,12 @@ function OrderDialog({ id, onClose, live }) {
     onSuccess: (fresh) => (after(fresh, t("cancelled")), setCancelling(false)),
     onError: (err) => toast.error(errorMessage(err)),
   });
+  // After delivery 8: a driver's request to deliver without the photo (Cleany's team decides it as the shop can)
+  const noPhoto = useMutation({
+    mutationFn: (v) => shopService.noPhoto({ id, ...v }),
+    onSuccess: (fresh, v) => after(fresh, tn(v.decision === "approve" ? "approvedDone" : "refusedDone")),
+    onError: (err) => toast.error(errorMessage(err)),
+  });
   const money = (n) => format.number(n, { style: "currency", currency: "QAR" });
   const when = (iso) => format.dateTime(new Date(iso), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
 
@@ -235,6 +243,12 @@ function OrderDialog({ id, onClose, live }) {
 
           <Stages stages={o.stages} />
           <FailedNote failed={o.failed} hint={false} />
+          <NoPhotoRequest
+            request={o.photoException}
+            delivered={o.status === "delivered"}
+            onDecide={o.canDecideNoPhoto ? (v) => noPhoto.mutate(v) : undefined}
+            deciding={noPhoto.isPending ? noPhoto.variables?.decision : null}
+          />
           <LiveDriver live={live.positions[o.id] ?? o.live} connected={live.connected} />
 
           <div className="grid gap-4 md:grid-cols-3">
@@ -407,7 +421,9 @@ function OrderDialog({ id, onClose, live }) {
                         ? t(`payStatus.${e.status}`)
                         : e.kind === "return" && tr.has(`steps.${e.status}`)
                           ? tr(`steps.${e.status}`)
-                          : t(`eventKinds.${e.kind}`)}
+                          : e.kind === "no_photo" && tn.has(`steps.${e.status}`)
+                            ? tn(`steps.${e.status}`)
+                            : t(`eventKinds.${e.kind}`)}
                     {e.by.name ? (
                       <span className="text-muted">
                         {" "}

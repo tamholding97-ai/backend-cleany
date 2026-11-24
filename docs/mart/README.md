@@ -25,6 +25,7 @@ Workflow (EN-AR)".
 | Order steps (delivery 4, done) | The shop (owner or manager) accepts or rejects, marks it ready for pickup and assigns the driver; the driver picks it up, is on the way, arrives (optional), takes the delivery photo and delivers it. The customer is told when it's accepted, on its way and delivered (not when it's ready). |
 | A failed delivery (delivery 4, done) | The driver marks it failed with a reason (no answer, wrong address, refused, couldn't reach the address, other with a note): it goes back to the shop, ready for pickup, with no driver; the customer and the shop are told; the shop gives it to a driver again or rejects it (until a driver picks it up). |
 | The delivery photo (delivery 4, done) | Needed before a driver's delivery is marked delivered (not for an order coming with a visit); the shop sees how far from the address's pin it was taken. The app opens the camera only. |
+| A delivery without its photo (after delivery 8, done; 24 November) | When the driver can't take the photo (the camera, the upload, the customer doesn't want one, something else), they ask from the Team app; the shop's company (its owner, a manager, a branch or orders login) or Cleany's team approves or refuses with why, and each step is kept on the order's timeline. Approved, that driver may mark it delivered without the photo, for that attempt only (a failed delivery ends it); a photo taken withdraws a request still waiting. Never delivered by itself. |
 | Live tracking (delivery 4, done) | A small Socket.IO service (`realtime/`) next to the APIs, sharing the database (Postgres LISTEN/NOTIFY): each API gives a short ticket naming the rooms (the customer their orders, the company its orders and drivers, the driver their deliveries, Cleany's team every order). The driver's phone sends its position about every 5 seconds through the Companies API (HTTP works in the background), only while a delivery is under way (picked up until delivered); the distance and arrival time are worked out again with each one; positions are deleted 30 days after. Asking every few seconds stays as the fallback. New notices are pushed at once. |
 | Driver's number | Shown to the customer only while the delivery is under way. |
 | Drivers | The Team app, not a new app. A team member the company makes a driver (delivery 5, done): its vehicle, plate, licence and expiry, the branches it delivers from (none: every branch) and whether it's available now (its switch in the Team app); the shop's drivers come first when it gives an order to someone. |
@@ -233,6 +234,16 @@ After delivery 8, part 3 (migration `049_mart_late_orders`):
 - `shop_orders.late_at`: when the customer and the shop were told it's running late (once per order; the migration
   marks the orders already late, so they aren't told when it runs).
 
+After delivery 8, part 4 (migration `050_mart_no_photo`):
+
+- `shop_photo_exceptions`: a driver's request to deliver without the photo: the order, the driver and the attempt (the
+  order's `fail_count` then), `reason` (camera · upload · customer · other) and `note`, `status` (pending · approved ·
+  refused · withdrawn; one pending per order), the decision (`decided_at`, `decided_by_type` company_user · admin,
+  `decided_by`, `decision_note`) and `closed_at`. A trigger tells the live service (the shop, its branch, the driver,
+  Cleany's team), as an order's change does.
+- `shop_order_events.kind` adds `no_photo` (`status` asked · approved · refused · withdrawn; asked's note: the reason
+  and the driver's words, withdrawn's: photo · failed · cancelled).
+
 Planned (each with its own migration):
 
 - Set aside (23 and 24 November): the database's row-level security (a separate database login for the Companies API
@@ -240,8 +251,7 @@ Planned (each with its own migration):
 - After delivery 8, what the requirements (21 November) still ask, one at a time: the shop's overview on the company's
   home (done, 24 November); the reports' additions (done, 24 November: filters by product, category and employee,
   each employee's work, card payments, card money paid out and still owed); delay alerts for late deliveries (done, 24
-  November); a delivery
-  without its photo, approved by the shop or Cleany; complaints about a shop order in Help & Support; which notices a
+  November); a delivery without its photo, approved by the shop or Cleany (done, 24 November); complaints about a shop order in Help & Support; which notices a
   company also gets by email; extra preparation time for large orders; the trade licence's number, a driver's photo and
   more photos on a shop's profile; then the handover: user guides for shops and Cleany's team, Mart test data for
   staging, the test report against the 17 release tests, a daily database backup, and the workflow PDF brought up to
@@ -773,6 +783,33 @@ coming with a visit follows the visit and is never late. The rule is in `@cleany
 The company dashboard: Shop orders has a Running late tab and "25 min late" on each late row; the Overview's Needs you
 now starts with the orders running late (opening that tab). Cleany's dashboard: "25 min late" on the Shop orders rows.
 
+## API: after delivery 8, part 4: a delivery without its photo (done)
+
+The requirements' 10B.2: when photography can't be completed, a delivery exception with an authorised review and a
+logged decision, never delivered by itself. The rules: `@cleany/rules/shop` (`NO_PHOTO_REASONS` with their words,
+`deliverySteps`' `askNoPhoto` and `needsPhoto`, the driver's notices); the steps: `@cleany/server/shop-no-photo`
+(`askNoPhoto`, `decideNoPhoto`, `noPhotoRequest`) and the delivered step in `@cleany/server/shop`, which takes an
+approval of the order's current attempt (its driver, its `fail_count`) in place of the photo.
+
+- The Team app (the driver, once it's picked up and no photo is up): `POST /staff/deliveries/{id}/no-photo { reason:
+  camera · upload · customer · other, note }` (`other` needs a note). The delivery has `can.askNoPhoto`,
+  `noPhotoReasons` and `photoException` (this attempt's request: `status`, `reason`, `reasonText`, `note`, `decidedBy`,
+  `decisionNote`); approved, `can.needsPhoto` is false. `PHOTO_TAKEN`: the photo is up already. The driver's notices:
+  `delivery_no_photo_approved`, `delivery_no_photo_refused` (with why).
+- The shop (the shop orders' logins; a branch login: its branches'): `shop_no_photo` in its bell and the Team app;
+  `POST /shop/orders/{id}/no-photo { decision: approve · refuse, note }` (a note to refuse) while `can.decideNoPhoto`;
+  each order's `noPhoto` in the lists and `photoException` on its page; the overview's `needs.orders.noPhoto`.
+  `NO_PHOTO_NOT_ASKED`: nothing waits.
+- Cleany's team (`shopOrders.manage`): the Dashboard API's `POST /shop/orders/{id}/no-photo` the same way (in the audit
+  log), each order's `noPhoto`, `photoException` and `canDecideNoPhoto`.
+- A photo sent meanwhile, a failed delivery or a cancelled order withdraws a request still waiting; an approval counts
+  for its attempt only (after a failed delivery, the next one needs the photo or a new approval).
+
+The dashboards: the order's dialog shows the request (who, why, the driver's words) with Approve and Refuse (why, for
+the driver), then who decided and the note, and "Delivered without the photo" once it is; "No photo" on its row; the
+timeline's steps; the company's Overview has a line for the requests waiting (opening On the way), and its bell opens
+that tab (and the Running late tab for a late order).
+
 ## For the app team
 
 - The Mart page from `GET /shop/mart`; a shop's page from `GET /shop?store=…` (its categories, then subcategories,
@@ -833,6 +870,10 @@ now starts with the orders running late (opening that tab). Cleany's dashboard: 
   `employees`, `payments` and `cardMoney` (null parts: not shown).
 - After delivery 8, the Team app (optional): the shop's overview from `GET /shop/overview` on the home of a shop's
   logins (only the parts that come for the login's role; each line opening the matching list).
+- After delivery 8, the Team app: "Can't take the photo?" on a delivery while `can.askNoPhoto` (the reasons from
+  `noPhotoReasons`, a note), then its state from `photoException` (waiting; approved: Delivered without the photo;
+  refused: the shop's words, then the photo, Failed or ask again). For the shop's logins: `shop_no_photo` opens the
+  order, with Approve and Refuse (`POST /shop/orders/{id}/no-photo`).
 
 ## For the design team
 

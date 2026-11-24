@@ -63,6 +63,8 @@ export const shopService = {
   // { status: confirmed (accept) | packed | out_for_delivery | delivered, driverId?, collected?, note? }
   step: ({ id, ...body }) => apiFetch(`/api/v1/shop/orders/${id}/status`, { method: "POST", body }),
   cancel: ({ id, reason }) => apiFetch(`/api/v1/shop/orders/${id}/cancel`, { method: "POST", body: { reason } }),
+  // After delivery 8: a driver's request to deliver without the photo { decision: approve | refuse, note } (a note to refuse)
+  noPhoto: ({ id, decision, note }) => apiFetch(`/api/v1/shop/orders/${id}/no-photo`, { method: "POST", body: { decision, note } }),
   // A photo taken when the order was delivered (its `url`), as a Blob
   file: (url) => apiBlob(url),
   // Cleany Mart step 4: a ticket for the live service (Socket.IO): every shop order's changes, the drivers' positions

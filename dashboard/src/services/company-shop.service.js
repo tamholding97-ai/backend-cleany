@@ -73,6 +73,8 @@ export const companyShopService = {
   accept: (id) => companyFetch(`/api/v1/shop/orders/${id}/accept`, { method: "POST" }),
   ready: (id) => companyFetch(`/api/v1/shop/orders/${id}/ready`, { method: "POST" }),
   reject: ({ id, reason }) => companyFetch(`/api/v1/shop/orders/${id}/reject`, { method: "POST", body: { reason } }),
+  // After delivery 8: its driver's request to deliver without the photo { decision: approve | refuse, note } (a note to refuse)
+  noPhoto: ({ id, decision, note }) => companyFetch(`/api/v1/shop/orders/${id}/no-photo`, { method: "POST", body: { decision, note } }),
   candidates: (id) => companyFetch(`/api/v1/shop/orders/${id}/candidates`),
   assign: ({ id, staffId }) => companyFetch(`/api/v1/shop/orders/${id}/assign`, { method: "POST", body: { staffId } }),
   collect: ({ id, method }) => companyFetch(`/api/v1/shop/orders/${id}/payment`, { method: "POST", body: { method } }),

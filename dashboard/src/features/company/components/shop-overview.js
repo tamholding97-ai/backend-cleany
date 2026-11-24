@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
-import { AlertCircle, AlertTriangle, ArrowRight, Boxes, CircleCheck, Clock, CreditCard, FileWarning, IdCard, PackageX, Scale, ShieldCheck, ShoppingBag, Store, Truck, Undo2 } from "lucide-react";
+import { AlertCircle, AlertTriangle, ArrowRight, Boxes, CameraOff, CircleCheck, Clock, CreditCard, FileWarning, IdCard, PackageX, Scale, ShieldCheck, ShoppingBag, Store, Truck, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Spinner } from "@/components/ui/spinner";
@@ -170,7 +170,7 @@ export function ShopOverview() {
 
   const o = needs?.orders;
   const r = needs?.returns;
-  const waiting = needs && o.late + o.new + o.noDriver + o.failed + r.decide + r.collect > 0;
+  const waiting = needs && o.late + o.noPhoto + o.new + o.noDriver + o.failed + r.decide + r.collect > 0;
 
   return (
     <section aria-label={title}>
@@ -181,6 +181,11 @@ export function ShopOverview() {
             {o.late > 0 && (
               <Line icon={Clock} tone="danger" href="/company/shop-orders?tab=late">
                 {t("late", { count: o.late })}
+              </Line>
+            )}
+            {o.noPhoto > 0 && (
+              <Line icon={CameraOff} tone="warn" href="/company/shop-orders?tab=out">
+                {t("noPhoto", { count: o.noPhoto })}
               </Line>
             )}
             {o.new > 0 && (

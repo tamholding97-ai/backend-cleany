@@ -28,6 +28,7 @@ import {
   SHOP_DEFAULTS,
   SHOP_LATE_AFTER_MINUTES,
   SHOP_NEXT,
+  noPhotoStaffNotice,
   shopNotice,
   shopOrderDue,
   shopOrderLate,
@@ -330,4 +331,28 @@ test("running late: 10 minutes past the latest time the customer was given, whil
     ["Your order is running late", "SM-1001: sorry for the wait. Maria Santos is on the way, now arriving around 4:35 PM.", "SM-1001: نعتذر عن التأخير. ماريا سانتوس في الطريق، ويصل نحو 4:35 م."],
   );
   assert.equal(shopNotice("shop_late", { ref: "SM-1001" }).body.en, "SM-1001: sorry for the wait. The shop is still getting it ready; we'll tell you when it's on its way.");
+});
+
+// ---------------------------------------------------------------- a delivery without its photo (after delivery 8)
+
+test("a delivery without its photo: asked while under way, approved it waives the photo; the driver's notices", () => {
+  const out = { status: "out_for_delivery", deliveryType: "now", pickedUp: true };
+  const steps = (noPhoto: string | null, photos = 0) => {
+    const s = deliverySteps({ ...out, photos, noPhoto });
+    return [s.askNoPhoto, s.needsPhoto];
+  };
+  assert.deepEqual(steps(null), [true, true], "no photo yet: ask the shop");
+  assert.deepEqual(steps("pending"), [false, true], "waiting: still needs the photo");
+  assert.deepEqual(steps("approved"), [false, false], "approved: delivered without it");
+  assert.deepEqual(steps("refused"), [true, true], "refused: the photo, or ask again");
+  assert.deepEqual(steps(null, 1), [false, false], "a photo is up: nothing to ask");
+  assert.equal(deliverySteps({ status: "confirmed", deliveryType: "now", pickedUp: false }).askNoPhoto, false, "not picked up yet");
+  assert.equal(deliverySteps({ status: "out_for_delivery", deliveryType: "visit", pickedUp: true }).askNoPhoto, false, "the visit's team needs none");
+  const yes = noPhotoStaffNotice("delivery_no_photo_approved", { ref: "CS-2026-0200", note: " " });
+  assert.equal(yes.body.en, "CS-2026-0200: delivering it without the photo is approved. Mark it delivered when you hand it over.");
+  const no = noPhotoStaffNotice("delivery_no_photo_refused", { ref: "CS-2026-0200", note: "Ask the customer again" });
+  assert.deepEqual(
+    [no.title.en, no.body.en, no.body.ar],
+    ["Take the delivery photo", "CS-2026-0200: delivering it without the photo was refused: Ask the customer again. Take the photo, or mark the delivery failed.", "CS-2026-0200: رُفض تسليمه دون صورة: Ask the customer again. التقط الصورة، أو سجّل تعذّر التوصيل."],
+  );
 });

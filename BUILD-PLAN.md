@@ -531,7 +531,11 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
    its window's end) and not delivered yet is running late; a job every 5 minutes tells its customer (the new arrival
    time with the driver's name once it's on its way) and its shop (bell and Team app: how late, and where it is), once
    per order (migration 049); a Running late tab in Shop orders, "25 min late" on the rows (both dashboards) and a line
-   on the Overview. Next: a delivery without its photo approved by the shop or Cleany, complaints about a shop order,
+   on the Overview. **Part 4 done (24 November):** a delivery without its photo: when the driver can't take it (the
+   camera, the upload, the customer doesn't want one, something else) they ask from the Team app; the shop's company or
+   Cleany's team approves or refuses with why (bell and Team app; the order's dialog in both dashboards; a line on the
+   Overview), each step on the order's timeline (migration 050); approved, that driver may mark it delivered without
+   the photo, for that attempt only; never delivered by itself. Next: complaints about a shop order,
    which notices a company gets by email, extra preparation time for large orders, the trade licence's number, a
    driver's photo and more photos on a shop's profile; then the handover (user guides, Mart test data for staging, the
    test report, a daily database backup, the workflow PDF).

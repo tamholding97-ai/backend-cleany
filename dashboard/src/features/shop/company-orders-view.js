@@ -21,7 +21,7 @@ import { Table, Td, Th } from "@/components/ui/table";
 import { useErrorMessage } from "@/hooks/use-error-message";
 import { cn } from "@/lib/cn";
 import { companyShopService } from "@/services/company-shop.service";
-import { FailedNote, Info, LiveDriver, PrivatePhoto, ProofNote, StageBadge, Stages, useEventNote, useLiveOrders } from "./order-parts";
+import { FailedNote, Info, LiveDriver, NoPhotoRequest, PrivatePhoto, ProofNote, StageBadge, Stages, useEventNote, useLiveOrders } from "./order-parts";
 import { OrderReturns, ReturnsList, ReturnStateBadge } from "./returns-parts";
 
 // A shop's company runs its orders here (Cleany Mart step 4; partner-api/src/modules/shop/orders.ts): new ones to accept
@@ -164,6 +164,7 @@ export function CompanyShopOrdersView() {
                     <Td>
                       <StageBadge stage={o.stage} />
                       {o.late && <p className="text-danger mt-0.5 text-[12px] font-medium">{t("lateBy", { minutes: o.late.minutes })}</p>}
+                      {o.noPhoto === "pending" && <p className="text-warning mt-0.5 text-[12px] font-medium">{t("noPhotoWaiting")}</p>}
                       {o.failed && o.stage !== "failed" && <p className="text-danger mt-0.5 text-[12px]">{t("failedBefore", { count: o.failed.count })}</p>}
                       {o.returns?.state !== "none" && (
                         <div className="mt-1">
@@ -188,6 +189,7 @@ function OrderDialog({ id, onClose, live }) {
   const t = useTranslations("shop.companyOrders");
   const to = useTranslations("shop.orders");
   const tr = useTranslations("shop.returns");
+  const tn = useTranslations("shop.noPhoto");
   const tc = useTranslations("common");
   const locale = useLocale();
   const format = useFormatter();
@@ -218,6 +220,12 @@ function OrderDialog({ id, onClose, live }) {
     onError,
   });
   const collect = useMutation({ mutationFn: () => companyShopService.collect({ id, method: "cash" }), onSuccess: (fresh) => after(fresh, t("collectedDone")), onError });
+  // After delivery 8: its driver's request to deliver without the photo
+  const noPhoto = useMutation({
+    mutationFn: (v) => companyShopService.noPhoto({ id, ...v }),
+    onSuccess: (fresh, v) => after(fresh, tn(v.decision === "approve" ? "approvedDone" : "refusedDone")),
+    onError,
+  });
   const money = (n) => format.number(n, { style: "currency", currency: "QAR" });
   const when = (iso) => format.dateTime(new Date(iso), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
   const busy = accept.isPending || ready.isPending || assign.isPending || reject.isPending || collect.isPending;
@@ -240,6 +248,12 @@ function OrderDialog({ id, onClose, live }) {
           </div>
           <Stages stages={o.stages} />
           <FailedNote failed={o.stage === "failed" ? o.failed : null} />
+          <NoPhotoRequest
+            request={o.photoException}
+            delivered={o.status === "delivered"}
+            onDecide={o.can.decideNoPhoto ? (v) => noPhoto.mutate(v) : undefined}
+            deciding={noPhoto.isPending ? noPhoto.variables?.decision : null}
+          />
           <LiveDriver live={live.positions[o.id] ?? o.live} connected={live.connected} />
 
           <div className="grid gap-4 md:grid-cols-3">
@@ -422,7 +436,9 @@ function OrderDialog({ id, onClose, live }) {
                         ? to(`payStatus.${e.status}`)
                         : e.kind === "return" && tr.has(`steps.${e.status}`)
                           ? tr(`steps.${e.status}`)
-                          : to(`eventKinds.${e.kind}`)}
+                          : e.kind === "no_photo" && tn.has(`steps.${e.status}`)
+                            ? tn(`steps.${e.status}`)
+                            : to(`eventKinds.${e.kind}`)}
                     {e.by.name ? <span className="text-muted"> · {e.by.name}</span> : e.by.type !== "admin" ? <span className="text-muted"> · {to(`actors.${e.by.type}`)}</span> : null}
                     {noteOf(e) && <span className="text-muted block">{noteOf(e)}</span>}
                   </span>

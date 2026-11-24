@@ -283,7 +283,15 @@ export function shopWindow(slot: string | null) {
  * at the door (optional), the delivery photo, delivered (with the payment), or failed (with a reason: it goes back to
  * the shop). Mart step 4: a driver's delivery needs its photo first (`needsPhoto`); the visit's team needs none.
  */
-export function deliverySteps(o: { status: string; deliveryType: string; pickedUp: boolean; arrived?: boolean; photos?: number }) {
+export function deliverySteps(o: {
+  status: string;
+  deliveryType: string;
+  pickedUp: boolean;
+  arrived?: boolean;
+  photos?: number;
+  /** After delivery 8: this attempt's request to deliver without the photo (pending · approved · refused · withdrawn; null: none) */
+  noPhoto?: string | null;
+}) {
   const before = o.status === "confirmed" || o.status === "packed";
   const visit = o.deliveryType === "visit";
   const underWay = o.status === "out_for_delivery" || (o.status === "packed" && o.pickedUp);
@@ -294,8 +302,10 @@ export function deliverySteps(o: { status: string; deliveryType: string; pickedU
     photo: underWay && !visit,
     deliver: before || o.status === "out_for_delivery",
     fail: underWay && !visit,
-    /** Delivered is refused until the delivery photo is up (PHOTO_REQUIRED) */
-    needsPhoto: !visit && !(o.photos ?? 0),
+    /** Delivered is refused until the delivery photo is up (PHOTO_REQUIRED), unless delivering without it was approved */
+    needsPhoto: !visit && !(o.photos ?? 0) && o.noPhoto !== "approved",
+    /** After delivery 8: the driver can't take the photo, so asks the shop (none waiting or approved for this attempt) */
+    askNoPhoto: underWay && !visit && !(o.photos ?? 0) && o.noPhoto !== "pending" && o.noPhoto !== "approved",
   };
 }
 
@@ -407,6 +417,50 @@ export const FAIL_REASON_TEXT: Record<FailReason, { en: string; ar: string }> = 
   no_access: { en: "The driver couldn't reach the address", ar: "تعذّر على السائق الوصول إلى العنوان" },
   other: { en: "Another reason", ar: "سبب آخر" },
 };
+
+// ---------------------------------------------------------------- a delivery without its photo (after delivery 8)
+
+/**
+ * Why the driver can't take the delivery photo: they ask the shop (its owner, a manager, a branch or orders login) or
+ * Cleany's team, who approve or refuse it (requirements 10B.2: an exception with an authorised review and a logged
+ * decision, never delivered by itself). `other` needs a note.
+ */
+export const NO_PHOTO_REASONS = ["camera", "upload", "customer", "other"] as const;
+export type NoPhotoReason = (typeof NO_PHOTO_REASONS)[number];
+export const NO_PHOTO_REASON_TEXT: Record<NoPhotoReason, { en: string; ar: string }> = {
+  camera: { en: "The phone's camera isn't working", ar: "كاميرا الهاتف لا تعمل" },
+  upload: { en: "The photo won't upload", ar: "تعذّر رفع الصورة" },
+  customer: { en: "The customer doesn't want a photo taken", ar: "لا يرغب العميل في التقاط صورة" },
+  other: { en: "Another reason", ar: "سبب آخر" },
+};
+/** A request's state: pending (waiting for a decision) · approved · refused · withdrawn (the photo taken, the delivery failed, or the order cancelled) */
+export const NO_PHOTO_STATUSES = ["pending", "approved", "refused", "withdrawn"] as const;
+export type NoPhotoStatus = (typeof NO_PHOTO_STATUSES)[number];
+
+/** The driver's notices in the Team app: delivering without the photo approved or refused (with the decision's note) */
+export const NO_PHOTO_STAFF_KINDS = ["delivery_no_photo_approved", "delivery_no_photo_refused"] as const;
+export type NoPhotoStaffKind = (typeof NO_PHOTO_STAFF_KINDS)[number];
+
+export function noPhotoStaffNotice(kind: NoPhotoStaffKind, v: { ref: string; note?: string | null }) {
+  const note = v.note?.trim() || null;
+  return kind === "delivery_no_photo_approved"
+    ? {
+        kind,
+        title: { en: "You can deliver without the photo", ar: "يمكنك التسليم دون صورة" },
+        body: {
+          en: `${v.ref}: delivering it without the photo is approved${note ? ` (${note})` : ""}. Mark it delivered when you hand it over.`,
+          ar: `${v.ref}: تمت الموافقة على تسليمه دون صورة${note ? ` (${note})` : ""}. سجّل التسليم عند تسليمه للعميل.`,
+        },
+      }
+    : {
+        kind,
+        title: { en: "Take the delivery photo", ar: "التقط صورة التوصيل" },
+        body: {
+          en: `${v.ref}: delivering it without the photo was refused${note ? `: ${note}` : ""}. Take the photo, or mark the delivery failed.`,
+          ar: `${v.ref}: رُفض تسليمه دون صورة${note ? `: ${note}` : ""}. التقط الصورة، أو سجّل تعذّر التوصيل.`,
+        },
+      };
+}
 
 // ---------------------------------------------------------------- the driver's position (Mart step 4)
 

@@ -3,14 +3,18 @@
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
-import { MapPin, Radio, TriangleAlert } from "lucide-react";
+import { CameraOff, MapPin, Radio, TriangleAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Field } from "@/components/ui/field";
+import { controlClass } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/cn";
 
 // The shop order's pieces both dashboards show (Cleany's team: Cleany Shop → Shop orders; a partner: Shop orders), Cleany
 // Mart step 4: the stage and its timeline (labels from the API in both languages), where the driver is (the live
-// service), the delivery photo's place, a failed delivery.
+// service), the delivery photo's place, a failed delivery; after delivery 8, a driver's request to deliver without the
+// photo.
 
 export const STAGE_TONE = {
   new: "warning",
@@ -151,14 +155,81 @@ export function PrivatePhoto({ file, label, load }) {
   );
 }
 
-/** An event's note in words: a failed delivery's reason ("no_answer: Rang twice") in the dashboard's language */
+/**
+ * An event's note in words: a failed delivery's reason ("no_answer: Rang twice") in the dashboard's language; after
+ * delivery 8, why the photo can't be taken ("camera: Screen cracked") and why a request ended (photo · failed · cancelled)
+ */
 export function useEventNote() {
   const t = useTranslations("shop.failReasons");
+  const tn = useTranslations("shop.noPhoto");
   return (e) => {
-    if (e.kind !== "failed" || !e.note) return e.note;
+    if (!e.note) return e.note;
+    if (e.kind === "no_photo" && e.status === "withdrawn") return tn.has(`ended.${e.note}`) ? tn(`ended.${e.note}`) : e.note;
+    const keyed = e.kind === "failed" ? (k) => (t.has(k) ? t(k) : null) : e.kind === "no_photo" && e.status === "asked" ? (k) => (tn.has(`reasons.${k}`) ? tn(`reasons.${k}`) : null) : null;
+    if (!keyed) return e.note;
     const [key, ...rest] = e.note.split(": ");
-    return t.has(key) ? [t(key), rest.join(": ")].filter(Boolean).join(": ") : e.note;
+    const words = keyed(key);
+    return words ? [words, rest.join(": ")].filter(Boolean).join(": ") : e.note;
   };
+}
+
+/**
+ * After delivery 8: a driver's request to deliver without the photo (this attempt's): waiting, with Approve and Refuse
+ * (why: the driver reads it) when `onDecide` is given; approved or refused, with who decided and the note. A withdrawn
+ * one (the photo was taken) shows nothing.
+ */
+export function NoPhotoRequest({ request, delivered = false, onDecide, deciding = null }) {
+  const t = useTranslations("shop.noPhoto");
+  const tc = useTranslations("common");
+  const locale = useLocale();
+  const [refusing, setRefusing] = useState(false);
+  const [note, setNote] = useState("");
+  if (!request || request.status === "withdrawn") return null;
+  const pending = request.status === "pending";
+  const driver = locale === "ar" ? request.driver.nameAr || request.driver.name : request.driver.name;
+  const reason = request.reasonText?.[locale] ?? request.reasonText?.en ?? request.reason;
+  const by = request.decidedBy ? (request.decidedBy.type === "cleany" ? t("byCleany", { name: request.decidedBy.name ?? "" }) : (request.decidedBy.name ?? "")) : "";
+  return (
+    <div className={cn("flex gap-2 rounded-xl border px-3 py-2 text-[13px]", pending ? "border-warning/50 bg-warning-soft/40" : "border-line bg-paper/50")}>
+      <CameraOff className={cn("mt-0.5 size-4 shrink-0", pending ? "text-warning" : "text-muted")} aria-hidden />
+      <div className="min-w-0 flex-1">
+        <p className="text-ink font-medium">{t("asked", { driver })}</p>
+        <p className="text-muted">
+          {reason}
+          {request.note && <> · “{request.note}”</>}
+        </p>
+        {request.status === "approved" && <p className="text-ink mt-1">{delivered ? t("deliveredWithout", { by }) : t("approved", { by })}</p>}
+        {request.status === "refused" && <p className="text-ink mt-1">{t("refused", { by })}</p>}
+        {!pending && request.decisionNote && <p className="text-muted">“{request.decisionNote}”</p>}
+        {pending && !onDecide && <p className="text-muted mt-1">{t("waiting")}</p>}
+        {pending && onDecide && !refusing && (
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button size="sm" loading={deciding === "approve"} disabled={Boolean(deciding)} onClick={() => onDecide({ decision: "approve" })}>
+              {t("approve")}
+            </Button>
+            <Button size="sm" variant="secondary" disabled={Boolean(deciding)} onClick={() => setRefusing(true)}>
+              {t("refuse")}
+            </Button>
+          </div>
+        )}
+        {pending && onDecide && refusing && (
+          <form noValidate className="mt-2 flex flex-col gap-2" onSubmit={(e) => (e.preventDefault(), note.trim() && onDecide({ decision: "refuse", note: note.trim() }))}>
+            <Field label={t("refuseWhy")} htmlFor="no-photo-note" hint={t("refuseHint")}>
+              <textarea id="no-photo-note" rows={2} maxLength={500} className={cn(controlClass, "h-auto py-2")} value={note} onChange={(e) => setNote(e.target.value)} />
+            </Field>
+            <div className="flex justify-end gap-2">
+              <Button size="sm" variant="secondary" onClick={() => setRefusing(false)}>
+                {tc("cancel")}
+              </Button>
+              <Button size="sm" type="submit" variant="danger" disabled={!note.trim()} loading={deciding === "refuse"}>
+                {t("refuse")}
+              </Button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export function Info({ title, children }) {

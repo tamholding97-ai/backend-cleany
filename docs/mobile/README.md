@@ -688,9 +688,12 @@ employee):
 | | `shop_unpaid` | Delivered, but the payment wasn't collected: it's still owed | `shopOrderId`, `ref` |
 | | `shop_failed` | The delivery failed (the reason is in the text): it's back, ready for pickup, with no driver: give it to a driver again or reject it | `shopOrderId`, `ref` |
 | | `shop_late` | After delivery 8: an order running late, 10 minutes past the time the customer was given (the text says how late and where it is: waiting to be accepted, being prepared, waiting for its driver, on the way); once per order | `shopOrderId`, `ref` |
+| | `shop_no_photo` | After delivery 8: a driver can't take the delivery photo (who, and why): approve or refuse delivering it without one (§5.6, item 16) | `shopOrderId`, `ref` |
 | Employee (`GET /staff/notices`) | `delivery_assigned` | A delivery given to them | `shopOrderId`, `ref`, `day`, `slot` |
 | | `delivery_removed` | The office gave it to someone else | `shopOrderId`, `ref`, `day`, `slot` |
 | | `delivery_cancelled` | It won't go out | `shopOrderId`, `ref`, `day`, `slot` |
+| | `delivery_no_photo_approved` | After delivery 8: they may deliver it without the photo | `shopOrderId`, `ref` |
+| | `delivery_no_photo_refused` | After delivery 8: delivering it without the photo was refused (why, in the text): take the photo, mark it failed, or ask again | `shopOrderId`, `ref` |
 
 The customer's bell (App API, `GET /notifications`) has the shop's own kinds: `shop_placed`, **`shop_accepted`**,
 `shop_out`, `shop_delivered`, `shop_cancelled` (with the reason when the shop rejected it), `shop_moved` and
@@ -727,7 +730,8 @@ same page (Shop orders). Mart step 4, who does what:
    customer was given, the end of a delivery now's arrival time or of its window, and not delivered yet, whichever
    step they're at; the most late first; never an order coming with a visit), and each row's **`late`** `{ minutes,
    toldAt }` (null: not late; show "25 min late"). The customer and the admin are told once (`shop_late`, section 5.5),
-   by a job every 5 minutes.
+   by a job every 5 minutes. Each row's **`noPhoto`**: its driver's request to deliver it without the photo (pending:
+   show "No photo: approve or refuse"; item 16).
 2. `GET /shop/orders/{id}` → the order: the customer (with `email`), the `address` (zone, street, building, unit,
    floor, notes, map link, area), the customer's `notes`, `items[]` (both languages, size, price, qty, total and the
    product's `photo { small, medium, large }`; delivery 7 part 5: `free`, the units free with a Buy X get Y, and
@@ -819,12 +823,19 @@ same page (Shop orders). Mart step 4, who does what:
    refunded (the shop's Refunded, or the driver's Done: `refund.method` card, no cash to give).
 15. **The shop's overview** (after delivery 8; every login of a company that runs a shop; in the company dashboard's
    Overview already, optional as the Team app's home): `GET /shop/overview` → what needs the shop now, `needs { orders
-   { new, noDriver, failed, out, late }, returns { decide, collect, withCleany } }` (each count opens its list: New,
-   Ready for pickup, On the way, Running late, the returns' tabs); `stock { low, out, waiting, turnedDown }`; `numbers` (today against
+   { new, noDriver, failed, out, late, noPhoto }, returns { decide, collect, withCleany } }` (each count opens its list:
+   New, Ready for pickup, On the way, Running late, On the way again for `noPhoto`, the returns' tabs); `stock { low, out, waiting, turnedDown }`; `numbers` (today against
    yesterday, this month against the same number of days before it, each with `cards` counted as in Shop reports, and
    `days`: the last 30 days); `cards { payableNow, coming, nextAt }` (the card money Cleany owes the company); `alerts {
    shops, documents, drivers }` (a shop out of the app, documents and drivers' licences running out). A part the
    login's role doesn't open is null (show nothing for it); a login kept to some branches counts those branches'.
+16. **A delivery without its photo** (after delivery 8): when its driver can't take the delivery photo they ask
+   (`shop_no_photo` in the bell). The order's **`photoException`**: this attempt's request (`status` pending · approved ·
+   refused · withdrawn, `reason`, `reasonText { en, ar }`, `note`, `driver`, `askedAt`, `decidedAt`, `decidedBy { type:
+   shop · cleany, name }`, `decisionNote`; null: none) and **`can.decideNoPhoto`**: `POST /shop/orders/{id}/no-photo
+   { decision: approve | refuse, note }` (a note to refuse: the driver reads it). Approved, the driver may mark it
+   delivered without the photo, for that attempt only; refused, they take the photo, mark it failed or ask again.
+   `NO_PHOTO_NOT_ASKED`: nothing waits. Cleany's team can decide it too.
 
 ### 5.7 Cleany Mart: the driver and the visit's team (the employee)
 
@@ -862,6 +873,13 @@ shop sees it when giving an order to someone.
     delivery: `collected` (true by default) marks the money taken; `false` leaves it owed and tells the admin
     (`shop_unpaid`). `method` (`cash` · `card_on_delivery`) when the customer paid another way than they chose. The
     customer gets `shop_delivered`.
+  - **Can't take the photo** (after delivery 8): while `can.askNoPhoto` (picked up, no photo up, nothing waiting or
+    approved), `POST /staff/deliveries/{id}/no-photo { reason, note? }` (`reason` from **`noPhotoReasons`**: camera ·
+    upload · customer · other, a note with other) asks the shop. **`photoException`** shows its state: pending (wait;
+    taking the photo after all withdraws it), approved (`can.needsPhoto` false: Delivered without the photo), refused
+    (`decisionNote`: the shop's why; take the photo, mark it failed or ask again). The member is told
+    (`delivery_no_photo_approved` / `_refused`). An approval counts for this attempt only. `PHOTO_TAKEN`: the photo is
+    up already.
   - **Failed** (Mart step 4): `POST /staff/deliveries/{id}/failed { reason, note? }` (picked up or on the way; `reason`:
     no_answer · wrong_address · refused · no_access · other, `note` needed with other): it goes back to the shop,
     ready for pickup, with no driver; the customer (`shop_failed`) and the shop are told. Take it back to the shop.
@@ -1296,6 +1314,14 @@ name once it's on its way, else "the shop is still getting it ready"), and the s
 bell and the Team app (how late, and where it is), once per order. The Companies API (§5.6, items 1 and 15): the
 Shop orders tab `late`, each order's `late { minutes, toldAt }`, and `needs.orders.late` on the overview. The
 customer app needs nothing new: the notice opens the order as the others do (`data.screen: shop_order`).
+
+### Cleany Mart, after delivery 8: a delivery without its photo (24 November)
+
+The Companies API: the Team app's `POST /staff/deliveries/{id}/no-photo` with the delivery's `can.askNoPhoto`,
+`noPhotoReasons` and `photoException`, and the member's `delivery_no_photo_approved` / `_refused` (§5.5, §5.7); the
+shop's `POST /shop/orders/{id}/no-photo`, `shop_no_photo`, each order's `noPhoto`, the order's `photoException` and
+`can.decideNoPhoto`, the overview's `needs.orders.noPhoto` (§5.6, items 1, 15 and 16). New codes `PHOTO_TAKEN` and
+`NO_PHOTO_NOT_ASKED`. Nothing changes in the customer app or the App API.
 
 ## 9. What comes next
 

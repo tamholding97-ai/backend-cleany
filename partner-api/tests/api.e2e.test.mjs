@@ -2157,7 +2157,7 @@ describe("[o1] the shop's overview on the company's home: the lists' and the rep
     const bm = await colleague("branch_manager", [branch.id]);
     const b = await overview(bm.token);
     assert.deepEqual(parts(b), ["needs", "stock", "drivers"]);
-    assert.deepEqual(b.needs, { orders: { new: 0, noDriver: 0, failed: 0, out: 0, late: 0 }, returns: { decide: 0, collect: 0, withCleany: 0 } });
+    assert.deepEqual(b.needs, { orders: { new: 0, noDriver: 0, failed: 0, out: 0, late: 0, noPhoto: 0 }, returns: { decide: 0, collect: 0, withCleany: 0 } });
     assert.deepEqual(b.stock, full.stock);
   });
 
