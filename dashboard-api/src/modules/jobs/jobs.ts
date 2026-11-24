@@ -1,6 +1,6 @@
 import pg from "pg";
 import { lowBalanceNotices } from "@cleany/server/wallet-history";
-import { followVisits } from "@cleany/server/shop";
+import { alertLateOrders, followVisits } from "@cleany/server/shop";
 import { cancelUnpaid, runRefunds } from "@cleany/server/payments";
 import { trimSearchHistory } from "@/modules/app-content/search-settings";
 import { trimVisits } from "@/modules/website/website-leads";
@@ -58,6 +58,13 @@ export const JOBS: Job[] = [
       "Cleany Mart's card payments: cancels the orders not paid within 15 minutes (their stock back, the customer told; their shop never saw them) and sends the refunds to the card still waiting",
     everyMinutes: 1,
     run: async () => ({ ...(await withTransaction((tx) => cancelUnpaid(tx))), refunds: await runRefunds(db, payments()) }),
+  },
+  {
+    name: "shop-late-orders",
+    description:
+      "Cleany Mart: an order 10 minutes past the latest time its customer was given, not delivered yet, is running late: its customer and its shop are told once (an order coming with a visit follows the visit)",
+    everyMinutes: 5,
+    run: () => withTransaction((tx) => alertLateOrders(tx)),
   },
   {
     name: "low-balance",

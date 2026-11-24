@@ -3,6 +3,17 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## Cleany Mart, after delivery 8: delay alerts (24 November)
+
+From the requirements' live tracking and ETA (10A: "proactively notify customers of material delays"; the admin
+monitors delays) and notifications (14: the merchant's driver delay). README §4.8, §5.5 and §5.6 (items 1 and 15).
+
+| Item | Done |
+| --- | --- |
+| The customer told of a delay | `shop_late`, once per order, 10 minutes past the latest time they were given: the new arrival time and the driver's name once it's on its way, else "the shop is still getting it ready" |
+| The merchant told of a delay | `shop_late` in the admin's bell and the Team app: how late, and where it is (waiting to be accepted, being prepared, waiting for its driver, on the way) |
+| Delays to monitor | The shop's Shop orders tab `late` (`counts.late`, each order's `late { minutes, toldAt }`), the overview's `needs.orders.late`; Cleany's team sees `late` on every order |
+
 ## Cleany Mart, after delivery 8: the reports' additions (24 November)
 
 From the requirements' reports (12.1–12.3) and merchant dashboard (Payments, Wallet). README §5.6 (item 11).

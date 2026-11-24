@@ -14,8 +14,10 @@ import {
   noticeShopCustomer,
   noticeShopStaff,
   ORDER_COMPANY_SQL,
+  ORDER_DUE_SQL,
   presentShopOrder,
   readyShopOrder,
+  SHOP_LATE_SQL,
   SHOP_ORDER_SELECT,
   SHOP_SEES,
   shopDeliveryPhotos,
@@ -63,8 +65,9 @@ async function ownOrder(id: string, user: AuthUser) {
 }
 
 // The Team app's tabs (new · current · past) and, Mart step 4, the company dashboard's finer ones inside current:
-// preparing (accepted), ready (for pickup, a failed delivery back at the shop too) and out (picked up or on the way)
-const TABS = ["new", "preparing", "ready", "out", "current", "past"] as const;
+// preparing (accepted), ready (for pickup, a failed delivery back at the shop too) and out (picked up or on the way).
+// After delivery 8: late, the ones running late (10 minutes past the latest time the customer was given), whichever step
+const TABS = ["new", "preparing", "ready", "out", "current", "past", "late"] as const;
 type Tab = (typeof TABS)[number];
 const TAB_SQL: Record<Tab, string> = {
   new: "o.status = 'placed'",
@@ -73,6 +76,7 @@ const TAB_SQL: Record<Tab, string> = {
   out: "(o.status = 'out_for_delivery' OR (o.status = 'packed' AND o.picked_up_at IS NOT NULL))",
   current: "o.status IN ('confirmed', 'packed', 'out_for_delivery')",
   past: "o.status IN ('delivered', 'cancelled')",
+  late: SHOP_LATE_SQL,
 };
 // New: the oldest first (first come, first accepted); under way: the soonest delivery first; past: the latest first
 const SOONEST = "o.delivery_day, o.delivery_slot NULLS FIRST, o.created_at";
@@ -83,6 +87,8 @@ const ORDER_SQL: Record<Tab, string> = {
   out: SOONEST,
   current: SOONEST,
   past: "COALESCE(o.delivered_at, o.cancelled_at, o.created_at) DESC",
+  // The most late first (the earliest time given to the customer)
+  late: `${ORDER_DUE_SQL}, o.created_at`,
 };
 
 const listQuery = z.object({
@@ -132,11 +138,13 @@ function row(r: ShopOrderRow, storeLogos: Logos, returnsOf?: ReturnsOf) {
     driver: o.staff,
     /** Mart delivery 7: none · requested (a return under way: `open`) · partial (some of it refunded) · returned */
     returns: returned ? { state: returned.state, open: returned.open, refunded: returned.refunded } : { state: "none", open: null, refunded: 0 },
+    /** After delivery 8: running late (10 minutes past the latest time the customer was given): { minutes, toldAt }; null: not late */
+    late: o.late,
     createdAt: o.createdAt,
   };
 }
 
-// GET /api/v1/shop/orders?tab=new|preparing|ready|out|current|past&q&day&store&branch&page&pageSize -> { orders, counts: { new, preparing, ready, out, current, past }, total, page, pageSize, pages }
+// GET /api/v1/shop/orders?tab=new|preparing|ready|out|current|past|late&q&day&store&branch&page&pageSize -> { orders, counts: { new, preparing, ready, out, current, past, late }, total, page, pageSize, pages }
 export const listRoute = route(
   async ({ req, user }) => {
     const q = parseQuery(req, listQuery);
@@ -158,7 +166,7 @@ export const listRoute = route(
     const [logos, returnsOf] = await Promise.all([logosOf(rows), orderReturnSummaries(db, rows.map((r) => r.id))]);
     return ok({ orders: rows.map((r) => row(r, logos, returnsOf)), counts: n, total: n[q.tab], page: q.page, pageSize: q.pageSize, pages: Math.max(1, Math.ceil(n[q.tab] / q.pageSize)) });
   },
-  { ...shopOnly, empty: { orders: [], counts: { new: 0, preparing: 0, ready: 0, out: 0, current: 0, past: 0 }, total: 0, page: 1, pageSize: 20, pages: 1 } },
+  { ...shopOnly, empty: { orders: [], counts: { new: 0, preparing: 0, ready: 0, out: 0, current: 0, past: 0, late: 0 }, total: 0, page: 1, pageSize: 20, pages: 1 } },
 );
 
 /** The products' photos (WebP: small, medium, large) */

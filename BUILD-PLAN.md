@@ -526,10 +526,15 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
    (accepted with the minutes to accept, rejected, ready, drivers given, cash recorded, returns decided and refunded,
    stock changes), card payments (paid, failed, not finished, orders cancelled before their payment, refunds to the card
    done and waiting; brands with the gateway) and card money (for the whole company: card sales, returns refunded to the
-   card, payouts, payable now and later), on both dashboards and in the Excel and PDF. Next: delay alerts, a delivery without its photo approved by the shop or Cleany, complaints
-   about a shop order, which notices a company gets by email, extra preparation time for large orders, the trade
-   licence's number, a driver's photo and more photos on a shop's profile; then the handover (user guides, Mart test
-   data for staging, the test report, a daily database backup, the workflow PDF).
+   card, payouts, payable now and later), on both dashboards and in the Excel and PDF. **Part 3 done (24 November):**
+   delay alerts: an order 10 minutes past the latest time its customer was given (a delivery now's arrival time, or
+   its window's end) and not delivered yet is running late; a job every 5 minutes tells its customer (the new arrival
+   time with the driver's name once it's on its way) and its shop (bell and Team app: how late, and where it is), once
+   per order (migration 049); a Running late tab in Shop orders, "25 min late" on the rows (both dashboards) and a line
+   on the Overview. Next: a delivery without its photo approved by the shop or Cleany, complaints about a shop order,
+   which notices a company gets by email, extra preparation time for large orders, the trade licence's number, a
+   driver's photo and more photos on a shop's profile; then the handover (user guides, Mart test data for staging, the
+   test report, a daily database backup, the workflow PDF).
 
 ## Connections to choose (each has a stand-in until then)
 

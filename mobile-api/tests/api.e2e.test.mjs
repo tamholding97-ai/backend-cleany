@@ -3720,3 +3720,118 @@ describe("[m10] Cleany Mart's card payments: paid on the payment page at checkou
     assert.ok(data(await admin("GET", "/api/v1/payouts", { token: adminToken })).recent.some((p) => p.reference === reference && p.amount === order.total));
   });
 });
+
+// ---------------------------------------------------------------- running late (after delivery 8)
+
+describe("[l1] Cleany Mart's orders running late (10 minutes past the time the customer was given): the customer and the shop told once, the Late tab, the overview", { skip: !DASHBOARD_API_URL || !process.env.ADMIN_EMAIL || !process.env.DATABASE_URL }, () => {
+  const shop = (method, path, opts) => call(method, `/api/v1/shop${path}`, opts);
+  // Sidra's driver (the sample data: E1001; password cleany123)
+  const MARIA = "5a1d0000-0000-4000-8002-000000000001";
+  const S = (id, path = "") => `/api/v1/shop/orders/${id}${path}`;
+  const D = (id, path = "") => `/api/v1/staff/deliveries/${id}${path}`;
+  // About 4 km from Sidra's branch in Al Sadd (25.2849, 51.4925)
+  const HOME = { lat: 25.2867, lng: 51.5333 };
+  const placed = [];
+  let pool, sidra, adminToken, token, addressId, open;
+  /** Time passing for the test's own order: placed `minutes` earlier (in the database: the tests' database is disposable) */
+  const earlier = (id, minutes) => pool.query(`UPDATE shop_orders SET created_at = created_at - make_interval(mins => $2) WHERE id = $1`, [id, minutes]);
+  /** A Sidra Mart order delivered now, paid in cash (QAR 33: its minimum is 30) */
+  const newOrder = async () => {
+    const dish = data(await shop("GET", "?store=sidra-mart")).products.find((p) => p.name === "Dishwashing Liquid, Lemon");
+    data(await shop("POST", "/cart", { token, body: { productId: dish.id, qty: 3, store: "sidra-mart", replace: true, addressId } }));
+    const order = data(await shop("POST", "/orders", { token, body: { delivery: { type: "now" }, addressId, payMethod: "cash", store: "sidra-mart" } }), 201);
+    placed.push(order.id);
+    return order;
+  };
+  /** The job, as Super Admin runs it now (Dashboard API) */
+  const lateJob = async () => {
+    const run = () => admin("POST", "/api/v1/jobs/shop-late-orders", { token: adminToken });
+    let res = await run();
+    if (res.body.code === "JOB_RUNNING") res = await new Promise((r) => setTimeout(r, 1500)).then(run);
+    return data(res);
+  };
+  /** The customer's running-late notices for an order, in a language */
+  const toldCustomer = async (id, lang = "en") => data(await call("GET", "/api/v1/notifications", { token, lang })).items.filter((n) => n.kind === "shop_late" && n.data.shopOrderId === id);
+  /** Sidra's, as the Team app lists them (the dashboard's bell shows them too) */
+  const toldShop = async (id) => data(await company("GET", "/api/v1/notices?limit=50", { token: sidra })).notices.filter((n) => n.kind === "shop_late" && n.data.shopOrderId === id);
+  const lateTab = async () => data(await company("GET", "/api/v1/shop/orders?tab=late&pageSize=50", { token: sidra }));
+
+  before(async () => {
+    const { default: pg } = await import("pg");
+    pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
+    adminToken = data(await admin("POST", "/api/v1/auth/login", { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).accessToken;
+    sidra = await companyLogin("ops@sidra.qa");
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Mart Late Customer", phone, password: PASSWORD, acceptedLegal: legal } }));
+    token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    addressId = data(await call("POST", "/api/v1/addresses", { token, body: { label: "Home", area: "al_sadd", street: "Late St", building: "9", ...HOME } }), 201).id;
+    open = data(await shop("GET", "/stores")).find((s) => s.id === "sidra-mart").open;
+  });
+  after(async () => {
+    // Cleany's team cancels what's still open (its stock back)
+    for (const id of placed) await admin("POST", S(id, "/cancel"), { token: adminToken, body: { reason: "E2E: running late" } });
+    await pool?.end();
+  });
+
+  test("[l1a] still at the shop: not late until 10 minutes past its arrival time; then in the Late tab and the overview, the customer and the shop told once", async (t) => {
+    if (!open) return t.skip("Sidra's shop is closed now");
+    const order = await newOrder();
+    const max = order.delivery.eta.max;
+    // 9 minutes past the end of the arrival time it was given: not late yet
+    await earlier(order.id, max + 9);
+    assert.ok(!(await lateTab()).orders.some((o) => o.id === order.id));
+    assert.equal(data(await company("GET", S(order.id), { token: sidra })).late, null);
+    // 30 minutes past it: running late, with how late, not told yet
+    await earlier(order.id, 21);
+    const tab = await lateTab();
+    const row = tab.orders.find((o) => o.id === order.id);
+    assert.ok(row && row.late.minutes >= 30 && row.late.minutes <= 31 && row.late.toldAt === null, JSON.stringify(row?.late));
+    assert.equal(tab.counts.late, tab.total);
+    assert.equal(data(await company("GET", "/api/v1/shop/overview", { token: sidra })).needs.orders.late, tab.counts.late, "the overview counts the Late tab's");
+    const team = data(await admin("GET", `/api/v1/shop/orders?tab=to_accept&q=${order.ref}`, { token: adminToken })).items.find((o) => o.id === order.id);
+    assert.ok(team.late.minutes >= 30, "Cleany's team sees it too");
+    // The job: the customer (sorry, still at the shop) and Sidra (how late, where it is) are told
+    const run = await lateJob();
+    assert.ok(run.status === "succeeded" && run.result.told >= 1, JSON.stringify(run));
+    const customer = await toldCustomer(order.id);
+    assert.deepEqual(
+      [customer.length, customer[0].title, customer[0].body, customer[0].data.screen],
+      [1, "Your order is running late", `${order.ref}: sorry for the wait. The shop is still getting it ready; we'll tell you when it's on its way.`, "shop_order"],
+    );
+    assert.equal((await toldCustomer(order.id, "ar"))[0].title, "طلبك متأخر");
+    const notice = await toldShop(order.id);
+    assert.equal(notice.length, 1);
+    assert.equal(notice[0].title, "Order running late");
+    assert.match(notice[0].body, new RegExp(`^${order.ref}: 3[01] minutes past the time the customer was given: it's still waiting to be accepted\\.$`));
+    assert.ok((await lateTab()).orders.find((o) => o.id === order.id).late.toldAt, "marked as told");
+    // Once only
+    assert.equal((await lateJob()).status, "succeeded");
+    assert.deepEqual([(await toldCustomer(order.id)).length, (await toldShop(order.id)).length], [1, 1], "told once");
+  });
+
+  test("[l1b] on its way: the customer gets the driver's name and the new arrival time, the shop where it is; more than a day late (the jobs were off): only marked", async (t) => {
+    if (!open) return t.skip("Sidra's shop is closed now");
+    const order = await newOrder();
+    data(await company("POST", S(order.id, "/accept"), { token: sidra }));
+    data(await company("POST", S(order.id, "/assign"), { token: sidra, body: { staffId: MARIA } }));
+    const on = data(await company("POST", `/api/v1/team/${MARIA}/login`, { token: sidra, body: { password: "cleany123" } }));
+    const maria = data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: on.employeeId, password: "cleany123" } })).accessToken;
+    data(await company("POST", D(order.id, "/picked-up"), { token: maria }));
+    data(await company("POST", D(order.id, "/on-the-way"), { token: maria }));
+    await earlier(order.id, order.delivery.eta.max + 20);
+    // Another one a day and more past its time: marked, nobody told
+    const old = await newOrder();
+    await earlier(old.id, old.delivery.eta.max + 25 * 60);
+    assert.equal((await lateJob()).status, "succeeded");
+    const [en] = await toldCustomer(order.id);
+    assert.match(en.body, new RegExp(`^${order.ref}: sorry for the wait\\. Maria Santos is on the way, now arriving around \\d{1,2}:\\d{2} (AM|PM)\\.$`));
+    const [ar] = await toldCustomer(order.id, "ar");
+    assert.match(ar.body, /في الطريق، ويصل نحو \d{1,2}:\d{2} [صم]\.$/);
+    const [notice] = await toldShop(order.id);
+    assert.match(notice.body, new RegExp(`^${order.ref}: 2[01] minutes past the time the customer was given: Maria Santos is on the way with it\\.$`));
+    assert.deepEqual([(await toldCustomer(old.id)).length, (await toldShop(old.id)).length], [0, 0], "a day late: not told");
+    const theirs = data(await company("GET", S(old.id), { token: sidra })).late;
+    assert.ok(theirs.minutes > 24 * 60 && theirs.toldAt, "marked, so it isn't told later");
+  });
+});

@@ -539,16 +539,75 @@ export function windowLabel(day: string, slot: string | null) {
   };
 }
 
+// ---------------------------------------------------------------- running late (after delivery 8)
+
+/** An order is running late this long after the latest time its customer was given (the customer and the shop are told) */
+export const SHOP_LATE_AFTER_MINUTES = 10;
+
+/**
+ * The latest time the customer was given: the end of a delivery now's "arriving in" range, or of the delivery window
+ * (as `trackOrder`); null with a visit (it follows the visit)
+ */
+export function shopOrderDue(o: { deliveryType: string; day: string; slot: string | null; placedAt: Date; etaMax: number | null }): Date | null {
+  if (o.deliveryType === "visit") return null;
+  if (o.deliveryType === "now") return new Date(o.placedAt.getTime() + (o.etaMax ?? 60) * 60_000);
+  const slot = SHOP_SLOTS.find((s) => s.id === o.slot) ?? SHOP_SLOTS[0];
+  return qatarTime(o.day, slot.to);
+}
+
+/** Running late now: not delivered or cancelled yet, SHOP_LATE_AFTER_MINUTES past its due time. -> { minutes } past it, or null */
+export function shopOrderLate(o: { status: string; deliveryType: string; day: string; slot: string | null; placedAt: Date; etaMax: number | null }, now: Date) {
+  if (!["placed", "confirmed", "packed", "out_for_delivery"].includes(o.status)) return null;
+  const due = shopOrderDue(o);
+  if (!due) return null;
+  const minutes = Math.floor((now.getTime() - due.getTime()) / 60_000);
+  return minutes >= SHOP_LATE_AFTER_MINUTES ? { minutes } : null;
+}
+
+/** "4:35 PM" / "4:35 م", Qatar time (a notice's time today) */
+export function clockText(at: Date, lang: "en" | "ar") {
+  const text = new Intl.DateTimeFormat(lang === "ar" ? "ar-u-nu-latn" : "en-GB", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Qatar" }).format(at);
+  return lang === "ar" ? text : text.replace(/\b(am|pm)\b/, (m) => m.toUpperCase());
+}
+
 /**
  * The customer's notices (Mart step 4: accepted, on its way and delivered; also cancelled or rejected, a failed
- * delivery and a moved one; `shop_packed` isn't sent any more, older ones stay in the bell)
+ * delivery and a moved one; `shop_packed` isn't sent any more, older ones stay in the bell). After delivery 8:
+ * `shop_late`, running late (once per order).
  */
-export const SHOP_NOTICE_KINDS = ["shop_placed", "shop_accepted", "shop_packed", "shop_out", "shop_delivered", "shop_cancelled", "shop_moved", "shop_failed"] as const;
+export const SHOP_NOTICE_KINDS = ["shop_placed", "shop_accepted", "shop_packed", "shop_out", "shop_delivered", "shop_cancelled", "shop_moved", "shop_failed", "shop_late"] as const;
 
 /** The customer's notification at each step of a shop order */
-export function shopNotice(kind: (typeof SHOP_NOTICE_KINDS)[number], v: { ref: string; when?: { en: string; ar: string }; visit?: boolean; refund?: boolean; reason?: string | null; why?: { en: string; ar: string } }) {
+export function shopNotice(
+  kind: (typeof SHOP_NOTICE_KINDS)[number],
+  v: {
+    ref: string;
+    when?: { en: string; ar: string };
+    visit?: boolean;
+    refund?: boolean;
+    reason?: string | null;
+    why?: { en: string; ar: string };
+    /** shop_late: the new arrival time while it's on its way (none: still at the shop), and its driver */
+    at?: { en: string; ar: string };
+    driver?: { en: string; ar: string };
+  },
+) {
   const w = v.when ?? { en: "", ar: "" };
   switch (kind) {
+    case "shop_late":
+      return {
+        kind,
+        title: { en: "Your order is running late", ar: "طلبك متأخر" },
+        body: v.at
+          ? {
+              en: `${v.ref}: sorry for the wait. ${v.driver?.en ?? "Your driver"} is on the way, now arriving around ${v.at.en}.`,
+              ar: `${v.ref}: نعتذر عن التأخير. ${v.driver?.ar ?? "السائق"} في الطريق، ويصل نحو ${v.at.ar}.`,
+            }
+          : {
+              en: `${v.ref}: sorry for the wait. The shop is still getting it ready; we'll tell you when it's on its way.`,
+              ar: `${v.ref}: نعتذر عن التأخير. ما زال المتجر يجهّز طلبك، وسنخبرك عند انطلاقه.`,
+            },
+      };
     case "shop_failed":
       return {
         kind,

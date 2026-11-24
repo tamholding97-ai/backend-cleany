@@ -30,7 +30,8 @@ import { OrderReturns, ReturnsList, ReturnStateBadge } from "./returns-parts";
 // here as they happen (the live service), with where the driver is. A failed delivery comes back ready, without a
 // driver: give it to one again, or reject it. Delivery 7: its returns (the last tab; ./returns-parts).
 
-const TABS = ["new", "preparing", "ready", "out", "past", "returns"];
+// After delivery 8: late, the ones running late (10 minutes past the latest time the customer was given)
+const TABS = ["new", "preparing", "ready", "out", "late", "past", "returns"];
 const pick = (locale, en, ar) => (locale === "ar" ? ar || en : en);
 const KEYS = (m) => [["company-shop", "orders"], ["company-shop", "order", m.id]];
 /** The company's return calls (partner-api/src/modules/shop/returns.ts) */
@@ -162,6 +163,7 @@ export function CompanyShopOrdersView() {
                     <Td>{o.driver ? pick(locale, o.driver.name, o.driver.nameAr) : <span className="text-muted">{o.delivery.type === "visit" ? t("visitTeam") : t("noDriver")}</span>}</Td>
                     <Td>
                       <StageBadge stage={o.stage} />
+                      {o.late && <p className="text-danger mt-0.5 text-[12px] font-medium">{t("lateBy", { minutes: o.late.minutes })}</p>}
                       {o.failed && o.stage !== "failed" && <p className="text-danger mt-0.5 text-[12px]">{t("failedBefore", { count: o.failed.count })}</p>}
                       {o.returns?.state !== "none" && (
                         <div className="mt-1">

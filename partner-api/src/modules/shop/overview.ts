@@ -4,7 +4,7 @@ import { expiringDocuments, todayInQatar } from "@cleany/server/documents";
 import { storeReadiness } from "@cleany/server/mart";
 import { RETURN_COMPANY_SQL } from "@cleany/server/returns";
 import { cardSettlement } from "@cleany/server/settlement";
-import { CLEANY_COMPANY_SQL, ORDER_COMPANY_SQL, SHOP_SEES, storeLive } from "@cleany/server/shop";
+import { CLEANY_COMPANY_SQL, ORDER_COMPANY_SQL, SHOP_LATE_SQL, SHOP_SEES, storeLive } from "@cleany/server/shop";
 import { shopReportNumbers } from "@cleany/server/shop-reports";
 import type { AuthUser } from "@/modules/auth/auth.types";
 import { db, queryOne, queryRows } from "@/lib/db";
@@ -22,14 +22,15 @@ const branchScope = (user: AuthUser) => (user.branchIds.length ? user.branchIds 
 /** Orders and returns waiting for the shop: new orders, ready ones without a driver, failed deliveries back, returns */
 async function needsOf(user: AuthUser) {
   const [o, r] = await Promise.all([
-    queryOne<{ new: number; no_driver: number; failed: number; out: number }>(
+    queryOne<{ new: number; no_driver: number; failed: number; out: number; late: number }>(
       `SELECT count(*) FILTER (WHERE o.status = 'placed')::int AS new,
               count(*) FILTER (WHERE ${WAITING} AND o.failed_at IS NULL AND o.delivery_type <> 'visit')::int AS no_driver,
               count(*) FILTER (WHERE ${WAITING} AND o.failed_at IS NOT NULL)::int AS failed,
-              count(*) FILTER (WHERE o.status = 'out_for_delivery' OR (o.status = 'packed' AND o.picked_up_at IS NOT NULL))::int AS out
+              count(*) FILTER (WHERE o.status = 'out_for_delivery' OR (o.status = 'packed' AND o.picked_up_at IS NOT NULL))::int AS out,
+              count(*) FILTER (WHERE ${SHOP_LATE_SQL})::int AS late
          FROM shop_orders o JOIN shop_stores ss ON ss.key = o.store_key
         WHERE ${ORDER_COMPANY_SQL} = $1 AND ${SHOP_SEES} AND ($2::uuid[] IS NULL OR o.branch_id = ANY($2))
-          AND o.status IN ('placed', 'packed', 'out_for_delivery')`,
+          AND o.status IN ('placed', 'confirmed', 'packed', 'out_for_delivery')`,
       [user.companyId, branchScope(user)],
     ),
     queryOne<{ decide: number; collect: number; cleany: number }>(
@@ -42,8 +43,11 @@ async function needsOf(user: AuthUser) {
     ),
   ]);
   return {
-    /** New: to accept or reject · noDriver: ready for pickup with no driver · failed: back at the shop after a failed delivery · out: on the way */
-    orders: { new: o?.new ?? 0, noDriver: o?.no_driver ?? 0, failed: o?.failed ?? 0, out: o?.out ?? 0 },
+    /**
+     * New: to accept or reject · noDriver: ready for pickup with no driver · failed: back at the shop after a failed
+     * delivery · out: on the way · late: running late (10 minutes past the latest time the customer was given)
+     */
+    orders: { new: o?.new ?? 0, noDriver: o?.no_driver ?? 0, failed: o?.failed ?? 0, out: o?.out ?? 0, late: o?.late ?? 0 },
     /** decide: to accept or reject · collect: accepted, with no driver yet · withCleany: the customer took it to Cleany */
     returns: { decide: r?.decide ?? 0, collect: r?.collect ?? 0, withCleany: r?.cleany ?? 0 },
   };

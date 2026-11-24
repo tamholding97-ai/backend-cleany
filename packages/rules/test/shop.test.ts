@@ -4,6 +4,7 @@ import {
   arrivalMinutes,
   buyGetText,
   cartTotals,
+  clockText,
   companyCanReject,
   customerCanCancel,
   deliveryDays,
@@ -25,8 +26,11 @@ import {
   paymentOnDeliver,
   readShopSettings,
   SHOP_DEFAULTS,
+  SHOP_LATE_AFTER_MINUTES,
   SHOP_NEXT,
   shopNotice,
+  shopOrderDue,
+  shopOrderLate,
   shopOrderTab,
   shopReceiptReady,
   shopSteps,
@@ -295,4 +299,35 @@ test("Buy X, get Y free: the free units, how many more come free, the line's cos
   // The cart: the free units' value is the discount, next to a price before an offer
   const t = cartTotals([{ price: 10, qty: 4, offer: b1g1 }, { price: 8, qty: 1, wasPrice: 10 }], "window", SHOP_DEFAULTS);
   assert.deepEqual([t.count, t.subtotal, t.subtotalBefore, t.discount], [5, 28, 50, 22]);
+});
+
+// ---------------------------------------------------------------- running late (after delivery 8)
+
+test("running late: 10 minutes past the latest time the customer was given, while it's open; the clock's words; the customer's notice", () => {
+  assert.equal(SHOP_LATE_AFTER_MINUTES, 10);
+  const placedAt = at("2026-11-22T10:00:00Z");
+  const now = { deliveryType: "now", day: "2026-11-22", slot: null, placedAt, etaMax: 50 };
+  // Delivered now: the end of its "arriving in" range (an hour without one); a window: its end in Qatar (6 PM is 15:00 UTC)
+  assert.equal(shopOrderDue(now)?.toISOString(), "2026-11-22T10:50:00.000Z");
+  assert.equal(shopOrderDue({ ...now, etaMax: null })?.toISOString(), "2026-11-22T11:00:00.000Z");
+  const window = { deliveryType: "window", day: "2026-11-22", slot: "w14", placedAt, etaMax: null };
+  assert.equal(shopOrderDue(window)?.toISOString(), "2026-11-22T15:00:00.000Z");
+  assert.equal(shopOrderDue({ ...window, deliveryType: "visit" }), null, "it follows the visit");
+  // Late from the 10th minute past it, whichever step it's at; never once delivered or cancelled, or with a visit
+  assert.equal(shopOrderLate({ ...now, status: "placed" }, at("2026-11-22T10:59:59Z")), null);
+  assert.deepEqual(shopOrderLate({ ...now, status: "placed" }, at("2026-11-22T11:00:00Z")), { minutes: 10 });
+  assert.deepEqual(shopOrderLate({ ...now, status: "out_for_delivery" }, at("2026-11-22T12:15:30Z")), { minutes: 85 });
+  assert.deepEqual(shopOrderLate({ ...window, status: "packed" }, at("2026-11-22T15:12:00Z")), { minutes: 12 });
+  for (const status of ["delivered", "cancelled"]) assert.equal(shopOrderLate({ ...now, status }, at("2026-11-22T13:00:00Z")), null);
+  assert.equal(shopOrderLate({ ...window, deliveryType: "visit", status: "placed" }, at("2026-11-23T13:00:00Z")), null);
+  // A time today, in Qatar
+  assert.deepEqual([clockText(at("2026-11-22T13:35:00Z"), "en"), clockText(at("2026-11-22T13:35:00Z"), "ar")], ["4:35 PM", "4:35 م"]);
+  assert.equal(clockText(at("2026-11-22T06:05:00Z"), "en"), "9:05 AM");
+  // The customer: with its driver and the new time once it's on its way; still at the shop otherwise
+  const driving = shopNotice("shop_late", { ref: "SM-1001", at: { en: "4:35 PM", ar: "4:35 م" }, driver: { en: "Maria Santos", ar: "ماريا سانتوس" } });
+  assert.deepEqual(
+    [driving.title.en, driving.body.en, driving.body.ar],
+    ["Your order is running late", "SM-1001: sorry for the wait. Maria Santos is on the way, now arriving around 4:35 PM.", "SM-1001: نعتذر عن التأخير. ماريا سانتوس في الطريق، ويصل نحو 4:35 م."],
+  );
+  assert.equal(shopNotice("shop_late", { ref: "SM-1001" }).body.en, "SM-1001: sorry for the wait. The shop is still getting it ready; we'll tell you when it's on its way.");
 });

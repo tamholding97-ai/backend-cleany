@@ -362,7 +362,8 @@ the whole address. `isDefault: true` makes it the default (the earlier one stops
   `team_on_the_way`, `visit_started`, `visit_completed`, `visit_reminder`, `visit_scheduled`, `inspection_done`,
   `final_quote`, `quote_expired`, `booking_rescheduled`, `booking_unable`, `cancel_accepted`, `cancel_declined`; offers
   `admin_message`; support `support_request`; shop `shop_placed`, `shop_accepted`, `shop_packed`, `shop_out`,
-  `shop_delivered`, `shop_cancelled`, `shop_moved` (Swagger lists them too).
+  `shop_delivered`, `shop_cancelled`, `shop_moved`, `shop_failed`, `shop_late` (after delivery 8: running late, once
+  per order) (Swagger lists them too).
 - **Notification settings:** `GET /notifications/settings` → `items[] { key, group, icon, title, description, enabled,
   locked, channels { push, email } }` and `channels: ["push", "email"]`. Every type the super admin has on is listed:
   Bookings, Cleany Shop orders, Support and Account are **`locked`** (always on: show them without a switch); the others
@@ -686,6 +687,7 @@ employee):
 | | `shop_moved` | The visit it was coming with was cancelled: it goes out in a delivery window now, so choose who delivers it | `shopOrderId`, `ref` |
 | | `shop_unpaid` | Delivered, but the payment wasn't collected: it's still owed | `shopOrderId`, `ref` |
 | | `shop_failed` | The delivery failed (the reason is in the text): it's back, ready for pickup, with no driver: give it to a driver again or reject it | `shopOrderId`, `ref` |
+| | `shop_late` | After delivery 8: an order running late, 10 minutes past the time the customer was given (the text says how late and where it is: waiting to be accepted, being prepared, waiting for its driver, on the way); once per order | `shopOrderId`, `ref` |
 | Employee (`GET /staff/notices`) | `delivery_assigned` | A delivery given to them | `shopOrderId`, `ref`, `day`, `slot` |
 | | `delivery_removed` | The office gave it to someone else | `shopOrderId`, `ref`, `day`, `slot` |
 | | `delivery_cancelled` | It won't go out | `shopOrderId`, `ref`, `day`, `slot` |
@@ -693,7 +695,8 @@ employee):
 The customer's bell (App API, `GET /notifications`) has the shop's own kinds: `shop_placed`, **`shop_accepted`**,
 `shop_out`, `shop_delivered`, `shop_cancelled` (with the reason when the shop rejected it), `shop_moved` and
 **`shop_failed`** (Mart step 4: the delivery failed, the shop will contact them); `shop_packed` isn't sent any more
-(older ones stay in the bell). `data.shopOrderId` opens the order (`GET /shop/orders/{id}`). Every notice is pushed at
+(older ones stay in the bell). After delivery 8, **`shop_late`**: their order is running late (10 minutes past the
+time they were given), with the new arrival time and the driver's name once it's on its way; once per order. `data.shopOrderId` opens the order (`GET /shop/orders/{id}`). Every notice is pushed at
 once (Mart step 4), not within the minute.
 
 ### 5.6 Cleany Mart: the shop's admin (its owner, a manager, a branch manager or an orders login)
@@ -712,15 +715,19 @@ same page (Shop orders). Mart step 4, who does what:
 | Driver assigned | the shop | `POST /shop/orders/{id}/assign { staffId }` |
 | Picked up, on the way, (arrived), the photo, delivered, or failed | the driver | section 5.7 |
 
-1. `GET /shop/orders?tab=new|preparing|ready|out|current|past` (+ `q`: the reference, the customer's name or phone;
+1. `GET /shop/orders?tab=new|preparing|ready|out|current|past|late` (+ `q`: the reference, the customer's name or phone;
    `day`: the delivery day; `store`, `branch`, `page`, `pageSize`) → `orders[]` and `counts { new, preparing, ready,
-   out, current, past }`. Your **New** = `new` (waiting to be accepted, oldest first); **Current** = `current`
+   out, current, past, late }`. Your **New** = `new` (waiting to be accepted, oldest first); **Current** = `current`
    (accepted, ready or on the way, soonest delivery first; inside it **preparing** = accepted, **ready** = ready for
    pickup (a failed delivery back at the shop too), **out** = picked up or on the way); **History** = `past`
    (delivered or cancelled, latest first). Each row: `ref`, `status`, **`stage`** (the finer step: section 4.13),
    `failed`, `customer { name, phone }` (the number to call for this order), `area`, `delivery { type, day, slot,
    label { en, ar }, visit }`, `itemCount`, `total`, `payment { method, status }`, `driver` (the team member, or
-   null), `createdAt`.
+   null), `createdAt`. After delivery 8: **Running late** = `late` (the orders 10 minutes past the latest time the
+   customer was given, the end of a delivery now's arrival time or of its window, and not delivered yet, whichever
+   step they're at; the most late first; never an order coming with a visit), and each row's **`late`** `{ minutes,
+   toldAt }` (null: not late; show "25 min late"). The customer and the admin are told once (`shop_late`, section 5.5),
+   by a job every 5 minutes.
 2. `GET /shop/orders/{id}` → the order: the customer (with `email`), the `address` (zone, street, building, unit,
    floor, notes, map link, area), the customer's `notes`, `items[]` (both languages, size, price, qty, total and the
    product's `photo { small, medium, large }`; delivery 7 part 5: `free`, the units free with a Buy X get Y, and
@@ -812,8 +819,8 @@ same page (Shop orders). Mart step 4, who does what:
    refunded (the shop's Refunded, or the driver's Done: `refund.method` card, no cash to give).
 15. **The shop's overview** (after delivery 8; every login of a company that runs a shop; in the company dashboard's
    Overview already, optional as the Team app's home): `GET /shop/overview` → what needs the shop now, `needs { orders
-   { new, noDriver, failed, out }, returns { decide, collect, withCleany } }` (each count opens its list: New, Ready for
-   pickup, On the way, the returns' tabs); `stock { low, out, waiting, turnedDown }`; `numbers` (today against
+   { new, noDriver, failed, out, late }, returns { decide, collect, withCleany } }` (each count opens its list: New,
+   Ready for pickup, On the way, Running late, the returns' tabs); `stock { low, out, waiting, turnedDown }`; `numbers` (today against
    yesterday, this month against the same number of days before it, each with `cards` counted as in Shop reports, and
    `days`: the last 30 days); `cards { payableNow, coming, nextAt }` (the card money Cleany owes the company); `alerts {
    shops, documents, drivers }` (a shop out of the app, documents and drivers' licences running out). A part the
@@ -1280,6 +1287,15 @@ role). Nothing changes in the customer app or the App API.
 The Companies API (§5.6, item 11): Shop reports take `product`, `category` and `employee`; new `byLine`, `employees`,
 `payments`, `cardMoney`, `notes` and the filters' choices; some numbers are null with a product or a category. Nothing
 changes in the customer app or the App API.
+
+### Cleany Mart, after delivery 8: delay alerts (24 November)
+
+An order 10 minutes past the latest time its customer was given (a delivery now's arrival time, or its window) and not
+delivered yet is running late: the customer gets **`shop_late`** (§4.8, §5.5: the new arrival time and the driver's
+name once it's on its way, else "the shop is still getting it ready"), and the shop's admin gets `shop_late` in its
+bell and the Team app (how late, and where it is), once per order. The Companies API (§5.6, items 1 and 15): the
+Shop orders tab `late`, each order's `late { minutes, toldAt }`, and `needs.orders.late` on the overview. The
+customer app needs nothing new: the notice opens the order as the others do (`data.screen: shop_order`).
 
 ## 9. What comes next
 

@@ -157,6 +157,7 @@ export function ShopOrdersView() {
                     </Td>
                     <Td>
                       <StageBadge stage={o.stage} />
+                      {o.late && <p className="text-danger mt-1 text-[12px] font-medium">{t("lateBy", { minutes: o.late.minutes })}</p>}
                       {o.returnState && o.returnState !== "none" && (
                         <div className="mt-1">
                           <ReturnStateBadge state={o.returnState} />

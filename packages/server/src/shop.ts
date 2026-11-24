@@ -24,6 +24,11 @@ import {
   canCollectLater,
   CLEANY_STORE,
   storeHours,
+  clockText,
+  SHOP_LATE_AFTER_MINUTES,
+  SHOP_SLOTS,
+  shopOrderDue,
+  shopOrderLate,
   type ShopSettings,
   type StoreStatus,
 } from "@cleany/rules/shop";
@@ -364,6 +369,8 @@ export interface ShopOrderRow {
   proof_lat: string | null;
   proof_lng: string | null;
   proof_m: number | null;
+  /** After delivery 8: when the customer and the shop were told it's running late (null: not yet, or never late) */
+  late_at: Date | null;
 }
 
 export const SHOP_ORDER_SELECT = `
@@ -376,7 +383,7 @@ export const SHOP_ORDER_SELECT = `
          (SELECT COALESCE(sum(i.qty), 0)::int FROM shop_order_items i WHERE i.order_id = o.id) AS items,
          o.store_key, ss.id AS store_id, ss.name_en AS store_en, ss.name_ar AS store_ar, COALESCE(ss.company_id, ${CLEANY_COMPANY_SQL}) AS company_id, o.fee_amount,
          o.branch_id, br.name_en AS branch_en, br.name_ar AS branch_ar, br.phone AS branch_phone, o.distance_km, o.eta_min, o.eta_max,
-         o.assigned_at, o.arrived_at, o.failed_at, o.fail_reason, o.fail_note, o.fail_count, o.failed_by, o.proof_lat, o.proof_lng, o.proof_m
+         o.assigned_at, o.arrived_at, o.failed_at, o.fail_reason, o.fail_note, o.fail_count, o.failed_by, o.proof_lat, o.proof_lng, o.proof_m, o.late_at
     FROM shop_orders o
     JOIN shop_stores ss ON ss.key = o.store_key
     JOIN members m ON m.id = o.member_id
@@ -468,6 +475,14 @@ export function presentShopOrder(r: ShopOrderRow, now = new Date()) {
       { status: r.status, deliveryType: r.delivery_type, day: r.delivery_day, slot: r.delivery_slot, outAt: r.out_at, deliveredAt: r.delivered_at, visitStart: r.visit_start, placedAt: r.created_at, etaMax: r.eta_max },
       now,
     ),
+    /**
+     * After delivery 8: running late, SHOP_LATE_AFTER_MINUTES (10) past the latest time the customer was given and not
+     * delivered yet: `minutes` past it, `toldAt` (the customer and the shop were told; null: about to be); null: not late
+     */
+    late: (() => {
+      const l = shopOrderLate({ status: r.status, deliveryType: r.delivery_type, day: r.delivery_day, slot: r.delivery_slot, placedAt: r.created_at, etaMax: r.eta_max }, now);
+      return l ? { minutes: l.minutes, toldAt: iso(r.late_at) } : null;
+    })(),
     cancel: r.cancelled_at ? { at: iso(r.cancelled_at), by: r.cancelled_by, reason: r.cancel_reason } : null,
     times: {
       placed: iso(r.created_at),
@@ -622,7 +637,7 @@ export async function refundShopFee(q: Queryable, orderId: string) {
   return rows.length > 0;
 }
 
-export type ShopCompanyNoticeKind = "shop_new" | "shop_cancelled" | "shop_moved" | "shop_unpaid" | "shop_failed";
+export type ShopCompanyNoticeKind = "shop_new" | "shop_cancelled" | "shop_moved" | "shop_unpaid" | "shop_failed" | "shop_late";
 
 /** The bell of the company that runs the order's shop (its dashboard and the Team app) */
 export async function noticeShopCompany(q: Queryable, kind: ShopCompanyNoticeKind, o: { id: string; ref: string }, when?: { en: string; ar: string }) {
@@ -639,6 +654,8 @@ export async function noticeShopCompany(q: Queryable, kind: ShopCompanyNoticeKin
       title: { en: "Delivery failed", ar: "تعذّر التوصيل" },
       body: { en: `${o.ref}: ${w.en}. It's back with you, ready for pickup: give it to a driver again or reject it.`, ar: `${o.ref}: ${w.ar}. عاد الطلب إليك جاهزًا للاستلام: أسنده إلى سائق مجددًا أو ارفضه.` },
     },
+    // After delivery 8: `when` says how late and where it is
+    shop_late: { title: { en: "Order running late", ar: "طلب متأخر" }, body: { en: `${o.ref}: ${w.en}.`, ar: `${o.ref}: ${w.ar}.` } },
   }[kind];
   await q.query(`INSERT INTO company_notices (company_id, kind, title_en, title_ar, body_en, body_ar, data) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [
     companyId,
@@ -954,6 +971,90 @@ export async function liveDeliveries(q: Queryable, orders: Array<{ id: string; s
     out.set(o.id, { position, km, etaMin, eta: etaMin === null ? null : new Date(Date.now() + etaMin * 60_000).toISOString() });
   }
   return out;
+}
+
+// ---------------------------------------------------------------- running late (after delivery 8)
+
+/** SQL: the latest time an order's (alias o) customer was given (as shopOrderDue): a delivery now's range end, or its window's end */
+export const ORDER_DUE_SQL = `(CASE WHEN o.delivery_type = 'now' THEN o.created_at + make_interval(mins => COALESCE(o.eta_max, 60))
+  ELSE (o.delivery_day + (CASE o.delivery_slot ${SHOP_SLOTS.map((s) => `WHEN '${s.id}' THEN time '${s.to}'`).join(" ")} ELSE time '${SHOP_SLOTS[0].to}' END)) AT TIME ZONE 'Asia/Qatar' END)`;
+/** SQL: an order (alias o) running late now (as shopOrderLate): open, not with a visit, SHOP_LATE_AFTER_MINUTES past its due time */
+export const SHOP_LATE_SQL = `(o.status IN ('placed', 'confirmed', 'packed', 'out_for_delivery') AND o.delivery_type <> 'visit'
+  AND ${ORDER_DUE_SQL} + interval '${SHOP_LATE_AFTER_MINUTES} minutes' <= now())`;
+
+/** Where a late order is, for its shop's notice */
+function lateState(o: { status: string; staff_id: string | null; driver_id: string | null; picked_up_at: Date | null }, driver: { en: string; ar: string } | null) {
+  const d = driver ?? { en: "its driver", ar: "سائقه" };
+  if (o.status === "placed") return { en: "it's still waiting to be accepted", ar: "ما زال بانتظار القبول" };
+  if (o.status === "confirmed") return { en: "it's still being prepared", ar: "ما زال قيد التجهيز" };
+  if (o.status === "out_for_delivery") return { en: `${d.en} is on the way with it`, ar: `${d.ar} في الطريق به` };
+  if (o.picked_up_at) return { en: `${d.en} has picked it up`, ar: `استلمه ${d.ar}` };
+  if (o.staff_id || o.driver_id) return { en: `it's ready, waiting for ${d.en}`, ar: `جاهز بانتظار ${d.ar}` };
+  return { en: "it's ready for pickup with no driver", ar: "جاهز للاستلام دون سائق" };
+}
+const arMinutes = (n: number) => `${n} ${n >= 3 && n <= 10 ? "دقائق" : "دقيقة"}`;
+
+/**
+ * The job shop-late-orders (inside its transaction): every order that has just started running late is told once to its
+ * customer (shop_late: the new arrival time once its driver has it, from the driver's position when there's one) and to
+ * its shop's company (shop_late: how late, and where it is). An order more than a day late (the jobs were off) is only
+ * marked. -> { told, quiet }
+ */
+export async function alertLateOrders(tx: Queryable, now = new Date()) {
+  const { rows } = await tx.query<{
+    id: string;
+    ref: string;
+    member_id: string;
+    status: string;
+    delivery_type: string;
+    day: string;
+    slot: string | null;
+    created_at: Date;
+    eta_max: number | null;
+    out_at: Date | null;
+    picked_up_at: Date | null;
+    staff_id: string | null;
+    driver_id: string | null;
+    address: Record<string, unknown> | null;
+    driver: string | null;
+    driver_ar: string | null;
+  }>(
+    `SELECT o.id, o.ref, o.member_id, o.status, o.delivery_type, to_char(o.delivery_day, 'YYYY-MM-DD') AS day, o.delivery_slot AS slot, o.created_at,
+            o.eta_max, o.out_at, o.picked_up_at, o.staff_id, o.driver_id, o.address, COALESCE(s.name, d.name) AS driver, s.name_ar AS driver_ar
+       FROM shop_orders o LEFT JOIN company_staff s ON s.id = o.staff_id LEFT JOIN shop_drivers d ON d.id = o.driver_id
+      WHERE o.late_at IS NULL AND ${SHOP_LATE_SQL} AND ${SHOP_SEES}
+      ORDER BY o.created_at
+      LIMIT 200
+      FOR UPDATE OF o SKIP LOCKED`,
+  );
+  const live = await liveDeliveries(tx, rows);
+  let told = 0;
+  let quiet = 0;
+  for (const o of rows) {
+    await tx.query(`UPDATE shop_orders SET late_at = now() WHERE id = $1`, [o.id]);
+    const due = shopOrderDue({ deliveryType: o.delivery_type, day: o.day, slot: o.slot, placedAt: o.created_at, etaMax: o.eta_max });
+    const minutes = due ? Math.max(SHOP_LATE_AFTER_MINUTES, Math.floor((now.getTime() - due.getTime()) / 60_000)) : SHOP_LATE_AFTER_MINUTES;
+    if (minutes > 24 * 60) {
+      quiet++;
+      continue;
+    }
+    const driver = o.driver ? { en: o.driver, ar: o.driver_ar || o.driver } : null;
+    // The customer: the new arrival time once its driver has it (the driver's position, else the estimate)
+    let at: { en: string; ar: string } | undefined;
+    if (o.status === "out_for_delivery" || (o.status === "packed" && o.picked_up_at)) {
+      const t = trackOrder({ status: o.status, deliveryType: o.delivery_type, day: o.day, slot: o.slot, outAt: o.out_at, deliveredAt: null, placedAt: o.created_at, etaMax: o.eta_max }, now);
+      const eta = new Date(live.get(o.id)?.eta ?? (t.phase === "driving" && t.eta ? t.eta : now.getTime() + 15 * 60_000));
+      at = { en: clockText(eta, "en"), ar: clockText(eta, "ar") };
+    }
+    await noticeShopCustomer(tx, o.member_id, "shop_late", { ref: o.ref, at, driver: driver ?? undefined }, o.id);
+    const where = lateState(o, driver);
+    await noticeShopCompany(tx, "shop_late", o, {
+      en: `${minutes} minutes past the time the customer was given: ${where.en}`,
+      ar: `متأخر ${arMinutes(minutes)} عن الموعد المعطى للعميل: ${where.ar}`,
+    });
+    told++;
+  }
+  return { told, quiet };
 }
 
 /** The live delivery of the orders' rows (SHOP_ORDER_SELECT) */

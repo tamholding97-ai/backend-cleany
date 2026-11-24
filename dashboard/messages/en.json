@@ -1843,6 +1843,7 @@
         "allClear": "Nothing is waiting for you right now.",
         "newOrders": "{count, plural, one {# new order} other {# new orders}} to accept",
         "noDriver": "{count, plural, one {# order is} other {# orders are}} ready for pickup with no driver",
+        "late": "{count, plural, one {# order is} other {# orders are}} running late",
         "failed": "{count, plural, one {# failed delivery is} other {# failed deliveries are}} back at the shop",
         "returnsDecide": "{count, plural, one {# return} other {# returns}} to accept or reject",
         "returnsCollect": "{count, plural, one {# accepted return needs} other {# accepted returns need}} a driver",
@@ -5106,6 +5107,7 @@
       "payment": "Payment",
       "status": "Status",
       "items": "{count, plural, one {# item} other {# items}}",
+      "lateBy": "{minutes} min late",
       "withVisit": "With the visit {ref}",
       "types": {
         "now": "Now (Mart)",
@@ -5423,6 +5425,7 @@
         "preparing": "Preparing",
         "ready": "Ready for pickup",
         "out": "On the way",
+        "late": "Running late",
         "past": "Done",
         "returns": "Returns"
       },
@@ -5431,6 +5434,7 @@
         "preparing": "Nothing being prepared.",
         "ready": "Nothing waiting for pickup.",
         "out": "Nothing on the way.",
+        "late": "Nothing running late.",
         "past": "No delivered or cancelled orders yet."
       },
       "liveOn": "Live: changes show as they happen",
@@ -5438,6 +5442,7 @@
       "driver": "Driver",
       "noDriver": "No driver yet",
       "visitTeam": "With the visit's team",
+      "lateBy": "{minutes} min late",
       "failedBefore": "{count, plural, one {Failed once before} other {Failed # times before}}",
       "fromBranch": "From {name}",
       "accept": "Accept",

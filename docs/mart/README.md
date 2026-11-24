@@ -228,13 +228,19 @@ Delivery 8, part 2, step 2b (migration `048_mart_payouts`):
 
 - `wallet_tx.paid_on`: a payout's day (the day Cleany's bank transfer was made; payouts only).
 
+After delivery 8, part 3 (migration `049_mart_late_orders`):
+
+- `shop_orders.late_at`: when the customer and the shop were told it's running late (once per order; the migration
+  marks the orders already late, so they aren't told when it runs).
+
 Planned (each with its own migration):
 
 - Set aside (23 and 24 November): the database's row-level security (a separate database login for the Companies API
   would leave the backups as they are).
 - After delivery 8, what the requirements (21 November) still ask, one at a time: the shop's overview on the company's
   home (done, 24 November); the reports' additions (done, 24 November: filters by product, category and employee,
-  each employee's work, card payments, card money paid out and still owed); delay alerts for late deliveries; a delivery
+  each employee's work, card payments, card money paid out and still owed); delay alerts for late deliveries (done, 24
+  November); a delivery
   without its photo, approved by the shop or Cleany; complaints about a shop order in Help & Support; which notices a
   company also gets by email; extra preparation time for large orders; the trade licence's number, a driver's photo and
   more photos on a shop's profile; then the handover: user guides for shops and Cleany's team, Mart test data for
@@ -745,6 +751,27 @@ The files: Excel's Summary adds the card payments and card money, a new Employee
 the PDF adds Employees, Card payments and Card money. The dashboards' Shop reports (both): the Category, Product and
 Employee filters, "—" with "Counted per order" on the cards a product or category leaves out, Card payments (once
 they're on), Card money, and Employees (a name sets the Employee filter).
+
+## API: after delivery 8, part 3: delay alerts (done)
+
+An order is **running late** once it's 10 minutes (`SHOP_LATE_AFTER_MINUTES`) past the latest time its customer was
+given and isn't delivered or cancelled yet, whichever step it's at: a delivery now's arrival time ends at `placed +
+eta.max`, a window (or a standard delivery's) at its window's end in Qatar (w10: 2 PM, w14: 6 PM, w18: 9 PM). An order
+coming with a visit follows the visit and is never late. The rule is in `@cleany/rules/shop` (`shopOrderDue`,
+`shopOrderLate`) and its SQL twin in `@cleany/server/shop` (`ORDER_DUE_SQL`, `SHOP_LATE_SQL`).
+
+- The job **shop-late-orders** (every 5 minutes, Dashboard API; `alertLateOrders`) tells every order that has just
+  started running late, once (`shop_orders.late_at`, migration 049): its customer gets `shop_late` ("sorry for the
+  wait": the new arrival time with the driver's name once it's on its way, from the driver's position when there is
+  one; else "the shop is still getting it ready"), and its shop's company gets `shop_late` in its bell and the Team app
+  (how late, and where it is: waiting to be accepted, being prepared, ready for pickup waiting for its driver or with
+  no driver, picked up, on the way). An order already a day late (the jobs were off) is only marked, nobody told; the
+  migration marks the ones already late when it runs.
+- Every order (both APIs) has `late`: `{ minutes, toldAt }` (null: not late). The Companies API's Shop orders take
+  `tab=late` (the most late first; `counts.late`), and the overview's `needs.orders.late` counts them.
+
+The company dashboard: Shop orders has a Running late tab and "25 min late" on each late row; the Overview's Needs you
+now starts with the orders running late (opening that tab). Cleany's dashboard: "25 min late" on the Shop orders rows.
 
 ## For the app team
 

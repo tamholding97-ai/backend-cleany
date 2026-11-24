@@ -1443,7 +1443,7 @@ describe("[m5] Cleany Mart: who does what (roles, by branch), the Team app's inv
 
   test("a branch manager sees and hears its branches' orders only, and changes their stock", async () => {
     const mine = data(await call("GET", "/api/v1/shop/orders?tab=past", { token: bm.token }));
-    assert.deepEqual(Object.values(mine.counts), [0, 0, 0, 0, 0, 0], "the new branch has no orders");
+    assert.deepEqual(Object.values(mine.counts), [0, 0, 0, 0, 0, 0, 0], "the new branch has no orders");
     const live = await call("GET", "/api/v1/shop/live", { token: bm.token });
     if (live.body.success) assert.deepEqual(live.body.data.rooms, [`branch:${other.id}`]);
     else assert.equal(live.body.code, "LIVE_OFF");
@@ -2101,6 +2101,7 @@ describe("[o1] the shop's overview on the company's home: the lists' and the rep
     const orders = data(await call("GET", "/api/v1/shop/orders?tab=new&pageSize=1", { token: owner })).counts;
     assert.equal(o.needs.orders.new, orders.new);
     assert.equal(o.needs.orders.out, orders.out);
+    assert.equal(o.needs.orders.late, orders.late, "running late: the Late tab's count");
     assert.ok(o.needs.orders.noDriver + o.needs.orders.failed <= orders.ready);
     const returns = data(await call("GET", "/api/v1/shop/returns?tab=new&pageSize=1", { token: owner })).counts;
     assert.deepEqual([o.needs.returns.decide, o.needs.returns.withCleany], [returns.new, returns.escalated]);
@@ -2156,7 +2157,7 @@ describe("[o1] the shop's overview on the company's home: the lists' and the rep
     const bm = await colleague("branch_manager", [branch.id]);
     const b = await overview(bm.token);
     assert.deepEqual(parts(b), ["needs", "stock", "drivers"]);
-    assert.deepEqual(b.needs, { orders: { new: 0, noDriver: 0, failed: 0, out: 0 }, returns: { decide: 0, collect: 0, withCleany: 0 } });
+    assert.deepEqual(b.needs, { orders: { new: 0, noDriver: 0, failed: 0, out: 0, late: 0 }, returns: { decide: 0, collect: 0, withCleany: 0 } });
     assert.deepEqual(b.stock, full.stock);
   });
 
