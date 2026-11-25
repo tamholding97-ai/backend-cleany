@@ -285,9 +285,9 @@ Planned (each with its own migration):
   order in Help & Support (done, 24 November); which notices a company also gets by email (done, 24 November); extra
   preparation time for large orders (done, 24 November); the trade licence's number (done, 24 November); a driver's
   photo (done, 25 November); more photos on a shop's profile (set aside, 25 November); then the handover: user guides
-  for shops (done, 25 November: "Cleany Mart: the shop's guide", in English and Arabic, see BUILD-PLAN.md) and
-  Cleany's team, Mart test data for staging, the test report against the 17 release tests, a daily database backup,
-  and the workflow PDF brought up to date.
+  for shops and for Cleany's team (done, 25 November: "Cleany Mart: the shop's guide" and "Cleany Mart: the team's
+  guide", each in English and Arabic, see BUILD-PLAN.md), Mart test data for staging, the test report against the 17
+  release tests, a daily database backup, and the workflow PDF brought up to date.
 - With the gateway: the real card gateway once it's chosen (its connector replaces the stand-in).
 
 ## Order steps (delivery 4, done)

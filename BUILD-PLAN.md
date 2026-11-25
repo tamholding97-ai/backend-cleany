@@ -562,8 +562,13 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
    signing in and the roles, going live, the shop's profile and delivery, branches, categories and products, stock
    and the Excel import, the team and drivers, shop orders, when something goes wrong, returns and refunds, documents,
    money, and staying on top (the Team app's screens are the app team's: the guide says what the driver does there).
-   Next: Cleany's team's guide; then Mart test data for staging, the test report, a daily database backup and the
-   workflow PDF.
+   **Cleany's team's guide done (25 November):** "Cleany Mart: the team's guide" for Cleany's team in the main
+   dashboard, in English (https://claude.ai/artifact/PvhPiSbjCziQM61g92ThPG) and Arabic
+   (https://claude.ai/artifact/Te4aMmw779h9ZQPWcJ7BAb), the same kind of docs with the main dashboard's screenshots:
+   signing in and the roles, adding a shop, from setup to live, what Cleany keeps for a shop, products and Cleany's
+   review, shop orders, returns taken to Cleany, complaints about a shop order, documents and renewals, money (bank
+   transfers and payouts), shop reports, the change log and the audit log, and the Mart in the customer app. Next:
+   Mart test data for staging; then the test report, a daily database backup and the workflow PDF.
 
 ## Connections to choose (each has a stand-in until then)
 
