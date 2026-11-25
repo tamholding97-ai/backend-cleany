@@ -90,7 +90,9 @@ jobs:
           npm run build:partner
           # The tests read the emailed codes from a catcher, which only a development server sends to
           # (a production build never shows a code), so after the build check the tests run on `next dev`.
-          (cd partner-api && MAIL_CATCHER_URL=http://127.0.0.1:4299/mail npx next dev -p 4200 > ../partner-api.log 2>&1 &)
+          # More memory than Node's default on the runner: this development server compiles every route both the App API's
+          # tests and its own call, and ran out late in the run (25 November 2026: "fetch failed" from then on)
+          (cd partner-api && NODE_OPTIONS=--max-old-space-size=3584 MAIL_CATCHER_URL=http://127.0.0.1:4299/mail npx next dev -p 4200 > ../partner-api.log 2>&1 &)
           for i in $(seq 1 90); do curl -s -o /dev/null http://localhost:4200/api/v1/health && break; sleep 1; done
 
       - name: App API (mobile-api)
