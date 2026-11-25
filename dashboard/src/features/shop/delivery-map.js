@@ -10,6 +10,20 @@ import { useLocale, useTranslations } from "next-intl";
 const KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_KEY || "";
 
 let loading = null;
+/**
+ * Google refused the key (an API not switched on, billing, the site not allowed): it calls gm_authFailure and paints its
+ * own error box in the map. Every map on the page then hides itself, for the rest of the visit.
+ */
+let refused = false;
+const refusedListeners = new Set();
+if (typeof window !== "undefined") {
+  window.gm_authFailure = () => {
+    refused = true;
+    console.error("[maps] Google Maps refused the key: check that the Maps JavaScript API is enabled for it");
+    refusedListeners.forEach((fn) => fn());
+  };
+}
+
 /** Google Maps' script, loaded once per page */
 function loadMaps(locale) {
   if (typeof window === "undefined") return Promise.reject(new Error("no window"));
@@ -44,7 +58,13 @@ export function DeliveryMap({ branch, address, driver }) {
   const box = useRef(null);
   const map = useRef(null);
   const markers = useRef({});
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState(refused);
+  // Hidden as soon as Google refuses the key (its own error box would show otherwise)
+  useEffect(() => {
+    const hide = () => setFailed(true);
+    refusedListeners.add(hide);
+    return () => refusedListeners.delete(hide);
+  }, []);
   const shop = pinOf(branch?.pin);
   const home = pinOf(address);
   const here = pinOf(driver?.position);
