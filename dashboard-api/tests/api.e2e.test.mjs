@@ -1135,7 +1135,8 @@ describe("lists: pages, sorting and filters; search in the app", () => {
     const cleany = data(await call("GET", "/api/v1/shop/reports?from=2026-01-01&to=2026-11-30&store=cleany", { token }));
     assert.equal(cleany.cardMoney, null);
     // A product, every shop: its lines; each shop's refunds and fees aren't counted per product
-    const top = sidra.products.top[0];
+    // Its best seller; on a fresh database (these tests run first) the shop has sold nothing yet: one of its products, no sales
+    const top = sidra.products.top[0] ?? { id: sidra.options.products[0].id, sales: 0 };
     const one = data(await call("GET", `/api/v1/shop/reports?from=2026-01-01&to=2026-11-30&product=${top.id}`, { token }));
     assert.deepEqual([one.byLine, one.cards.cleanyFees.now, one.payments], [true, null, null]);
     assert.ok(one.shops.every((s) => s.refunds === null && s.cleanyFees === null));
