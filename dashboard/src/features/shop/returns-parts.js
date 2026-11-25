@@ -17,7 +17,7 @@ import { StatusTabs } from "@/components/ui/status-tabs";
 import { Table, Td, Th } from "@/components/ui/table";
 import { useErrorMessage } from "@/hooks/use-error-message";
 import { cn } from "@/lib/cn";
-import { FailedNote, Info, PrivatePhoto } from "./order-parts";
+import { DriverAvatar, FailedNote, Info, PrivatePhoto } from "./order-parts";
 
 // Cleany Mart's returns (delivery 7, part 1), in both dashboards' Shop orders → Returns. The shop's company (`side`
 // "company"; partner-api/src/modules/shop/returns.ts) accepts or rejects each new one, chooses what goes back in stock,
@@ -400,6 +400,13 @@ function ReturnDialog({ id, side, api, keyBase, onClose }) {
                         ))}
                     </Select>
                   </Field>
+                  {/* After delivery 8: the chosen driver's photo, to be sure who collects it */}
+                  {(() => {
+                    const pickedOne = (candidates.data?.members ?? []).find((m) => m.id === staffId);
+                    return pickedOne?.driver?.photo ? (
+                      <DriverAvatar photo={pickedOne.driver.photo} name={pick(locale, pickedOne.name, pickedOne.nameAr)} load={api.file} size="size-10" />
+                    ) : null;
+                  })()}
                   <Button variant="secondary" disabled={!staffId || busy} loading={assign.isPending} onClick={() => assign.mutate()}>
                     {t("give")}
                   </Button>

@@ -21,7 +21,7 @@ import { Table, Td, Th } from "@/components/ui/table";
 import { useErrorMessage } from "@/hooks/use-error-message";
 import { cn } from "@/lib/cn";
 import { companyShopService } from "@/services/company-shop.service";
-import { FailedNote, Info, LiveDriver, NoPhotoRequest, PrivatePhoto, ProofNote, StageBadge, Stages, useEventNote, useLiveOrders } from "./order-parts";
+import { DriverAvatar, FailedNote, Info, LiveDriver, NoPhotoRequest, PrivatePhoto, ProofNote, StageBadge, Stages, useEventNote, useLiveOrders } from "./order-parts";
 import { OrderComplaints } from "./complaint-parts";
 import { OrderReturns, ReturnsList, ReturnStateBadge } from "./returns-parts";
 
@@ -293,16 +293,20 @@ function OrderDialog({ id, onClose, live }) {
               {o.card?.refunded > 0 && <p className="text-[12px]">{to("cardRefunded", { amount: money(o.card.refunded) })}</p>}
               {o.card?.refunds.some((r) => r.status !== "done") && <p className="text-warning text-[12px]">{to("cardRefunding")}</p>}
               {o.driver && (
-                <p>
-                  {t("driver")}: {pick(locale, o.driver.name, o.driver.nameAr)}
-                  {o.driver.phone && (
-                    <>
-                      {" · "}
-                      <span dir="ltr" className="whitespace-nowrap">
-                        {o.driver.phone}
-                      </span>
-                    </>
-                  )}
+                <p className="flex items-center gap-2">
+                  {/* After delivery 8: the driver's photo */}
+                  <DriverAvatar photo={o.driver.photo} name={pick(locale, o.driver.name, o.driver.nameAr)} load={companyShopService.file} size="size-8" />
+                  <span>
+                    {t("driver")}: {pick(locale, o.driver.name, o.driver.nameAr)}
+                    {o.driver.phone && (
+                      <>
+                        {" · "}
+                        <span dir="ltr" className="whitespace-nowrap">
+                          {o.driver.phone}
+                        </span>
+                      </>
+                    )}
+                  </span>
                 </p>
               )}
             </Info>
@@ -397,6 +401,13 @@ function OrderDialog({ id, onClose, live }) {
                         ))}
                     </Select>
                   </Field>
+                  {/* After delivery 8: the chosen driver's photo, to be sure who it goes to */}
+                  {(() => {
+                    const chosen = (candidates.data?.members ?? []).find((m) => m.id === staffId);
+                    return chosen?.driver?.photo ? (
+                      <DriverAvatar photo={chosen.driver.photo} name={pick(locale, chosen.name, chosen.nameAr)} load={companyShopService.file} size="size-10" />
+                    ) : null;
+                  })()}
                   <Button variant="secondary" disabled={!staffId || busy} loading={assign.isPending} onClick={() => assign.mutate()}>
                     {t("give")}
                   </Button>

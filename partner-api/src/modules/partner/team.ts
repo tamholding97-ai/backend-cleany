@@ -1,11 +1,15 @@
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { availableMembers } from "@cleany/rules/team";
+import { fileResponse } from "@cleany/server/booking-files";
+import { squarePicture } from "@cleany/server/images";
 import {
   availabilityInputs,
   cancelStaffInvite,
   createMember,
   createStaffInvite,
   driverBody,
+  driverPhotoMember,
   updateDriver,
   disableStaffLogin,
   setStaffLogin,
@@ -14,8 +18,11 @@ import {
   teamListQuery,
   memberCreateBody,
   memberUpdateBody,
+  removeDriverPhoto,
   removeMember,
   scheduleQuery,
+  setDriverPhoto,
+  staffPhotoFile,
   teamSchedule,
   updateMember,
 } from "@cleany/server/team";
@@ -26,7 +33,9 @@ import { logged, snap } from "@/lib/change-log";
 import { db, queryOne, withTransaction } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { created, ok } from "@/lib/response";
+import { datedKey, getPrivate, putPrivate } from "@/lib/storage";
 import { parseBody, parseQuery, route } from "@/middleware/route";
+import { formFile, readForm } from "./files";
 
 // The company's Team and Schedule pages (and the Team app's): its cleaners and technicians, what they're trained
 // for, their shifts and days off, and who does what each day. Owners and managers alike. The shared code is in
@@ -161,4 +170,43 @@ export const driverRoute = route<{ id: string }>(async ({ req, params, user }) =
   const member = await withTransaction((q) => updateDriver(q, user.companyId, params.id, body, user.branchIds.length ? user.branchIds : null));
   await logged(req, user, { action: "staff.driver", entityType: "staff", entityId: params.id, before, after: await snap("staff", params.id) });
   return ok(member);
+});
+
+// ---------------------------------------------------------------- after delivery 8: a driver's photo
+
+// POST /api/v1/team/:id/driver/photo (multipart/form-data, `photo`: a JPG, PNG or WebP up to 10 MB) -> the member (its
+// `driver.photo`). Turned the right way up and cropped square (512 × 512 WebP), kept private: the shop sees it on its
+// orders and when choosing a driver, the customer while its delivery is on its way, the driver in the Team app. A new
+// one replaces it. · NOT_A_DRIVER · FILE_REQUIRED · FILE_TOO_LARGE · FILE_NOT_IMAGE · STAFF_NOT_FOUND · a branch
+// manager: its own drivers' only (BRANCH_NOT_YOURS)
+export const driverPhotoRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const scope = user.branchIds.length ? user.branchIds : null;
+  const file = formFile(await readForm(req), "photo");
+  await driverPhotoMember(db, user.companyId, params.id, scope, true);
+  const picture = await squarePicture(Buffer.from(await file.arrayBuffer()));
+  const id = randomUUID();
+  const key = `${datedKey("staff", id)}.webp`;
+  await putPrivate(key, picture.body);
+  const member = await withTransaction((q) =>
+    setDriverPhoto(q, user.companyId, params.id, { id, key, size: picture.body.length, width: picture.width, height: picture.height, name: file.name || "photo", by: user.id }, scope),
+  );
+  await logged(req, user, { action: "staff.photo", entityType: "staff", entityId: params.id, subject: await snap("staff", params.id), facts: { file: file.name } });
+  return ok(member);
+});
+
+// DELETE /api/v1/team/:id/driver/photo -> the member (no photo) · PICTURE_NOT_FOUND · STAFF_NOT_FOUND · a branch
+// manager: its own drivers' only (BRANCH_NOT_YOURS)
+export const removeDriverPhotoRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const member = await withTransaction((q) => removeDriverPhoto(q, user.companyId, params.id, user.branchIds.length ? user.branchIds : null));
+  await logged(req, user, { action: "staff.photo_remove", entityType: "staff", entityId: params.id, subject: await snap("staff", params.id) });
+  return ok(member);
+});
+
+// GET /api/v1/team/:id/driver/photo (?v= from the member's driver.photo.url) -> the photo (image/webp): the company's
+// logins that see its drivers (its orders, the driver lists) · FILE_NOT_FOUND
+export const driverPhotoFileRoute = route<{ id: string }>(async ({ params, user }) => {
+  const file = await staffPhotoFile(db, params.id, user.companyId);
+  const body = file ? await getPrivate(file.storage_key) : null;
+  if (!file || !body) throw new AppError("FILE_NOT_FOUND", "There's no photo");
+  return fileResponse(file, body);
 });

@@ -3,6 +3,18 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## Cleany Mart, after delivery 8: a driver's photo (25 November)
+
+From the requirements' drivers (each driver: name, contact phone, photo, branch, vehicle type, plate, licence details,
+availability; the photo was the one missing). README §4.13 ("The driver and the live map"), §5.6 (item 6) and §5.7.
+
+| Item | Done |
+| --- | --- |
+| The driver's photo | Set by the company on the driver's page (`POST|DELETE /team/{id}/driver/photo`, multipart `photo`; cropped square, kept private); the change log records it |
+| The customer sees it | The order's `driver.photo` only while the delivery is on its way, as the driver's phone (`GET /shop/orders/{id}/driver-photo` with the customer's token) |
+| The shop sees it | `driver.photo` on the order and in the driver choice (an order's and a return pickup's candidates) |
+| The driver sees it | `GET /staff/me` → `driver.photo` (`GET /staff/me/photo`); they don't change it themselves |
+
 ## Cleany Mart, after delivery 8: the trade licence's number (24 November)
 
 From the requirements' merchant details ("trade license number and expiry": the expiry came with delivery 7). README

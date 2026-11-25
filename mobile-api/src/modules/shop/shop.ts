@@ -42,6 +42,7 @@ import { orderReturnLines, orderReturns, orderReturnSummaries, returnChances } f
 import { bookingFileFor, fileResponse } from "@cleany/server/booking-files";
 import { categoryShown, completeSpot, NOWHERE, pickBranch, productShown, servingBranches, storeCategories, type Serving, type Spot } from "@cleany/server/mart";
 import { liveTicket } from "@cleany/server/live";
+import { photoOf, staffPhotoFile, staffPhotos } from "@cleany/server/team";
 import { likePattern, normalizeSearch, normSql } from "@cleany/server/search-text";
 import {
   cancelShopOrder,
@@ -1049,12 +1050,14 @@ async function customerOrder(id: string, memberId: string, locale: Locale) {
  */
 async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = false) {
   const ids = rows.map((r) => r.id);
-  const [items, live, returnsOf, chances, cards] = await Promise.all([
+  const [items, live, returnsOf, chances, cards, driverPhotos] = await Promise.all([
     shopOrderItems(db, ids),
     liveOfRows(db, rows),
     orderReturnSummaries(db, ids),
     returnChances(db, rows),
     cardPayments(db, ids),
+    // After delivery 8: the drivers' photos (shown while their delivery is under way)
+    staffPhotos(db, rows.map((r) => r.staff_id)),
   ]);
   // Mart delivery 7: with the items, how many of each can still be returned, and the order's returns
   const returnLines = withItems ? new Map(await Promise.all(rows.map(async (r) => [r.id, await orderReturnLines(db, r.id)] as const))) : null;
@@ -1067,15 +1070,22 @@ async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = 
   const who = (type: string) => (type === "customer" ? "you" : type === "staff" ? "driver" : type === "system" ? "system" : "cleany");
   return rows.map((r) => {
     const o = presentShopOrder(r);
-    // Who brings it, once the shop has chosen them (C145): by name; their phone only while it's under way (Mart step 4)
+    // Who brings it, once the shop has chosen them (C145): by name; their phone only while it's under way (Mart step 4),
+    // and (after delivery 8) their photo the same way
     const underWay = o.status === "out_for_delivery" || (o.status === "packed" && Boolean(o.times.pickedUp));
+    const shown = underWay && o.delivery.type !== "visit";
     const driver =
       !["confirmed", "packed", "out_for_delivery", "delivered"].includes(o.status)
         ? null
         : o.driver
-          ? { name: o.driver.name, phone: o.driver.phone, plate: o.driver.plate }
+          ? { name: o.driver.name, phone: o.driver.phone, plate: o.driver.plate, photo: null }
           : o.staff
-            ? { name: pick(locale, o.staff.name ?? "", o.staff.nameAr ?? ""), phone: underWay && o.delivery.type !== "visit" ? o.staff.phone || null : null, plate: null }
+            ? {
+                name: pick(locale, o.staff.name ?? "", o.staff.nameAr ?? ""),
+                phone: shown ? o.staff.phone || null : null,
+                plate: null,
+                photo: shown ? photoOf(driverPhotos.get(o.staff.id), `/api/v1/shop/orders/${o.id}/driver-photo`) : null,
+              }
             : null;
     const lines = items.get(o.id) ?? [];
     const receipt = shopReceiptReady(o.status, o.payment.status);
@@ -1496,6 +1506,24 @@ export const fileRoute = route<{ id: string; fileId: string }>(async ({ params, 
   const file = await bookingFileFor(db, params.id, params.fileId, "shop_order");
   const body = await getPrivate(file.storage_key);
   if (!body) throw new AppError("FILE_NOT_FOUND", "This file doesn't exist");
+  return fileResponse(file, body);
+});
+
+// GET /api/v1/shop/orders/:id/driver-photo (signed in; ?v= from the order's driver.photo.url) -> its driver's photo
+// (image/webp), while the delivery is under way: picked up until delivered, not an order coming with a visit (after
+// delivery 8) · SHOP_ORDER_NOT_FOUND · FILE_NOT_FOUND
+export const driverPhotoRoute = route<{ id: string }>(async ({ params, member }) => {
+  const o = UUID.test(params.id)
+    ? await queryOne<{ status: string; staff_id: string | null; picked_up_at: Date | null; delivery_type: string }>(
+        `SELECT status, staff_id, picked_up_at, delivery_type FROM shop_orders WHERE id = $1 AND member_id = $2`,
+        [params.id, member.id],
+      )
+    : null;
+  if (!o) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");
+  const underWay = o.status === "out_for_delivery" || (o.status === "packed" && Boolean(o.picked_up_at));
+  const file = underWay && o.delivery_type !== "visit" && o.staff_id ? await staffPhotoFile(db, o.staff_id) : null;
+  const body = file ? await getPrivate(file.storage_key) : null;
+  if (!file || !body) throw new AppError("FILE_NOT_FOUND", "There's no photo of the driver now");
   return fileResponse(file, body);
 });
 

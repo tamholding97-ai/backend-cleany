@@ -221,6 +221,9 @@ job `shop-late-orders` every 5 minutes (Super Admin → Background jobs shows it
 **After Cleany Mart's delivery 8, a delivery without its photo:** nothing to set. The deploy runs the migration
 (`050_mart_no_photo`).
 
+**After Cleany Mart's delivery 8, a driver's photo:** nothing to set and no database change. The photos are kept
+private like the delivery photos (`PRIVATE_UPLOADS_DIR`, folder `staff`).
+
 **After Cleany Mart's delivery 8, the trade licence's number:** nothing to set (the companies and your team add the
 numbers). The deploy runs the migration (`054_trade_licence_number`).
 

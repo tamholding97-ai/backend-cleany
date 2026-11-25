@@ -551,8 +551,12 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
    optional: the company gives it with the renewed licence (or adds it once to the one in force), Cleany's team adds
    or corrects it (the company page, Partners → Documents, Add shop with a new company); it shows wherever the licence
    shows, Partners → Documents finds a company by it, and each change is on the company's timeline and in the audit
-   log (migration 054). Next: a driver's photo and more photos on a shop's profile; then the handover (user guides,
-   Mart test data for staging, the test report, a daily database backup, the workflow PDF).
+   log (migration 054). **Part 9 done (25 November):** a driver's photo: the company adds, changes or removes it on
+   the driver's page (cropped square, kept private); the shop sees it on its orders and when choosing a driver, the
+   customer only while the delivery is on its way (like the driver's phone), the driver in the Team app; the change
+   log records it (no migration: a team member's photo is an attachment, as planned). Next: more photos on a shop's
+   profile; then the handover (user guides, Mart test data for staging, the test report, a daily database backup,
+   the workflow PDF).
 
 ## Connections to choose (each has a stand-in until then)
 

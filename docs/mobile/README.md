@@ -532,7 +532,10 @@ companies' shops, each with its own categories and products. One shop per basket
   rejected or cancelled, moved, or its delivery failed (`shop_failed`: `failed { at, reason, reasonText }` on the
   order, the shop contacts them and sends it again or cancels it).
 - **The driver and the live map** (delivery 4): `driver { name, phone, plate }` once the shop chose them; `phone` only
-  while it's under way (picked up until delivered): a Call button. `live` on the order and on
+  while it's under way (picked up until delivered): a Call button. After delivery 8, **`driver.photo`** the same way
+  (`{ url, updatedAt }`, set by the shop; null: none, or not under way): load `url`
+  (`GET /shop/orders/{id}/driver-photo?v=…`) with the customer's token and show it by the name (none: their first
+  letter); `v` changes with each photo, so a cached copy refreshes. `live` on the order and on
   `GET /shop/orders/{id}/track`: where the driver is (`{ position { lat, lng, heading, speedKmh, at }, km, etaMin, eta
   }`), null when it isn't under way or no position came in the last 10 minutes (then `tracking`'s estimate).
 - **Live updates** (delivery 4): `GET /shop/live` → `{ url, path, ticket, expiresIn, rooms, events }`. Connect with
@@ -780,7 +783,8 @@ same page (Shop orders). Mart step 4, who does what:
    until the end of its arrival time) and `members[]`: every active team member, with hints: `onShift`, `jobs` (their
    jobs and site visits then), `deliveries` (the ones they have then already), `appLogin` (can see it in the Team app)
    and `current`; Mart step 5: `driver { isDriver, available, servesBranch, vehicle, licence }` (the shop's drivers
-   available for that branch come first). Delivery 7: **`assignable`** false for a driver whose licence has expired
+   available for that branch come first); after delivery 8 `driver.photo` (`{ url, updatedAt }`, load it with the
+   admin's token; null: none, or not a driver), on the order's `driver` too. Delivery 7: **`assignable`** false for a driver whose licence has expired
    (listed last: show it greyed out with "Licence expired"; choosing them answers `LICENCE_EXPIRED`, with
    `details.expiredOn`). Then `POST /shop/orders/{id}/assign { staffId }` (after accepting, until the driver picks it up;
    choosing someone else takes it from the one before). They get `delivery_assigned`; the one before
@@ -879,7 +883,10 @@ The team member the admin gave the delivery to sees it in **My jobs**; an order 
 on that visit's job for its team. Mart step 5: a member the company made a driver has `GET /staff/me` → `driver
 { isDriver, vehicle, plate, licenceNo, licenceExpiry, licence, branches, available, availableAt }` (null: not a
 driver); show an **Available** switch: `POST /staff/availability { available }` → the member (`NOT_A_DRIVER`). The
-shop sees it when giving an order to someone.
+shop sees it when giving an order to someone. After delivery 8, **`driver.photo`**: the photo the company set
+(`{ url, updatedAt }`: `GET /staff/me/photo` with the employee's token; null: none); the member doesn't change it
+(the company does: `POST|DELETE /team/{id}/driver/photo`, multipart `photo`, a JPG, PNG or WebP up to 10 MB, cropped
+square; `GET /team/{id}/driver/photo` for the logins that see the drivers).
 
 - **My jobs** (`GET /staff/jobs`) has deliveries as rows with **`kind: delivery`**: `shopOrderId` (open it with
   `GET /staff/deliveries/{shopOrderId}`), `bookingId` null, `ref` (CS-…), `status`, `start` and `end` (the delivery
@@ -1384,6 +1391,13 @@ extraMinutes }` (`GET|POST /shop/branches`, `PATCH /shop/branches/{id}`).
 The Companies API (§5.6 item 10, optional in the app): `GET /documents`'s `number` and `can.addNumber`, `number` on
 `POST /documents/renew`, the new `PUT /documents/{id}/number`; new codes `NUMBER_REQUIRED`, `NUMBER_INVALID`,
 `NUMBER_NOT_TAKEN`, `NUMBER_SET`. Nothing changes in the customer app or the App API.
+
+### Cleany Mart, after delivery 8: a driver's photo (25 November)
+
+The App API (§4.13, "The driver and the live map"): the order's `driver.photo` while the delivery is under way (also on
+`/track`), and `GET /shop/orders/{id}/driver-photo`. The Companies API (§5.6 item 6, §5.7): `driver.photo` on the
+team's members, the candidates (an order's and a return pickup's) and the shop orders; `GET /staff/me` →
+`driver.photo` and `GET /staff/me/photo`; `POST|DELETE|GET /team/{id}/driver/photo`.
 
 ## 9. What comes next
 

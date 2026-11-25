@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { useRouter } from "@/i18n/navigation";
@@ -8,6 +8,7 @@ import {
   AlertCircle,
   AlertTriangle,
   CalendarDays,
+  Camera,
   Check,
   Copy,
   KeyRound,
@@ -40,6 +41,7 @@ import { Switch } from "@/components/ui/switch";
 import { Table, Td, Th } from "@/components/ui/table";
 import { useCompanyAuth } from "@/features/company-auth/company-auth-provider";
 import { BranchPicker, useCompanyBranches } from "@/features/shop/company-shop-settings";
+import { DriverAvatar } from "@/features/shop/order-parts";
 import { cn } from "@/lib/cn";
 
 // Cleany's team (Operations -> Cleany team) and a partner company's (its Team page): the cleaners and technicians,
@@ -1285,6 +1287,10 @@ function DriverDetails({ service, member, errorMessage }) {
             disabled={!edit || scoped}
           />
         </div>
+        {/* After delivery 8: its photo (a driver once saved as one), sent at once */}
+        {d.isDriver && v.isDriver && service.driverPhoto && (
+          <DriverPhoto service={service} member={member} edit={edit} errorMessage={errorMessage} />
+        )}
         {v.isDriver && (
           <fieldset disabled={!edit} className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Field label={t("vehicle")} htmlFor="dr-vehicle">
@@ -1369,6 +1375,89 @@ function DriverDetails({ service, member, errorMessage }) {
         )}
       </form>
     </section>
+  );
+}
+
+/**
+ * After delivery 8: a driver's photo, set or removed at once (not with the form's Save): the shop sees it on its orders
+ * and when choosing a driver, the customer while its delivery is on its way, the driver in the Team app
+ */
+function DriverPhoto({ service, member, edit, errorMessage }) {
+  const t = useTranslations("team.driver");
+  const locale = useLocale();
+  const input = useRef(null);
+  const [confirm, confirmDialog] = useConfirm();
+  const upload = useTeamChange(service, service.driverPhoto);
+  const remove = useTeamChange(service, service.removeDriverPhoto);
+  const photo = member.driver?.photo ?? null;
+  const name = pick(locale, member.name, member.nameAr);
+  const choose = (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    upload.mutate(
+      { id: member.id, file },
+      { onSuccess: () => toast.success(t("photoSaved")), onError: (err) => toast.error(errorMessage(err)) },
+    );
+  };
+  const drop = async () => {
+    if (
+      !(await confirm({
+        title: t("photoRemoveTitle"),
+        description: t("photoRemoveText", { name }),
+        confirmLabel: t("photoRemove"),
+      }))
+    )
+      return;
+    remove.mutate(member.id, {
+      onSuccess: () => toast.success(t("photoRemoved")),
+      onError: (err) => toast.error(errorMessage(err)),
+    });
+  };
+  return (
+    <div className="border-line mt-4 flex flex-wrap items-center gap-3 border-t pt-4">
+      <DriverAvatar photo={photo} name={name} load={service.photo} size="size-16" />
+      <div className="min-w-0 flex-1">
+        <p className="text-ink text-[13.5px] font-medium">{t("photo")}</p>
+        <p className="text-muted text-[12px]">{t("photoHint")}</p>
+      </div>
+      {edit && (
+        <div className="flex flex-wrap gap-2">
+          <input
+            ref={input}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            className="hidden"
+            onChange={choose}
+            aria-label={t(photo ? "photoChange" : "photoAdd")}
+          />
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={upload.isPending}
+            disabled={remove.isPending}
+            onClick={() => input.current?.click()}
+          >
+            <Camera className="size-4" aria-hidden />
+            {t(photo ? "photoChange" : "photoAdd")}
+          </Button>
+          {photo && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-danger"
+              loading={remove.isPending}
+              disabled={upload.isPending}
+              onClick={drop}
+            >
+              <Trash2 className="size-4" aria-hidden />
+              {t("photoRemove")}
+            </Button>
+          )}
+        </div>
+      )}
+      {confirmDialog}
+    </div>
   );
 }
 

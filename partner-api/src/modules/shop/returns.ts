@@ -6,6 +6,7 @@ import { qatarDay } from "@cleany/rules/team";
 import { bookingFileFor, fileResponse } from "@cleany/server/booking-files";
 import { assignReturn, presentReturn, refundReturn, RETURN_COMPANY_SQL, RETURN_SELECT, returnDetail, shopDecideReturn, type ReturnRow } from "@cleany/server/returns";
 import { runRefunds } from "@cleany/server/payments";
+import { photoOf, staffPhotos } from "@cleany/server/team";
 import type { AuthUser } from "@/modules/auth/auth.types";
 import { db, queryOne, queryRows, withTransaction } from "@/lib/db";
 import { payments } from "@/lib/payments";
@@ -173,7 +174,7 @@ export const refundedRoute = route<{ id: string }>(async ({ req, params, user })
 }, shopOnly);
 
 // GET /api/v1/shop/returns/:id/candidates -> { members: [{ id, employeeId, name, nameAr, phone, appLogin, current,
-// assignable, pickups, driver: { isDriver, available, servesBranch, vehicle, licence } }] } (who can collect it: the
+// assignable, pickups, driver: { isDriver, available, servesBranch, vehicle, licence, photo } }] } (who can collect it: the
 // shop's drivers available for its branch first; a driver whose licence has expired can't: assignable false, last)
 export const candidatesRoute = route<{ id: string }>(
   async ({ params, user }) => {
@@ -192,6 +193,7 @@ export const candidatesRoute = route<{ id: string }>(
       [user.companyId],
     );
     const today = qatarDay(new Date());
+    const photos = await staffPhotos(db, staff.filter((s) => s.is_driver).map((s) => s.id));
     const members = staff.map((s) => ({
       id: s.id,
       employeeId: s.login_id,
@@ -210,6 +212,8 @@ export const candidatesRoute = route<{ id: string }>(
         servesBranch: s.is_driver && (!s.driver_branch_ids?.length || !r.branch_id || s.driver_branch_ids.includes(r.branch_id)),
         vehicle: s.is_driver ? s.vehicle : null,
         licence: s.is_driver ? licenceState(s.licence_expiry, today) : null,
+        /** After delivery 8: a driver's photo ({ url, updatedAt }; null: none, or not a driver) */
+        photo: s.is_driver ? photoOf(photos.get(s.id), `/api/v1/team/${s.id}/driver/photo`) : null,
       },
     }));
     const suits = (m: (typeof members)[number]) => Number(m.driver.available && m.driver.servesBranch) * 2 + Number(m.driver.isDriver);

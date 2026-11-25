@@ -43,6 +43,7 @@ Workflow (EN-AR)".
 | Documents that expire (delivery 7, done) | The CR certificate and the trade licence carry their last valid day, entered whenever one is added (the website's application form doesn't ask it, decided 23 November: the company or Cleany's team adds it). The company is reminded 30 and 7 days before and on that day, in its bell and by email; from the next day the document shows Expired. Nothing changes in the app by itself: Cleany's team decides (it can suspend the company). One sent before the dates came in shows Date missing until the company (once) or Cleany's team adds it. |
 | Renewals (delivery 7, done) | The company sends the renewed one from Documents & agreement with its new date; the one in force stays until Cleany's team approves it (Partners → Documents, or the company's page; the team can correct the date). Rejected, the company reads why and sends it again. |
 | The trade licence's number (after delivery 8, done; 24 November) | Kept with the trade licence, like its date, and optional: the company types it when it sends the renewed licence (left empty, the renewal keeps the number of the licence in force), or adds it once to the licence in force; Cleany's team adds or corrects it on the company page, in Partners → Documents (also when approving a renewal) and in Add shop with a new company. It shows wherever the licence and its date show, and Partners → Documents finds a company by it. Each change is on the company's timeline and in the audit log. The CR certificate's number stays the company's CR number; the website's application form doesn't ask it. |
+| A driver's photo (after delivery 8, done; 25 November) | The company adds, changes or removes it on the driver's page (Team → the member, Driver), with the other driver details: the logins that keep the drivers (a branch manager its own drivers'). Optional, cropped square and kept private. The shop sees it on its orders and when choosing a driver (an order's or a return pickup's); the customer only while the delivery is on its way, like the driver's phone number; the driver in the Team app (they don't change it themselves). The change log records it. |
 | Drivers' licences (delivery 7, done) | A driver whose licence has expired can't be given deliveries or return pickups (greyed out in the lists, refused by the server); the company is reminded of each driver's licence 30 and 7 days before and on its last day. |
 | The shop's reports (delivery 7, done) | A page for the shop's company (Shop reports: its owner, managers and accounts) and for Cleany's team (Cleany Shop → Shop reports: every shop or one, with a row per shop). A period (today to this year, or chosen dates) against the one before; filters: the shop, branch, payment method, driver. An order counts as a sale on the day it's delivered, a refund comes off on the day it's paid; orders placed count by the day they were placed, with their status today. Orders keep each item's price before an offer from 23 November 2026, so the discounts show from then. Every number says how it's counted, on the page and in the files. Downloads: Excel (everything: every order, products, branches, drivers, returns, low stock) and PDF (the summary), in the dashboard's language. |
 | The change log (delivery 7, done) | Every change a shop company's logins make is recorded: products (added, changed, removed, photos, imports), prices and offers, stock (each change with its reason), categories and subcategories, branches, the shop's profile and delivery settings, logins and roles, team members, Team app sign-ins and invitations, drivers. Each entry says who, when, which shop, what, and each field before → after; never passwords or codes; kept for good, never edited. Cleany's team's changes to a shop go in the same log, and the company reads them as "Cleany". The owner and managers read it (Change log); Cleany's team on the company's page (Change log) and in System → Audit log (by who and by company). Order and return steps keep their own timelines. |
@@ -270,6 +271,9 @@ After delivery 8, part 8 (migration `054_trade_licence_number`):
 - `company_documents.licence_no` (1 to 40 characters): the trade licence's number, on the licence in force and on a
   renewal (approved, the number comes with it); the trade licence only (`kind = 'trade'`); null: not given.
 
+After delivery 8, part 9 (no migration): a driver's photo is the member's attachment (`attachments`: owner_type
+`company_staff`, purpose `photo`, private; one active at a time), as the core schema planned for team members' photos.
+
 Planned (each with its own migration):
 
 - Set aside (23 and 24 November): the database's row-level security (a separate database login for the Companies API
@@ -280,9 +284,9 @@ Planned (each with its own migration):
   November); a delivery without its photo, approved by the shop or Cleany (done, 24 November); complaints about a shop
   order in Help & Support (done, 24 November); which notices a company also gets by email (done, 24 November); extra
   preparation time for large orders (done, 24 November); the trade licence's number (done, 24 November); a driver's
-  photo and more photos on a shop's profile; then the handover: user guides for shops and Cleany's team, Mart test
-  data for staging, the test report against the 17 release tests, a daily database backup, and the workflow PDF
-  brought up to date.
+  photo (done, 25 November); more photos on a shop's profile; then the handover: user guides for shops and Cleany's
+  team, Mart test data for staging, the test report against the 17 release tests, a daily database backup, and the
+  workflow PDF brought up to date.
 - With the gateway: the real card gateway once it's chosen (its connector replaces the stand-in).
 
 ## Order steps (delivery 4, done)
@@ -925,6 +929,29 @@ number, Add number or Change number with No number to clear it, the number when 
 Documents (each row's number, Add number or Change number, the number in the review dialog); Add shop with a new
 company (the trade licence's number); the timeline's line.
 
+## API: after delivery 8, part 9: a driver's photo (done)
+
+`@cleany/server/team`: `setDriverPhoto`, `removeDriverPhoto` (the member's checks: `driverPhotoMember`), `staffPhotos`,
+`staffPhotoFile`, and `photoOf` (a photo as the APIs give it: `{ url, updatedAt }`, `url` the API's own address with
+`?v=` the photo's id, so a cached copy refreshes). The picture is turned the right way up and cropped square (512 × 512
+WebP), kept private.
+
+- The Companies API: `POST /team/{id}/driver/photo` (multipart `photo`, a JPG, PNG or WebP up to 10 MB; a driver's:
+  `NOT_A_DRIVER`; `FILE_REQUIRED`, `FILE_TOO_LARGE`, `FILE_NOT_IMAGE`) and `DELETE /team/{id}/driver/photo`
+  (`PICTURE_NOT_FOUND`) answer the member; `GET /team/{id}/driver/photo` gives it (`FILE_NOT_FOUND`). The logins that
+  keep the drivers (the `drivers` area: owner, manager, branch manager, orders; a branch manager changes its own
+  drivers' only, `BRANCH_NOT_YOURS`). The member's `driver.photo` (`GET /team`), each candidate's `driver.photo` (an
+  order's and a return pickup's), and the shop order's `driver.photo` (the lists and the order).
+- The Team app: `GET /staff/me` → `driver.photo` and `GET /staff/me/photo` (their own; they don't change it).
+- The App API: the order's `driver.photo` (also on `/track`) only while the delivery is under way (picked up until
+  delivered; not with a visit), as the driver's phone; `GET /shop/orders/{id}/driver-photo` (the customer's token;
+  `FILE_NOT_FOUND` before or after).
+- The change log: `staff.photo` (Changed a driver's photo, with the file's name) and `staff.photo_remove`.
+
+The company dashboard: the driver's page (Team → the member, Driver: the photo with Add photo or Change photo and
+Remove photo, sent at once); Shop orders: the driver's photo by its name on the order, and the chosen driver's photo
+beside Give it (an order's and a return pickup's).
+
 ## For the app team
 
 - The Mart page from `GET /shop/mart`; a shop's page from `GET /shop?store=…` (its categories, then subcategories,
@@ -998,6 +1025,11 @@ company (the trade licence's number); the timeline's line.
   order, with Approve and Refuse (`POST /shop/orders/{id}/no-photo`).
 - After delivery 8, the Team app (optional, if it shows the company's documents): the trade licence's `number`, Add its
   number while `can.addNumber` (`PUT /documents/{id}/number`), and the number when sending the renewed one.
+- After delivery 8, the customer app: the driver's photo (`driver.photo.url`, loaded with the customer's token) by
+  their name and Call button while the delivery is on its way; none: their first letter. The Team app: the driver's own
+  photo on their profile (`GET /staff/me` → `driver.photo`), and for the shop's logins the drivers' photos in the
+  driver choice and on the order (`driver.photo`); optional: Add or Change photo on a driver
+  (`POST /team/{id}/driver/photo`).
 
 ## For the design team
 

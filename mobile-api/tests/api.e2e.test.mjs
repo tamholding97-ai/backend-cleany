@@ -2291,7 +2291,7 @@ describe("[step3b] Cleany Shop's deliveries: the driver's steps, the visit's tea
     assert.deepEqual([d.status, d.can], ["out_for_delivery", { pickUp: false, onTheWay: false, arrive: true, photo: true, deliver: true, fail: true, needsPhoto: true, askNoPhoto: true, collect: false }]);
     const track = data(await call("GET", `/api/v1/shop/orders/${order.id}/track`, { token }));
     // Mart step 4: the driver's phone while it's under way
-    assert.deepEqual([track.tracking.phase, track.driver, track.stage], ["driving", { name: "Ana Reyes", phone: "+974 5500 0201", plate: null }, "on_the_way"]);
+    assert.deepEqual([track.tracking.phase, track.driver, track.stage], ["driving", { name: "Ana Reyes", phone: "+974 5500 0201", plate: null, photo: null }, "on_the_way"]);
     assert.equal(track.steps.find((x) => x.current).key, "out_for_delivery");
     expectError(await call("GET", `/api/v1/shop/orders/${order.id}/receipt`, { token }), 200, "SHOP_RECEIPT_NOT_READY");
 
@@ -4257,5 +4257,125 @@ describe("[x1] Cleany Mart: a branch's extra preparation time for large orders: 
         ["largeExtraMinutes", null, 20],
       ],
     );
+  });
+});
+
+// ---------------------------------------------------------------- a driver's photo (after delivery 8)
+
+describe("[p1] Cleany Mart: a driver's photo: the company sets it; its orders and driver lists show it, the customer while the delivery is under way, the driver in the Team app", { skip: !DASHBOARD_API_URL || !process.env.ADMIN_EMAIL }, () => {
+  const shop = (method, path, opts) => call(method, `/api/v1/shop${path}`, opts);
+  // Sidra's driver (the sample data: E1001; password cleany123)
+  const MARIA = "5a1d0000-0000-4000-8002-000000000001";
+  const S = (id, path = "") => `/api/v1/shop/orders/${id}${path}`;
+  const D = (id, path = "") => `/api/v1/staff/deliveries/${id}${path}`;
+  // About 4 km from Sidra's branch in Al Sadd (25.2849, 51.4925)
+  const HOME = { lat: 25.2867, lng: 51.5333 };
+  const placed = [];
+  let sidra, maria, adminToken, token, addressId, open;
+  /** The company sets a member's photo (multipart `photo`; none: no file) */
+  const setPhoto = async (id, file, name = "maria.png", type = "image/png") => {
+    const form = new FormData();
+    if (file) form.append("photo", new Blob([file], { type }), name);
+    const res = await fetch(`${PARTNER_API_URL}/api/v1/team/${id}/driver/photo`, { method: "POST", headers: { Authorization: `Bearer ${sidra}` }, body: form });
+    return { status: res.status, body: await res.json() };
+  };
+  /** A file from an API: its status, type and bytes (a refusal: its JSON) */
+  const image = async (base, path, auth) => {
+    const res = await fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${auth}`, ...DEVICE } });
+    const type = res.headers.get("content-type") ?? "";
+    const body = Buffer.from(await res.arrayBuffer());
+    return { status: res.status, type, body, json: type.includes("json") ? JSON.parse(body.toString()) : null };
+  };
+  /** Sidra's change log: Maria's entries, newest first */
+  const mariaLog = async () => data(await company("GET", "/api/v1/change-log?area=team&pageSize=20", { token: sidra })).items.filter((i) => i.entity?.id === MARIA);
+
+  before(async () => {
+    adminToken = data(await admin("POST", "/api/v1/auth/login", { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).accessToken;
+    sidra = await companyLogin("ops@sidra.qa");
+    const on = data(await company("POST", `/api/v1/team/${MARIA}/login`, { token: sidra, body: { password: "cleany123" } }));
+    maria = data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: on.employeeId, password: "cleany123" } })).accessToken;
+    const phone = uniquePhone();
+    const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
+    data(await call("POST", "/api/v1/auth/register", { body: { name: "Mart Driver Photo", phone, password: PASSWORD, acceptedLegal: legal } }));
+    token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
+    addressId = data(await call("POST", "/api/v1/addresses", { token, body: { label: "Home", area: "al_sadd", street: "Photo St", building: "9", ...HOME } }), 201).id;
+    open = data(await shop("GET", "/stores")).find((s) => s.id === "sidra-mart").open;
+  });
+  after(async () => {
+    for (const id of placed) await admin("POST", S(id, "/cancel"), { token: adminToken, body: { reason: "E2E: driver photo" } });
+    // Maria back without a photo, as the sample data has her
+    if (sidra) await company("DELETE", `/api/v1/team/${MARIA}/driver/photo`, { token: sidra });
+  });
+
+  test("[p1a] set by the company (a driver's, a picture), a square WebP read back by the company and by the driver in the Team app; a new one replaces it; the change log records it", async () => {
+    const team = data(await company("GET", "/api/v1/team", { token: sidra })).members;
+    const other = team.find((m) => !m.driver?.isDriver && m.status === "active");
+    if (other) expectError(await setPhoto(other.id, png(300, 300)), 400, "NOT_A_DRIVER");
+    expectError(await setPhoto(MARIA, null), 400, "FILE_REQUIRED");
+    expectError(await setPhoto(MARIA, Buffer.from("not a picture"), "note.png"), 400, "FILE_NOT_IMAGE");
+    const first = data(await setPhoto(MARIA, png(800, 600)));
+    assert.match(first.driver.photo.url, new RegExp(`^/api/v1/team/${MARIA}/driver/photo\\?v=[0-9a-f-]{36}$`));
+    const got = await image(PARTNER_API_URL, first.driver.photo.url, sidra);
+    assert.deepEqual([got.status, got.type], [200, "image/webp"]);
+    const sharp = (await import("sharp")).default;
+    const meta = await sharp(got.body).metadata();
+    assert.deepEqual([meta.format, meta.width, meta.height], ["webp", 512, 512]);
+    // A new one replaces it: a new address, in the team list too
+    const second = data(await setPhoto(MARIA, png(400, 400)));
+    assert.notEqual(second.driver.photo.url, first.driver.photo.url);
+    assert.equal(data(await company("GET", "/api/v1/team", { token: sidra })).members.find((m) => m.id === MARIA).driver.photo.url, second.driver.photo.url);
+    // The driver in the Team app
+    const me = data(await company("GET", "/api/v1/staff/me", { token: maria }));
+    assert.match(me.driver.photo.url, /^\/api\/v1\/staff\/me\/photo\?v=[0-9a-f-]{36}$/);
+    const own = await image(PARTNER_API_URL, me.driver.photo.url, maria);
+    assert.deepEqual([own.status, own.type], [200, "image/webp"]);
+    // The change log: twice, by the login
+    const log = (await mariaLog()).filter((i) => i.action === "staff.photo");
+    assert.ok(log.length >= 2, JSON.stringify(log));
+    assert.deepEqual([log[0].actionText.en, log[0].actionText.ar], ["Changed a driver's photo", "غيّر صورة سائق"]);
+  });
+
+  test("[p1b] the shop's driver choice and order show it; the customer gets it only while the delivery is under way", async (t) => {
+    if (!open) return t.skip("Sidra's shop is closed now");
+    const url = data(await setPhoto(MARIA, png(500, 500))).driver.photo.url;
+    const dish = data(await shop("GET", "?store=sidra-mart")).products.find((p) => p.name === "Dishwashing Liquid, Lemon");
+    data(await shop("POST", "/cart", { token, body: { productId: dish.id, qty: 3, store: "sidra-mart", replace: true, addressId } }));
+    const order = data(await shop("POST", "/orders", { token, body: { delivery: { type: "now" }, addressId, payMethod: "cash", store: "sidra-mart" } }), 201);
+    placed.push(order.id);
+    data(await company("POST", S(order.id, "/accept"), { token: sidra }));
+    // The shop: choosing the driver, then its order and the list
+    const cands = data(await company("GET", S(order.id, "/candidates"), { token: sidra })).members;
+    assert.equal(cands.find((m) => m.id === MARIA).driver.photo.url, url);
+    data(await company("POST", S(order.id, "/assign"), { token: sidra, body: { staffId: MARIA } }));
+    assert.equal(data(await company("GET", S(order.id), { token: sidra })).driver.photo.url, url);
+    assert.equal(data(await company("GET", "/api/v1/shop/orders?tab=preparing&pageSize=50", { token: sidra })).orders.find((r) => r.id === order.id)?.driver.photo.url, url);
+    // The customer: the driver's name, no photo before it's picked up
+    let mine = data(await shop("GET", `/orders/${order.id}`, { token }));
+    assert.deepEqual([mine.driver.name, mine.driver.photo], ["Maria Santos", null]);
+    assert.equal((await image(API_URL, S(order.id, "/driver-photo"), token)).json?.code, "FILE_NOT_FOUND");
+    // Picked up: its photo, from the App API (the order and its tracking)
+    data(await company("POST", D(order.id, "/picked-up"), { token: maria }));
+    mine = data(await shop("GET", `/orders/${order.id}`, { token }));
+    assert.match(mine.driver.photo.url, new RegExp(`^/api/v1/shop/orders/${order.id}/driver-photo\\?v=[0-9a-f-]{36}$`));
+    assert.equal(data(await shop("GET", `/orders/${order.id}/track`, { token })).driver.photo.url, mine.driver.photo.url);
+    const pic = await image(API_URL, mine.driver.photo.url, token);
+    assert.deepEqual([pic.status, pic.type], [200, "image/webp"]);
+    // Delivered: no photo any more
+    const form = new FormData();
+    form.append("photos", new Blob([png(640, 480)], { type: "image/png" }), "door.png");
+    const sent = await fetch(`${PARTNER_API_URL}${D(order.id, "/photo")}`, { method: "POST", headers: { Authorization: `Bearer ${maria}` }, body: form });
+    data({ status: sent.status, body: await sent.json() });
+    data(await company("POST", D(order.id, "/delivered"), { token: maria }));
+    mine = data(await shop("GET", `/orders/${order.id}`, { token }));
+    assert.deepEqual([mine.status, mine.driver.photo], ["delivered", null]);
+    assert.equal((await image(API_URL, S(order.id, "/driver-photo"), token)).json?.code, "FILE_NOT_FOUND");
+  });
+
+  test("[p1c] removed: none for the company or the driver; the change log records it", async () => {
+    assert.equal(data(await company("DELETE", `/api/v1/team/${MARIA}/driver/photo`, { token: sidra })).driver.photo, null);
+    expectError(await company("DELETE", `/api/v1/team/${MARIA}/driver/photo`, { token: sidra }), 400, "PICTURE_NOT_FOUND");
+    assert.equal((await image(PARTNER_API_URL, `/api/v1/team/${MARIA}/driver/photo`, sidra)).json?.code, "FILE_NOT_FOUND");
+    assert.equal(data(await company("GET", "/api/v1/staff/me", { token: maria })).driver.photo, null);
+    assert.equal((await mariaLog())[0].action, "staff.photo_remove");
   });
 });

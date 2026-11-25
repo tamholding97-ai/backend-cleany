@@ -95,6 +95,8 @@ export const CHANGE_ACTION_TEXT: Record<string, Bilingual> = {
   "staff.update": both("Changed a team member", "عدّل بيانات عضو في الفريق"),
   "staff.remove": both("Removed a team member", "حذف عضوًا من الفريق"),
   "staff.driver": both("Changed a driver's details", "عدّل بيانات سائق"),
+  "staff.photo": both("Changed a driver's photo", "غيّر صورة سائق"),
+  "staff.photo_remove": both("Removed a driver's photo", "حذف صورة سائق"),
   "staff.login_on": both("Turned on a Team app sign-in", "فعّل الدخول إلى تطبيق الفريق"),
   "staff.login_off": both("Turned off a Team app sign-in", "أوقف الدخول إلى تطبيق الفريق"),
   "staff.invite": both("Sent a Team app invitation", "أرسل دعوة إلى تطبيق الفريق"),

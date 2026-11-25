@@ -1,5 +1,5 @@
 import { apiFetch } from "@/lib/api-client";
-import { companyFetch } from "@/lib/company-api-client";
+import { companyBlob, companyFetch } from "@/lib/company-api-client";
 
 // The team and its schedule: Cleany's own (the Dashboard API: Operations -> Cleany team, Schedule) and a partner
 // company's (the Companies API: its Team and Schedule pages). The same shapes on both sides, so the pages are shared.
@@ -30,6 +30,15 @@ export const companyTeamService = {
   cancelInvite: (id) => companyFetch(`/api/v1/team/${id}/invite`, { method: "DELETE" }),
   // { id, isDriver, vehicle, plate, licenceNo, licenceExpiry, branches, available } -> the member
   driver: ({ id, ...body }) => companyFetch(`/api/v1/team/${id}/driver`, { method: "PATCH", body }),
+  // After delivery 8: a driver's photo ({ id, file } -> the member, its driver.photo; removing -> the member) and the
+  // photo itself (driver.photo.url -> a Blob, signed in)
+  driverPhoto: ({ id, file }) => {
+    const body = new FormData();
+    body.append("photo", file);
+    return companyFetch(`/api/v1/team/${id}/driver/photo`, { method: "POST", body });
+  },
+  removeDriverPhoto: (id) => companyFetch(`/api/v1/team/${id}/driver/photo`, { method: "DELETE" }),
+  photo: (url) => companyBlob(url),
 };
 
 // The Team app's invitation page (signed out): { code } -> { employeeId, name, nameAr, company, expiresAt };

@@ -17,7 +17,7 @@ import {
   sendFinalQuote,
   type OrderActor,
 } from "@cleany/server/orders";
-import { acceptStaffInvite, driverOf, findStaffInvite, scheduleQuery, teamSchedule } from "@cleany/server/team";
+import { acceptStaffInvite, driverOf, findStaffInvite, scheduleQuery, STAFF_PHOTO_SQL, staffPhotoFile, teamSchedule } from "@cleany/server/team";
 import { LOGIN_LOCK_MINUTES, LOGIN_MAX_FAILURES } from "@/config/constants";
 import { env } from "@/config/env";
 import { db, queryOne, withTransaction, type Queryable } from "@/lib/db";
@@ -80,7 +80,8 @@ async function me(staffId: string) {
   const r = await queryOne<MeRow>(
     `SELECT s.id, s.login_id, s.name, s.name_ar, s.job_title, s.job_title_ar, s.phone, s.lang, c.id AS company_id,
             COALESCE(NULLIF(c.name_en, ''), c.legal_name) AS company_en, c.name_ar AS company_ar, c.kind,
-            s.is_driver, s.vehicle, s.plate, s.licence_no, to_char(s.licence_expiry, 'YYYY-MM-DD') AS licence_expiry, s.driver_branch_ids, s.available, s.available_at
+            s.is_driver, s.vehicle, s.plate, s.licence_no, to_char(s.licence_expiry, 'YYYY-MM-DD') AS licence_expiry, s.driver_branch_ids, s.available, s.available_at,
+            ${STAFF_PHOTO_SQL("s")} AS photo
        FROM company_staff s JOIN companies c ON c.id = s.company_id WHERE s.id = $1`,
     [staffId],
   );
@@ -95,8 +96,11 @@ async function me(staffId: string) {
     phone: r.phone,
     lang: r.lang,
     company: { id: r.company_id, nameEn: r.company_en, nameAr: r.company_ar || r.company_en, kind: r.kind },
-    /** Mart step 5: a driver of the company's shop (null: not one); `available` is the app's switch (POST /staff/availability) */
-    driver: r.is_driver ? driverOf(r) : null,
+    /**
+     * Mart step 5: a driver of the company's shop (null: not one); `available` is the app's switch (POST /staff/availability);
+     * after delivery 8, `photo`: the one its company set (GET /staff/me/photo), null: none
+     */
+    driver: r.is_driver ? driverOf(r, "/api/v1/staff/me/photo") : null,
   };
 }
 
@@ -217,6 +221,15 @@ export const logoutRoute = staffRoute(async ({ staff }) => {
 
 // GET /api/v1/staff/me -> { id, employeeId, name, nameAr, jobTitle, phone, lang, company }
 export const meRoute = staffRoute(async ({ staff }) => ok(await me(staff.id)));
+
+// GET /api/v1/staff/me/photo (?v= from driver.photo.url) -> the member's own photo (image/webp; after delivery 8: a
+// driver's, set by its company) · FILE_NOT_FOUND
+export const mePhotoRoute = staffRoute(async ({ staff }) => {
+  const file = await staffPhotoFile(db, staff.id);
+  const body = file ? await getPrivate(file.storage_key) : null;
+  if (!file || !body) throw new AppError("FILE_NOT_FOUND", "There's no photo");
+  return fileResponse(file, body);
+});
 
 export const availabilityBody = z.object({ available: z.boolean() });
 

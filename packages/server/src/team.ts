@@ -95,13 +95,23 @@ interface StaffRow {
   available: boolean;
   available_at: Date | null;
   invite: { createdAt: string; expiresAt: string; usedAt: string | null } | null;
+  photo: StaffPhoto | null;
 }
+
+/** After delivery 8: a member's photo (a driver's, set by its company): the active attachment and when it was added */
+export type StaffPhoto = { id: string; at: Date | string };
+
+/** The member's photo as JSON ({ id, at }; null: none), for a query on company_staff (`alias`) */
+export const STAFF_PHOTO_SQL = (alias: string) =>
+  `(SELECT json_build_object('id', a.id, 'at', a.created_at) FROM attachments a
+     WHERE a.owner_type = 'company_staff' AND a.owner_id = ${alias}.id AND a.purpose = 'photo' AND a.status = 'active' LIMIT 1)`;
 
 const STAFF_COLUMNS = `id, name, name_ar, phone, job_title, job_title_ar, skills, shift, ARRAY(SELECT to_char(d, 'YYYY-MM-DD') FROM unnest(days_off) d ORDER BY d) AS days_off,
   status, notes, created_at, login_id, login_enabled, last_login_at,
   is_driver, vehicle, plate, licence_no, to_char(licence_expiry, 'YYYY-MM-DD') AS licence_expiry, driver_branch_ids, available, available_at,
   (SELECT json_build_object('createdAt', i.created_at, 'expiresAt', i.expires_at, 'usedAt', i.used_at) FROM staff_invites i
-    WHERE i.staff_id = company_staff.id AND i.cancelled_at IS NULL ORDER BY i.created_at DESC LIMIT 1) AS invite`;
+    WHERE i.staff_id = company_staff.id AND i.cancelled_at IS NULL ORDER BY i.created_at DESC LIMIT 1) AS invite,
+  ${STAFF_PHOTO_SQL("company_staff")} AS photo`;
 
 const shiftOf = (r: StaffRow) => ({
   days: r.shift?.days ?? [],
@@ -130,7 +140,7 @@ export const presentMember = (r: StaffRow) => ({
   /** Mart step 5: the last Team app invitation (waiting, used or expired); null: none, or cancelled */
   invite: inviteOf(r.invite),
   /** Mart step 5: a driver of the company's shop (its details are kept when it stops driving) */
-  driver: driverOf(r),
+  driver: driverOf(r, `/api/v1/team/${r.id}/driver/photo`),
   createdAt: r.created_at.toISOString(),
 });
 
@@ -142,8 +152,20 @@ function inviteOf(i: StaffRow["invite"]) {
   return { status: status as "waiting" | "used" | "expired", sentAt: iso(i.createdAt)!, expiresAt: iso(i.expiresAt)!, usedAt: iso(i.usedAt) };
 }
 
-/** A member's driver details: in what, its plate and licence (and whether it's still valid), the branches it delivers from (none: every one), available now */
-export const driverOf = (r: Pick<StaffRow, "is_driver" | "vehicle" | "plate" | "licence_no" | "licence_expiry" | "driver_branch_ids" | "available" | "available_at">) => ({
+/**
+ * A photo as the APIs give it (after delivery 8): `url`, the API's own address for it (private: load it with the same
+ * token; its `v` changes with each photo, so a cached copy refreshes) and when it was added; null: none
+ */
+export const photoOf = (p: StaffPhoto | null | undefined, path: string) => (p ? { url: `${path}?v=${p.id}`, updatedAt: new Date(p.at).toISOString() } : null);
+
+/**
+ * A member's driver details: in what, its plate and licence (and whether it's still valid), the branches it delivers
+ * from (none: every one), available now, and (after delivery 8) its photo, served at `photoPath`
+ */
+export const driverOf = (
+  r: Pick<StaffRow, "is_driver" | "vehicle" | "plate" | "licence_no" | "licence_expiry" | "driver_branch_ids" | "available" | "available_at"> & { photo?: StaffPhoto | null },
+  photoPath: string,
+) => ({
   isDriver: r.is_driver,
   vehicle: r.vehicle,
   plate: r.plate,
@@ -153,6 +175,8 @@ export const driverOf = (r: Pick<StaffRow, "is_driver" | "vehicle" | "plate" | "
   branches: r.driver_branch_ids ?? [],
   available: r.available,
   availableAt: r.available_at ? r.available_at.toISOString() : null,
+  /** After delivery 8: the driver's photo (the company sets it): { url, updatedAt }; null: none */
+  photo: photoOf(r.photo, photoPath),
 });
 export type TeamMember = ReturnType<typeof presentMember>;
 
@@ -604,4 +628,76 @@ export async function updateDriver(q: Queryable, companyId: string, id: string, 
   if (!sets.length) return presentMember(cur);
   const { rows } = await q.query<StaffRow>(`UPDATE company_staff SET ${sets.join(", ")} WHERE id = $1 RETURNING ${STAFF_COLUMNS}`, values);
   return presentMember(rows[0]);
+}
+
+// ---------------------------------------------------------------- after delivery 8: a driver's photo
+
+/**
+ * The member whose photo a login may set or remove: the company's (STAFF_NOT_FOUND), a driver to set one (NOT_A_DRIVER;
+ * removing works whatever it is now), and for a login kept to some branches (`scope`: a branch manager) one of its own
+ * drivers (BRANCH_NOT_YOURS), as for the other driver details
+ */
+export async function driverPhotoMember(q: Queryable, companyId: string, id: string, scope: string[] | null, setting: boolean, lock = false) {
+  const cur = await loadMember(q, companyId, id, lock);
+  if (setting && !cur.is_driver) throw new AppError("NOT_A_DRIVER", "This team member isn't a driver");
+  const theirs = cur.driver_branch_ids ?? [];
+  if (scope && (!cur.is_driver || (theirs.length && !theirs.some((b) => scope.includes(b))))) throw new AppError("BRANCH_NOT_YOURS", "This driver doesn't deliver for your branches");
+  return cur;
+}
+
+/**
+ * Sets a driver's photo (one: the new one replaces it): the file, already kept privately (a square WebP, `key`), as the
+ * member's attachment (company_staff, photo). -> the member
+ */
+export async function setDriverPhoto(
+  q: Queryable,
+  companyId: string,
+  id: string,
+  file: { id: string; key: string; size: number; width: number; height: number; name: string; by: string | null },
+  scope: string[] | null,
+) {
+  const cur = await driverPhotoMember(q, companyId, id, scope, true, true);
+  await q.query(`UPDATE attachments SET status = 'removed', removed_at = now() WHERE owner_type = 'company_staff' AND owner_id = $1 AND purpose = 'photo' AND status = 'active'`, [cur.id]);
+  await q.query(
+    `INSERT INTO attachments (id, owner_type, owner_id, purpose, original_name, mime_type, size_bytes, width, height, storage, storage_key, variants, company_user_id)
+     VALUES ($1, 'company_staff', $2, 'photo', $3, 'image/webp', $4, $5, $6, 'private_local', $7, '{}', $8)`,
+    [file.id, cur.id, file.name.slice(0, 255), file.size, file.width, file.height, file.key, file.by],
+  );
+  return presentMember(await loadMember(q, companyId, id));
+}
+
+/** Removes a member's photo (PICTURE_NOT_FOUND: none). -> the member */
+export async function removeDriverPhoto(q: Queryable, companyId: string, id: string, scope: string[] | null) {
+  const cur = await driverPhotoMember(q, companyId, id, scope, false, true);
+  const { rowCount } = await q.query(
+    `UPDATE attachments SET status = 'removed', removed_at = now() WHERE owner_type = 'company_staff' AND owner_id = $1 AND purpose = 'photo' AND status = 'active'`,
+    [cur.id],
+  );
+  if (!rowCount) throw new AppError("PICTURE_NOT_FOUND", "There's no photo to remove");
+  return presentMember(await loadMember(q, companyId, id));
+}
+
+/** Members' photos by member id (the ones that have one) */
+export async function staffPhotos(q: Queryable, ids: Array<string | null | undefined>) {
+  const list = [...new Set(ids.filter((v): v is string => Boolean(v)))];
+  const out = new Map<string, StaffPhoto>();
+  if (!list.length) return out;
+  const { rows } = await q.query<{ owner_id: string; id: string; created_at: Date }>(
+    `SELECT owner_id, id, created_at FROM attachments WHERE owner_type = 'company_staff' AND purpose = 'photo' AND status = 'active' AND owner_id = ANY($1::uuid[])`,
+    [list],
+  );
+  for (const r of rows) out.set(r.owner_id, { id: r.id, at: r.created_at });
+  return out;
+}
+
+/** A member's photo file, to send (null: none); `companyId`: only a member of this company */
+export async function staffPhotoFile(q: Queryable, staffId: string, companyId?: string) {
+  if (!/^[0-9a-f-]{36}$/i.test(staffId)) return null;
+  const { rows } = await q.query<{ storage_key: string; mime_type: string; original_name: string }>(
+    `SELECT a.storage_key, a.mime_type, a.original_name FROM attachments a JOIN company_staff s ON s.id = a.owner_id
+      WHERE a.owner_type = 'company_staff' AND a.owner_id = $1 AND a.purpose = 'photo' AND a.status = 'active' AND s.status <> 'removed'
+        AND ($2::uuid IS NULL OR s.company_id = $2)`,
+    [staffId, companyId ?? null],
+  );
+  return rows[0] ?? null;
 }

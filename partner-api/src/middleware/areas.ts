@@ -21,7 +21,8 @@ const RULES: Array<[RegExp, Areas, Areas?]> = [
   [/^\/api\/v1\/shop\/overview$/, "shopView"],
   [/^\/api\/v1\/wallets(\/|$)/, "walletView", "money"],
   [/^\/api\/v1\/reports(\/|$)/, "reports"],
-  [/^\/api\/v1\/team\/[^/]+\/driver$/, "drivers"],
+  // A driver's details and (after delivery 8) its photo: the logins that see and keep the drivers
+  [/^\/api\/v1\/team\/[^/]+\/driver(\/photo)?$/, "drivers"],
   [/^\/api\/v1\/team(\/|$)/, "team", "teamEdit"],
   [/^\/api\/v1\/(orders|schedule|work-hours|reviews)(\/|$)/, "bookings"],
 ];

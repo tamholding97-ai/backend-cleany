@@ -30,7 +30,7 @@ import { orderReturns, orderReturnSummaries } from "@cleany/server/returns";
 import { complaintStates, orderComplaints } from "@cleany/server/shop-complaints";
 import { privateFileHeaders } from "@cleany/server/files";
 import { decideNoPhoto, noPhotoRequest } from "@cleany/server/shop-no-photo";
-import { availabilityInputs } from "@cleany/server/team";
+import { availabilityInputs, photoOf, staffPhotos, type StaffPhoto } from "@cleany/server/team";
 import type { AuthUser } from "@/modules/auth/auth.types";
 import { env } from "@/config/env";
 import { db, queryOne, queryRows, withTransaction } from "@/lib/db";
@@ -114,8 +114,14 @@ const logosOf = (rows: Array<{ store_id: string }>): Promise<Logos> => photosOf(
 
 type ReturnsOf = Awaited<ReturnType<typeof orderReturnSummaries>>;
 
-/** An order in the lists: who, where, when, how much, and who delivers it (`driver`: the team member) */
-function row(r: ShopOrderRow, storeLogos: Logos, returnsOf?: ReturnsOf) {
+/** The driver's photo's address on this API (after delivery 8) */
+const driverPhoto = (photos: Map<string, StaffPhoto> | undefined, staffId: string) => photoOf(photos?.get(staffId), `/api/v1/team/${staffId}/driver/photo`);
+
+/**
+ * An order in the lists: who, where, when, how much, and who delivers it (`driver`: the team member; after delivery 8
+ * with its `photo`, from `photos`)
+ */
+function row(r: ShopOrderRow, storeLogos: Logos, returnsOf?: ReturnsOf, photos?: Map<string, StaffPhoto>) {
   const o = presentShopOrder(r);
   const returned = returnsOf?.get(r.id);
   return {
@@ -138,7 +144,8 @@ function row(r: ShopOrderRow, storeLogos: Logos, returnsOf?: ReturnsOf) {
     itemCount: o.itemCount,
     total: o.total,
     payment: o.payment,
-    driver: o.staff,
+    // After delivery 8: its photo ({ url, updatedAt }: GET it with the same token; null: none)
+    driver: o.staff ? { ...o.staff, photo: driverPhoto(photos, o.staff.id) } : null,
     /** Mart delivery 7: none · requested (a return under way: `open`) · partial (some of it refunded) · returned */
     returns: returned ? { state: returned.state, open: returned.open, refunded: returned.refunded } : { state: "none", open: null, refunded: 0 },
     /** After delivery 8: running late (10 minutes past the latest time the customer was given): { minutes, toldAt }; null: not late */
@@ -168,10 +175,15 @@ export const listRoute = route(
       ),
     ]);
     const n = Object.fromEntries(TABS.map((k) => [k, counts?.[k] ?? 0])) as Record<Tab, number>;
-    const [logos, returnsOf, complaints] = await Promise.all([logosOf(rows), orderReturnSummaries(db, rows.map((r) => r.id)), complaintStates(db, rows.map((r) => r.id))]);
+    const [logos, returnsOf, complaints, photos] = await Promise.all([
+      logosOf(rows),
+      orderReturnSummaries(db, rows.map((r) => r.id)),
+      complaintStates(db, rows.map((r) => r.id)),
+      staffPhotos(db, rows.map((r) => r.staff_id)),
+    ]);
     return ok({
       // After delivery 8: `complaint`: a customer's complaint about it (open · in_review: one under way; resolved; null: none)
-      orders: rows.map((r) => ({ ...row(r, logos, returnsOf), complaint: complaints.get(r.id) ?? null })),
+      orders: rows.map((r) => ({ ...row(r, logos, returnsOf, photos), complaint: complaints.get(r.id) ?? null })),
       counts: n, total: n[q.tab], page: q.page, pageSize: q.pageSize, pages: Math.max(1, Math.ceil(n[q.tab] / q.pageSize)) });
   },
   { ...shopOnly, empty: { orders: [], counts: { new: 0, preparing: 0, ready: 0, out: 0, current: 0, past: 0, late: 0 }, total: 0, page: 1, pageSize: 20, pages: 1 } },
@@ -209,7 +221,7 @@ async function detail(id: string, user: AuthUser) {
     : null;
   if (!r) throw notFound();
   const logos = await logosOf([r]);
-  const [items, events, delivered, live, returnsOf, returns, card, asked] = await Promise.all([
+  const [items, events, delivered, live, returnsOf, returns, card, asked, driverPhotos] = await Promise.all([
     shopOrderItems(db, [r.id]),
     shopOrderEvents(db, r.id),
     shopDeliveryPhotos(db, r.id),
@@ -218,6 +230,7 @@ async function detail(id: string, user: AuthUser) {
     orderReturns(db, r.id),
     orderCardPayment(db, r.id),
     noPhotoRequest(db, r),
+    staffPhotos(db, [r.staff_id]),
   ]);
   const list = items.get(r.id) ?? [];
   const [photos, complaints] = await Promise.all([
@@ -225,7 +238,7 @@ async function detail(id: string, user: AuthUser) {
     orderComplaints(db, r.id, (request, photo) => `/api/v1/shop/orders/${r.id}/complaints/${request}/photos/${photo}`),
   ]);
   const o = presentShopOrder(r);
-  const base = row(r, logos, returnsOf);
+  const base = row(r, logos, returnsOf, driverPhotos);
   return {
     ...base,
     customer: { ...base.customer, email: o.customer.email },
@@ -360,7 +373,7 @@ async function deliveryOf(id: string, user: AuthUser) {
 const qatarClock = (d: Date) => new Date(d.getTime() + 3 * 3600_000).toISOString().slice(11, 16);
 
 // GET /api/v1/shop/orders/:id/candidates -> { window: { day, slot, label }, members: [{ id, name, nameAr, jobTitle, phone,
-// onShift, jobs, deliveries, appLogin, current, assignable, driver: { isDriver, available, servesBranch, vehicle, licence } }] }
+// onShift, jobs, deliveries, appLogin, current, assignable, driver: { isDriver, available, servesBranch, vehicle, licence, photo } }] }
 // (anyone active can be chosen but a driver whose licence has expired: assignable false, listed last; the hints say who
 // suits: the shop's drivers first, Mart step 5)
 export const candidatesRoute = route<{ id: string }>(
@@ -388,6 +401,7 @@ export const candidatesRoute = route<{ id: string }>(
     ]);
     const members = new Map(inputs.members.map((m) => [m.id, m]));
     const taken = new Map(deliveries.map((d) => [d.staff_id, d.n]));
+    const photos = await staffPhotos(db, staff.filter((s) => s.is_driver).map((s) => s.id));
     const today = qatarDay(new Date());
     const list = staff.map((s) => {
       const m = members.get(s.id);
@@ -418,6 +432,8 @@ export const candidatesRoute = route<{ id: string }>(
           servesBranch: s.is_driver && (!s.driver_branch_ids?.length || !o.branch_id || s.driver_branch_ids.includes(o.branch_id)),
           vehicle: s.is_driver ? s.vehicle : null,
           licence: s.is_driver ? licenceState(s.licence_expiry, today) : null,
+          /** After delivery 8: a driver's photo ({ url, updatedAt }; null: none, or not a driver) */
+          photo: s.is_driver ? driverPhoto(photos, s.id) : null,
         },
       };
     });

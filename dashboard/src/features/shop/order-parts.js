@@ -124,6 +124,42 @@ export function FailedNote({ failed, hint = true }) {
   );
 }
 
+/**
+ * After delivery 8: a driver's photo, round (`photo`: { url } from the API, fetched signed in through `load`); the
+ * name's first letter while it loads, or without a photo
+ */
+export function DriverAvatar({ photo, name, load, size = "size-9" }) {
+  const [src, setSrc] = useState(null);
+  const url = photo?.url ?? null;
+  useEffect(() => {
+    let alive = true;
+    let objectUrl = null;
+    setSrc(null);
+    if (!url) return undefined;
+    load(url)
+      .then((blob) => {
+        objectUrl = URL.createObjectURL(blob);
+        if (alive) setSrc(objectUrl);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [url, load]);
+  if (!src)
+    return (
+      <span
+        className={cn("bg-brand/10 text-brand grid shrink-0 place-items-center rounded-full text-[13px] font-semibold", size)}
+        aria-hidden
+      >
+        {(name ?? "").trim().charAt(0).toUpperCase() || "?"}
+      </span>
+    );
+  // eslint-disable-next-line @next/next/no-img-element -- a private photo from an object URL
+  return <img src={src} alt={name ?? ""} className={cn("border-line shrink-0 rounded-full border object-cover", size)} />;
+}
+
 /** A private photo (signed-in download through `load`), shown when loaded; opens full size */
 export function PrivatePhoto({ file, label, load }) {
   const [src, setSrc] = useState(null);
