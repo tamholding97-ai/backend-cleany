@@ -89,6 +89,7 @@ const SNAPSHOT_SQL: Record<Exclude<SnapshotType, "shop_settings">, string> = {
            COALESCE((SELECT json_agg(${NAMES("t")} ORDER BY t.name_en, t.key) FROM service_types t WHERE t.key = ANY(m.skills)), '[]') AS skills,
            CASE WHEN m.shift ? 'from' THEN jsonb_build_object('days', COALESCE(m.shift -> 'days', '[]'::jsonb), 'from', m.shift ->> 'from', 'to', m.shift ->> 'to') END AS shift,
            ARRAY(SELECT to_char(d, 'YYYY-MM-DD') FROM unnest(m.days_off) d ORDER BY d) AS "daysOff", m.status, NULLIF(m.notes, '') AS notes, m.login_enabled AS "teamApp",
+           m.qatar_since AS "qatarSince", NULLIF(m.last_job, '') AS "lastJob",
            m.is_driver AS "isDriver", m.vehicle, NULLIF(m.plate, '') AS plate, NULLIF(m.licence_no, '') AS "licenceNo",
            to_char(m.licence_expiry, 'YYYY-MM-DD') AS "licenceExpiry",
            COALESCE((SELECT json_agg(${NAMES("b")} ORDER BY b.name_en) FROM shop_branches b WHERE b.id = ANY(m.driver_branch_ids)), '[]') AS branches,

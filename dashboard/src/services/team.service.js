@@ -8,8 +8,14 @@ const make = (fetcher, scope) => ({
   scope,
   // -> { members, services (what they can be trained for), days }
   list: () => fetcher("/api/v1/team"),
-  // { name, nameAr, phone, jobTitle, skills, shift: { days, from, to }, daysOff, status, notes } -> the member
-  create: (body) => fetcher("/api/v1/team", { method: "POST", body }),
+  // { name, nameAr, phone, jobTitle, skills, shift: { days, from, to }, daysOff, status, notes, qatarSince, lastJob, photo (a File,
+  // required) } -> the member: sent as multipart (data: the member as JSON, photo)
+  create: ({ photo, ...member }) => {
+    const body = new FormData();
+    body.append("data", JSON.stringify(member));
+    if (photo) body.append("photo", photo);
+    return fetcher("/api/v1/team", { method: "POST", body });
+  },
   update: ({ id, ...body }) => fetcher(`/api/v1/team/${id}`, { method: "PATCH", body }),
   remove: (id) => fetcher(`/api/v1/team/${id}`, { method: "DELETE" }),
   // { from, days, companyId? } -> { from, days, today, members: [{ …, days: [{ day, shift, items }] }] } (+ companies on Cleany's side)
@@ -38,6 +44,13 @@ export const companyTeamService = {
     return companyFetch(`/api/v1/team/${id}/driver/photo`, { method: "POST", body });
   },
   removeDriverPhoto: (id) => companyFetch(`/api/v1/team/${id}/driver/photo`, { method: "DELETE" }),
+  // Any member's photo (a driver's is the same one): { id, file } -> the member (its photo); removing -> the member
+  memberPhoto: ({ id, file }) => {
+    const body = new FormData();
+    body.append("photo", file);
+    return companyFetch(`/api/v1/team/${id}/photo`, { method: "POST", body });
+  },
+  removeMemberPhoto: (id) => companyFetch(`/api/v1/team/${id}/photo`, { method: "DELETE" }),
   photo: (url) => companyBlob(url),
 };
 

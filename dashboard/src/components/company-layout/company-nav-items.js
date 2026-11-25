@@ -1,4 +1,4 @@
-import { CalendarDays, Clock, ChartColumn, ChartColumnIncreasing, ClipboardList, FileText, History, KeyRound, LayoutGrid, MailCheck, Package, Rocket, ShoppingBag, Sparkles, Star, Store, UserCog, UsersRound, Wallet } from "lucide-react";
+import { CalendarDays, Clock, ChartColumn, ChartColumnIncreasing, ClipboardList, FileText, History, KeyRound, LayoutGrid, MailCheck, Megaphone, Package, Rocket, ShoppingBag, Sparkles, Star, Store, UserCog, UsersRound, Wallet } from "lucide-react";
 
 // A partner company's menu, under /company (BUILD-PLAN.md lists every page).
 // `group` -> messages company.nav.groups.<group>, `key` -> messages company.nav.items.<key>
@@ -44,6 +44,8 @@ export const COMPANY_NAV_GROUPS = [
     group: "money",
     items: [
       { key: "wallet", href: "/company/wallet", icon: Wallet, partnerOnly: true, area: "walletView" },
+      // Paid promotion (25 November 2026): Featured or Premium on top in the app, paid from the main wallet
+      { key: "promotion", href: "/company/promotion", icon: Megaphone, partnerOnly: true, services: true, area: "walletView" },
       { key: "reports", href: "/company/reports", icon: ChartColumn, area: "reports" },
       // Delivery 7: its shops' sales, orders, returns and Cleany's fees (Excel and PDF)
       { key: "shopReports", href: "/company/shop-reports", icon: ChartColumnIncreasing, shopOnly: true, area: "reports" },

@@ -7,12 +7,13 @@ import { cn } from "@/lib/cn";
 import { Button, Fact, Field, inputClass, Notice } from "./ui";
 
 // The application in six steps (company, contact person, services, operations, documents, review), saved as the
-// applicant goes (PUT /apply/application), then sent with their consent. The CR number, the QID and every document
-// are optional; the contact email is the email they confirmed.
+// applicant goes (PUT /apply/application), then sent with their consent to the Partner terms. The contact's QID, the
+// CR certificate and the trade licence are required (the API's gaps: contactQid, doc_cr, doc_trade); the CR number and
+// the other documents are optional; the contact email is the email they confirmed.
 
 const STEPS = [
   { key: "company", fields: ["legalName", "nameEn", "nameAr", "crNumber", "companyType", "address", "city", "website"], required: ["legalName", "nameEn", "companyType", "address", "city"] },
-  { key: "contact", fields: ["contactName", "contactTitle", "contactPhone", "contactQid"], required: ["contactName", "contactPhone"] },
+  { key: "contact", fields: ["contactName", "contactTitle", "contactPhone", "contactQid"], required: ["contactName", "contactPhone", "contactQid"] },
   { key: "services", fields: ["categories", "servicesOther"], required: ["categories"] },
   { key: "operations", fields: ["areas", "employees", "hours", "emergency"], required: ["areas", "employees", "hours", "emergency"] },
   { key: "documents", fields: [], required: [] },
@@ -20,7 +21,8 @@ const STEPS = [
 ];
 const REVIEW = STEPS.length - 1;
 /** The step a gap (a field the API says is missing or wrong) is fixed in */
-const STEP_OF = Object.fromEntries(STEPS.flatMap((s, i) => s.fields.map((f) => [f, i])));
+const DOCUMENTS = STEPS.findIndex((s) => s.key === "documents");
+const STEP_OF = { ...Object.fromEntries(STEPS.flatMap((s, i) => s.fields.map((f) => [f, i]))), doc_cr: DOCUMENTS, doc_trade: DOCUMENTS };
 
 const CR = /^[0-9]{3,12}(\/[0-9]{1,4})?$/;
 const QID = /^[0-9]{11}$/;
@@ -59,6 +61,7 @@ function bodyFor(step, v) {
  */
 export function ApplicationForm({ app, options, call, onChange, onSent, replying = false, onGoToReply }) {
   const t = useTranslations("partner");
+  const locale = useLocale();
   const [step, setStep] = useState(() => {
     const first = app.gaps.map((g) => STEP_OF[g]).filter((i) => i !== undefined);
     return first.length ? Math.min(...first) : REVIEW;
@@ -118,6 +121,10 @@ export function ApplicationForm({ app, options, call, onChange, onSent, replying
   const go = async (to, { requireAll = to > step } = {}) => {
     setProblem(null);
     if (STEPS[step].fields.length && !check(step, requireAll)) return;
+    if (step === DOCUMENTS && requireAll) {
+      const missing = options.documents.filter((d) => d.required && !app.documents.some((x) => x.kind === d.kind));
+      if (missing.length) return setProblem(t("documents.missing", { list: missing.map((d) => optionLabel(locale, d)).join(", ") }));
+    }
     if (dirty && STEPS[step].fields.length) {
       setBusy(true);
       try {
@@ -152,7 +159,8 @@ export function ApplicationForm({ app, options, call, onChange, onSent, replying
     setProblem(null);
     setBusy(true);
     try {
-      onSent(await call("/apply/submit", { method: "POST", body: { consent: true } }));
+      // The Partner terms' version they read (a newer one published meanwhile: TERMS_OUTDATED, read it again)
+      onSent(await call("/apply/submit", { method: "POST", body: { consent: true, termsVersion: options.terms?.version } }));
     } catch (error) {
       setProblem(error.message || t("errors.generic"));
       setBusy(false);
@@ -325,7 +333,7 @@ function ContactStep({ v, set, errors, email }) {
       <Field label={t("fields.contactEmail")} htmlFor="ap-email" hint={t("hints.contactEmail")}>
         <input id="ap-email" dir="ltr" className={inputClass} value={email} readOnly disabled />
       </Field>
-      <Field label={optional("contactQid")} htmlFor="ap-qid" hint={t("hints.contactQid")} error={errors.contactQid}>
+      <Field label={t("fields.contactQid")} htmlFor="ap-qid" hint={t("hints.contactQid")} error={errors.contactQid}>
         <input id="ap-qid" dir="ltr" inputMode="numeric" className={inputClass} maxLength={20} placeholder="2XXXXXXXXXX" value={v.contactQid} onChange={(e) => set("contactQid", e.target.value)} aria-invalid={!!errors.contactQid || undefined} />
       </Field>
       <p className="text-muted self-end text-[13px] leading-5">{t("hints.contact")}</p>
@@ -520,7 +528,7 @@ function DocumentsStep({ app, options, call, onChange }) {
               <div className="min-w-0">
                 <p className="text-ink flex flex-wrap items-center gap-2 text-[15px] font-bold">
                   {optionLabel(locale, d)}
-                  <span className="text-muted text-[12px] font-semibold">{t("documents.optional")}</span>
+                  <span className={cn("text-[12px] font-semibold", d.required ? "text-brand" : "text-muted")}>{t(d.required ? "documents.required" : "documents.optional")}</span>
                 </p>
                 <p className="text-muted mt-0.5 text-[13px] leading-5">{t(`documents.hints.${d.kind}`)}</p>
               </div>
@@ -578,6 +586,7 @@ function DocumentsStep({ app, options, call, onChange }) {
 
 function ReviewStep({ app, options, onEdit, consent, setConsent, replying }) {
   const t = useTranslations("partner");
+  const locale = useLocale();
   return (
     <div className="flex flex-col gap-4">
       {app.gaps.length > 0 ? (
@@ -605,7 +614,15 @@ function ReviewStep({ app, options, onEdit, consent, setConsent, replying }) {
       ) : (
         <label className="border-line flex cursor-pointer items-start gap-3 rounded-[var(--radius-control)] border px-4 py-3 text-[14px] leading-6">
           <input type="checkbox" className="accent-brand mt-1 size-4" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-          <span>{t("review.consent")}</span>
+          <span>
+            {t.rich("review.consent", {
+              terms: (chunks) => (
+                <a href={`/${locale}/partner/terms`} target="_blank" rel="noopener" className="text-brand font-bold underline underline-offset-2">
+                  {chunks}
+                </a>
+              ),
+            })}
+          </span>
         </label>
       )}
     </div>

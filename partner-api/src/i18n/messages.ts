@@ -58,6 +58,8 @@ const ERRORS: Record<string, Text> = {
   NOT_ENOUGH_MONEY: { en: "There isn't that much money in this wallet.", ar: "لا يوجد هذا المبلغ في هذه المحفظة." },
   WALLET_NOT_NEEDED: { en: "Cleany's categories are always open: there's no money to move.", ar: "فئات كليني مفتوحة دائمًا: لا حاجة إلى تحويل أي مبلغ." },
   // The partner program
+  WALLET_TOO_LOW: { en: "Your main wallet doesn't hold enough for this promotion. Add funds first.", ar: "لا يكفي رصيد محفظتك الرئيسية لهذا الترويج. أضف رصيدًا أولًا." },
+  CLEANY_LISTING: { en: "Cleany's own listing is set by Cleany's team.", ar: "يحدد فريق كليني ظهور كليني نفسها." },
   NOT_A_PARTNER: { en: "Cleany's own company doesn't apply to the partner program.", ar: "شركة كليني نفسها لا تقدّم طلب انضمام إلى برنامج الشركاء." },
   WRONG_STEP: { en: "This step isn't open for this order now.", ar: "هذه الخطوة غير متاحة لهذا الطلب الآن." },
   // Cleany Mart step 5: roles, branches, invitations, drivers
@@ -110,8 +112,11 @@ const ERRORS: Record<string, Text> = {
   CR_INVALID: { en: "Check the CR number: digits only, with the branch after a slash (123456/1).", ar: "تحقّق من رقم السجل التجاري: أرقام فقط، ورقم الفرع بعد شرطة مائلة (123456/1)." },
   AREA_NOT_FOUND: { en: "This area isn't one Cleany serves.", ar: "هذه المنطقة ليست من مناطق خدمة كليني." },
   CONSENT_REQUIRED: { en: "Tick the box to agree first.", ar: "ضع علامة في المربع للموافقة أولًا." },
+  TERMS_OUTDATED: { en: "The Partner terms have changed. Read them again and accept them to send your application.", ar: "تغيّرت شروط الشركاء. اقرأها مجددًا ووافق عليها لإرسال طلبك." },
+  TERMS_NOT_FOUND: { en: "There are no Partner terms yet.", ar: "لا توجد شروط للشركاء بعد." },
   DOCUMENT_NOT_FOUND: { en: "This document doesn't exist.", ar: "هذا المستند غير موجود." },
   FILE_REQUIRED: { en: "Choose the file.", ar: "اختر الملف." },
+  MEMBER_PHOTO_REQUIRED: { en: "Add the team member's photo.", ar: "أضف صورة عضو الفريق." },
   FILE_TOO_LARGE: { en: "The file is too big. The limit is 10 MB.", ar: "الملف كبير جدًا. الحد الأقصى 10 ميغابايت." },
   FILE_NOT_ALLOWED: { en: "Upload a PDF or a picture (JPG, PNG or WebP).", ar: "ارفع ملف PDF أو صورة (JPG أو PNG أو WebP)." },
   FILE_NOT_IMAGE: { en: "This file isn't a picture we can use. Upload a JPG, PNG or WebP.", ar: "هذا الملف ليس صورة يمكن استخدامها. ارفع صورة JPG أو PNG أو WebP." },

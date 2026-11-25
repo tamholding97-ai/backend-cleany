@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { SERVICE_JOINS, SERVICE_SHOWS } from "@cleany/rules/catalog";
 import { PARTNER_KIT } from "@cleany/rules/kits";
-import { COMPANY_BADGE_NAMES, LANGUAGES, listingRank } from "@cleany/rules/listing";
+import { COMPANY_BADGE_NAMES, LANGUAGES, listingRank, listingSql } from "@cleany/rules/listing";
 import type { PriceType } from "@cleany/rules/pricing";
 import type { Locale } from "@/config/constants";
 import { cached, ttl } from "@/lib/cache";
@@ -17,7 +17,8 @@ import { optionalText, pageOf, paged, pageQuery } from "@/utils/paging";
 // page; the website's too). A company shows while it is an active partner (its profile published by Cleany),
 // its account is active and at least one of its services shows: approved, switched on, in a category whose
 // wallet holds money (@cleany/rules/catalog SERVICE_SHOWS). What customers read is the published profile: a
-// change the company made waits for Cleany and is not shown. Premium, then featured listings first, then the
+// change the company made waits for Cleany and is not shown. Premium, then featured listings first (set by Cleany's team, or a
+// promotion the company bought, running now: @cleany/rules/listing listingSql), then the
 // partners longest with Cleany. Cleany's own company has a page too (GET /companies/{id}), not a row in the list.
 
 const pick = (en: string, ar: string, locale: Locale) => (locale === "ar" ? ar || en : en);
@@ -68,7 +69,7 @@ async function visibleCompanies(filter: { id?: string; category?: string }) {
   return queryRows<CompanyRow>(
     `SELECT co.id, co.kind, co.name_en, co.name_ar, co.tagline_en, co.tagline_ar, co.about_en, co.about_ar, co.color, co.website, co.areas, co.hours,
             co.emergency, COALESCE(co.published_at, co.activated_at, co.created_at) AS partner_since, co.materials_per_hour,
-            co.badges, co.languages, co.listing, co.promo_en, co.promo_ar, co.cover_position,
+            co.badges, co.languages, ${listingSql("co")} AS listing, co.promo_en, co.promo_ar, co.cover_position,
             count(*)::int AS services,
             array_agg(DISTINCT s.category_key) AS categories,
             min(s.price) FILTER (WHERE s.price_type = 'hourly') AS lowest_hourly,

@@ -95,8 +95,8 @@ export const CHANGE_ACTION_TEXT: Record<string, Bilingual> = {
   "staff.update": both("Changed a team member", "عدّل بيانات عضو في الفريق"),
   "staff.remove": both("Removed a team member", "حذف عضوًا من الفريق"),
   "staff.driver": both("Changed a driver's details", "عدّل بيانات سائق"),
-  "staff.photo": both("Changed a driver's photo", "غيّر صورة سائق"),
-  "staff.photo_remove": both("Removed a driver's photo", "حذف صورة سائق"),
+  "staff.photo": both("Changed a team member's photo", "غيّر صورة عضو في الفريق"),
+  "staff.photo_remove": both("Removed a team member's photo", "حذف صورة عضو في الفريق"),
   "staff.login_on": both("Turned on a Team app sign-in", "فعّل الدخول إلى تطبيق الفريق"),
   "staff.login_off": both("Turned off a Team app sign-in", "أوقف الدخول إلى تطبيق الفريق"),
   "staff.invite": both("Sent a Team app invitation", "أرسل دعوة إلى تطبيق الفريق"),
@@ -252,6 +252,9 @@ export const CHANGE_FIELDS: Record<string, { label: Bilingual; kind: ChangeField
   licenceNo: f("Licence number", "رقم الرخصة"),
   licenceExpiry: f("Licence's last day", "آخر يوم لصلاحية الرخصة", "date"),
   available: f("Available now", "متاح الآن", "bool"),
+  qatarSince: f("In Qatar since", "مقيم في قطر منذ", "number"),
+  lastJob: f("Last job", "آخر وظيفة"),
+  photo: f("Photo", "الصورة", "fact"),
 };
 
 /** A field's name and kind (one not listed: its own name, as text) */

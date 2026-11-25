@@ -34,7 +34,7 @@ const latest = () =>
   cached("legal:latest", ttl(), () =>
     queryRows<Doc>(
       `SELECT DISTINCT ON (kind) kind, version, title_en, title_ar, body_en, body_ar, requires_acceptance, published_at, changes_en, changes_ar
-       FROM legal_documents ORDER BY kind, version DESC`,
+       FROM legal_documents WHERE kind IN ('terms', 'privacy') ORDER BY kind, version DESC`,
     ),
   );
 
@@ -42,7 +42,7 @@ const latest = () =>
 const latestRequired = () =>
   cached("legal:required", ttl(), () =>
     queryRows<{ kind: LegalKind; version: number; title_en: string; title_ar: string; changes_en: string; changes_ar: string }>(
-      `SELECT DISTINCT ON (kind) kind, version, title_en, title_ar, changes_en, changes_ar FROM legal_documents WHERE requires_acceptance ORDER BY kind, version DESC`,
+      `SELECT DISTINCT ON (kind) kind, version, title_en, title_ar, changes_en, changes_ar FROM legal_documents WHERE requires_acceptance AND kind IN ('terms', 'privacy') ORDER BY kind, version DESC`,
     ),
   );
 

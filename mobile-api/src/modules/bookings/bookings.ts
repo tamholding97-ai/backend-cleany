@@ -9,7 +9,7 @@ import { cancelRequestBody, customerBooking, customerDecision, customerPolicy, c
 import { receiptHtml } from "./receipt-html";
 import { addBookingFiles, bookingFileFor, BOOKING_FILE_LIMITS, canAddBookingFiles, fileResponse } from "@cleany/server/booking-files";
 import { getPrivate, putPrivate } from "@/lib/storage";
-import { availabilityInputs } from "@cleany/server/team";
+import { availabilityInputs, photoOf, staffPhotoFile, staffPhotos } from "@cleany/server/team";
 import { bilingualMail, type MailLang } from "@cleany/server/mail-layout";
 import { env } from "@/config/env";
 import { db, queryOne, queryRows, withTransaction } from "@/lib/db";
@@ -431,11 +431,16 @@ async function bookingOwner(req: NextRequest) {
   return { memberId: member?.id ?? null, tokenHash: token ? createHash("sha256").update(token).digest("hex") : null };
 }
 
-/** The booking as the customer sees it, each photo or video (theirs, and the inspection's) with the address to fetch it */
+/**
+ * The booking as the customer sees it, each photo or video (theirs, and the inspection's) with the address to fetch it,
+ * and (25 November 2026) each team member's photo, so the customer knows who's coming
+ */
 async function customerView(id: string, who: Awaited<ReturnType<typeof bookingOwner>>) {
   const b = await customerBooking(db, id, who);
   const url = <T extends { id: string }>(f: T) => ({ ...f, url: `/api/v1/bookings/${b.booking.id}/files/${f.id}` });
-  return { ...b, files: b.files.map(url), finishPhotos: b.finishPhotos.map(url), siteVisit: b.siteVisit ? { ...b.siteVisit, photos: b.siteVisit.photos.map(url) } : null };
+  const photos = await staffPhotos(db, b.team.map((m) => m.id));
+  const team = b.team.map((m) => ({ ...m, photo: photoOf(photos.get(m.id), `/api/v1/bookings/${b.booking.id}/team/${m.id}/photo`) }));
+  return { ...b, team, files: b.files.map(url), finishPhotos: b.finishPhotos.map(url), siteVisit: b.siteVisit ? { ...b.siteVisit, photos: b.siteVisit.photos.map(url) } : null };
 }
 
 // GET /api/v1/bookings/:id -> { booking, company, lines, team, quotes: { initial, final }, siteVisit, cancellation, files, due,
@@ -479,6 +484,19 @@ export const uploadFilesRoute = publicRoute<{ id: string }>(async ({ req, params
     return addBookingFiles(tx, params.id, bodies, putPrivate);
   });
   return created({ files: saved.map((f) => ({ ...f, url: `/api/v1/bookings/${params.id}/files/${f.id}` })) });
+});
+
+// GET /api/v1/bookings/:id/team/:staffId/photo (?v= from the member's photo.url) -> the photo (image/webp) of a team member on
+// the booking now (signed in, or the private link) · BOOKING_NOT_FOUND · FILE_NOT_FOUND (none, or not on it)
+export const teamPhotoRoute = publicRoute<{ id: string; staffId: string }>(async ({ req, params }) => {
+  const booking = await ownBooking(params.id, await bookingOwner(req));
+  const on = /^[0-9a-f-]{36}$/i.test(params.staffId)
+    ? await queryOne<{ staff_id: string }>(`SELECT staff_id FROM booking_assignments WHERE booking_id = $1 AND staff_id = $2 AND removed_at IS NULL`, [booking.id, params.staffId])
+    : null;
+  const file = on ? await staffPhotoFile(db, on.staff_id) : null;
+  const body = file ? await getPrivate(file.storage_key) : null;
+  if (!file || !body) throw new AppError("FILE_NOT_FOUND", "There's no photo");
+  return fileResponse(file, body);
 });
 
 // GET /api/v1/bookings/:id/files/:fileId -> the photo (WebP) or video (signed in, or the private link)

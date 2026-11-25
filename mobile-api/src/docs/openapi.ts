@@ -2342,7 +2342,7 @@ export const openApiSpec = {
             policy: { siteVisitFee: 0 },
             siteVisit: { start: "…", end: "…", status: "done", technician: "Rahul Nair", issue: "Blocked drain line", findings: "The drain tray is cracked.", photos: [{ id: "…", kind: "image", name: "tray.webp", mimeType: "image/webp", sizeBytes: 120400, width: 1600, height: 1200, createdAt: "…", url: "/api/v1/bookings/…/files/…" }] },
             company: { id: "…", kind: "cleany", nameEn: "Cleany", nameAr: "كليني" },
-            team: [{ id: "…", name: "Rahul Nair", nameAr: "راهول ناير", jobTitle: "Technician" }],
+            team: [{ id: "…", name: "Rahul Nair", nameAr: "راهول ناير", jobTitle: "Technician", photo: { url: "/api/v1/bookings/…/team/…/photo?v=…", updatedAt: "…" } }],
             lines: [{ id: "…", typeKey: "pl_block", nameEn: "Blocked drains", nameAr: "انسداد المجاري", hours: 3, rate: null, amount: null, done: false, state: "skipped", skipReason: "No access to the roof." }],
             cancellation: null,
             files: [{ id: "…", kind: "image", name: "leak.webp", mimeType: "image/webp", sizeBytes: 184220, width: 1600, height: 1200, createdAt: "…", url: "/api/v1/bookings/…/files/…" }],
@@ -2382,6 +2382,15 @@ export const openApiSpec = {
           ]),
           401: errors(401, TOKEN_ERRORS),
         },
+      },
+    },
+    "/api/v1/bookings/{id}/team/{staffId}/photo": {
+      get: {
+        tags: ["Bookings"],
+        summary: "The photo of a team member on the booking (25 November 2026): who's coming (image/webp)",
+        description: "From `team[].photo.url` in GET /bookings/{id} (`v` changes with each photo). Same owner rules as GET /bookings/{id}; only a member on the booking now. Errors answer JSON (FILE_NOT_FOUND: no photo, or not on it; BOOKING_NOT_FOUND).",
+        parameters: [{ name: "staffId", in: "path", required: true, schema: { type: "string", format: "uuid" } }, { name: "v", in: "query", required: false, schema: { type: "string" } }],
+        responses: { 200: { description: "The photo (512 × 512)", content: { "image/webp": { schema: { type: "string", format: "binary" } } } } },
       },
     },
     "/api/v1/bookings/{id}/files/{fileId}": {

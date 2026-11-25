@@ -4,7 +4,7 @@ import { toNumber } from "@cleany/rules/money";
 import {
   agreementDocument,
   agreementUpdate,
-  applicationGaps,
+  applicantGaps,
   canMove,
   documentKind,
   formatIban,
@@ -296,6 +296,8 @@ export async function loadDetail(companyId: string) {
       createdAt: iso(c.created_at),
       appliedAt: iso(c.applied_at),
       submittedAt: iso(c.submitted_at),
+      /** The Partner terms' version accepted when sending (null: none: sent before them, or added by Cleany's team) */
+      termsVersion: c.partner_terms_version,
       logo: presentPicture(pics.logo)?.small ?? null,
       color: c.color,
       /** Cleaning services (Mart step 6: false for a company that only runs a shop: no services profile) */
@@ -319,7 +321,8 @@ export async function loadDetail(companyId: string) {
     application: {
       fields: applicationFields,
       documents,
-      gaps: applicationGaps(applicationFields),
+      /** What the application still lacks (as the website checks it: the QID, the CR certificate and the trade licence too) */
+      gaps: applicantGaps(applicationFields, documents.map((d) => d.kind)),
       /** The latest request for information, the company's latest reply, and why it was declined */
       request: request("info_requested"),
       reply: request("info_replied"),

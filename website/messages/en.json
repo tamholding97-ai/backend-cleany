@@ -199,7 +199,7 @@
       "contact": "Who Cleany's team talks to about your application.",
       "services": "The categories you work in. Your prices come later, in your dashboard.",
       "operations": "Where and when you work.",
-      "documents": "All optional. Kept private: only Cleany's team can open them.",
+      "documents": "The CR certificate and the trade licence are required; the rest is optional. Kept private: only Cleany's team can open them.",
       "review": "Check everything, then send it to Cleany's partnerships team."
     },
     "fields": {
@@ -224,7 +224,9 @@
       "days": "Working days",
       "from": "From",
       "to": "To",
-      "emergency": "Emergency call-outs"
+      "emergency": "Emergency call-outs",
+      "doc_cr": "CR certificate",
+      "doc_trade": "Trade licence"
     },
     "hints": {
       "legalName": "As on your CR certificate.",
@@ -274,12 +276,14 @@
         "profile": "Company profile",
         "license": "Licence or certification",
         "other": "Other document"
-      }
+      },
+      "required": "Required",
+      "missing": "Add these documents to go on: {list}."
     },
     "review": {
       "missingTitle": "Still missing before you can send it:",
       "complete": "Everything is in. Check it, then send it.",
-      "consent": "I confirm that these details are correct and that I can apply for the company. I agree that Cleany checks them and contacts me about the partner program.",
+      "consent": "I have read and accept the <terms>Partner terms</terms>. I confirm that these details are correct and that I can apply for the company.",
       "send": "Send the application",
       "sendAgain": "Send it again",
       "replyHint": "Your changes are saved. Send your reply to Cleany at the top of this page.",
@@ -557,5 +561,11 @@
     "more": "Privacy policy",
     "accept": "Accept",
     "decline": "No thanks"
+  },
+  "partnerTerms": {
+    "title": "Partner terms",
+    "updated": "Version {version}, published {date}.",
+    "unavailable": "The Partner terms can't be shown right now. Please try again in a moment.",
+    "back": "Back to the partner application"
   }
 }

@@ -155,7 +155,7 @@ export const isVisible = (c: { partnerStatus: PartnerStatus; accountStatus: Acco
  * main: paid to the company's bank) · refund (± the opposite of the row it refunds, in the same wallet) ·
  * adjustment (±, by Cleany, with a reason).
  */
-export const WALLET_KINDS = ["deposit", "move", "order_fee", "order_payment", "payout", "refund", "adjustment"] as const;
+export const WALLET_KINDS = ["deposit", "move", "order_fee", "order_payment", "payout", "refund", "adjustment", "promotion"] as const;
 export type WalletKind = (typeof WALLET_KINDS)[number];
 export const WALLET_METHODS = ["bank_transfer", "card", "online", "wallet", "admin"] as const;
 export const WALLET_STATUSES = ["pending", "successful", "failed", "refunded"] as const;

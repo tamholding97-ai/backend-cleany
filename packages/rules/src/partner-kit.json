@@ -435,14 +435,14 @@
   "doc_kinds": [
     {
       "k": "cr",
-      "required": false,
+      "required": true,
       "multiple": false,
       "en": "Commercial Registration certificate",
       "ar": "شهادة السجل التجاري"
     },
     {
       "k": "trade",
-      "required": false,
+      "required": true,
       "multiple": false,
       "en": "Trade licence (municipality)",
       "ar": "الرخصة التجارية (البلدية)"

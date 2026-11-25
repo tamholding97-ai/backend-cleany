@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { SERVICE_JOINS, SERVICE_SHOWS } from "@cleany/rules/catalog";
+import { listingRankSql } from "@cleany/rules/listing";
 import { AUDIENCE_NAMES } from "@cleany/rules/listing";
 import { CANCEL_FEE_PCT, CANCEL_FREE_HOURS, FINAL_QUOTE_DAYS, RESCHEDULE_HOURS, SITE_VISIT_FEE, SITE_VISIT_MINUTES } from "@cleany/rules/orders";
 import { appValues } from "@cleany/rules/values";
@@ -284,7 +285,8 @@ async function loadCategory(key: string, locale: Locale) {
               s.type_key, s.name_en, s.name_ar, s.description_en, s.description_ar, s.price_type, s.price, s.min_hours
        FROM company_services s ${SERVICE_JOINS}
        WHERE s.category_key = $1 AND ${SERVICE_SHOWS}
-       ORDER BY (co.kind = 'cleany') DESC, co.name_en, t.sort_order`,
+       -- Cleany's own first, then premium and featured companies (set by Cleany's team, or a promotion running now)
+       ORDER BY (co.kind = 'cleany') DESC, ${listingRankSql("co")}, co.name_en, t.sort_order`,
       [key],
     ),
     picturesFor("service_category", [category.id]),

@@ -86,6 +86,8 @@ export const NAV_GROUPS = [
       // Delivery 7: the companies' CR certificates and trade licences (renewals to review, expiring, expired, date missing)
       { key: "documents", href: "/documents", icon: FileClock, permission: "companies.view", badge: "documents" },
       { key: "wallets", href: "/wallets", icon: Wallet, permission: "wallets.view", badge: "transfers" },
+      // Paid promotion (25 November 2026): the prices, and who's on top in the app now
+      { key: "promotions", href: "/promotions", icon: Megaphone, permission: "companies.view" },
     ],
   },
   {

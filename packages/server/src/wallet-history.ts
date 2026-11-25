@@ -8,7 +8,7 @@ import { AppError } from "./errors";
 // company's (the Dashboard API: Partners -> a company -> Wallet) and makes adjustments.
 
 const blank = (v: unknown) => (v === "" || v === null ? undefined : v);
-export const TX_KINDS = ["deposit", "move", "order_fee", "order_payment", "payout", "refund", "adjustment"] as const;
+export const TX_KINDS = ["deposit", "move", "order_fee", "order_payment", "payout", "refund", "adjustment", "promotion"] as const;
 
 export const historyQuery = z.object({
   /** YYYY-MM: one month (Qatar time) */

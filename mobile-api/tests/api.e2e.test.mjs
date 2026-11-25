@@ -4332,7 +4332,7 @@ describe("[p1] Cleany Mart: a driver's photo: the company sets it; its orders an
     // The change log: twice, by the login
     const log = (await mariaLog()).filter((i) => i.action === "staff.photo");
     assert.ok(log.length >= 2, JSON.stringify(log));
-    assert.deepEqual([log[0].actionText.en, log[0].actionText.ar], ["Changed a driver's photo", "غيّر صورة سائق"]);
+    assert.deepEqual([log[0].actionText.en, log[0].actionText.ar], ["Changed a team member's photo", "غيّر صورة عضو في الفريق"]);
   });
 
   test("[p1b] the shop's driver choice and order show it; the customer gets it only while the delivery is under way", async (t) => {

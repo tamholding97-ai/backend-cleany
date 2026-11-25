@@ -3,7 +3,7 @@
 // browser only for that long.
 
 const PROD = process.env.NODE_ENV === "production";
-const API_URL = (process.env.NEXT_PUBLIC_COMPANY_API_URL || (PROD ? "https://partner-api.cleany.qa" : "http://localhost:4230")).replace(/\/$/, "");
+export const API_URL = (process.env.NEXT_PUBLIC_COMPANY_API_URL || (PROD ? "https://partner-api.cleany.qa" : "http://localhost:4230")).replace(/\/$/, "");
 const DASHBOARD_URL = (process.env.NEXT_PUBLIC_DASHBOARD_URL || (PROD ? "https://admin.cleany.qa" : "http://localhost:3030")).replace(/\/$/, "");
 
 /** The partner dashboard's sign-in, in the page's language */

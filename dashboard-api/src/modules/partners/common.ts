@@ -60,6 +60,8 @@ export interface CompanyRow {
   published_at: Date | null;
   applied_at: Date | null;
   submitted_at: Date | null;
+  /** The Partner terms' version accepted when the application was sent (null: before 25 November 2026, or added by Cleany) */
+  partner_terms_version: number | null;
   consent_at: Date | null;
   wallet_balance: string;
   lang: "en" | "ar";
@@ -73,7 +75,7 @@ const COLUMNS = `c.id, c.kind, c.ref, c.legal_name, c.name_en, c.name_ar, c.tagl
   c.company_type, c.address, c.city, c.website, c.color, c.contact_name, c.contact_title, c.contact_phone, c.contact_email, c.contact_qid, c.categories,
   c.services_other, c.areas, c.employees, c.hours, c.emergency, c.partner_status, c.partner_status_at, c.account_status, c.activated_at,
   a.name AS activated_by_name, c.suspended_at, c.suspend_reason, c.commission_pct, c.settlement_days, c.profile_status, c.profile_changes,
-  c.profile_note, c.profile_sent_at, c.profile_reviewed_at, c.published_at, c.applied_at, c.submitted_at, c.consent_at, c.wallet_balance,
+  c.profile_note, c.profile_sent_at, c.profile_reviewed_at, c.published_at, c.applied_at, c.submitted_at, c.consent_at, c.partner_terms_version, c.wallet_balance,
   c.lang, c.source, c.offers_services, c.created_at`;
 
 /** A partner company (locked for the rest of the transaction with `lock`) */

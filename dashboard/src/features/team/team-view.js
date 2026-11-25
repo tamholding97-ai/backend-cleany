@@ -188,11 +188,16 @@ export function TeamView({ service, useErrors, canManage, title, description, ba
                     className="hover:bg-paper/60 focus-visible:bg-paper/60 cursor-pointer outline-none"
                   >
                     <Td>
-                      <span className="text-ink block font-medium">
-                        {pick(locale, m.name, m.nameAr)}
-                      </span>
-                      <span className="text-muted block text-[12.5px]">
-                        {[m.jobTitle, m.phone].filter(Boolean).join(" · ") || "—"}
+                      <span className="flex items-center gap-3">
+                        {service.photo && <DriverAvatar photo={m.photo} name={pick(locale, m.name, m.nameAr)} load={service.photo} />}
+                        <span className="min-w-0">
+                          <span className="text-ink block font-medium">
+                            {pick(locale, m.name, m.nameAr)}
+                          </span>
+                          <span className="text-muted block text-[12.5px]">
+                            {[m.jobTitle, m.phone, m.qatarSince ? t("yearsInQatar", { count: Math.max(0, THIS_YEAR - m.qatarSince) }) : null].filter(Boolean).join(" · ") || "—"}
+                          </span>
+                        </span>
                       </span>
                     </Td>
                     <Td className="whitespace-nowrap">
@@ -261,7 +266,11 @@ const EMPTY = {
   daysOff: [],
   status: "active",
   notes: "",
+  qatarSince: "",
+  lastJob: "",
 };
+
+const THIS_YEAR = new Date().getFullYear();
 
 function MemberForm({ service, useErrors, member, services, canManage, onDone }) {
   const t = useTranslations("team");
@@ -272,8 +281,10 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
   const save = useTeamChange(service, member ? service.update : service.create);
   const remove = useTeamChange(service, service.remove);
   const [v, setV] = useState(() =>
-    member ? { ...EMPTY, ...member, shift: { ...EMPTY.shift, ...member.shift } } : EMPTY,
+    member ? { ...EMPTY, ...member, qatarSince: member.qatarSince ?? "", lastJob: member.lastJob ?? "", shift: { ...EMPTY.shift, ...member.shift } } : EMPTY,
   );
+  // A new member's photo (required): sent with the form
+  const [photo, setPhoto] = useState(null);
   const [dayOff, setDayOff] = useState({ from: "", to: "" });
   const format = useFormatter();
   // "1 – 14 Dec 2026", or one day
@@ -315,6 +326,9 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
     e.preventDefault();
     if (!v.name.trim()) return setError(t("errors.name"));
     if (!v.shift.days.length || !(v.shift.from < v.shift.to)) return setError(t("errors.shift"));
+    if (!member && !photo) return setError(t("errors.photo"));
+    const year = String(v.qatarSince ?? "").trim();
+    if (year && !(/^\d{4}$/.test(year) && Number(year) >= 1950 && Number(year) <= THIS_YEAR)) return setError(t("errors.qatarSince", { year: THIS_YEAR }));
     const body = {
       name: v.name.trim(),
       nameAr: v.nameAr.trim(),
@@ -339,8 +353,10 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
       daysOff: [...v.daysOff].sort(),
       status: v.status,
       notes: v.notes.trim(),
+      qatarSince: year ? Number(year) : null,
+      lastJob: (v.lastJob ?? "").trim(),
     };
-    save.mutate(member ? { id: member.id, ...body } : body, {
+    save.mutate(member ? { id: member.id, ...body } : { ...body, photo }, {
       onSuccess: () => {
         toast.success(t(member ? "saved" : "added", { name: body.name }));
         onDone();
@@ -415,7 +431,19 @@ function MemberForm({ service, useErrors, member, services, canManage, onDone })
             <Field label={t("phone")} htmlFor="tm-phone">
               <Input id="tm-phone" type="tel" dir="ltr" value={v.phone} onChange={set("phone")} />
             </Field>
+            <Field label={t("qatarSince")} htmlFor="tm-qatar" hint={t("qatarSinceHint")}>
+              <Input id="tm-qatar" type="number" inputMode="numeric" dir="ltr" min={1950} max={THIS_YEAR} placeholder={String(THIS_YEAR - 3)} value={v.qatarSince} onChange={set("qatarSince")} />
+            </Field>
+            <Field label={t("lastJob")} htmlFor="tm-last-job" hint={t("lastJobHint")} className="sm:col-span-2">
+              <Input id="tm-last-job" maxLength={120} value={v.lastJob} onChange={set("lastJob")} />
+            </Field>
           </div>
+          {/* Their photo: chosen with a new member (required), set or removed at once for one already added */}
+          {member ? (
+            service.memberPhoto && <MemberPhoto service={service} member={member} edit={canManage} errorMessage={errorMessage} />
+          ) : (
+            <NewMemberPhoto file={photo} onChange={setPhoto} name={v.name} />
+          )}
         </section>
 
         {/* When: the days and the hours on one row */}
@@ -1287,10 +1315,6 @@ function DriverDetails({ service, member, errorMessage }) {
             disabled={!edit || scoped}
           />
         </div>
-        {/* After delivery 8: its photo (a driver once saved as one), sent at once */}
-        {d.isDriver && v.isDriver && service.driverPhoto && (
-          <DriverPhoto service={service} member={member} edit={edit} errorMessage={errorMessage} />
-        )}
         {v.isDriver && (
           <fieldset disabled={!edit} className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Field label={t("vehicle")} htmlFor="dr-vehicle">
@@ -1379,17 +1403,55 @@ function DriverDetails({ service, member, errorMessage }) {
 }
 
 /**
- * After delivery 8: a driver's photo, set or removed at once (not with the form's Save): the shop sees it on its orders
- * and when choosing a driver, the customer while its delivery is on its way, the driver in the Team app
+ * A new member's photo, chosen before saving (required): a preview, then sent with the form
  */
-function DriverPhoto({ service, member, edit, errorMessage }) {
-  const t = useTranslations("team.driver");
+function NewMemberPhoto({ file, onChange, name }) {
+  const t = useTranslations("team.photoBox");
+  const input = useRef(null);
+  const [preview, setPreview] = useState(null);
+  const choose = (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f) return;
+    if (preview) URL.revokeObjectURL(preview);
+    setPreview(URL.createObjectURL(f));
+    onChange(f);
+  };
+  return (
+    <div className="border-line mt-4 flex flex-wrap items-center gap-3 border-t pt-4">
+      {preview ? (
+        // eslint-disable-next-line @next/next/no-img-element -- a local preview from an object URL
+        <img src={preview} alt={name} className="border-line size-16 shrink-0 rounded-full border object-cover" />
+      ) : (
+        <span className="bg-brand/10 text-brand grid size-16 shrink-0 place-items-center rounded-full" aria-hidden>
+          <Camera className="size-5" />
+        </span>
+      )}
+      <div className="min-w-0 flex-1">
+        <p className="text-ink text-[13.5px] font-medium">{t("title")} *</p>
+        <p className="text-muted text-[12px]">{t(file ? "chosen" : "required")}</p>
+      </div>
+      <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={choose} aria-label={t(file ? "change" : "add")} />
+      <Button variant="secondary" size="sm" onClick={() => input.current?.click()}>
+        <Camera className="size-4" aria-hidden />
+        {t(file ? "change" : "add")}
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * A member's photo, set or removed at once (not with the form's Save): customers see it on their booking while the member
+ * is on it; a driver's (the same photo) on the shop's orders, and the customer while the delivery is on its way
+ */
+function MemberPhoto({ service, member, edit, errorMessage }) {
+  const t = useTranslations("team.photoBox");
   const locale = useLocale();
   const input = useRef(null);
   const [confirm, confirmDialog] = useConfirm();
-  const upload = useTeamChange(service, service.driverPhoto);
-  const remove = useTeamChange(service, service.removeDriverPhoto);
-  const photo = member.driver?.photo ?? null;
+  const upload = useTeamChange(service, service.memberPhoto);
+  const remove = useTeamChange(service, service.removeMemberPhoto);
+  const photo = member.photo ?? member.driver?.photo ?? null;
   const name = pick(locale, member.name, member.nameAr);
   const choose = (e) => {
     const file = e.target.files?.[0];
@@ -1397,20 +1459,20 @@ function DriverPhoto({ service, member, edit, errorMessage }) {
     if (!file) return;
     upload.mutate(
       { id: member.id, file },
-      { onSuccess: () => toast.success(t("photoSaved")), onError: (err) => toast.error(errorMessage(err)) },
+      { onSuccess: () => toast.success(t("saved")), onError: (err) => toast.error(errorMessage(err)) },
     );
   };
   const drop = async () => {
     if (
       !(await confirm({
-        title: t("photoRemoveTitle"),
-        description: t("photoRemoveText", { name }),
-        confirmLabel: t("photoRemove"),
+        title: t("removeTitle"),
+        description: t("removeText", { name }),
+        confirmLabel: t("remove"),
       }))
     )
       return;
     remove.mutate(member.id, {
-      onSuccess: () => toast.success(t("photoRemoved")),
+      onSuccess: () => toast.success(t("removed")),
       onError: (err) => toast.error(errorMessage(err)),
     });
   };
@@ -1418,8 +1480,8 @@ function DriverPhoto({ service, member, edit, errorMessage }) {
     <div className="border-line mt-4 flex flex-wrap items-center gap-3 border-t pt-4">
       <DriverAvatar photo={photo} name={name} load={service.photo} size="size-16" />
       <div className="min-w-0 flex-1">
-        <p className="text-ink text-[13.5px] font-medium">{t("photo")}</p>
-        <p className="text-muted text-[12px]">{t("photoHint")}</p>
+        <p className="text-ink text-[13.5px] font-medium">{t("title")}</p>
+        <p className="text-muted text-[12px]">{t(photo ? "hint" : "missing")}</p>
       </div>
       {edit && (
         <div className="flex flex-wrap gap-2">
@@ -1429,7 +1491,7 @@ function DriverPhoto({ service, member, edit, errorMessage }) {
             accept="image/jpeg,image/png,image/webp"
             className="hidden"
             onChange={choose}
-            aria-label={t(photo ? "photoChange" : "photoAdd")}
+            aria-label={t(photo ? "change" : "add")}
           />
           <Button
             variant="secondary"
@@ -1439,7 +1501,7 @@ function DriverPhoto({ service, member, edit, errorMessage }) {
             onClick={() => input.current?.click()}
           >
             <Camera className="size-4" aria-hidden />
-            {t(photo ? "photoChange" : "photoAdd")}
+            {t(photo ? "change" : "add")}
           </Button>
           {photo && (
             <Button
@@ -1451,7 +1513,7 @@ function DriverPhoto({ service, member, edit, errorMessage }) {
               onClick={drop}
             >
               <Trash2 className="size-4" aria-hidden />
-              {t("photoRemove")}
+              {t("remove")}
             </Button>
           )}
         </div>

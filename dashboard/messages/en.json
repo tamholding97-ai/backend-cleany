@@ -69,7 +69,8 @@
       "serviceReviews": "Services to review",
       "appSearch": "Search",
       "documents": "Documents",
-      "shopReports": "Shop reports"
+      "shopReports": "Shop reports",
+      "promotions": "Promotions"
     },
     "badges": {
       "feedback": "{count, plural, one {# new feedback} other {# new feedback}}",
@@ -387,7 +388,13 @@
     "LICENCE_EXPIRED": "This driver's licence has expired: update it in Team, or choose another driver.",
     "NO_PHOTO_NOT_ASKED": "No request to deliver without the photo is waiting.",
     "APPLYING": "Still applying: the documents go with the application.",
-    "DOCUMENT_NOT_FOUND": "This document doesn't exist anymore: refresh the page."
+    "DOCUMENT_NOT_FOUND": "This document doesn't exist anymore: refresh the page.",
+    "PROMOTION_NOT_FOUND": "This promotion doesn't exist.",
+    "PROMOTION_OVER": "This promotion has ended already.",
+    "CLEANY_LISTING": "Cleany's own listing is set on its page, not with a promotion.",
+    "WALLET_TOO_LOW": "The main wallet doesn't hold enough for this promotion.",
+    "MEMBER_PHOTO_REQUIRED": "Add the team member's photo.",
+    "TERMS_OUTDATED": "The Partner terms have changed: read them again and accept them."
   },
   "users": {
     "title": "Admins",
@@ -1497,11 +1504,12 @@
   },
   "legal": {
     "title": "Legal pages",
-    "description": "The Terms of use and the Privacy policy shown in the app. Saving publishes a new version; every version is kept.",
+    "description": "The Terms of use and the Privacy policy shown in the app, and the Partner terms companies accept when they apply on the website. Saving publishes a new version; every version is kept.",
     "loadFailed": "Couldn't load the legal pages",
     "kinds": {
       "terms": "Terms of use",
-      "privacy": "Privacy policy"
+      "privacy": "Privacy policy",
+      "partner_terms": "Partner terms"
     },
     "version": "Version {version}",
     "publishedBy": "Published by {name} on {when}",
@@ -1518,7 +1526,8 @@
     "confirm": {
       "title": "Publish version {version}?",
       "acceptAgain": "The app shows it right away, and members are asked to accept it again.",
-      "noAccept": "The app shows it right away. Members aren't asked to accept it again."
+      "noAccept": "The app shows it right away. Members aren't asked to accept it again.",
+      "partner": "Applications sent from now on accept this version. Companies that already applied keep the version they accepted."
     },
     "versions": "All versions",
     "columns": {
@@ -1532,7 +1541,9 @@
     "no": "No",
     "changesEn": "What changed (English)",
     "changesAr": "What changed (Arabic)",
-    "changesHint": "A few lines shown in the app when members are asked to accept again."
+    "changesHint": "A few lines shown in the app when members are asked to accept again.",
+    "acceptedCompanies": "{count, plural, =0 {no company accepted yet} one {# company accepted} other {# companies accepted}}",
+    "partnerHint": "Companies read and accept these on the website before sending their partner application (cleany.qa/partner/terms). A new version applies to applications sent after it; companies that already applied aren't asked again."
   },
   "comingSoonDetails": {
     "bookings": "Every booking and request from the app and the website, for Cleany and every partner: the arrival time, the team, the initial quotation, the site visit, the inspection and the final quotation, the job's steps, payments, rescheduling, cancelling and refunds.",
@@ -1589,7 +1600,8 @@
         "documents": "Documents & agreement",
         "hours": "Working hours",
         "shopOrders": "Shop orders",
-        "shopReports": "Shop reports"
+        "shopReports": "Shop reports",
+        "promotion": "Promotion"
       }
     },
     "roles": {
@@ -2563,6 +2575,61 @@
       "labelUnread": "{count, plural, one {Notifications: # new} other {Notifications: # new}}",
       "title": "Notifications",
       "empty": "Nothing yet. Cleany's updates show here."
+    },
+    "promotion": {
+      "title": "Promotion",
+      "description": "Show your company and your services above the others in the Cleany app. Paid from your main wallet; it ends by itself.",
+      "loadFailed": "Couldn't load your promotion",
+      "cleanyTitle": "Cleany's own listing",
+      "cleanyText": "Cleany's team sets how Cleany shows in the app.",
+      "now": "How you show in the app now",
+      "onTop": "Shown on top",
+      "until": "On top until {date}",
+      "wallet": "Main wallet",
+      "addFunds": "Add funds",
+      "notLive": "Customers can't find you in the app yet. A promotion only shows what's live: get your services approved and your category wallets funded first.",
+      "levels": {
+        "standard": "Standard",
+        "featured": "Featured",
+        "premium": "Premium"
+      },
+      "about": {
+        "premium": "At the very top: above Featured and everyone else, in the companies list, search and each service.",
+        "featured": "Above the standard listings, in the companies list, search and each service."
+      },
+      "periods": {
+        "week": "1 week",
+        "month": "1 month"
+      },
+      "howItWorks": "The price is taken from your main wallet at once. It starts now, or right after your current one of the same level ends, and stops by itself. To cancel one, contact Cleany: one that hasn't started yet is refunded in full.",
+      "noMoney": "Only the owner or an Accounts login can buy a promotion.",
+      "confirm": {
+        "title": "{level} for {days} days?",
+        "text": "{price} is taken from your main wallet now ({wallet} left). Your company and services show on top for {days} days.",
+        "low": "Your main wallet holds {wallet}: this promotion costs {price}. Add funds first.",
+        "button": "Pay {price}"
+      },
+      "bought": "{level} bought: on top until {date}",
+      "current": "Running and to come",
+      "past": "Past promotions",
+      "noneCurrent": "No promotion running.",
+      "nonePast": "None yet.",
+      "free": "Free",
+      "columns": {
+        "ref": "Ref",
+        "company": "Company",
+        "level": "Level",
+        "from": "From",
+        "to": "Until",
+        "price": "Price",
+        "status": "Status"
+      },
+      "statuses": {
+        "running": "Running",
+        "upcoming": "To come",
+        "ended": "Ended",
+        "cancelled": "Cancelled"
+      }
     }
   },
   "servicePrice": {
@@ -2792,9 +2859,9 @@
         "confirmationNote": "The app shows it once a booking is sent, e.g. \"The company confirms within 2 hours.\" Empty: none."
       },
       "round": {
+        "1": "Whole hours",
         "0_25": "Quarter hours",
-        "0_5": "Half hours",
-        "1": "Whole hours"
+        "0_5": "Half hours"
       },
       "teams": "Team size",
       "teamsHint": "The team for a visit's worker-hours, unless the customer picks one. Each row covers up to its worker-hours; the last covers everything above.",
@@ -3281,7 +3348,9 @@
       "reviewRenewal": "Review",
       "addNumber": "Add number",
       "changeNumber": "Change number",
-      "documentNumber": "Licence number (optional)"
+      "documentNumber": "Licence number (optional)",
+      "termsAccepted": "Partner terms accepted",
+      "termsVersion": "Version {version}"
     },
     "agreement": {
       "none": "No agreement yet",
@@ -3804,6 +3873,37 @@
       "newNumber": "Licence number",
       "newNumberHint": "As the renewed licence shows it: correct it if the company's is wrong.",
       "numberInvalid": "Up to 40 letters, digits, spaces and - / ."
+    },
+    "promotions": {
+      "title": "Promotions",
+      "description": "Companies pay to show above the others in the app (their company and services): Featured or Premium, a week or a month, from their main wallet. It ends by itself.",
+      "loadFailed": "Couldn't load the promotions",
+      "prices": "Prices (QAR)",
+      "pricesText": "What a company pays. The next purchases pay the new prices; the ones bought keep theirs. 0 makes it free.",
+      "savePrices": "Save prices",
+      "pricesSaved": "Prices saved",
+      "totals": "{running} running · {upcoming} to come · {paid} paid in the last 30 days",
+      "tabs": {
+        "running": "Running now",
+        "upcoming": "To come",
+        "past": "Past",
+        "all": "All"
+      },
+      "none": "No promotions here.",
+      "cancel": "Cancel",
+      "cancelTitle": "Cancel {ref}?",
+      "cancelRefund": "It hasn't started: {amount} goes back to the company's main wallet.",
+      "cancelNoRefund": "It stops at once. Nothing is given back automatically (add a wallet adjustment if you decide to).",
+      "cancelled": "Promotion cancelled",
+      "cancelledRefund": "Promotion cancelled: {amount} back to the wallet",
+      "companyTitle": "Promotion",
+      "companyText": "Shows in the app as {now} now (the listing set above: {set}). Main wallet: {wallet}.",
+      "level": "Level",
+      "days": "Days",
+      "note": "Note",
+      "notePlaceholder": "Why (only Cleany's team sees it)",
+      "give": "Give free",
+      "given": "{level} given: on top until {date}"
     }
   },
   "partnerKit": {
@@ -3901,7 +4001,9 @@
     "accountName": "Account name",
     "iban": "IBAN",
     "swift": "SWIFT code",
-    "signature": "Signature"
+    "signature": "Signature",
+    "doc_cr": "CR certificate",
+    "doc_trade": "Trade licence"
   },
   "partnerEvents": {
     "kinds": {
@@ -4072,7 +4174,9 @@
     },
     "errors": {
       "name": "Enter the name.",
-      "shift": "Choose the shift's days, and a start before its end."
+      "shift": "Choose the shift's days, and a start before its end.",
+      "photo": "Add the team member's photo.",
+      "qatarSince": "Enter a year between 1950 and {year}."
     },
     "loadFailed": "The team didn't load",
     "empty": "No team members yet",
@@ -4172,7 +4276,26 @@
         "expiring": "Licence expires soon",
         "valid": "Licence valid"
       }
-    }
+    },
+    "qatarSince": "In Qatar since",
+    "qatarSinceHint": "The year they came to live in Qatar.",
+    "lastJob": "Last job",
+    "lastJobHint": "Their job before joining you, if any (e.g. Housekeeper, Hilton Doha).",
+    "photoBox": {
+      "title": "Photo",
+      "required": "Required. Customers see it on their booking while this member is on it.",
+      "chosen": "It's added when you save.",
+      "hint": "Customers see it on their booking while this member is on it; a driver's, on the shop's orders too.",
+      "missing": "No photo yet. Add one: customers see it on their booking while this member is on it.",
+      "add": "Add photo",
+      "change": "Change photo",
+      "remove": "Remove photo",
+      "saved": "Photo saved",
+      "removed": "Photo removed",
+      "removeTitle": "Remove the photo?",
+      "removeText": "Customers won't see {name}'s photo any more."
+    },
+    "yearsInQatar": "{count, plural, =0 {this year} one {# year} other {# years}} in Qatar"
   },
   "workHours": {
     "title": "Working hours",
@@ -4685,7 +4808,8 @@
       "order_payment": "Order payment",
       "payout": "Payout",
       "refund": "Refund",
-      "adjustment": "Adjustment by Cleany"
+      "adjustment": "Adjustment by Cleany",
+      "promotion": "Promotion"
     },
     "statuses": {
       "successful": "Successful",

@@ -10,6 +10,7 @@ import { authenticate } from "@/middleware/auth.middleware";
 import { parseQuery, publicRoute, type PublicContext } from "@/middleware/route";
 import { catalogCategories } from "@/modules/catalog/catalog";
 import { companyCards } from "@/modules/companies/companies";
+import { listingRank } from "@cleany/rules/listing";
 import { leadsOnly, PRODUCT_SELECT, presentProducts, type ProductRow } from "@/modules/shop/shop";
 import { pageOf, paged } from "@/utils/paging";
 
@@ -94,7 +95,8 @@ async function findCompanies(q: string, locale: Locale, sort: string) {
   const list = mine.filter((c) => hit(c.id));
   if (sort === "name") return list.sort((a, b) => a.name.localeCompare(b.name, locale));
   if (sort === "price_asc") return list.sort((a, b) => lowest(a) - lowest(b));
-  return list.sort((a, b) => score(a.name, q) - score(b.name, q));
+  // The best matches, premium and featured companies first (set by Cleany's team, or a promotion running now)
+  return list.sort((a, b) => listingRank(a.listing) - listingRank(b.listing) || score(a.name, q) - score(b.name, q));
 }
 
 async function findProducts(q: string, locale: Locale, sort: string) {
@@ -375,6 +377,7 @@ export const nearbyRoute = publicRoute(
     let list = (await companyCards(locale)).filter((c) => c.areas.some((a) => a.key === named.key) && (!p.category || c.categories.some((k) => k.key === p.category)));
     if (p.sort === "name") list = [...list].sort((a, b) => a.name.localeCompare(b.name, locale));
     if (p.sort === "price") list = [...list].sort((a, b) => lowest(a) - lowest(b));
+    else if (p.sort !== "name") list = [...list].sort((a, b) => listingRank(a.listing) - listingRank(b.listing));
     const page = pageOf(list, p.page, p.pageSize);
     return ok({ area: { key: named.key, name: pick(locale, named.name_en, named.name_ar) }, ...paged(page.items, page.total, page.page, page.pageSize) });
   },

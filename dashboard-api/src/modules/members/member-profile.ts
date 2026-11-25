@@ -39,7 +39,7 @@ export const profile = route<{ id: string }>(
       // The latest Terms / Privacy and whether the member accepted them
       queryRows<{ kind: string; version: number; accepted: number | null; accepted_at: Date | null }>(
         `SELECT d.kind, d.version, a.version AS accepted, a.accepted_at
-         FROM (SELECT DISTINCT ON (kind) kind, version FROM legal_documents ORDER BY kind, version DESC) d
+         FROM (SELECT DISTINCT ON (kind) kind, version FROM legal_documents WHERE kind IN ('terms', 'privacy') ORDER BY kind, version DESC) d
          LEFT JOIN LATERAL (SELECT version, accepted_at FROM legal_acceptances x WHERE x.member_id = $1 AND x.kind = d.kind ORDER BY version DESC LIMIT 1) a ON true`,
         [id],
       ),

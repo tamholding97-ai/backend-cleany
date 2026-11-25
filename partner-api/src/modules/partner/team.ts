@@ -20,8 +20,11 @@ import {
   memberUpdateBody,
   removeDriverPhoto,
   removeMember,
+  removeMemberPhoto,
+  photoMember,
   scheduleQuery,
   setDriverPhoto,
+  setMemberPhoto,
   staffPhotoFile,
   teamSchedule,
   updateMember,
@@ -45,12 +48,66 @@ import { formFile, readForm } from "./files";
 // GET /api/v1/team?q&page&pageSize -> { members, total, page, pageSize, pages, services, days, uncovered } (no pageSize: the whole team)
 export const listRoute = route(async ({ req, user }) => ok(await listTeam(db, user.companyId, parseQuery(req, teamListQuery))), { empty: { members: [], services: [], days: [] } });
 
-// POST /api/v1/team { name, nameAr?, phone?, jobTitle?, skills?, shift: { days, from, to }, daysOff?, status?, notes? } -> 201 the member
+/** A photo as sent (a JPG, PNG or WebP up to 10 MB): turned the right way up, cropped square (512 × 512 WebP), kept privately */
+async function keepPhoto(file: File, by: string) {
+  const picture = await squarePicture(Buffer.from(await file.arrayBuffer()));
+  const id = randomUUID();
+  const key = `${datedKey("staff", id)}.webp`;
+  await putPrivate(key, picture.body);
+  return { id, key, size: picture.body.length, width: picture.width, height: picture.height, name: file.name || "photo", by };
+}
+
+// POST /api/v1/team (multipart/form-data: `data`, the member as JSON { name, nameAr?, phone?, jobTitle?, skills?, shift: { days,
+// from, to }, daysOff?, status?, notes?, qatarSince?, lastJob? }, and `photo`, required from 25 November 2026) -> 201 the
+// member · MEMBER_PHOTO_REQUIRED (no photo, or a JSON body) · FILE_TOO_LARGE · FILE_NOT_IMAGE · VALIDATION_ERROR
 export const createRoute = route(async ({ req, user }) => {
-  const body = await parseBody(req, memberCreateBody);
-  const member = await createMember(db, user.companyId, body);
-  await logged(req, user, { action: "staff.create", entityType: "staff", entityId: member.id, after: await snap("staff", member.id) });
+  if (!(req.headers.get("content-type") ?? "").startsWith("multipart/form-data")) throw new AppError("MEMBER_PHOTO_REQUIRED", "Add the team member's photo");
+  const form = await readForm(req);
+  const photo = form.get("photo");
+  if (!(photo instanceof File) || photo.size === 0) throw new AppError("MEMBER_PHOTO_REQUIRED", "Add the team member's photo");
+  let json: unknown;
+  try {
+    json = JSON.parse(String(form.get("data") ?? ""));
+  } catch {
+    throw new AppError("VALIDATION_ERROR", "data: the member as JSON");
+  }
+  const parsed = memberCreateBody.safeParse(json);
+  if (!parsed.success) throw new AppError("VALIDATION_ERROR", parsed.error.issues.map((i) => `${i.path.join(".") || "data"}: ${i.message}`).join("; "));
+  const kept = await keepPhoto(formFile(form, "photo"), user.id);
+  const member = await withTransaction(async (q) => {
+    const m = await createMember(q, user.companyId, parsed.data);
+    return setMemberPhoto(q, user.companyId, m.id, kept, null);
+  });
+  await logged(req, user, { action: "staff.create", entityType: "staff", entityId: member.id, after: await snap("staff", member.id), facts: { photo: photo.name } });
   return created(member);
+});
+
+// POST /api/v1/team/:id/photo (multipart/form-data, `photo`) -> the member: any member's photo (a new one replaces it; a
+// driver's is the same one) · FILE_REQUIRED · FILE_TOO_LARGE · FILE_NOT_IMAGE · STAFF_NOT_FOUND · a branch manager: its
+// own drivers' only (BRANCH_NOT_YOURS)
+export const memberPhotoRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const scope = user.branchIds.length ? user.branchIds : null;
+  const file = formFile(await readForm(req), "photo");
+  await photoMember(db, user.companyId, params.id, scope);
+  const kept = await keepPhoto(file, user.id);
+  const member = await withTransaction((q) => setMemberPhoto(q, user.companyId, params.id, kept, scope));
+  await logged(req, user, { action: "staff.photo", entityType: "staff", entityId: params.id, subject: await snap("staff", params.id), facts: { file: file.name } });
+  return ok(member);
+});
+
+// DELETE /api/v1/team/:id/photo -> the member (no photo) · PICTURE_NOT_FOUND · STAFF_NOT_FOUND · BRANCH_NOT_YOURS
+export const removeMemberPhotoRoute = route<{ id: string }>(async ({ req, params, user }) => {
+  const member = await withTransaction((q) => removeMemberPhoto(q, user.companyId, params.id, user.branchIds.length ? user.branchIds : null));
+  await logged(req, user, { action: "staff.photo_remove", entityType: "staff", entityId: params.id, subject: await snap("staff", params.id) });
+  return ok(member);
+});
+
+// GET /api/v1/team/:id/photo (?v= from the member's photo.url) -> the photo (image/webp), for the company's logins · FILE_NOT_FOUND
+export const memberPhotoFileRoute = route<{ id: string }>(async ({ params, user }) => {
+  const file = await staffPhotoFile(db, params.id, user.companyId);
+  const body = file ? await getPrivate(file.storage_key) : null;
+  if (!file || !body) throw new AppError("FILE_NOT_FOUND", "There's no photo");
+  return fileResponse(file, body);
 });
 
 // PATCH /api/v1/team/:id { any of the fields } -> the member

@@ -22,7 +22,8 @@ import { useLegal, usePublishLegal } from "../hooks/use-system";
 /**
  * Content -> Legal pages: the Terms of use and the Privacy policy the app shows. Saving publishes a new
  * version (every version is kept); with "members accept again" on, app users who accepted an older one
- * are asked to accept the new one in the app.
+ * are asked to accept the new one in the app. Partner terms: what a company accepts before sending its application on
+ * the website (never shown in the app); a new version applies to the applications sent after it, nobody accepts again.
  */
 export function LegalView() {
   const t = useTranslations("legal");
@@ -36,7 +37,7 @@ export function LegalView() {
       <PageHeader title={t("title")} description={t("description")} />
       <Panel>
         <div className="border-line border-b px-5 py-3">
-          <StatusTabs label={t("title")} value={kind} onChange={setKind} options={["terms", "privacy"].map((k) => ({ value: k, label: t(`kinds.${k}`) }))} />
+          <StatusTabs label={t("title")} value={kind} onChange={setKind} options={["terms", "privacy", "partner_terms"].map((k) => ({ value: k, label: t(`kinds.${k}`) }))} />
         </div>
         {isPending ? (
           <div className="grid h-48 place-items-center">
@@ -59,11 +60,13 @@ function Editor({ doc }) {
   const publish = usePublishLegal();
   const [confirm, confirmDialog] = useConfirm();
   const current = doc?.current;
-  const empty = { titleEn: "", titleAr: "", bodyEn: "", bodyAr: "", requiresAcceptance: true, changesEn: "", changesAr: "" };
+  // Partner terms: applicants accept the version in force when they send; nobody is asked again
+  const partner = doc?.kind === "partner_terms";
+  const empty = { titleEn: "", titleAr: "", bodyEn: "", bodyAr: "", requiresAcceptance: !partner, changesEn: "", changesAr: "" };
   const [v, setV] = useState(empty);
   useEffect(() => {
     // What changed is written for each new version
-    setV(current ? { titleEn: current.titleEn, titleAr: current.titleAr, bodyEn: current.bodyEn, bodyAr: current.bodyAr, requiresAcceptance: true, changesEn: "", changesAr: "" } : empty);
+    setV(current ? { titleEn: current.titleEn, titleAr: current.titleAr, bodyEn: current.bodyEn, bodyAr: current.bodyAr, requiresAcceptance: !partner, changesEn: "", changesAr: "" } : empty);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset when another version is published
   }, [current?.version]);
   const set = (key) => (e) => setV((x) => ({ ...x, [key]: e.target.value }));
@@ -75,7 +78,7 @@ function Editor({ doc }) {
   const submit = async () => {
     const ok = await confirm({
       title: t("confirm.title", { version: next }),
-      description: v.requiresAcceptance ? t("confirm.acceptAgain") : t("confirm.noAccept"),
+      description: partner ? t("confirm.partner") : v.requiresAcceptance ? t("confirm.acceptAgain") : t("confirm.noAccept"),
       confirmLabel: t("publish", { version: next }),
     });
     if (!ok) return;
@@ -88,9 +91,10 @@ function Editor({ doc }) {
         <p className="text-muted flex flex-wrap items-center gap-2 text-[13px]">
           <Badge tone="brand">{t("version", { version: current.version })}</Badge>
           {t("publishedBy", { name: current.publishedBy ?? "—", when: format.dateTime(new Date(current.publishedAt), { dateStyle: "medium" }) })}
-          <span>· {t("accepted", { count: current.accepted })}</span>
+          <span>· {t(partner ? "acceptedCompanies" : "accepted", { count: current.accepted })}</span>
         </p>
       )}
+      {partner && <p className="text-muted text-[13px]">{t("partnerHint")}</p>}
       <div className="grid gap-4 lg:grid-cols-2">
         <Field label={t("titleEn")} htmlFor="lg-title-en">
           <Input id="lg-title-en" dir="ltr" maxLength={120} value={v.titleEn} onChange={set("titleEn")} />
@@ -115,7 +119,7 @@ function Editor({ doc }) {
           </Field>
         </div>
       )}
-      <label className="flex items-start gap-2.5 text-sm">
+      <label className={cn("flex items-start gap-2.5 text-sm", partner && "hidden")}>
         <input type="checkbox" className="mt-0.5 size-4 accent-[var(--color-brand)]" checked={v.requiresAcceptance} onChange={(e) => setV((x) => ({ ...x, requiresAcceptance: e.target.checked }))} />
         <span>
           {t("requiresAcceptance")}
@@ -142,7 +146,7 @@ function Editor({ doc }) {
                   <Th>{t("columns.published")}</Th>
                   <Th>{t("columns.by")}</Th>
                   <Th>{t("columns.accepted")}</Th>
-                  <Th>{t("columns.acceptAgain")}</Th>
+                  {!partner && <Th>{t("columns.acceptAgain")}</Th>}
                 </tr>
               </thead>
               <tbody>
@@ -152,7 +156,7 @@ function Editor({ doc }) {
                     <Td className="text-[13px]">{format.dateTime(new Date(x.publishedAt), { dateStyle: "medium", timeStyle: "short" })}</Td>
                     <Td className="text-[13px]">{x.publishedBy ?? "—"}</Td>
                     <Td className="text-[13px] tabular-nums">{format.number(x.accepted)}</Td>
-                    <Td className="text-[13px]">{x.requiresAcceptance ? t("yes") : t("no")}</Td>
+                    {!partner && <Td className="text-[13px]">{x.requiresAcceptance ? t("yes") : t("no")}</Td>}
                   </tr>
                 ))}
               </tbody>

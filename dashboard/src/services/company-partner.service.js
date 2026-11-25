@@ -10,6 +10,10 @@ const form = (fields) => {
 // its application and documents, the agreement it signs online, its public profile, its colleagues' logins, bank
 // transfers into its wallet, its timeline and its bell.
 export const companyPartnerService = {
+  // Paid promotion (25 November 2026): -> { listing, cleanyListing, prices, periods, wallet, canBuy, live, current, past }
+  promotion: () => companyFetch("/api/v1/promotion"),
+  // { level: featured | premium, period: week | month } -> the promotion (paid from the main wallet)
+  buyPromotion: (body) => companyFetch("/api/v1/promotion", { method: "POST", body }),
   // -> { categories, areas, companyTypes, cities, employees, days, emergency, documents, upload, team }
   options: () => companyFetch("/api/v1/application/options"),
   // -> { status, stage, info, application, documents, gaps… } (as it was sent: it was filled in on the website)

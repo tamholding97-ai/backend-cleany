@@ -99,6 +99,9 @@ async function latestMailTo(email, pattern, since = 0, tries = 50) {
 }
 const codeIn = (mail) => mail.text.match(/\b\d{6}\b/)[0];
 
+/** The application form's options (the Partner terms' version to accept among them) */
+const options = async () => data(await call("GET", "/api/v1/apply/options"));
+
 /** An applicant (no login): the code emailed to `email` (POST /apply/start), then POST /apply/verify */
 async function applyAs(email, lang = "en") {
   const since = mails.length;
@@ -117,6 +120,9 @@ async function upload(method, path, { token, fields = {}, files = {}, lang = "en
   const text = await res.text();
   return { status: res.status, body: text ? JSON.parse(text) : null };
 }
+
+/** Adds a team member (POST /team: multipart, the member as JSON in `data` and its photo, required) */
+const addMember = (token, member) => upload("POST", "/api/v1/team", { token, fields: { data: JSON.stringify(member) }, files: { photo: { body: png(400, 300), type: "image/png", name: "member.png" } } });
 
 /** A real PNG (a diagonal line), for logos, photos and signatures */
 function png(width, height) {
@@ -480,8 +486,13 @@ describe("the partner program, from the website's application to an active partn
     assert.ok(o.categories.some((c) => c.key === "residential_cleaning" && c.nameAr));
     assert.ok(o.areas.some((a) => a.key === "lusail"));
     assert.deepEqual(o.documents.map((d) => d.kind), ["cr", "trade", "profile", "license", "other"], "the trade licence too (Mart step 6)");
-    assert.equal(o.documents.some((d) => d.required), false, "every document is optional");
+    assert.deepEqual(o.documents.filter((d) => d.required).map((d) => d.kind), ["cr", "trade"], "the CR certificate and the trade licence are required");
     assert.equal(o.upload.maxMb, 10);
+    // The Partner terms to accept, and their text for the website's page
+    assert.equal(o.terms.version >= 1, true);
+    const terms = data(await call("GET", "/api/v1/apply/terms"));
+    assert.deepEqual([terms.version, terms.titleEn, typeof terms.bodyAr], [o.terms.version, o.terms.titleEn, "string"]);
+    assert.match(terms.bodyEn, /trade licence/);
   });
 
   test("a new application: everything still to fill in", async () => {
@@ -491,6 +502,7 @@ describe("the partner program, from the website's application to an active partn
     assert.equal(a.canSubmit, true);
     assert.ok(a.gaps.includes("legalName"));
     assert.equal(a.gaps.includes("crNumber"), false, "the CR number is optional");
+    assert.ok(["contactQid", "doc_cr", "doc_trade"].every((g) => a.gaps.includes(g)), "the QID, the CR certificate and the trade licence are required");
     assert.equal(a.application.contactEmail, email, "the confirmed email is the contact email");
   });
 
@@ -522,16 +534,16 @@ describe("the partner program, from the website's application to an active partn
     );
     assert.equal(a.application.contactPhone, "+97455001122");
     assert.equal(a.application.contactQid, "2876340");
-    assert.deepEqual(a.gaps, ["hours", "contactQid"], "the closing time is missing, and a QID has 11 digits");
+    assert.deepEqual(a.gaps, ["hours", "contactQid", "doc_cr", "doc_trade"], "the closing time is missing, a QID has 11 digits, the two documents to come");
     const b = data(await call("PUT", "/api/v1/apply/application", { token: applicant, body: { hours: { to: "20:00" }, contactQid: "28763400123" } }));
     assert.deepEqual(b.application.hours, { days: "sat_thu", from: "08:00", to: "20:00" }, "hours are filled in bit by bit");
-    assert.deepEqual(b.gaps, [], "complete without a CR number or any document");
+    assert.deepEqual(b.gaps, ["doc_cr", "doc_trade"], "the form is complete without a CR number; the two documents are still to upload");
     const c = data(await call("PUT", "/api/v1/apply/application", { token: applicant, body: { crNumber: "CR-1" } }));
-    assert.deepEqual(c.gaps, ["crNumber"], "a CR number, when given, is checked");
-    assert.deepEqual(data(await call("PUT", "/api/v1/apply/application", { token: applicant, body: { crNumber: cr } })).gaps, []);
+    assert.deepEqual(c.gaps, ["crNumber", "doc_cr", "doc_trade"], "a CR number, when given, is checked");
+    assert.deepEqual(data(await call("PUT", "/api/v1/apply/application", { token: applicant, body: { crNumber: cr } })).gaps, ["doc_cr", "doc_trade"]);
   });
 
-  test("documents (optional): read by their content, the CR certificate one at a time", async () => {
+  test("documents: the CR certificate and the trade licence required, read by their content, one CR certificate at a time", async () => {
     const txt = { body: Buffer.from("not a document at all, just some text"), type: "application/pdf", name: "fake.pdf" };
     expectError(await upload("POST", "/api/v1/apply/documents", { token: applicant, fields: { kind: "cr" }, files: { file: txt } }), 400, "FILE_NOT_ALLOWED");
     expectError(await upload("POST", "/api/v1/apply/documents", { token: applicant, fields: { kind: "passport" }, files: { file: { body: PDF, type: "application/pdf", name: "x.pdf" } } }), 400, "VALIDATION_ERROR");
@@ -543,17 +555,23 @@ describe("the partner program, from the website's application to an active partn
     const a = await app();
     assert.deepEqual(a.documents.map((d) => [d.kind, d.name]), [["cr", "CR 2026.pdf"], ["license", "licence.png"]], "a new CR certificate replaces the old one");
     assert.ok(licence.id);
-    assert.deepEqual(a.gaps, []);
+    assert.deepEqual(a.gaps, ["doc_trade"], "the trade licence is still missing");
+    expectError(await call("POST", "/api/v1/apply/submit", { token: applicant, body: { consent: true, termsVersion: (await options()).terms.version } }), 400, "APPLICATION_INCOMPLETE");
+    data(await upload("POST", "/api/v1/apply/documents", { token: applicant, fields: { kind: "trade", expiresOn: "2030-01-31" }, files: { file: { body: PDF, type: "application/pdf", name: "Trade licence.pdf" } } }), 201);
+    assert.deepEqual((await app()).gaps, []);
   });
 
-  test("sending it: consent, then locked while Cleany reviews it; the email links to the website", async () => {
+  test("sending it: consent to the Partner terms in force, then locked while Cleany reviews it; the email links to the website", async () => {
     const since = mails.length;
+    const { version } = (await options()).terms;
     expectError(await call("POST", "/api/v1/apply/submit", { token: applicant, body: {} }), 400, "CONSENT_REQUIRED");
-    const a = data(await call("POST", "/api/v1/apply/submit", { token: applicant, body: { consent: true } }));
+    expectError(await call("POST", "/api/v1/apply/submit", { token: applicant, body: { consent: true } }), 400, "TERMS_OUTDATED");
+    expectError(await call("POST", "/api/v1/apply/submit", { token: applicant, body: { consent: true, termsVersion: version + 1 } }), 400, "TERMS_OUTDATED");
+    const a = data(await call("POST", "/api/v1/apply/submit", { token: applicant, body: { consent: true, termsVersion: version } }));
     assert.equal(a.status, "submitted");
     assert.equal(a.editable, false);
     assert.ok(a.submittedAt);
-    expectError(await call("POST", "/api/v1/apply/submit", { token: applicant, body: { consent: true } }), 400, "WRONG_STEP");
+    expectError(await call("POST", "/api/v1/apply/submit", { token: applicant, body: { consent: true, termsVersion: version } }), 400, "WRONG_STEP");
     expectError(await call("PUT", "/api/v1/apply/application", { token: applicant, body: { nameEn: "Changed" } }), 400, "APPLICATION_LOCKED");
     expectError(await upload("POST", "/api/v1/apply/documents", { token: applicant, fields: { kind: "other" }, files: { file: { body: PDF, type: "application/pdf", name: "late.pdf" } } }), 400, "APPLICATION_LOCKED");
     const mail = await latestMailTo(email, /Application received/, since);
@@ -567,6 +585,7 @@ describe("the partner program, from the website's application to an active partn
     const row = list.applications.find((x) => x.contactEmail === email);
     assert.ok(row && row.waitingFor === "cleany");
     companyId = row.id;
+    assert.equal((await asTeam("GET", `/api/v1/companies/${companyId}`)).company.termsVersion, (await options()).terms.version, "the Partner terms' version accepted");
     await asTeam("POST", `/api/v1/companies/${companyId}/review`);
     await asTeam("POST", `/api/v1/companies/${companyId}/notes`, { text: "Checked the CR online (e2e)." });
     const since = mails.length;
@@ -910,6 +929,7 @@ describe("declined: its logins stop, and it applies again on the website", () =>
           city: "doha",
           contactName: "Omar Test",
           contactPhone: "+974 5500 3344",
+          contactQid: "28763400456",
           categories: ["plumbing"],
           areas: ["al_waab"],
           employees: "1_10",
@@ -918,7 +938,10 @@ describe("declined: its logins stop, and it applies again on the website", () =>
         },
       }),
     );
-    const sent = data(await call("POST", "/api/v1/apply/submit", { token: applicant, body: { consent: true } }));
+    for (const kind of ["cr", "trade"]) {
+      data(await upload("POST", "/api/v1/apply/documents", { token: applicant, fields: { kind, expiresOn: "2030-01-31" }, files: { file: { body: PDF, type: "application/pdf", name: `${kind}.pdf` } } }), 201);
+    }
+    const sent = data(await call("POST", "/api/v1/apply/submit", { token: applicant, body: { consent: true, termsVersion: (await options()).terms.version } }));
     companyId = (await team("GET", `/api/v1/applications?tab=waiting&q=${encodeURIComponent(sent.ref)}`, { token: admin })).body.data.applications[0].id;
     let since = mails.length;
     await team("POST", `/api/v1/companies/${companyId}/approve`, { token: admin, body: {} });
@@ -939,7 +962,7 @@ describe("declined: its logins stop, and it applies again on the website", () =>
     assert.equal(again.application.status, "declined");
     assert.equal(again.application.declined.message, "Not in our areas yet.");
     assert.equal(again.application.editable, true);
-    const resent = data(await call("POST", "/api/v1/apply/submit", { token: again.token, body: { consent: true } }));
+    const resent = data(await call("POST", "/api/v1/apply/submit", { token: again.token, body: { consent: true, termsVersion: (await options()).terms.version } }));
     assert.equal(resent.status, "submitted");
     const events = (await team("GET", `/api/v1/companies/${companyId}/timeline`, { token: admin })).body.data.events;
     assert.equal(events[0].kind, "reapplied");
@@ -1095,9 +1118,24 @@ describe("the company's team and schedule", () => {
 
   test("a manager adds a member, changes them, and can't train them for another category", async () => {
     const token = manager ?? sidra;
-    const m = data(await call("POST", "/api/v1/team", { token, body: { name: "Lina Test", nameAr: "لينا", skills: ["res_regular"], shift: { days: ["fri"], from: "13:00", to: "20:00" } } }), 201);
+    const lina = { name: "Lina Test", nameAr: "لينا", skills: ["res_regular"], shift: { days: ["fri"], from: "13:00", to: "20:00" }, qatarSince: 2019, lastJob: "Housekeeper, Hilton Doha" };
+    // A new member comes with their photo (25 November 2026)
+    expectError(await call("POST", "/api/v1/team", { token, body: lina }), 400, "MEMBER_PHOTO_REQUIRED");
+    expectError(await upload("POST", "/api/v1/team", { token, fields: { data: JSON.stringify(lina) } }), 400, "MEMBER_PHOTO_REQUIRED");
+    expectError(await addMember(token, { ...lina, qatarSince: new Date().getFullYear() + 1 }), 400, "VALIDATION_ERROR");
+    const m = data(await addMember(token, lina), 201);
     id = m.id;
-    expectError(await call("POST", "/api/v1/team", { token, body: { name: "X", skills: ["plumb_leak"], shift: { days: ["sun"], from: "08:00", to: "12:00" } } }), 400, "SKILL_NOT_OFFERED");
+    assert.deepEqual([m.qatarSince, m.lastJob, typeof m.photo?.url], [2019, "Housekeeper, Hilton Doha", "string"]);
+    const shown = await fetch(`${API_URL}${m.photo.url}`, { headers: { Authorization: `Bearer ${token}` } });
+    assert.deepEqual([shown.status, shown.headers.get("content-type")], [200, "image/webp"], "square WebP, private");
+    // Changed or removed later, at once
+    const again = data(await upload("POST", `/api/v1/team/${id}/photo`, { token, files: { photo: { body: png(300, 300), type: "image/png", name: "new.png" } } }));
+    assert.notEqual(again.photo.url, m.photo.url, "a new photo, a new address");
+    assert.equal(data(await call("DELETE", `/api/v1/team/${id}/photo`, { token })).photo, null);
+    expectError(await call("DELETE", `/api/v1/team/${id}/photo`, { token }), 400, "PICTURE_NOT_FOUND");
+    data(await upload("POST", `/api/v1/team/${id}/photo`, { token, files: { photo: { body: png(300, 300), type: "image/png", name: "back.png" } } }));
+    assert.deepEqual(data(await call("PATCH", `/api/v1/team/${id}`, { token, body: { qatarSince: null, lastJob: "" } })).qatarSince, null);
+    expectError(await addMember(token, { name: "X", skills: ["plumb_leak"], shift: { days: ["sun"], from: "08:00", to: "12:00" } }), 400, "SKILL_NOT_OFFERED");
     const changed = data(await call("PATCH", `/api/v1/team/${id}`, { token, body: { skills: ["res_regular", "deep_home"] } }));
     assert.deepEqual(changed.skills, ["res_regular", "deep_home"]);
   });
@@ -1468,7 +1506,7 @@ describe("[m5] Cleany Mart: who does what (roles, by branch), the Team app's inv
   });
 
   test("a member's invitation to the Team app: a link to share, their own password, once; a newer one ends the last", async () => {
-    member = data(await call("POST", "/api/v1/team", { token: owner, body: { name: "E2E Driver", nameAr: "سائق", phone: "+974 5512 9999", shift: { days: ["sun"], from: "08:00", to: "16:00" } } }), 201);
+    member = data(await addMember(owner, { name: "E2E Driver", nameAr: "سائق", phone: "+974 5512 9999", shift: { days: ["sun"], from: "08:00", to: "16:00" } }), 201);
     assert.deepEqual([member.invite, member.driver.isDriver], [null, false]);
     expectError(await call("POST", `/api/v1/team/${member.id}/invite`, { token: bm.token }), 400, "NOT_ALLOWED");
     const first = data(await call("POST", `/api/v1/team/${member.id}/invite`, { token: owner }));
@@ -2026,7 +2064,7 @@ describe("[d74] the change log: who changed what, each field before and after, n
   });
 
   test("the team and the Team app: a sign-in turned on says a new password was set, never the password; an invitation, never its code", async () => {
-    member = data(await call("POST", "/api/v1/team", { token: owner, body: { name: person, skills: ["res_regular"], shift: { days: ["sun"], from: "08:00", to: "16:00" } } }), 201);
+    member = data(await addMember(owner, { name: person, skills: ["res_regular"], shift: { days: ["sun"], from: "08:00", to: "16:00" } }), 201);
     const password = `Log-${stamp}-pass77`;
     data(await call("POST", `/api/v1/team/${member.id}/login`, { token: owner, body: { password } }));
     const invite = data(await call("POST", `/api/v1/team/${member.id}/invite`, { token: owner }));
@@ -2377,3 +2415,55 @@ function xlsx(rows) {
     "xl/worksheets/sheet1.xml": sheet,
   });
 }
+
+describe("paid promotion (25 November 2026): a company buys Featured from its main wallet", () => {
+  const SIDRA = "5a1d0000-0000-4000-8000-000000000001";
+  let owner;
+  let manager;
+  let admin;
+  before(async () => {
+    owner = await signIn("ops@sidra.qa");
+    manager = await signIn("desk@sidra.qa");
+    if (ADMIN.password) admin = (await team("POST", "/api/v1/auth/login", { body: ADMIN })).body.data?.accessToken ?? null;
+  });
+
+  test("seen with the wallet, bought with its money: too little refused; paid, it runs now and ends by itself", async (t) => {
+    if (!admin) return t.skip("needs the team, to put the wallet back as it was");
+    const page = data(await call("GET", "/api/v1/promotion", { token: owner }));
+    assert.deepEqual([page.canBuy, page.periods], [true, { week: 7, month: 30 }]);
+    assert.ok(page.prices.featured.week >= 0 && page.prices.premium.month >= page.prices.premium.week);
+    assert.equal(data(await call("GET", "/api/v1/promotion", { token: manager })).wallet, page.wallet, "a manager sees it");
+    expectError(await call("POST", "/api/v1/promotion", { token: manager, body: { level: "featured", period: "week" } }), 400, "NOT_ALLOWED");
+    expectError(await call("POST", "/api/v1/promotion", { token: owner, body: { level: "gold", period: "week" } }), 400, "VALIDATION_ERROR");
+    // Just enough for a Featured week: a credit from Cleany's team first (taken back at the end)
+    const price = page.prices.featured.week;
+    const topUp = Math.max(0, price - page.wallet) + 1;
+    const credit = (await team("POST", `/api/v1/companies/${SIDRA}/wallet/adjustments`, { token: admin, body: { amount: topUp, reason: "E2E promotion" } })).body.data;
+    const before = data(await call("GET", "/api/v1/promotion", { token: owner })).wallet;
+    if (before < page.prices.premium.month) {
+      expectError(await call("POST", "/api/v1/promotion", { token: owner, body: { level: "premium", period: "month" } }), 400, "WALLET_TOO_LOW");
+    }
+    const bought = data(await call("POST", "/api/v1/promotion", { token: owner, body: { level: "featured", period: "week" } }), 201);
+    assert.deepEqual([bought.level, bought.days, bought.price, bought.source, bought.status], ["featured", 7, price, price > 0 ? "purchase" : "cleany", "running"]);
+    assert.equal(Math.round((Date.parse(bought.endsAt) - Date.parse(bought.startsAt)) / 86_400_000), 7);
+    const after = data(await call("GET", "/api/v1/promotion", { token: owner }));
+    assert.equal(after.listing, "featured");
+    assert.equal(after.wallet, Math.round((before - price) * 100) / 100, "paid from the main wallet");
+    const history = data(await call("GET", "/api/v1/wallets/history?kind=promotion&pageSize=5", { token: owner }));
+    if (price > 0) assert.ok(history.items.some((r) => r.kind === "promotion" && r.amount === -price));
+    // Cleany's team stops it (running: nothing back) and puts the wallet back
+    const out = (await team("POST", `/api/v1/companies/${SIDRA}/promotions/${bought.id}/cancel`, { token: admin, body: { reason: "E2E" } })).body.data;
+    assert.deepEqual([out.promotion.status, out.refunded], ["cancelled", 0]);
+    // Paid `price`, credited `topUp`: the difference back
+    const back = Math.round((price - topUp) * 100) / 100;
+    if (back !== 0) await team("POST", `/api/v1/companies/${SIDRA}/wallet/adjustments`, { token: admin, body: { amount: back, reason: "E2E promotion back" } });
+    assert.ok(credit?.id);
+    assert.equal(data(await call("GET", "/api/v1/promotion", { token: owner })).wallet, page.wallet, "the wallet as it was");
+  });
+
+  test("Cleany's own company: its listing is Cleany's team's to set", async () => {
+    const cleany = await signIn("ops@cleany.qa");
+    assert.equal(data(await call("GET", "/api/v1/promotion", { token: cleany })).canBuy, false);
+    expectError(await call("POST", "/api/v1/promotion", { token: cleany, body: { level: "featured", period: "week" } }), 400, "CLEANY_LISTING");
+  });
+});

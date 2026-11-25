@@ -13,7 +13,7 @@ import { applyCodeEmail, hasLoginEmail } from "@/modules/auth/auth.emails";
 import * as repo from "@/modules/auth/auth.repository";
 import { applyResendBody, applyStartBody, applyVerifyBody } from "@/modules/auth/auth.validation";
 import { dashboardUrl, devExtra } from "@/modules/auth/auth.service";
-import { addDocument, applicationOptions, loadApplication, removeDocument, replyBody, replyToCleany, saveApplication, saveBody, submitApplication, submitBody } from "./application";
+import { addDocument, applicationOptions, loadApplication, partnerTerms, removeDocument, replyBody, replyToCleany, saveApplication, saveBody, submitApplication, submitBody } from "./application";
 import { loadCompany, wrongStep } from "./company";
 import { readForm } from "./files";
 import { emailWelcome, later, welcomeLink } from "./notify";
@@ -134,6 +134,14 @@ export const verifyRoute = publicRoute(async ({ req, ip, client }) => {
 // GET /api/v1/apply/options -> the categories and areas to pick from, the kit's lists, the documents and their limits
 export const optionsRoute = publicRoute(async () => ok(await applicationOptions()));
 
+// GET /api/v1/apply/terms -> { version, titleEn, titleAr, bodyEn, bodyAr, publishedAt } (no sign-in): the Partner terms in
+// force, for the website's page and the form · TERMS_NOT_FOUND before any is published
+export const termsRoute = publicRoute(async () => {
+  const terms = await partnerTerms();
+  if (!terms) throw new AppError("TERMS_NOT_FOUND", "There are no Partner terms yet");
+  return ok(terms);
+});
+
 // GET /api/v1/apply/application -> { ref, status, stage, info, editable, canSubmit, application, documents, gaps, request, declined, login }
 export const getRoute = applicantRoute(async ({ applicant }) => ok(await loadApplication(applicant.companyId)));
 
@@ -159,10 +167,11 @@ export const removeDocumentRoute = applicantRoute<{ id: string }>(async ({ param
   return ok({ id: params.id });
 });
 
-// POST /api/v1/apply/submit { consent: true } -> the application (sent: Cleany's partnerships team reviews it)
+// POST /api/v1/apply/submit { consent: true, termsVersion } -> the application (sent: Cleany's partnerships team reviews it)
+// · APPLICATION_INCOMPLETE (gaps: the QID, the CR certificate and the trade licence too) · TERMS_OUTDATED
 export const submitRoute = applicantRoute(async ({ req, applicant }) => {
-  await parseBody(req, submitBody, { consent: "CONSENT_REQUIRED" });
-  await submitApplication(applicant.companyId, applicant);
+  const body = await parseBody(req, submitBody, { consent: "CONSENT_REQUIRED" });
+  await submitApplication(applicant.companyId, applicant, body.termsVersion);
   return ok(await loadApplication(applicant.companyId));
 });
 

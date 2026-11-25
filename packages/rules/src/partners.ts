@@ -164,7 +164,7 @@ export interface ApplicationFields {
 }
 
 /**
- * What the application asks for, in the form's order. Optional: the CR number and the QID (checked when given),
+ * What the application asks for, in the form's order. Optional here: the CR number and the QID (checked when given; an applicant must give the QID: applicantGaps),
  * contactTitle, website, nameAr, servicesOther, and every document.
  */
 export const APPLICATION_REQUIRED = [
@@ -182,8 +182,8 @@ export const APPLICATION_REQUIRED = [
   "hours",
   "emergency",
 ] as const;
-/** A required field that is empty, or an optional one given in the wrong form (crNumber, contactQid) */
-export type ApplicationGap = (typeof APPLICATION_REQUIRED)[number] | "crNumber" | "contactQid";
+/** A required field that is empty, or an optional one given in the wrong form (crNumber, contactQid), or (an applicant) a required document */
+export type ApplicationGap = (typeof APPLICATION_REQUIRED)[number] | "crNumber" | "contactQid" | `doc_${string}`;
 
 /** A Qatari CR number: digits, with a branch after a slash (123456/1) */
 export const CR_NUMBER = /^[0-9]{3,12}(\/[0-9]{1,4})?$/;
@@ -207,6 +207,19 @@ export function applicationGaps(a: ApplicationFields): ApplicationGap[] {
   if (cr && !CR_NUMBER.test(cr)) gaps.push("crNumber");
   const qid = (a.contactQid ?? "").trim();
   if (qid && !QID.test(qid)) gaps.push("contactQid");
+  return gaps;
+}
+
+/**
+ * What an application from the website still needs before it's sent (or a reply to Cleany's request): the gaps above,
+ * plus the contact's QID and the documents the partner kit marks required (the CR certificate and the trade licence),
+ * as doc_cr / doc_trade. `documents`: the kinds uploaded. Cleany's team adding a company itself keeps applicationGaps.
+ */
+export function applicantGaps(a: ApplicationFields, documents: string[]): ApplicationGap[] {
+  const gaps = applicationGaps(a);
+  if (!(a.contactQid ?? "").trim()) gaps.push("contactQid");
+  const have = new Set(documents);
+  for (const d of PARTNER_KIT.doc_kinds) if (d.required && !have.has(d.k)) gaps.push(`doc_${d.k}`);
   return gaps;
 }
 

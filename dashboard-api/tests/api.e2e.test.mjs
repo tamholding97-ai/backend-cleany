@@ -174,6 +174,14 @@ describe("super admin", () => {
     assert.equal(data(await call("GET", `/api/v1/legal/terms/${next}`, { token })).version, next);
   });
 
+  test("the Partner terms: a version of their own, counted by the companies that accepted it", async () => {
+    const all = data(await call("GET", "/api/v1/legal", { token })).items;
+    assert.deepEqual(all.map((d) => d.kind), ["terms", "privacy", "partner_terms"]);
+    const partner = all.find((d) => d.kind === "partner_terms");
+    assert.ok(partner.current.version >= 1 && partner.current.bodyAr && typeof partner.current.accepted === "number");
+    expectError(await call("POST", "/api/v1/legal/nope", { token, body: { titleEn: "x", titleAr: "x", bodyEn: "x", bodyAr: "x" } }), 400, "VALIDATION_ERROR");
+  });
+
   test("background jobs: list and run one", async () => {
     const jobs = data(await call("GET", "/api/v1/jobs", { token }));
     assert.ok(jobs.items.some((j) => j.name === "error-log-cleanup"));
@@ -383,8 +391,10 @@ describe("partners", () => {
     assert.equal(d.agreement.status, "verified");
     assert.ok(d.agreement.document.clauses.length > 0 && d.agreement.document.title.ar);
     assert.ok(d.application.documents.some((x) => x.kind === "cr"));
-    assert.deepEqual(d.application.gaps, []);
-    assert.equal(typeof d.application.fields.contactQid, "string", "the residence permit (QID), optional");
+    // Its form is complete; it applied before the QID and the trade licence were required (25 November 2026), so only those can show
+    assert.ok(d.application.gaps.every((g) => ["contactQid", "doc_trade"].includes(g)), d.application.gaps.join());
+    assert.equal(typeof d.application.fields.contactQid, "string", "the residence permit (QID)");
+    assert.equal(d.company.termsVersion, null, "added before the Partner terms: none accepted");
     assert.equal(d.can.approve, false);
     assert.equal(d.can.changeTerms, true);
     assert.ok(Array.isArray(d.logins) && d.logins.length > 0);
@@ -1248,3 +1258,45 @@ function png(width, height) {
   }
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(Buffer.concat(rows))), chunk("IEND", Buffer.alloc(0))]);
 }
+
+describe("paid promotion (25 November 2026): the prices, a free one given and cancelled, the app showing it first", () => {
+  const NAJMA = "5a1d0000-0000-4000-8000-000000000003";
+  const app = (path) => fetch(`${process.env.APP_API_URL.replace(/\/$/, "")}${path}`).then((r) => r.json());
+
+  test("the prices: read, set (checked), and back as they were", async () => {
+    const before = data(await call("GET", "/api/v1/promotions/prices", { token }));
+    assert.ok(before.featured.week >= 0 && before.premium.month >= 0);
+    expectError(await call("PUT", "/api/v1/promotions/prices", { token, body: { featured: { week: -1, month: 1 }, premium: { week: 1, month: 1 } } }), 400, "VALIDATION_ERROR");
+    const set = data(await call("PUT", "/api/v1/promotions/prices", { token, body: { featured: { week: 99.5, month: 300 }, premium: { week: 200, month: 650 } } }));
+    assert.deepEqual(set, { featured: { week: 99.5, month: 300 }, premium: { week: 200, month: 650 } });
+    assert.deepEqual(data(await call("PUT", "/api/v1/promotions/prices", { token, body: before })), before);
+  });
+
+  test("a free Premium for Najma: on top in the app at once, its services too; cancelled, back in its place", async (t) => {
+    const given = data(await call("POST", `/api/v1/companies/${NAJMA}/promotions`, { token, body: { level: "premium", days: 3, note: "E2E launch offer" } }), 201);
+    assert.deepEqual([given.level, given.days, given.price, given.source, given.status], ["premium", 3, 0, "cleany", "running"]);
+    const page = data(await call("GET", `/api/v1/companies/${NAJMA}/promotions`, { token }));
+    assert.equal(page.listing, "premium");
+    assert.equal(page.cleanyListing, "standard", "the listing set by hand stays");
+    assert.ok(page.current.some((p) => p.id === given.id));
+    const running = data(await call("GET", "/api/v1/promotions?status=running", { token }));
+    assert.ok(running.items.some((p) => p.id === given.id && p.company.id === NAJMA) && running.totals.running >= 1);
+    if (process.env.APP_API_URL) {
+      // A category's list (its own cache entry, not read before in this file: the App API keeps a list CACHE_SECONDS)
+      const list = (await app("/api/v1/companies?pageSize=50&category=residential_cleaning")).data.items;
+      assert.equal(list[0].id, NAJMA, "a premium company first in the app's list");
+      assert.deepEqual([list[0].listing, list[0].featured], ["premium", true]);
+    } else t.diagnostic("APP_API_URL not set: the app's order isn't checked");
+    // Cancelled (running, free: nothing to give back); a second cancel is refused
+    const out = data(await call("POST", `/api/v1/companies/${NAJMA}/promotions/${given.id}/cancel`, { token, body: { reason: "E2E" } }));
+    assert.deepEqual([out.promotion.status, out.refunded], ["cancelled", 0]);
+    expectError(await call("POST", `/api/v1/companies/${NAJMA}/promotions/${given.id}/cancel`, { token, body: {} }), 400, "PROMOTION_OVER");
+    expectError(await call("POST", `/api/v1/companies/${NAJMA}/promotions/${crypto.randomUUID()}/cancel`, { token, body: {} }), 400, "PROMOTION_NOT_FOUND");
+    assert.equal(data(await call("GET", `/api/v1/companies/${NAJMA}/promotions`, { token })).listing, "standard");
+  });
+
+  test("checked: the days and the level", async () => {
+    expectError(await call("POST", `/api/v1/companies/${NAJMA}/promotions`, { token, body: { level: "premium", days: 0 } }), 400, "VALIDATION_ERROR");
+    expectError(await call("POST", `/api/v1/companies/${NAJMA}/promotions`, { token, body: { level: "gold", days: 3 } }), 400, "VALIDATION_ERROR");
+  });
+});

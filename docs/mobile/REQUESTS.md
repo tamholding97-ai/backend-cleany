@@ -3,6 +3,15 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## Who's coming, paid promotion, partner applications (25 November)
+
+| Item | What changed for the apps |
+| --- | --- |
+| Who's coming to a booking | `GET /bookings/{id}` → each `team[]` member has `photo` (`{ url, updatedAt }` or null). Load `url` with the customer's token (or the website's booking token): `GET /bookings/{id}/team/{staffId}/photo`, a square WebP, only while that member is on the booking. Show it with the name on the booking screen |
+| Team members' photos | A company now adds every team member with a photo (required), and may give the year they came to Qatar and their last job (`GET /team` → `photo`, `qatarSince`, `lastJob`). A driver's photo is the same one as before (`driver.photo`) |
+| Paid promotion | Companies can buy Featured or Premium; the app's lists already put `premium`, then `featured` first (`listing` / `featured` on each company). Nothing new to call: the order of `GET /companies`, a category's services and search now includes the promotions running |
+| Partner applications | Website only: the contact's QID, the CR certificate and the trade licence are required, and the applicant accepts the Partner terms (`GET /apply/terms`, `POST /apply/submit { consent, termsVersion }`). The Partner terms never show in the customer app |
+
 ## Cleany Mart, after delivery 8: a driver's photo (25 November)
 
 From the requirements' drivers (each driver: name, contact phone, photo, branch, vehicle type, plate, licence details,

@@ -41,6 +41,7 @@ import {
   useKitLabel,
 } from "../partners-ui";
 import { ListingPanel } from "./listing-panel";
+import { CompanyPromotionsPanel } from "./promotions-admin";
 import { TransfersTable } from "./transfers-table";
 import { WalletHistory } from "@/features/wallet/wallet-history";
 import { adminWalletHistory } from "@/services/wallet-history.service";
@@ -171,6 +172,7 @@ export function ApplicationTab({ detail, actions }) {
                 .join(locale === "ar" ? "، " : ", ") || null}
             </Fact>
             <Fact label={t("sentOn")}>{date(detail.company.submittedAt)}</Fact>
+            <Fact label={t("termsAccepted")}>{detail.company.termsVersion ? t("termsVersion", { version: detail.company.termsVersion }) : null}</Fact>
           </dl>
         </Section>
       )}
@@ -913,6 +915,8 @@ export function ProfileTab({ detail, actions }) {
         </dl>
       </Section>
       <ListingPanel companyId={detail.company.id} />
+      {/* Paid promotion (25 November 2026): a partner's only */}
+      <CompanyPromotionsPanel companyId={detail.company.id} />
     </div>
   );
 }

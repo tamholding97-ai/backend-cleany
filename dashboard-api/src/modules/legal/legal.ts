@@ -7,9 +7,10 @@ import { parseBody, route } from "@/middleware/route";
 
 // Legal pages (Content -> Legal pages): the Terms of use and the Privacy policy, in English and Arabic.
 // Editing publishes a new version (1, 2, 3…; every version is kept). When the new version "requires
-// acceptance", app users who accepted an older one are asked to accept it in the app.
+// acceptance", app users who accepted an older one are asked to accept it in the app. Partner terms (partner_terms): what a
+// company accepts before sending its application on the website; the app never shows them, and `accepted` counts companies.
 
-const KINDS = ["terms", "privacy"] as const;
+const KINDS = ["terms", "privacy", "partner_terms"] as const;
 type Kind = (typeof KINDS)[number];
 
 interface Row {
@@ -42,13 +43,14 @@ const present = (r: Row) => ({
   changesAr: r.changes_ar,
   publishedAt: r.published_at.toISOString(),
   publishedBy: r.published_by_name,
-  /** App users who accepted this version */
+  /** App users who accepted this version (Partner terms: companies that sent their application with it) */
   accepted: r.accepted,
 });
 
 const SELECT = `
   SELECT d.id, d.kind, d.version, d.title_en, d.title_ar, d.body_en, d.body_ar, d.requires_acceptance, d.changes_en, d.changes_ar, d.published_at, u.name AS published_by_name,
-         (SELECT count(*)::int FROM legal_acceptances a WHERE a.kind = d.kind AND a.version = d.version) AS accepted
+         CASE WHEN d.kind = 'partner_terms' THEN (SELECT count(*)::int FROM companies c WHERE c.partner_terms_version = d.version)
+              ELSE (SELECT count(*)::int FROM legal_acceptances a WHERE a.kind = d.kind AND a.version = d.version) END AS accepted
   FROM legal_documents d LEFT JOIN users u ON u.id = d.published_by`;
 
 // GET /api/v1/legal -> { items: [{ kind, current, versions: [{ version, publishedAt, publishedBy, accepted }] }] }
@@ -85,7 +87,7 @@ const publishBody = z.object({
 // POST /api/v1/legal/:kind { titleEn, titleAr, bodyEn, bodyAr, requiresAcceptance, changesEn?, changesAr? } -> 201 the new version
 export const publishRoute = route<{ kind: string }>(
   async ({ req, params, user }) => {
-    if (!KINDS.includes(params.kind as Kind)) throw new AppError("VALIDATION_ERROR", "kind: terms or privacy");
+    if (!KINDS.includes(params.kind as Kind)) throw new AppError("VALIDATION_ERROR", "kind: terms, privacy or partner_terms");
     const b = await parseBody(req, publishBody);
     const row = await withTransaction(async (tx) => {
       // One publisher at a time per kind, so two versions never get the same number

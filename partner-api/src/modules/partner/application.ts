@@ -2,7 +2,7 @@ import { z } from "zod";
 import { PARTNER_KIT } from "@cleany/rules/kits";
 import {
   applicationEditable,
-  applicationGaps,
+  applicantGaps,
   canMove,
   canSignIn,
   companyNotice,
@@ -37,13 +37,24 @@ const say = (o: { en: string; ar: string }) => ({ en: o.en, ar: o.ar });
 
 // ---------------------------------------------------------------- what the form offers
 
-/** The categories and areas to pick from, the kit's lists, the documents and their limits */
+/** The Partner terms in force (Content -> Legal pages in the dashboard): what an applicant reads and accepts; null: none yet */
+export async function partnerTerms(q?: Queryable) {
+  const r = await queryOne<{ version: number; title_en: string; title_ar: string; body_en: string; body_ar: string; published_at: Date }>(
+    `SELECT version, title_en, title_ar, body_en, body_ar, published_at FROM legal_documents WHERE kind = 'partner_terms' ORDER BY version DESC LIMIT 1`,
+    [],
+    q,
+  );
+  return r ? { version: r.version, titleEn: r.title_en, titleAr: r.title_ar, bodyEn: r.body_en, bodyAr: r.body_ar, publishedAt: r.published_at.toISOString() } : null;
+}
+
+/** The categories and areas to pick from, the kit's lists, the documents and their limits, the Partner terms' version */
 export async function applicationOptions() {
-  const [categories, areas] = await Promise.all([
+  const [categories, areas, terms] = await Promise.all([
     queryRows<{ key: string; family: string; name_en: string; name_ar: string; description_en: string; description_ar: string }>(
       `SELECT key, family, name_en, name_ar, description_en, description_ar FROM service_categories WHERE is_active ORDER BY sort_order, key`,
     ),
     queryRows<{ key: string; name_en: string; name_ar: string }>(`SELECT key, name_en, name_ar FROM service_areas WHERE is_active ORDER BY sort_order, key`),
+    partnerTerms(),
   ]);
   const kit = PARTNER_KIT;
   return {
@@ -57,6 +68,8 @@ export async function applicationOptions() {
     documents: kit.doc_kinds.map((d) => ({ kind: d.k, required: d.required, multiple: d.multiple, ...say(d) })),
     upload: DOCUMENT_LIMITS,
     team: kit.team,
+    /** The Partner terms to accept when sending (their text: GET /apply/terms); null: none published */
+    terms: terms ? { version: terms.version, titleEn: terms.titleEn, titleAr: terms.titleAr, publishedAt: terms.publishedAt } : null,
   };
 }
 
@@ -136,8 +149,8 @@ export async function loadApplication(companyId: string) {
     canSubmit: c.kind === "partner" && canMove("submit", c.partner_status),
     application: fields(c),
     documents,
-    /** What's still missing before it can be sent: required fields, and optional ones in the wrong form */
-    gaps: applicationGaps(fields(c)),
+    /** What's still missing before it can be sent: required fields (the QID too), optional ones in the wrong form, doc_cr / doc_trade */
+    gaps: applicantGaps(fields(c), docs.map((d) => documentKind(d.purpose))),
     appliedAt: toIso(c.applied_at),
     submittedAt: toIso(c.submitted_at),
     /** Cleany's latest request for information (while info_required) */
@@ -294,21 +307,29 @@ export async function removeDocument(companyId: string, actor: Actor, id: string
 
 // ---------------------------------------------------------------- sending it
 
-export const submitBody = z.object({ consent: z.literal(true, { errorMap: () => ({ message: "Agree to the terms to send your application" }) }) });
+export const submitBody = z.object({
+  consent: z.literal(true, { errorMap: () => ({ message: "Agree to the terms to send your application" }) }),
+  /** The Partner terms' version the applicant read (options.terms.version): an older one is TERMS_OUTDATED */
+  termsVersion: z.number().int().min(1).optional(),
+});
 
 /** Sends it: Cleany's partnerships team reviews it (the company and the team are emailed) */
-export async function submitApplication(companyId: string, actor: Actor) {
+export async function submitApplication(companyId: string, actor: Actor, termsVersion?: number) {
   const out = await withTransaction(async (tx) => {
+    // The Partner terms in force are the ones accepted: a page opened before a new version asks to read it again
+    const terms = await partnerTerms(tx);
+    if (terms && termsVersion !== terms.version) throw new AppError("TERMS_OUTDATED", "The Partner terms have changed: read them again and accept them");
     const c = await loadCompany(companyId, tx, true);
     assertPartner(c);
     if (!canMove("submit", c.partner_status)) throw wrongStep();
-    const gaps = applicationGaps(fields(c));
+    const gaps = applicantGaps(fields(c), (await listDocuments(c.id, tx)).map((d) => documentKind(d.purpose)));
     if (gaps.length) throw new AppError("APPLICATION_INCOMPLETE", `Still missing: ${gaps.join(", ")}`);
     const again = c.partner_status === "declined";
     await tx.query(
-      `UPDATE companies SET partner_status = 'submitted', partner_status_at = now(), submitted_at = now(), applied_at = COALESCE(applied_at, now()), consent_at = now()
+      `UPDATE companies SET partner_status = 'submitted', partner_status_at = now(), submitted_at = now(), applied_at = COALESCE(applied_at, now()), consent_at = now(),
+           partner_terms_version = $2
        WHERE id = $1`,
-      [c.id],
+      [c.id, terms?.version ?? null],
     );
     await addEvent(tx, actor, { companyId: c.id, kind: again ? "reapplied" : "applied" });
     const email = await noticeCompany(tx, c.id, companyNotice("applied"));
@@ -329,7 +350,7 @@ export async function replyToCleany(companyId: string, actor: Actor, body: z.inf
     const c = await loadCompany(companyId, tx, true);
     assertPartner(c);
     if (!canMove("reply", c.partner_status)) throw wrongStep();
-    const gaps = applicationGaps(fields(c));
+    const gaps = applicantGaps(fields(c), (await listDocuments(c.id, tx)).map((d) => documentKind(d.purpose)));
     if (gaps.length) throw new AppError("APPLICATION_INCOMPLETE", `Still missing: ${gaps.join(", ")}`);
     const docs = await listDocuments(c.id, tx);
     const attached = docs.filter((d) => body.documentIds.includes(d.id));

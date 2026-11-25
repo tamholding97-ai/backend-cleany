@@ -50,6 +50,10 @@ const fields = {
   daysOff: z.array(day).max(120),
   status: z.enum(["active", "inactive"]),
   notes: z.string().trim().max(1000),
+  /** The year they came to live in Qatar (null: not given) */
+  qatarSince: z.number().int().min(1950).refine((y) => y <= new Date().getFullYear(), "Not a year to come").nullable(),
+  /** Their last job before (empty: none given) */
+  lastJob: z.string().trim().max(120),
 };
 
 /** A new team member (name and shift required) */
@@ -63,6 +67,8 @@ export const memberCreateBody = z.object({
   daysOff: fields.daysOff.default([]),
   status: fields.status.default("active"),
   notes: fields.notes.default(""),
+  qatarSince: fields.qatarSince.default(null),
+  lastJob: fields.lastJob.default(""),
 });
 /** Any of a member's fields */
 export const memberUpdateBody = z
@@ -82,6 +88,8 @@ interface StaffRow {
   days_off: string[];
   status: "active" | "inactive" | "removed";
   notes: string;
+  qatar_since: number | null;
+  last_job: string;
   created_at: Date;
   login_id: string | null;
   login_enabled: boolean;
@@ -107,7 +115,7 @@ export const STAFF_PHOTO_SQL = (alias: string) =>
      WHERE a.owner_type = 'company_staff' AND a.owner_id = ${alias}.id AND a.purpose = 'photo' AND a.status = 'active' LIMIT 1)`;
 
 const STAFF_COLUMNS = `id, name, name_ar, phone, job_title, job_title_ar, skills, shift, ARRAY(SELECT to_char(d, 'YYYY-MM-DD') FROM unnest(days_off) d ORDER BY d) AS days_off,
-  status, notes, created_at, login_id, login_enabled, last_login_at,
+  status, notes, qatar_since, last_job, created_at, login_id, login_enabled, last_login_at,
   is_driver, vehicle, plate, licence_no, to_char(licence_expiry, 'YYYY-MM-DD') AS licence_expiry, driver_branch_ids, available, available_at,
   (SELECT json_build_object('createdAt', i.created_at, 'expiresAt', i.expires_at, 'usedAt', i.used_at) FROM staff_invites i
     WHERE i.staff_id = company_staff.id AND i.cancelled_at IS NULL ORDER BY i.created_at DESC LIMIT 1) AS invite,
@@ -135,6 +143,12 @@ export const presentMember = (r: StaffRow) => ({
   daysOff: r.days_off.filter((d) => d >= addDays(new Date().toISOString().slice(0, 10), -7)),
   status: r.status,
   notes: r.notes,
+  /** The year they came to live in Qatar (null: not given) */
+  qatarSince: r.qatar_since,
+  /** Their last job before (empty: none given) */
+  lastJob: r.last_job,
+  /** Their photo ({ url, updatedAt }: load it with the same token; null: none): GET/POST/DELETE /api/v1/team/:id/photo */
+  photo: photoOf(r.photo, `/api/v1/team/${r.id}/photo`),
   /** The Team app sign-in: the employee ID (E1001…), on or off, and the last sign-in */
   login: { employeeId: r.login_id, enabled: r.login_enabled, lastLoginAt: r.last_login_at ? r.last_login_at.toISOString() : null },
   /** Mart step 5: the last Team app invitation (waiting, used or expired); null: none, or cancelled */
@@ -273,10 +287,10 @@ export async function createMember(q: Queryable, companyId: string, body: z.infe
   if (!shiftValid(body.shift)) throw new AppError("SHIFT_INVALID", "Choose the days and the hours of the shift");
   await assertSkills(q, companyId, body.skills);
   const { rows } = await q.query<StaffRow>(
-    `INSERT INTO company_staff (company_id, name, name_ar, phone, job_title, job_title_ar, skills, shift, days_off, status, notes)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::date[], $10, $11)
+    `INSERT INTO company_staff (company_id, name, name_ar, phone, job_title, job_title_ar, skills, shift, days_off, status, notes, qatar_since, last_job)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::date[], $10, $11, $12, $13)
      RETURNING ${STAFF_COLUMNS}`,
-    [companyId, body.name, body.nameAr, body.phone || null, body.jobTitle, body.jobTitleAr, uniq(body.skills), JSON.stringify(body.shift), uniq(body.daysOff), body.status, body.notes],
+    [companyId, body.name, body.nameAr, body.phone || null, body.jobTitle, body.jobTitleAr, uniq(body.skills), JSON.stringify(body.shift), uniq(body.daysOff), body.status, body.notes, body.qatarSince, body.lastJob],
   );
   return presentMember(rows[0]);
 }
@@ -297,6 +311,8 @@ export async function updateMember(q: Queryable, companyId: string, id: string, 
     daysOff: ["days_off", body.daysOff && uniq(body.daysOff)],
     status: ["status", body.status],
     notes: ["notes", body.notes],
+    qatarSince: ["qatar_since", body.qatarSince],
+    lastJob: ["last_job", body.lastJob],
   };
   const sets: string[] = [];
   const values: unknown[] = [before.id];
@@ -643,6 +659,51 @@ export async function driverPhotoMember(q: Queryable, companyId: string, id: str
   const theirs = cur.driver_branch_ids ?? [];
   if (scope && (!cur.is_driver || (theirs.length && !theirs.some((b) => scope.includes(b))))) throw new AppError("BRANCH_NOT_YOURS", "This driver doesn't deliver for your branches");
   return cur;
+}
+
+/**
+ * The member whose photo (any member's, 25 November 2026) a login may set or remove: the company's (STAFF_NOT_FOUND); a
+ * login kept to some branches (a branch manager) only its own drivers' (BRANCH_NOT_YOURS)
+ */
+export async function photoMember(q: Queryable, companyId: string, id: string, scope: string[] | null, lock = false) {
+  const cur = await loadMember(q, companyId, id, lock);
+  const theirs = cur.driver_branch_ids ?? [];
+  if (scope && (!cur.is_driver || (theirs.length && !theirs.some((b) => scope.includes(b))))) throw new AppError("BRANCH_NOT_YOURS", "This team member doesn't work for your branches");
+  return cur;
+}
+
+/** A member's photo (one: a new one replaces it), already kept privately as a square WebP (`key`). -> the member */
+export async function setMemberPhoto(
+  q: Queryable,
+  companyId: string,
+  id: string,
+  file: { id: string; key: string; size: number; width: number; height: number; name: string; by: string | null },
+  scope: string[] | null,
+) {
+  const cur = await photoMember(q, companyId, id, scope, true);
+  await savePhoto(q, cur.id, file);
+  return presentMember(await loadMember(q, companyId, id));
+}
+
+/** Removes a member's photo (PICTURE_NOT_FOUND: none). -> the member */
+export async function removeMemberPhoto(q: Queryable, companyId: string, id: string, scope: string[] | null) {
+  const cur = await photoMember(q, companyId, id, scope, true);
+  const { rowCount } = await q.query(
+    `UPDATE attachments SET status = 'removed', removed_at = now() WHERE owner_type = 'company_staff' AND owner_id = $1 AND purpose = 'photo' AND status = 'active'`,
+    [cur.id],
+  );
+  if (!rowCount) throw new AppError("PICTURE_NOT_FOUND", "There's no photo to remove");
+  return presentMember(await loadMember(q, companyId, id));
+}
+
+/** The member's photo attachment: the active one replaced */
+async function savePhoto(q: Queryable, staffId: string, file: { id: string; key: string; size: number; width: number; height: number; name: string; by: string | null }) {
+  await q.query(`UPDATE attachments SET status = 'removed', removed_at = now() WHERE owner_type = 'company_staff' AND owner_id = $1 AND purpose = 'photo' AND status = 'active'`, [staffId]);
+  await q.query(
+    `INSERT INTO attachments (id, owner_type, owner_id, purpose, original_name, mime_type, size_bytes, width, height, storage, storage_key, variants, company_user_id)
+     VALUES ($1, 'company_staff', $2, 'photo', $3, 'image/webp', $4, $5, $6, 'private_local', $7, '{}', $8)`,
+    [file.id, staffId, file.name.slice(0, 255), file.size, file.width, file.height, file.key, file.by],
+  );
 }
 
 /**

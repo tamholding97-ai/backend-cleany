@@ -23,7 +23,7 @@ import { formatMoney } from "@/lib/money";
 // adminWalletHistory(companyId) (services/wallet-history.service.js); `wallets` the wallets to filter by
 // ([{ key, nameEn, nameAr }]); `adjust` (Cleany's team, wallets.manage) adds the adjustment button.
 
-const KINDS = ["deposit", "move", "order_fee", "order_payment", "payout", "refund", "adjustment"];
+const KINDS = ["deposit", "move", "order_fee", "order_payment", "payout", "refund", "adjustment", "promotion"];
 const TONE = { successful: "success", pending: "warning", failed: "danger", refunded: "neutral" };
 const pick = (locale, en, ar) => (locale === "ar" ? ar || en : en);
 

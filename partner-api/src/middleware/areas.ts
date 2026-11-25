@@ -20,6 +20,8 @@ const RULES: Array<[RegExp, Areas, Areas?]> = [
   // The company home's shop overview: every login of a shop's company (each part by its role: modules/shop/overview.ts)
   [/^\/api\/v1\/shop\/overview$/, "shopView"],
   [/^\/api\/v1\/wallets(\/|$)/, "walletView", "money"],
+  // Paid promotion (25 November 2026): seen with the wallet, bought with its money
+  [/^\/api\/v1\/promotion$/, "walletView", "money"],
   [/^\/api\/v1\/reports(\/|$)/, "reports"],
   // A driver's details and (after delivery 8) its photo: the logins that see and keep the drivers
   [/^\/api\/v1\/team\/[^/]+\/driver(\/photo)?$/, "drivers"],
