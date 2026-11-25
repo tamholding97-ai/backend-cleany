@@ -7,7 +7,11 @@
 //   node scripts/db.mjs seed --demo-if-loaded
 //                                        the same, plus the sample data again when the database has it already
 //                                        (run-local.ps1): sample data added since appears, nothing there changes
+//   node scripts/db.mjs seed-mart        Cleany Mart's test data (seeds/mart-test), after the sample data; again: starts it over
 //   node scripts/db.mjs reset            roll back everything, migrate, seed (dev only)
+//
+// Sample and test data never go on the live site: they're refused with NODE_ENV=production, except on the test server's
+// database (cleany_staging, deploy/hostinger: Staging).
 //
 // Reads DATABASE_URL (and SEED_*) from the environment, or from the first settings files found:
 // database/, dashboard-api/, mobile-api/ (.env.production when NODE_ENV=production, .env.local otherwise),
@@ -135,9 +139,27 @@ async function hasDemo() {
   return rows.length > 0;
 }
 
-async function seed({ demo = false, demoIfLoaded = false } = {}) {
+// The test server's database: the live site's settings with NODE_ENV=production, but its own database (the name
+// deploy-staging.sh checks), where sample and test data belong
+const STAGING_DATABASE = "cleany_staging";
+
+function isStagingDb() {
+  try {
+    return decodeURIComponent(new URL(process.env.DATABASE_URL).pathname.slice(1)) === STAGING_DATABASE;
+  } catch {
+    return false;
+  }
+}
+
+const testDataAllowed = () => process.env.NODE_ENV !== "production" || isStagingDb();
+
+async function migrated() {
   const done = new Set(await applied());
   if (listMigrations().some((name) => !done.has(name))) throw new Error("Run migrations first (npm run db:migrate).");
+}
+
+async function seed({ demo = false, demoIfLoaded = false } = {}) {
+  await migrated();
 
   for (const file of sqlFiles(seedsDir)) {
     await inTransaction(() => client.query(readFileSync(file, "utf8")));
@@ -181,17 +203,32 @@ async function seed({ demo = false, demoIfLoaded = false } = {}) {
 
   // The demo files only add what's missing, so loading them again into a database that has the sample data
   // brings in what was added to them since, and leaves the rest as it is
-  if (!demo && demoIfLoaded && process.env.NODE_ENV !== "production" && (await hasDemo())) {
+  if (!demo && demoIfLoaded && testDataAllowed() && (await hasDemo())) {
     console.log("  the sample companies are here: adding any new sample data");
     demo = true;
   }
   if (!demo) return;
-  if (process.env.NODE_ENV === "production") throw new Error("Refusing to load demo data with NODE_ENV=production.");
+  if (!testDataAllowed()) throw new Error(`Refusing to load demo data with NODE_ENV=production (only the test server's database, ${STAGING_DATABASE}, takes it).`);
   for (const file of sqlFiles(join(seedsDir, "demo"))) {
     await inTransaction(() => client.query(readFileSync(file, "utf8")));
     console.log(`  seeded  ${file.slice(databaseDir.length + 1)}`);
   }
   // The sample companies' documents (private: read only through the APIs)
+  copyFiles(join(databaseDir, "seed-media-private"), process.env.PRIVATE_UPLOADS_DIR || join(projectDir, "uploads-private"), "private files");
+}
+
+// Cleany Mart's test data (seeds/mart-test, docs/mart/README.md "Test data"): shops, branches, logins, drivers, products
+// and orders, returns, card money and notices at every step. It builds on the sample companies, so they come first; run
+// again, it starts its own orders over with fresh dates. Not part of the sample data: the CI tests never see it.
+async function seedMart() {
+  await migrated();
+  if (!testDataAllowed()) throw new Error(`Refusing to load test data with NODE_ENV=production (only the test server's database, ${STAGING_DATABASE}, takes it).`);
+  if (!(await hasDemo())) throw new Error("Load the sample data first (npm run db:seed:demo): the Cleany Mart test data builds on its companies.");
+  for (const file of sqlFiles(join(seedsDir, "mart-test"))) {
+    await inTransaction(() => client.query(readFileSync(file, "utf8")));
+    console.log(`  seeded  ${file.slice(databaseDir.length + 1)}`);
+  }
+  // Its photos and documents (private: read only through the APIs)
   copyFiles(join(databaseDir, "seed-media-private"), process.env.PRIVATE_UPLOADS_DIR || join(projectDir, "uploads-private"), "private files");
 }
 
@@ -241,6 +278,9 @@ try {
     case "seed":
       await seed({ demo: flags.includes("--demo"), demoIfLoaded: flags.includes("--demo-if-loaded") });
       break;
+    case "seed-mart":
+      await seedMart();
+      break;
     case "reset":
       if (process.env.NODE_ENV === "production") throw new Error("Refusing to reset with NODE_ENV=production.");
       await rollback({ all: true });
@@ -248,7 +288,7 @@ try {
       await seed({ demo: flags.includes("--demo") });
       break;
     default:
-      console.error("Usage: node scripts/db.mjs <migrate|rollback|status|seed [--demo|--demo-if-loaded]|reset [--demo]>");
+      console.error("Usage: node scripts/db.mjs <migrate|rollback|status|seed [--demo|--demo-if-loaded]|seed-mart|reset [--demo]>");
       process.exitCode = 1;
   }
 } catch (error) {

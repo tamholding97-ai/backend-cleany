@@ -286,8 +286,9 @@ Planned (each with its own migration):
   preparation time for large orders (done, 24 November); the trade licence's number (done, 24 November); a driver's
   photo (done, 25 November); more photos on a shop's profile (set aside, 25 November); then the handover: user guides
   for shops and for Cleany's team (done, 25 November: "Cleany Mart: the shop's guide" and "Cleany Mart: the team's
-  guide", each in English and Arabic, see BUILD-PLAN.md), Mart test data for staging, the test report against the 17
-  release tests, a daily database backup, and the workflow PDF brought up to date.
+  guide", each in English and Arabic, see BUILD-PLAN.md), Mart test data for staging (done, 25 November: "Test data"
+  below), the test report against the 17 release tests, a daily database backup, and the workflow PDF brought up to
+  date.
 - With the gateway: the real card gateway once it's chosen (its connector replaces the stand-in).
 
 ## Order steps (delivery 4, done)
@@ -952,6 +953,37 @@ WebP), kept private.
 The company dashboard: the driver's page (Team → the member, Driver: the photo with Add photo or Change photo and
 Remove photo, sent at once); Shop orders: the driver's photo by its name on the order, and the chosen driver's photo
 beside Give it (an order's and a return pickup's).
+
+## Test data (the handover, done 25 November)
+
+Every step of Cleany Mart to try on the test server (and locally): `npm run db:seed:mart`, after the sample data
+(`npm run db:seed:demo`); on the test server with `NODE_ENV=production` (deploy/hostinger README, Staging, step 4).
+The file: `database/seeds/mart-test/001_mart_test.sql` (its ids start `5a1d0000-0000-4000-83`). It isn't part of the
+sample data, so the CI tests never see it. `database/scripts/db.mjs` refuses sample and test data with
+`NODE_ENV=production` on any database but the test server's (`cleany_staging`, as `deploy-staging.sh` checks); before,
+`db:seed:demo` refused it there too, though the staging steps asked for it.
+
+Run again, it starts its own data over: the test orders, returns, card money, complaint and notices come back with
+fresh dates and the same order numbers, whatever was done with them (what the testers added to them goes: returns,
+photos, wallet rows, notices); the test products' stock, every account's password below (`cleany123`) and the two
+companies' documents go back too. What the testers made themselves (orders, accounts, products) stays.
+
+| | |
+| --- | --- |
+| Shops | Sidra Mart (sample data) gets a second branch, Al Wakrah (radius 12 km; 20 items or more: 15 minutes more). Najma Home Services runs a second live shop, **Najma Store** (Al Waab, 12%, window deliveries only, QAR 10 fee, free over QAR 80; its products reviewed by Cleany first). Neither company has signed the Cleany Mart annex and neither shop has a logo: both stay live, but one taken off the app needs the two before it can be made active again (the updated agreement is a step to try). |
+| Logins | Sidra's six roles: `ops@sidra.qa` (owner) and `desk@sidra.qa` (manager) from the sample data, `branch@sidra.qa` (Khalid, branch manager of Al Wakrah), `products@sidra.qa`, `orders@sidra.qa`, `accounts@sidra.qa`; Najma: `ops@najma.qa` (owner). |
+| Drivers | `E1001` Maria and `E1002` Joy (Sidra, sample data), `E1101` Yusuf (Sidra, Al Wakrah; his licence expires in 12 days), `E1102` Ibrahim (Najma). |
+| Customers | `demo@cleany.qa` (Mariam, sample data), `demo2@cleany.qa` / +974 5512 3461 (Noor, Al Wakrah), `demo3@cleany.qa` / +974 5512 3462 (Ahmed, Al Waab). |
+| Products | Floor Cleaner in three sizes (1 L, 2 L, 5 L), Glass Cleaner on Buy 2 get 1 free (for two weeks), Microfibre Cloths running low, Oven Degreaser out of stock (a safety warning, its SDS, at most 3 an order), Bleach hidden by Cleany; Najma Store: Grout Cleaning Gel waiting for Cleany's review, Drain Unblocker turned down. Each branch's stock goes back to the same numbers every run. |
+| Orders | Sidra Mart (Al Sadd): new · preparing (card on delivery) · ready with no driver · Maria's to pick up · on the way with Joy, at the door, asking to deliver without the photo (her positions on the map) · on the way with Maria and late · failed (no answer), back at the shop · delivered yesterday, cash collected, with a complaint · paid by card two days ago · rejected by the shop · cancelled by the customer · four delivered, each with a return (below) · two older card sales. Al Wakrah: new · Yusuf's to pick up (card on delivery) · delivered with the cash not collected. Najma Store: new · delivered by Ibrahim. Open ones go out in the next delivery windows, so they stay on time until then; the "now" ones run late within the hour. |
+| Returns | New (damaged, with a photo) · accepted, Maria collects it · rejected by Sidra and taken to Cleany (Cleany's team decides) · collected and refunded by Joy, Cleany's fee on it back in Sidra's wallet. |
+| Money | Cleany's fee on every accepted order (from the companies' main wallets; Najma gets a QAR 200 top-up first). Sidra's card sales: one payable in 12 days, one owed now (QAR 89: Payouts), one paid out three days ago (FT-26-120417). |
+| Documents | Sidra's CR certificate expires in 20 days; its trade licence (TL-48213) in 12, the renewed one waiting for Cleany's review; Najma's trade licence has no date yet. |
+| Complaint | Mariam's about yesterday's order (wet toilet rolls), in review, with Cleany's first reply. |
+| Notices | Unread for both companies (new orders, the failed delivery, the request without a photo, a new return, the complaint, the cash not collected, running low, Najma's product turned down), the drivers (a delivery each, Maria's return pickup) and the customers. The Dashboard API's jobs add the rest as on the live site: the two late orders' alerts (within 5 minutes) and the CR's and Yusuf's licence reminders (within the hour). |
+
+The two made-up pictures (a parcel at a door, a leaking bottle) are in `database/seed-media-private/demo`, copied to
+the private files folder with the sample data.
 
 ## For the app team
 

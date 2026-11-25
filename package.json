@@ -39,6 +39,7 @@
     "db:status": "npm run db:status -w database",
     "db:seed": "npm run db:seed -w database",
     "db:seed:demo": "npm run db:seed:demo -w database",
+    "db:seed:mart": "npm run db:seed:mart -w database",
     "db:reset": "npm run db:reset -w database",
     "db:up": "docker compose up -d postgres",
     "db:down": "docker compose down",

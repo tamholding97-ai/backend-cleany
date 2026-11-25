@@ -9,6 +9,7 @@
     "db:status": "node scripts/db.mjs status",
     "db:seed": "node scripts/db.mjs seed",
     "db:seed:demo": "node scripts/db.mjs seed --demo",
+    "db:seed:mart": "node scripts/db.mjs seed-mart",
     "db:reset": "node scripts/db.mjs reset"
   },
   "dependencies": {

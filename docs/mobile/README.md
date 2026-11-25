@@ -1018,6 +1018,22 @@ order shows in the Team app's New tab for `ops@cleany.qa`; a **Sidra Mart** orde
 marks it ready and gives it to `E1001` or `E1002` (Sidra's drivers), who pick it up, send their position, take the
 delivery photo and deliver it in the Team app (Mart step 4).
 
+**Cleany Mart's test data (the test server, `https://staging-app-api.cleany.qa` and `https://staging-partner-api.cleany.qa`;
+locally `npm run db:seed:mart`; 25 November):** shop orders and returns at every step, so each screen has something to
+show without placing orders first. Cleany's team loads it, and loads it again to start it over: the test orders come
+back with fresh dates and the same numbers, the passwords go back to `cleany123`.
+
+| Who | Sign in with | What they have |
+| --- | --- | --- |
+| Customer | `demo@cleany.qa` (Mariam) | Sidra Mart: new · ready · on the way with Joy, at the door (live position on `/track`) · on the way with Maria and late · delivered yesterday (delivery photo, a complaint in Help & Support with Cleany's reply) · paid by card · cancelled · three delivered with a return: new, accepted (to collect), taken to Cleany · an older card sale. Najma Store (a second shop): new. Unread notices. |
+| Customer | `demo3@cleany.qa` (Ahmed, Al Waab) | accepted · Maria's to pick up · failed delivery · rejected by the shop · delivered with a refunded return · an older card sale · delivered by Najma Store |
+| Customer | `demo2@cleany.qa` (Noor, Al Wakrah) | Sidra Mart's Al Wakrah branch: new · Yusuf's to pick up · delivered |
+| Team app | `E1001` Maria, `E1002` Joy (Sidra) | Maria: a delivery to pick up, one on the way (late), a return to collect. Joy: one at the door, waiting for Sidra to approve delivering without the photo |
+| Team app | `E1101` Yusuf (Sidra, Al Wakrah), `E1102` Ibrahim (Najma) | Yusuf: a delivery to pick up (his licence expires in 12 days). Ibrahim: one delivered |
+| Team app (admins) | `ops@sidra.qa`, `branch@sidra.qa` (Al Wakrah only), `ops@najma.qa` | the shops' New, Preparing, Ready, Out and Late lists, returns, notices |
+
+The full list (the shop roles, products, documents, card money) is in `docs/mart/README.md`, "Test data".
+
 ## 8. What changed
 
 ### Step 1 (14 November)

@@ -240,6 +240,11 @@ migration (`052_mart_emails`).
 **After Cleany Mart's delivery 8 (the staging server):** nothing changes on the live site; `deploy.sh` only refuses to
 run in a checkout whose settings name the staging database. To have a test server, follow **Staging** below.
 
+**After the Cleany Mart test data (25 November):** nothing changes on the live site (sample and test data stay refused
+there). On a staging server set up before: `cd ~/cleany-staging && bash deploy/hostinger/deploy-staging.sh`, then
+`NODE_ENV=production npm run db:seed:demo` (it now loads on the staging database) and
+`NODE_ENV=production npm run db:seed:mart` (Staging, step 4).
+
 Each deploy backs up the database to `~/backups` (kept 14 days) before migrating. To restore one: `pg_restore --clean -d "$DATABASE_URL" ~/backups/<file>.dump`. Copy backups off the server now and then (Hostinger's VPS backups cover the whole disk weekly).
 
 ## Staging (the test server)
@@ -317,10 +322,27 @@ it builds: deploy it when the live site is quiet. (It can also go on a small VPS
    bash deploy/hostinger/deploy-staging.sh dev
    NODE_ENV=production npm run db:seed        # the SEED_* admins, roles and permissions, Cleany's services and settings
    NODE_ENV=production npm run db:seed:demo   # optional: demo companies, Sidra Mart, products, customers and orders to try things with
+   NODE_ENV=production npm run db:seed:mart   # optional, after the demo data: Cleany Mart's test data (below)
    pm2 save
    ```
 
    The demo data's accounts use the demo passwords in the repository: fine for test data, never on the live site.
+   Sample and test data only load into the staging database (`cleany_staging`): with `NODE_ENV=production`, any other
+   database refuses them, so the live site never gets them.
+
+   **Cleany Mart's test data** (`database/seeds/mart-test`, after the demo data; `docs/mart/README.md`, "Test data"):
+   every step of a shop order and a return to try, on two shops. All passwords `cleany123`:
+
+   | Who | Sign in with | Where |
+   | --- | --- | --- |
+   | Sidra's shop roles | `ops@sidra.qa` (owner), `desk@sidra.qa` (manager), `branch@sidra.qa` (branch manager, Al Wakrah), `products@sidra.qa`, `orders@sidra.qa`, `accounts@sidra.qa` | `https://staging-admin.cleany.qa`, Company |
+   | Najma Store's owner | `ops@najma.qa` | the same |
+   | Drivers | `E1001` Maria, `E1002` Joy (Sidra), `E1101` Yusuf (Sidra, Al Wakrah), `E1102` Ibrahim (Najma) | the Team app |
+   | Customers | `demo@cleany.qa` (Mariam), `demo2@cleany.qa` (Noor, Al Wakrah), `demo3@cleany.qa` (Ahmed, Al Waab) | the customer app |
+
+   **Starting it over:** `cd ~/cleany-staging && NODE_ENV=production npm run db:seed:mart`. The test orders, returns,
+   card money, complaint and notices come back with fresh dates and their same order numbers, whatever was done with
+   them; the accounts' passwords go back to `cleany123`. Orders and accounts the testers made themselves stay.
 
 5. **nginx and HTTPS** (as root):
 
@@ -339,7 +361,8 @@ it builds: deploy it when the live site is quiet. (It can also go on a small VPS
    app) and `https://staging-partner-api.cleany.qa` (the Team app).
 
 **Updating staging:** `cd ~/cleany-staging && bash deploy/hostinger/deploy-staging.sh` (the `dev` branch; or name
-another branch). **Starting its data again:** `pm2 stop /cleany-staging-/`, then as root
+another branch); the Mart test data stays as the testers left it until you start it over (above). **Starting its data
+again:** `pm2 stop /cleany-staging-/`, then as root
 `sudo -u postgres dropdb cleany_staging && sudo -u postgres createdb -O cleany cleany_staging`, then the first deploy's
 commands again. **Taking it down:** `pm2 delete /cleany-staging-/ && pm2 save`, and remove the nginx file's link.
 

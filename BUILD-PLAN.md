@@ -567,8 +567,18 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
    (https://claude.ai/artifact/Te4aMmw779h9ZQPWcJ7BAb), the same kind of docs with the main dashboard's screenshots:
    signing in and the roles, adding a shop, from setup to live, what Cleany keeps for a shop, products and Cleany's
    review, shop orders, returns taken to Cleany, complaints about a shop order, documents and renewals, money (bank
-   transfers and payouts), shop reports, the change log and the audit log, and the Mart in the customer app. Next:
-   Mart test data for staging; then the test report, a daily database backup and the workflow PDF.
+   transfers and payouts), shop reports, the change log and the audit log, and the Mart in the customer app.
+   **Mart test data for staging done (25 November):** `npm run db:seed:mart` (after the sample data; on the test server
+   with `NODE_ENV=production`) loads every step to try: a second live shop (Najma Store, run by Najma) and a second
+   Sidra Mart branch (Al Wakrah), logins for Sidra's six roles and Najma, two more drivers (one licence expiring) and
+   two more customers, products in sizes, on offer, running low, out of stock, waiting for review, turned down and
+   hidden by Cleany, 22 orders at every step (on the way with live positions, late, failed, a request to deliver
+   without the photo, card sales paid out and owed, cash not collected), four returns (new, to collect, with Cleany,
+   refunded), a complaint, expiring documents with a renewal to review, and unread notices; run again, it starts its
+   own data over with fresh dates and the same order numbers (`docs/mart/README.md`, "Test data"). The CI tests never
+   load it. Fixed with it: `db:seed:demo` refused the test server (`NODE_ENV=production`) though its steps asked for
+   it; sample and test data now load there (the `cleany_staging` database only) and stay refused on the live site.
+   Next: the test report against the 17 release tests; then a daily database backup and the workflow PDF.
 
 ## Connections to choose (each has a stand-in until then)
 
