@@ -4,6 +4,7 @@ import { cardPayments, newPayment, payBy, runRefunds, savePaymentPage } from "@c
 import { payments } from "@/lib/payments";
 import { addDays, qatarDay } from "@cleany/rules/team";
 import {
+  arrivalFromDrive,
   arrivalMinutes,
   largeOrderMinutes,
   largeOrderText,
@@ -201,7 +202,7 @@ async function presentStores(rows: StoreRow[], locale: Locale, spot: Spot | null
     const km = branch?.distanceKm ?? null;
     const tags = locale === "ar" && r.tags_ar.length ? r.tags_ar : r.tags_en;
     // The arrival time: from the branch (its preparation and the drive) when the distance is known; else the shop's own
-    const eta = branch && km !== null ? arrivalMinutes(branch.prepMinutes, km) : r.eta_min !== null && r.eta_max !== null ? { min: r.eta_min, max: r.eta_max } : null;
+    const eta = branch && (branch.driveMinutes !== null || km !== null) ? branchArrival(branch, km, 0) : r.eta_min !== null && r.eta_max !== null ? { min: r.eta_min, max: r.eta_max } : null;
     const fee = settings.freeAll ? 0 : distanceFee(settings, km);
     // Open: the shop (the Shop switch, its status and hours) and the branch that serves the customer
     const open = hours.open && (branch ? branch.openNow : true);
@@ -752,9 +753,13 @@ async function cartPlace(store: StoreRow | null, lines: LineRow[], spot: Spot | 
  * The arrival time of an order delivered now: from its branch when the distance is known, else the shop's own. After
  * delivery 8: a basket of `units` that reaches its branch's large orders adds their extra preparation time.
  */
+/** From a branch: its preparation (and `extra`), the drive (Google Maps with traffic when known, else the distance), the door */
+const branchArrival = (branch: Serving, km: number | null, extra: number) =>
+  branch.driveMinutes !== null ? arrivalFromDrive(branch.prepMinutes + extra, branch.driveMinutes) : arrivalMinutes(branch.prepMinutes + extra, km ?? 0);
+
 const etaOf = (store: Pick<StoreRow, "eta_min" | "eta_max">, branch: Serving | null, km: number | null, units = 0) => {
   const extra = largeOrderMinutes(branch?.largeOrder ?? null, units);
-  if (branch && km !== null) return arrivalMinutes(branch.prepMinutes + extra, km);
+  if (branch && (branch.driveMinutes !== null || km !== null)) return branchArrival(branch, km, extra);
   return store.eta_min !== null && store.eta_max !== null ? { min: store.eta_min + extra, max: store.eta_max + extra } : null;
 };
 

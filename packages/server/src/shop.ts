@@ -7,6 +7,7 @@ import {
   distanceKm,
   FAIL_REASON_TEXT,
   liveArrival,
+  liveArrivalFromDrive,
   orderStage,
   orderStages,
   POSITION_FRESH_MINUTES,
@@ -35,6 +36,7 @@ import {
 import { orderFee } from "@cleany/rules/money";
 import { addDays, qatarDay } from "@cleany/rules/team";
 import { addJobPhotos, listBookingFiles } from "./booking-files";
+import { driverMinutes } from "./maps";
 import type { Queryable } from "./db";
 import { AppError } from "./errors";
 import { creditCardSale } from "./settlement";
@@ -357,6 +359,8 @@ export interface ShopOrderRow {
   branch_en: string | null;
   branch_ar: string | null;
   branch_phone: string | null;
+  branch_lat: string | null;
+  branch_lng: string | null;
   /** Mart step 3: km from its branch, and the arrival time it was given (minutes from when it was placed) */
   distance_km: string | null;
   eta_min: number | null;
@@ -391,7 +395,7 @@ export const SHOP_ORDER_SELECT = `
          o.cancelled_by, o.packed_at, o.out_at, o.delivered_at, o.cancelled_at, o.created_at,
          (SELECT COALESCE(sum(i.qty), 0)::int FROM shop_order_items i WHERE i.order_id = o.id) AS items,
          o.store_key, ss.id AS store_id, ss.name_en AS store_en, ss.name_ar AS store_ar, COALESCE(ss.company_id, ${CLEANY_COMPANY_SQL}) AS company_id, o.fee_amount,
-         o.branch_id, br.name_en AS branch_en, br.name_ar AS branch_ar, br.phone AS branch_phone, o.distance_km, o.eta_min, o.eta_max,
+         o.branch_id, br.name_en AS branch_en, br.name_ar AS branch_ar, br.phone AS branch_phone, br.lat AS branch_lat, br.lng AS branch_lng, o.distance_km, o.eta_min, o.eta_max,
          o.assigned_at, o.arrived_at, o.failed_at, o.fail_reason, o.fail_note, o.fail_count, o.failed_by, o.proof_lat, o.proof_lng, o.proof_m, o.late_at,
          ${NO_PHOTO_SQL} AS no_photo
     FROM shop_orders o
@@ -515,7 +519,9 @@ export function presentShopOrder(r: ShopOrderRow, now = new Date()) {
     /** Its shop; `companyId`: the company that runs it */
     store: { uuid: r.store_id, key: r.store_key, nameEn: r.store_en, nameAr: r.store_ar || r.store_en, companyId: r.company_id },
     /** The shop's branch it goes out from (null: the shop has no branches) */
-    branch: r.branch_id ? { id: r.branch_id, nameEn: r.branch_en, nameAr: r.branch_ar || r.branch_en, phone: r.branch_phone || null } : null,
+    branch: r.branch_id
+      ? { id: r.branch_id, nameEn: r.branch_en, nameAr: r.branch_ar || r.branch_en, phone: r.branch_phone || null, pin: r.branch_lat !== null && r.branch_lng !== null ? { lat: Number(r.branch_lat), lng: Number(r.branch_lng) } : null }
+      : null,
     /** Cleany's order fee taken from the shop's company (a partner's shop, once accepted) */
     orderFee: r.fee_amount === null ? null : Number(r.fee_amount),
     createdAt: r.created_at.toISOString(),
@@ -1003,15 +1009,23 @@ export async function recordPosition(q: Queryable, staff: { id: string; companyI
     `INSERT INTO shop_driver_positions (staff_id, company_id, order_ids, lat, lng, heading, speed_kmh, accuracy_m, recorded_at) VALUES ($1, $2, $3::uuid[], $4, $5, $6, $7, $8, $9)`,
     [staff.id, staff.companyId, rows.map((r) => r.id), p.lat, p.lng, p.heading ?? null, p.speedKmh ?? null, p.accuracyM ?? null, at],
   );
-  const orders = rows.map((r) => {
-    const pin = pinOf(r.address);
-    const km = pin ? distanceKm(p, pin) : null;
-    return { id: r.id, ref: r.ref, member: r.member_id, branch: r.branch_id, km, etaMin: km === null ? null : liveArrival(km) };
-  });
+  const orders = await Promise.all(
+    rows.map(async (r) => {
+      const pin = pinOf(r.address);
+      const km = pin ? distanceKm(p, pin) : null;
+      return { id: r.id, ref: r.ref, member: r.member_id, branch: r.branch_id, km, etaMin: pin && km !== null ? await liveMinutes(r.id, p, pin, km) : null };
+    }),
+  );
   await q.query(`SELECT pg_notify('cleany_live', $1)`, [
     JSON.stringify({ t: "position", staff: staff.id, company: staff.companyId, lat: p.lat, lng: p.lng, heading: p.heading ?? null, speedKmh: p.speedKmh ?? null, at: at.toISOString(), orders }),
   ]);
   return { tracking: true, orders: orders.map(({ member: _member, branch: _branch, ...o }) => o) };
+}
+
+/** A driver's minutes to the address: Google Maps with traffic when set up (25 November 2026), else the distance's estimate */
+async function liveMinutes(orderId: string, from: { lat: number; lng: number }, to: { lat: number; lng: number }, km: number) {
+  const drive = await driverMinutes(orderId, from, to, km);
+  return drive === null ? liveArrival(km) : liveArrivalFromDrive(drive);
 }
 
 export type LiveDelivery = {
@@ -1037,15 +1051,17 @@ export async function liveDeliveries(q: Queryable, orders: Array<{ id: string; s
     [[...new Set(live.map((o) => o.staff_id))], POSITION_FRESH_MINUTES],
   );
   const where = new Map(rows.map((r) => [r.staff_id, r]));
-  for (const o of live) {
-    const p = where.get(o.staff_id!);
-    if (!p) continue;
-    const position = { lat: Number(p.lat), lng: Number(p.lng), heading: p.heading, speedKmh: p.speed_kmh === null ? null : Number(p.speed_kmh), at: p.recorded_at.toISOString() };
-    const pin = pinOf(o.address);
-    const km = pin ? distanceKm(position, pin) : null;
-    const etaMin = km === null ? null : liveArrival(km);
-    out.set(o.id, { position, km, etaMin, eta: etaMin === null ? null : new Date(Date.now() + etaMin * 60_000).toISOString() });
-  }
+  await Promise.all(
+    live.map(async (o) => {
+      const p = where.get(o.staff_id!);
+      if (!p) return;
+      const position = { lat: Number(p.lat), lng: Number(p.lng), heading: p.heading, speedKmh: p.speed_kmh === null ? null : Number(p.speed_kmh), at: p.recorded_at.toISOString() };
+      const pin = pinOf(o.address);
+      const km = pin ? distanceKm(position, pin) : null;
+      const etaMin = pin && km !== null ? await liveMinutes(o.id, position, pin, km) : null;
+      out.set(o.id, { position, km, etaMin, eta: etaMin === null ? null : new Date(Date.now() + etaMin * 60_000).toISOString() });
+    }),
+  );
   return out;
 }
 

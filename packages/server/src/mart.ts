@@ -1,3 +1,4 @@
+import { driveMinutes, mapsOn } from "./maps";
 import { z } from "zod";
 import { boundsOf, inBoundary, readBoundary, type AreaBoundary } from "@cleany/rules/areas";
 import { CLEANY_STORE, distanceKm, inQatar, qatarPhone, storeHours, type LargeOrderRule, type StoreReadyCheck } from "@cleany/rules/shop";
@@ -346,6 +347,16 @@ export interface Serving {
   prepMinutes: number;
   /** After delivery 8: its large orders' extra preparation time (null: none) */
   largeOrder: LargeOrderRule | null;
+  /** 25 November 2026: the drive to the place now, with traffic (Google Maps); null: not set up, no pins, or no answer */
+  driveMinutes: number | null;
+}
+
+/** The chosen branches' drive to the place (Google Maps, in parallel; each keeps null when it can't be known) */
+async function withDrive<T extends Serving | null>(branch: T, rows: CoverRow[], spot: Spot): Promise<T> {
+  if (!branch || !mapsOn() || spot.lat === null || spot.lng === null) return branch;
+  const b = rows.find((r) => r.id === branch.id);
+  if (!b || b.lat === null || b.lng === null) return branch;
+  return { ...branch, driveMinutes: await driveMinutes({ lat: Number(b.lat), lng: Number(b.lng) }, { lat: spot.lat, lng: spot.lng }) };
 }
 
 async function activeBranches(q: Queryable, storeKeys: string[]) {
@@ -383,6 +394,7 @@ function rankBranches(rows: CoverRow[], spot: Spot, now: Date): Serving[] {
       hasHours: b.opens_at !== null,
       prepMinutes: b.prep_minutes,
       largeOrder: largeRule(b),
+      driveMinutes: null as number | null,
     }));
 }
 
@@ -393,12 +405,15 @@ function rankBranches(rows: CoverRow[], spot: Spot, now: Date): Serving[] {
 export async function servingBranches(q: Queryable, storeKeys: string[], spot: Spot, now = new Date()) {
   const rows = storeKeys.length ? await activeBranches(q, storeKeys) : [];
   const out = new Map<string, { branch: Serving | null; delivers: boolean }>();
-  for (const key of storeKeys) {
-    const mine = rows.filter((b) => b.store_key === key);
-    const best = mine.length ? (rankBranches(mine, spot, now)[0] ?? null) : null;
-    out.set(key, { branch: best, delivers: !mine.length || best !== null });
-  }
-  return out;
+  await Promise.all(
+    storeKeys.map(async (key) => {
+      const mine = rows.filter((b) => b.store_key === key);
+      const best = mine.length ? (rankBranches(mine, spot, now)[0] ?? null) : null;
+      out.set(key, { branch: await withDrive(best, mine, spot), delivers: !mine.length || best !== null });
+    }),
+  );
+  // In the shops' order (the map was filled as each drive came back)
+  return new Map(storeKeys.map((k) => [k, out.get(k)!]));
 }
 
 /**
@@ -418,9 +433,9 @@ export async function pickBranch(q: Queryable, storeKey: string, spot: Spot, ite
   );
   const left = (branch: string, product: string) => stock.find((s) => s.branch_id === branch && s.product_id === product)?.stock ?? 0;
   const ready = ranked.find((b) => items.every((i) => left(b.id, i.id) >= i.qty));
-  if (ready) return { id: ready.id as string | null, branch: ready as Serving | null, short: [] as Array<{ id: string; left: number }> };
+  if (ready) return { id: ready.id as string | null, branch: (await withDrive(ready, rows, spot)) as Serving | null, short: [] as Array<{ id: string; left: number }> };
   const first = ranked[0];
-  return { id: null as string | null, branch: first as Serving | null, short: items.filter((i) => left(first.id, i.id) < i.qty).map((i) => ({ id: i.id, left: left(first.id, i.id) })) };
+  return { id: null as string | null, branch: (await withDrive(first, rows, spot)) as Serving | null, short: items.filter((i) => left(first.id, i.id) < i.qty).map((i) => ({ id: i.id, left: left(first.id, i.id) })) };
 }
 
 // ---------------------------------------------------------------- the shop's categories and subcategories

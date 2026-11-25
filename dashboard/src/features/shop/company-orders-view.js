@@ -22,6 +22,7 @@ import { useErrorMessage } from "@/hooks/use-error-message";
 import { cn } from "@/lib/cn";
 import { companyShopService } from "@/services/company-shop.service";
 import { DriverAvatar, FailedNote, Info, LiveDriver, NoPhotoRequest, PrivatePhoto, ProofNote, StageBadge, Stages, useEventNote, useLiveOrders } from "./order-parts";
+import { DeliveryMap } from "./delivery-map";
 import { OrderComplaints } from "./complaint-parts";
 import { OrderReturns, ReturnsList, ReturnStateBadge } from "./returns-parts";
 
@@ -261,6 +262,8 @@ function OrderDialog({ id, onClose, live }) {
             deciding={noPhoto.isPending ? noPhoto.variables?.decision : null}
           />
           <LiveDriver live={live.positions[o.id] ?? o.live} connected={live.connected} />
+          {/* 25 November 2026: the branch, the customer and the driver on a map (Google Maps, when set up) */}
+          <DeliveryMap branch={o.branch} address={o.address} driver={live.positions[o.id] ?? o.live} />
 
           <div className="grid gap-4 md:grid-cols-3">
             <Info title={to("customer")}>

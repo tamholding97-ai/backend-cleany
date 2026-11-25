@@ -473,6 +473,8 @@ export const LIVE_DOOR_MINUTES = 2;
 
 /** Minutes until it arrives, from the driver's distance to the address (the drive at DRIVE_KMH, then the door) */
 export const liveArrival = (km: number) => Math.max(1, Math.ceil((Math.max(0, km) / DRIVE_KMH) * 60) + LIVE_DOOR_MINUTES);
+/** The same from the drive's minutes (Google Maps, with traffic), then the door */
+export const liveArrivalFromDrive = (driveMinutes: number) => Math.max(1, Math.ceil(Math.max(0, driveMinutes)) + LIVE_DOOR_MINUTES);
 
 /** Its receipt: once it's delivered, or paid online (and not cancelled) */
 export const shopReceiptReady = (status: string, paymentStatus: string) => status === "delivered" || (paymentStatus === "paid" && status !== "cancelled");
@@ -714,7 +716,11 @@ export const DRIVE_KMH = 30;
 export const DOOR_MINUTES = 10;
 /** The arrival time from a branch, in minutes from now: its preparation, the drive, the door; a 15-minute range, in fives */
 export function arrivalMinutes(prepMinutes: number, km: number) {
-  const min = Math.max(10, Math.ceil((prepMinutes + (km / DRIVE_KMH) * 60 + DOOR_MINUTES) / 5) * 5);
+  return arrivalFromDrive(prepMinutes, (km / DRIVE_KMH) * 60);
+}
+/** The same from the drive's minutes (Google Maps, with traffic, 25 November 2026) instead of the distance */
+export function arrivalFromDrive(prepMinutes: number, driveMinutes: number) {
+  const min = Math.max(10, Math.ceil((prepMinutes + Math.max(0, driveMinutes) + DOOR_MINUTES) / 5) * 5);
   return { min, max: min + 15 };
 }
 

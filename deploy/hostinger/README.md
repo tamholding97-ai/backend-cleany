@@ -153,6 +153,12 @@ su - cleany && cd ~/cleany && bash deploy/hostinger/deploy.sh main
   Run it again any time to make the sample bookings and unread notices again with fresh dates; it also gives the test
   accounts their password back (`docs/mobile/README.md` lists the accounts).
 
+**Google Maps (25 November 2026),** once: `GOOGLE_MAPS_API_KEY=` in `mobile-api`, `partner-api` and `dashboard-api`'s
+`.env.production` (the shops' arrival times with traffic, Routes API) and `NEXT_PUBLIC_GOOGLE_MAPS_KEY=` in
+`dashboard/.env.production` (the shop orders' map; read at build time, so deploy after setting it). Without them, arrival
+times are the distance's estimate and there's no map. On Google's side: the server key limited to the server's IP
+address and the Routes API, the browser key to `https://admin.cleany.qa/*` and the Maps JavaScript API.
+
 **After the update of 23 November (Cleany Mart, delivery 4: the order steps and live tracking),** once:
 
 - The live service: `cp realtime/.env.example realtime/.env.production && chmod 600 realtime/.env.production`, then set

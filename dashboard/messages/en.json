@@ -5593,7 +5593,11 @@
       "proofNoPin": "Photo taken where the map shows (the address has no pin).",
       "failed": "Delivery failed: {reason}",
       "failedCount": "{count, plural, one {once} other {# times}}",
-      "failedHint": "It's back with you, ready for pickup: give it to a driver again, or reject it."
+      "failedHint": "It's back with you, ready for pickup: give it to a driver again, or reject it.",
+      "mapShop": "Branch",
+      "mapCustomer": "Customer",
+      "mapDriver": "Driver",
+      "mapLabel": "Map of the delivery: the branch, the customer and the driver"
     },
     "complaints": {
       "title": "Complaints",
