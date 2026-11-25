@@ -36,7 +36,7 @@
 CREATE OR REPLACE FUNCTION pg_temp.qa(d int, t text) RETURNS timestamptz AS $$
   SELECT (((now() AT TIME ZONE 'Asia/Qatar')::date + d) + t::time) AT TIME ZONE 'Asia/Qatar'
 $$ LANGUAGE sql STABLE;
--- The n-th delivery window (10 AM–2 PM, 2–6 PM, 6–10 PM) that starts after now (0: the next one): when it starts
+-- The n-th delivery window (10 AM–2 PM, 2–6 PM, 6–9 PM) that starts after now (0: the next one): when it starts
 CREATE OR REPLACE FUNCTION pg_temp.win(n int) RETURNS timestamptz AS $$
   SELECT w FROM (SELECT pg_temp.qa(d, h) AS w FROM generate_series(0, 3) AS d, unnest(ARRAY['10:00', '14:00', '18:00']) AS h) x
    WHERE w > now() ORDER BY w OFFSET n LIMIT 1
@@ -50,11 +50,11 @@ CREATE OR REPLACE FUNCTION pg_temp.when_text(dtype text, day date, slot text, et
   SELECT CASE
     WHEN dtype = 'now' AND lang = 'en' THEN 'As soon as possible (' || eta_min || '–' || eta_max || ' min)'
     WHEN dtype = 'now' THEN 'في أقرب وقت (' || eta_min || '–' || eta_max || ' دقيقة)'
-    WHEN lang = 'en' THEN to_char(day, 'Dy FMDD Mon') || ', ' || CASE slot WHEN 'w10' THEN '10 AM–2 PM' WHEN 'w14' THEN '2 PM–6 PM' ELSE '6 PM–10 PM' END
+    WHEN lang = 'en' THEN to_char(day, 'Dy FMDD Mon') || ', ' || CASE slot WHEN 'w10' THEN '10 AM–2 PM' WHEN 'w14' THEN '2 PM–6 PM' ELSE '6 PM–9 PM' END
     ELSE (ARRAY['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'])[extract(dow FROM day)::int + 1] || '، '
          || to_char(day, 'FMDD') || ' '
          || (ARRAY['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'])[extract(month FROM day)::int]
-         || '، ' || CASE slot WHEN 'w10' THEN '10 ص–2 م' WHEN 'w14' THEN '2 م–6 م' ELSE '6 م–10 م' END
+         || '، ' || CASE slot WHEN 'w10' THEN '10 ص–2 م' WHEN 'w14' THEN '2 م–6 م' ELSE '6 م–9 م' END
   END
 $$ LANGUAGE sql IMMUTABLE;
 -- Km between two points (as the crow flies, as @cleany/rules/shop distanceKm)

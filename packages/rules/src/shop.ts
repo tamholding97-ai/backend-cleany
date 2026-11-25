@@ -599,14 +599,34 @@ export function windowLabel(day: string, slot: string | null) {
 export const SHOP_LATE_AFTER_MINUTES = 10;
 
 /**
+ * The arrival time the customer was given at checkout, kept on the order (the mobile team's C173: "Originally …"): a
+ * delivery now's "arriving in" range from when it was placed, or its delivery window on its day; null with a visit (it
+ * follows the visit). Its `max` is when the order is due: running late counts from it.
+ */
+export function shopOrderPromise(o: {
+  deliveryType: string;
+  day: string;
+  slot: string | null;
+  placedAt: Date;
+  etaMin?: number | null;
+  etaMax: number | null;
+}): { min: Date; max: Date } | null {
+  if (o.deliveryType === "visit") return null;
+  if (o.deliveryType === "now") {
+    const max = o.etaMax ?? 60;
+    const min = Math.min(o.etaMin ?? max, max);
+    return { min: new Date(o.placedAt.getTime() + min * 60_000), max: new Date(o.placedAt.getTime() + max * 60_000) };
+  }
+  const slot = SHOP_SLOTS.find((s) => s.id === o.slot) ?? SHOP_SLOTS[0];
+  return { min: qatarTime(o.day, slot.from), max: qatarTime(o.day, slot.to) };
+}
+
+/**
  * The latest time the customer was given: the end of a delivery now's "arriving in" range, or of the delivery window
  * (as `trackOrder`); null with a visit (it follows the visit)
  */
 export function shopOrderDue(o: { deliveryType: string; day: string; slot: string | null; placedAt: Date; etaMax: number | null }): Date | null {
-  if (o.deliveryType === "visit") return null;
-  if (o.deliveryType === "now") return new Date(o.placedAt.getTime() + (o.etaMax ?? 60) * 60_000);
-  const slot = SHOP_SLOTS.find((s) => s.id === o.slot) ?? SHOP_SLOTS[0];
-  return qatarTime(o.day, slot.to);
+  return shopOrderPromise(o)?.max ?? null;
 }
 
 /** Running late now: not delivered or cancelled yet, SHOP_LATE_AFTER_MINUTES past its due time. -> { minutes } past it, or null */

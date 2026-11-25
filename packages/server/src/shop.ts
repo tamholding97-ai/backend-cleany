@@ -376,6 +376,11 @@ export interface ShopOrderRow {
   late_at: Date | null;
   /** After delivery 8: this attempt's request to deliver without the photo (pending · approved · refused · withdrawn; null: none) */
   no_photo: string | null;
+  /** The mobile team's C172 and C174: the branch's pin, and its driver's vehicle (car · van · motorbike · bicycle) and plate */
+  branch_lat: string | null;
+  branch_lng: string | null;
+  staff_vehicle: string | null;
+  staff_plate: string | null;
 }
 
 /** SQL: an order's (alias o) request to deliver without the photo for this attempt (its driver, its fail_count): the latest one's status */
@@ -393,7 +398,7 @@ export const SHOP_ORDER_SELECT = `
          o.store_key, ss.id AS store_id, ss.name_en AS store_en, ss.name_ar AS store_ar, COALESCE(ss.company_id, ${CLEANY_COMPANY_SQL}) AS company_id, o.fee_amount,
          o.branch_id, br.name_en AS branch_en, br.name_ar AS branch_ar, br.phone AS branch_phone, o.distance_km, o.eta_min, o.eta_max,
          o.assigned_at, o.arrived_at, o.failed_at, o.fail_reason, o.fail_note, o.fail_count, o.failed_by, o.proof_lat, o.proof_lng, o.proof_m, o.late_at,
-         ${NO_PHOTO_SQL} AS no_photo
+         ${NO_PHOTO_SQL} AS no_photo, br.lat AS branch_lat, br.lng AS branch_lng, st.vehicle AS staff_vehicle, st.plate AS staff_plate
     FROM shop_orders o
     JOIN shop_stores ss ON ss.key = o.store_key
     JOIN members m ON m.id = o.member_id

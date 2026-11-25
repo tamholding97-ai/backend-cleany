@@ -578,7 +578,12 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
    own data over with fresh dates and the same order numbers (`docs/mart/README.md`, "Test data"). The CI tests never
    load it. Fixed with it: `db:seed:demo` refused the test server (`NODE_ENV=production`) though its steps asked for
    it; sample and test data now load there (the `cleany_staging` database only) and stay refused on the live site.
-   Next: the test report against the 17 release tests; then a daily database backup and the workflow PDF.
+   **The mobile team's list of 25 November done (25 November):** the customer's tracking has the delivery point, the
+   branch it comes from (with their pins) and the arrival given at checkout (`etaOriginal`), and the driver's vehicle
+   and plate while it's on its way (C172, C173, C174); Cleany's test employees E1003 and E1004 are drivers in the
+   sample data (P57); the rest answered in `docs/mobile/REQUESTS.md` (the live service is a server step, the content is
+   Cleany's team's; a subtitle and photo for the service families wait for Cleany's decision). Next: the test report
+   against the 17 release tests; then a daily database backup and the workflow PDF.
 
 ## Connections to choose (each has a stand-in until then)
 

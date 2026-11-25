@@ -954,6 +954,21 @@ The company dashboard: the driver's page (Team → the member, Driver: the photo
 Remove photo, sent at once); Shop orders: the driver's photo by its name on the order, and the chosen driver's photo
 beside Give it (an order's and a return pickup's).
 
+## API: after delivery 8: the customer's tracking map and the driver's vehicle (the mobile team's list of 25 November, done)
+
+The rule: `@cleany/rules/shop` `shopOrderPromise` (the arrival given at checkout, kept on the order: a delivery now's
+range from when it was placed, or its window on its day; null with a visit), whose `max` is `shopOrderDue` (running late
+counts from it, as before). The order's query (`SHOP_ORDER_SELECT`) adds the branch's pin and the driver's vehicle and
+plate.
+
+- The App API, on the order (the list and one order) and `GET /shop/orders/{id}/track`: `destination { lat, lng }`
+  (the address's pin; null without one), `branch { name, lat, lng }` (the branch it comes from, with its pin),
+  `etaOriginal { min, max }` (the promise above, as times; "Originally …" next to `live.eta`) and the driver's `plate`
+  and `vehicle { key, name }` (car · van · motorbike · bicycle, in the request's language), as its company set them on
+  the driver, only while the delivery is under way, like the phone and photo (C172, C173, C174).
+- The sample data (`006_app_testing_demo.sql`): Cleany's E1003 Ana (a car) and E1004 Rahul (a van) are drivers, set
+  once (P57).
+
 ## Test data (the handover, done 25 November)
 
 Every step of Cleany Mart to try on the test server (and locally): `npm run db:seed:mart`, after the sample data
@@ -972,7 +987,7 @@ companies' documents go back too. What the testers made themselves (orders, acco
 | --- | --- |
 | Shops | Sidra Mart (sample data) gets a second branch, Al Wakrah (radius 12 km; 20 items or more: 15 minutes more). Najma Home Services runs a second live shop, **Najma Store** (Al Waab, 12%, window deliveries only, QAR 10 fee, free over QAR 80; its products reviewed by Cleany first). Neither company has signed the Cleany Mart annex and neither shop has a logo: both stay live, but one taken off the app needs the two before it can be made active again (the updated agreement is a step to try). |
 | Logins | Sidra's six roles: `ops@sidra.qa` (owner) and `desk@sidra.qa` (manager) from the sample data, `branch@sidra.qa` (Khalid, branch manager of Al Wakrah), `products@sidra.qa`, `orders@sidra.qa`, `accounts@sidra.qa`; Najma: `ops@najma.qa` (owner). |
-| Drivers | `E1001` Maria and `E1002` Joy (Sidra, sample data), `E1101` Yusuf (Sidra, Al Wakrah; his licence expires in 12 days), `E1102` Ibrahim (Najma). |
+| Drivers | `E1001` Maria and `E1002` Joy (Sidra, sample data), `E1101` Yusuf (Sidra, Al Wakrah; his licence expires in 12 days), `E1102` Ibrahim (Najma); Cleany Shop's `E1003` Ana and `E1004` Rahul (sample data). |
 | Customers | `demo@cleany.qa` (Mariam, sample data), `demo2@cleany.qa` / +974 5512 3461 (Noor, Al Wakrah), `demo3@cleany.qa` / +974 5512 3462 (Ahmed, Al Waab). |
 | Products | Floor Cleaner in three sizes (1 L, 2 L, 5 L), Glass Cleaner on Buy 2 get 1 free (for two weeks), Microfibre Cloths running low, Oven Degreaser out of stock (a safety warning, its SDS, at most 3 an order), Bleach hidden by Cleany; Najma Store: Grout Cleaning Gel waiting for Cleany's review, Drain Unblocker turned down. Each branch's stock goes back to the same numbers every run. |
 | Orders | Sidra Mart (Al Sadd): new · preparing (card on delivery) · ready with no driver · Maria's to pick up · on the way with Joy, at the door, asking to deliver without the photo (her positions on the map) · on the way with Maria and late · failed (no answer), back at the shop · delivered yesterday, cash collected, with a complaint · paid by card two days ago · rejected by the shop · cancelled by the customer · four delivered, each with a return (below) · two older card sales. Al Wakrah: new · Yusuf's to pick up (card on delivery) · delivered with the cash not collected. Najma Store: new · delivered by Ibrahim. Open ones go out in the next delivery windows, so they stay on time until then; the "now" ones run late within the hour. |
@@ -1058,6 +1073,9 @@ the private files folder with the sample data.
   order, with Approve and Refuse (`POST /shop/orders/{id}/no-photo`).
 - After delivery 8, the Team app (optional, if it shows the company's documents): the trade licence's `number`, Add its
   number while `can.addNumber` (`PUT /documents/{id}/number`), and the number when sending the renewed one.
+- 25 November, the customer app: the tracking map's delivery point (`destination`) and branch (`branch.lat`, `lng`),
+  "Originally …" from `etaOriginal` next to the updated arrival (`live.eta`), and the driver's vehicle and plate
+  (`driver.vehicle.name`, `driver.plate`) by their name while it's on its way.
 - After delivery 8, the customer app: the driver's photo (`driver.photo.url`, loaded with the customer's token) by
   their name and Call button while the delivery is on its way; none: their first letter. The Team app: the driver's own
   photo on their profile (`GET /staff/me` → `driver.photo`), and for the shop's logins the drivers' photos in the
