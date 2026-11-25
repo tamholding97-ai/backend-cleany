@@ -54,7 +54,7 @@ Workflow (EN-AR)".
 | A staging server (delivery 8, done; 24 November) | A test copy on the same VPS (the `dev` branch, its own database, folder, ports, PM2 names and staging-* addresses, card payments on the stand-in page, emails and SMS to the logs, noindex): `deploy/hostinger` (`deploy-staging.sh`, `ecosystem.staging.config.cjs`, `nginx.staging.conf`; README: Staging). Set up on the server by you, once. |
 | The shop's overview (after delivery 8, done; 24 November) | A shop's company sees its shop's overview on its home (the company dashboard's Overview): what needs it now (new orders, ready ones with no driver, failed deliveries back, returns to decide or collect), today and this month against the period before (counted as in Shop reports) and the last 30 days, the card money Cleany owes it, its stock (low, out, waiting for Cleany), and what to look at (a shop out of the app, documents and drivers' licences running out). Each part by role; each line opens the page and tab where it's dealt with. |
 | The reports' additions (after delivery 8, done; 24 November) | Shop reports filter by product, category and employee too. With a product or a category, the money is its lines (the orders are the ones that include it) and what's only counted per order (delivery fees, collected and owed, Cleany's fees, what the shop keeps) shows "—"; with an employee, the orders that login accepted or rejected. New parts: each employee's work (orders accepted with the minutes to accept, rejected, ready, given to a driver, cash recorded; returns decided and refunded; stock changes), card payments (paid, failed, not finished, orders cancelled before their payment, refunds to the card done and waiting; card brands with the gateway) and card money (for the whole company: card sales into the wallet, returns refunded to the card, payouts, and what Cleany owes now and later). In the Excel (an Employees sheet; card payments and card money in the Summary) and the PDF. |
-| Later | The database's own row-level security (set aside on 23 November, and again on 24 November: a separate database login for the Companies API would avoid changing the backups); the real card gateway once it's chosen. |
+| Later | The database's own row-level security (set aside on 23 November, and again on 24 November: a separate database login for the Companies API would avoid changing the backups); more photos on a shop's profile (set aside on 25 November); the real card gateway once it's chosen. |
 
 The section's name, "Cleany Mart", is a text in the dashboard (Customer app → Home & pop-up → texts), not code.
 
@@ -284,9 +284,10 @@ Planned (each with its own migration):
   November); a delivery without its photo, approved by the shop or Cleany (done, 24 November); complaints about a shop
   order in Help & Support (done, 24 November); which notices a company also gets by email (done, 24 November); extra
   preparation time for large orders (done, 24 November); the trade licence's number (done, 24 November); a driver's
-  photo (done, 25 November); more photos on a shop's profile; then the handover: user guides for shops and Cleany's
-  team, Mart test data for staging, the test report against the 17 release tests, a daily database backup, and the
-  workflow PDF brought up to date.
+  photo (done, 25 November); more photos on a shop's profile (set aside, 25 November); then the handover: user guides
+  for shops (done, 25 November: "Cleany Mart: the shop's guide", in English and Arabic, see BUILD-PLAN.md) and
+  Cleany's team, Mart test data for staging, the test report against the 17 release tests, a daily database backup,
+  and the workflow PDF brought up to date.
 - With the gateway: the real card gateway once it's chosen (its connector replaces the stand-in).
 
 ## Order steps (delivery 4, done)

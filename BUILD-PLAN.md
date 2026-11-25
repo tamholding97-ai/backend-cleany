@@ -554,9 +554,16 @@ design, decisions and API: `docs/mart/README.md`; a picture version: "Cleany Mar
    log (migration 054). **Part 9 done (25 November):** a driver's photo: the company adds, changes or removes it on
    the driver's page (cropped square, kept private); the shop sees it on its orders and when choosing a driver, the
    customer only while the delivery is on its way (like the driver's phone), the driver in the Team app; the change
-   log records it (no migration: a team member's photo is an attachment, as planned). Next: more photos on a shop's
-   profile; then the handover (user guides, Mart test data for staging, the test report, a daily database backup,
-   the workflow PDF).
+   log records it (no migration: a team member's photo is an attachment, as planned). More photos on a shop's profile
+   is set aside (25 November). **The handover, the shop's guide done (25 November):** "Cleany Mart: the shop's guide"
+   for a shop's company and its logins, in English (https://claude.ai/artifact/3f34cJUAEEPKjpyZJCCimX) and Arabic
+   (https://claude.ai/artifact/WqWFtk8ijMSiknWCL93jmY): docs that can be edited, shared by link and downloaded as PDF
+   or Word, with the dashboard's screenshots of the sample shop Sidra Mart and the order flow (who does each step):
+   signing in and the roles, going live, the shop's profile and delivery, branches, categories and products, stock
+   and the Excel import, the team and drivers, shop orders, when something goes wrong, returns and refunds, documents,
+   money, and staying on top (the Team app's screens are the app team's: the guide says what the driver does there).
+   Next: Cleany's team's guide; then Mart test data for staging, the test report, a daily database backup and the
+   workflow PDF.
 
 ## Connections to choose (each has a stand-in until then)
 
