@@ -9,6 +9,7 @@ import {
   acceptShopOrder,
   cancelShopOrder,
   liveOfRows,
+  noticeShopStaff,
   presentShopOrder,
   SHOP_ORDER_SELECT,
   SHOP_SEES,
@@ -193,7 +194,21 @@ export const statusRoute = route<{ id: string }>(
       const locked = await tx.query<{ status: string; payment_status: string }>(`SELECT status, payment_status FROM shop_orders WHERE id = $1 FOR UPDATE`, [cur.id]);
       if (locked.rows[0]?.status !== cur.status) throw new AppError("WRONG_STEP", "This order has just changed. Refresh to see where it stands.");
       if (b.status === "packed") await tx.query(`UPDATE shop_orders SET status = 'packed', packed_at = now() WHERE id = $1`, [cur.id]);
-      if (b.status === "out_for_delivery") await tx.query(`UPDATE shop_orders SET status = 'out_for_delivery', out_at = now(), driver_id = $2 WHERE id = $1`, [cur.id, visit ? null : (b.driverId ?? null)]);
+      if (b.status === "out_for_delivery") {
+        await tx.query(`UPDATE shop_orders SET status = 'out_for_delivery', out_at = now(), driver_id = $2 WHERE id = $1`, [cur.id, visit ? null : (b.driverId ?? null)]);
+        // 26 November 2026: a driver who is one of Cleany's team members (Delivery & drivers → Team member) gets it in the
+        // Team app too, as when the company gives it to them: on their My jobs, picked up, with the usual notice
+        const linked = !visit && b.driverId ? (await tx.query<{ staff_id: string | null }>(`SELECT staff_id FROM shop_drivers WHERE id = $1`, [b.driverId])).rows[0]?.staff_id : null;
+        if (linked && linked !== cur.staff?.id) {
+          const o = (await tx.query<{ id: string; ref: string; day: string; slot: string | null; type: string; staff_id: string | null }>(
+            `UPDATE shop_orders SET staff_id = $2, assigned_at = now(), picked_up_at = COALESCE(picked_up_at, now()) WHERE id = $1
+             RETURNING id, ref, to_char(delivery_day, 'YYYY-MM-DD') AS day, delivery_slot AS slot, delivery_type AS type, staff_id`,
+            [cur.id, linked],
+          )).rows[0];
+          await noticeShopStaff(tx, linked, "delivery_assigned", o);
+          if (cur.staff?.id) await noticeShopStaff(tx, cur.staff.id, "delivery_removed", o);
+        }
+      }
       if (b.status === "delivered") {
         const pay = b.collected ? paymentOnDeliver(locked.rows[0].payment_status) : locked.rows[0].payment_status;
         await tx.query(`UPDATE shop_orders SET status = 'delivered', delivered_at = now(), payment_status = $2 WHERE id = $1`, [cur.id, pay]);

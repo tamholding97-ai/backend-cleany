@@ -3288,8 +3288,11 @@ describe("[m7] Cleany Mart returns: asked in the app, decided by the shop or Cle
     const placed = data(await shop("POST", "/orders", { token, body: { delivery: { type: "standard" }, addressId, payMethod: "cash" } }), 201);
     data(await admin("POST", `/api/v1/shop/orders/${placed.id}/status`, { token: adminToken, body: { status: "confirmed" } }));
     data(await admin("POST", `/api/v1/shop/orders/${placed.id}/status`, { token: adminToken, body: { status: "packed" } }));
-    const driverId = data(await admin("GET", "/api/v1/shop/drivers", { token: adminToken })).find((d) => d.active).id;
+    const driver = data(await admin("GET", "/api/v1/shop/drivers", { token: adminToken })).find((d) => d.active && d.staff);
+    const driverId = driver.id;
     data(await admin("POST", `/api/v1/shop/orders/${placed.id}/status`, { token: adminToken, body: { status: "out_for_delivery", driverId } }));
+    // 26 November: a driver who is one of Cleany's team members gets it in the Team app too (picked up, on its way)
+    assert.equal(data(await admin("GET", `/api/v1/shop/orders/${placed.id}`, { token: adminToken })).staff?.id, driver.staff.id);
     data(await admin("POST", `/api/v1/shop/orders/${placed.id}/status`, { token: adminToken, body: { status: "delivered", collected: true } }));
     const asked = data(await ask(placed.id, { reason: "wrong_item", items: [{ productId: product.id, qty: 1 }] }), 201);
     const shopSide = data(await company("GET", `/api/v1/shop/returns/${asked.id}`, { token: cleany }));
