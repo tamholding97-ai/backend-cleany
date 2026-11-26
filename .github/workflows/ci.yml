@@ -78,7 +78,8 @@ jobs:
           for i in $(seq 1 90); do curl -s -o /dev/null http://localhost:4000/api/v1/health && break; sleep 1; done
 
       - name: Dashboard API tests
-        run: npm run test:api
+        # On a failure, the servers' own last lines right here (why one stopped answering: "fetch failed")
+        run: npm run test:api || { echo; for l in dashboard-api.log; do echo "===== the end of $l ====="; grep -nE "Error|error|⨯|heap|Killed|exited|uncaught|Unhandled" $l | tail -n 40; echo "--- last 60 lines ---"; tail -n 60 $l; done; exit 1; }
         env:
           API_URL: http://localhost:4000
           TEST_EMAIL: owner@example.com
@@ -103,7 +104,8 @@ jobs:
           for i in $(seq 1 60); do curl -s -o /dev/null http://localhost:4100/api/v1/app/version && break; sleep 1; done
 
       - name: App API tests
-        run: npm run test:mobile
+        # On a failure, the servers' own last lines right here (why one stopped answering: "fetch failed")
+        run: npm run test:mobile || { echo; for l in mobile-api.log partner-api.log dashboard-api.log; do echo "===== the end of $l ====="; grep -nE "Error|error|⨯|heap|Killed|exited|uncaught|Unhandled" $l | tail -n 40; echo "--- last 60 lines ---"; tail -n 60 $l; done; exit 1; }
         env:
           API_URL: http://localhost:4100
           TEST_SMS_PORT: "4199"
@@ -115,7 +117,8 @@ jobs:
           ADMIN_PASSWORD: Ci-Admin-Pass-123!
 
       - name: Companies API tests
-        run: npm run test:partner
+        # On a failure, the servers' own last lines right here (why one stopped answering: "fetch failed")
+        run: npm run test:partner || { echo; for l in partner-api.log dashboard-api.log; do echo "===== the end of $l ====="; grep -nE "Error|error|⨯|heap|Killed|exited|uncaught|Unhandled" $l | tail -n 40; echo "--- last 60 lines ---"; tail -n 60 $l; done; exit 1; }
         env:
           API_URL: http://localhost:4200
           TEST_MAIL_PORT: "4299"
