@@ -31,6 +31,7 @@ import {
   SHOP_LATE_AFTER_MINUTES,
   SHOP_NEXT,
   noPhotoStaffNotice,
+  NO_PHOTO_EXCEPTIONS,
   shopNotice,
   shopOrderDue,
   shopOrderPromise,
@@ -359,16 +360,17 @@ test("the arrival promised at checkout (C173): delivered now's range from when i
 
 // ---------------------------------------------------------------- a delivery without its photo (after delivery 8)
 
-test("a delivery without its photo: asked while under way, approved it waives the photo; the driver's notices", () => {
+test("P61: a delivery always needs its photo: nothing to ask, an old approval waives nothing; the driver's notices kept", () => {
+  assert.equal(NO_PHOTO_EXCEPTIONS, false);
   const out = { status: "out_for_delivery", deliveryType: "now", pickedUp: true };
   const steps = (noPhoto: string | null, photos = 0) => {
     const s = deliverySteps({ ...out, photos, noPhoto });
     return [s.askNoPhoto, s.needsPhoto];
   };
-  assert.deepEqual(steps(null), [true, true], "no photo yet: ask the shop");
-  assert.deepEqual(steps("pending"), [false, true], "waiting: still needs the photo");
-  assert.deepEqual(steps("approved"), [false, false], "approved: delivered without it");
-  assert.deepEqual(steps("refused"), [true, true], "refused: the photo, or ask again");
+  assert.deepEqual(steps(null), [false, true], "no photo yet: take it (no asking)");
+  assert.deepEqual(steps("pending"), [false, true], "an old request waiting: still needs the photo");
+  assert.deepEqual(steps("approved"), [false, true], "an old approval: still needs the photo");
+  assert.deepEqual(steps("refused"), [false, true], "refused: the photo");
   assert.deepEqual(steps(null, 1), [false, false], "a photo is up: nothing to ask");
   assert.equal(deliverySteps({ status: "confirmed", deliveryType: "now", pickedUp: false }).askNoPhoto, false, "not picked up yet");
   assert.equal(deliverySteps({ status: "out_for_delivery", deliveryType: "visit", pickedUp: true }).askNoPhoto, false, "the visit's team needs none");
