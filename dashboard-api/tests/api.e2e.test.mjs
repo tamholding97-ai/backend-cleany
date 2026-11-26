@@ -231,6 +231,21 @@ describe("services & pricing", () => {
     data(await call("PATCH", "/api/v1/catalogue/categories/plumbing", { token, body: { tint: before.tint, photoPosition: before.photoPosition } }));
   });
 
+  test("a service family's subtitle (C108): set, too long refused, cleared", async () => {
+    const { families } = data(await call("GET", "/api/v1/catalogue", { token }));
+    assert.deepEqual(families.map((f) => f.key), ["cleaning", "maintenance", "repair", "facility", "other"]);
+    const cleaning = families.find((f) => f.key === "cleaning");
+    assert.equal(cleaning.nameEn, "Cleaning");
+    assert.ok(cleaning.id && "photo" in cleaning);
+    const changed = data(await call("PATCH", "/api/v1/catalogue/families/cleaning", { token, body: { subtitleEn: "Homes and offices", subtitleAr: "المنازل والمكاتب" } }));
+    assert.equal(changed.subtitleEn, "Homes and offices");
+    assert.equal(changed.subtitleAr, "المنازل والمكاتب");
+    expectError(await call("PATCH", "/api/v1/catalogue/families/cleaning", { token, body: { subtitleEn: "x".repeat(121) } }), 400, "VALIDATION_ERROR");
+    expectError(await call("PATCH", "/api/v1/catalogue/families/nope", { token, body: { subtitleEn: "x" } }), 400, "FAMILY_NOT_FOUND");
+    const cleared = data(await call("PATCH", "/api/v1/catalogue/families/cleaning", { token, body: { subtitleEn: cleaning.subtitleEn, subtitleAr: cleaning.subtitleAr } }));
+    assert.equal(cleared.subtitleEn, cleaning.subtitleEn);
+  });
+
   test("an estimated service needs the cleaning family and a time model", async () => {
     expectError(await call("PATCH", "/api/v1/catalogue/types/pl_leak", { token, body: { pricing: "estimate", minHours: 2, baseHours: 1 } }), 400, "ESTIMATE_CLEANING_ONLY");
     expectError(await call("PATCH", "/api/v1/catalogue/types/res_regular", { token, body: { baseHours: 0, roomHours: 0, bathHours: 0, sqmPerHour: 0 } }), 400, "TIME_MODEL_REQUIRED");

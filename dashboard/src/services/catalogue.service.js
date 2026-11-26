@@ -3,9 +3,11 @@ import { apiFetch } from "@/lib/api-client";
 // Services & pricing (dashboard-api/src/modules/catalogue): the catalogue, Cleany's services, the booking
 // form's rules, discounts, areas and hours, and the partners' services waiting for review.
 export const catalogueService = {
-  // -> { categories: [{ key, …, photo, providers, types: [...] }] }
+  // -> { categories: [{ key, …, photo, providers, types: [...] }], families: [{ key, nameEn, nameAr, subtitleEn, subtitleAr, photo }] }
   catalogue: () => apiFetch("/api/v1/catalogue"),
   updateCategory: ({ key, ...body }) => apiFetch(`/api/v1/catalogue/categories/${key}`, { method: "PATCH", body }),
+  // C108: a service family's subtitle (its photo: savePicture with ownerType service_family)
+  updateFamily: ({ key, ...body }) => apiFetch(`/api/v1/catalogue/families/${key}`, { method: "PATCH", body }),
   orderCategories: (keys) => apiFetch("/api/v1/catalogue/categories/order", { method: "PUT", body: { keys } }),
   createType: ({ categoryKey, ...body }) => apiFetch(`/api/v1/catalogue/categories/${categoryKey}/types`, { method: "POST", body }),
   updateType: ({ key, ...body }) => apiFetch(`/api/v1/catalogue/types/${key}`, { method: "PATCH", body }),

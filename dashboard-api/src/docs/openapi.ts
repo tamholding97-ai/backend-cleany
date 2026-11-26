@@ -453,7 +453,7 @@ const ROUTES: RouteDoc[] = [
     summary: "Upload a picture (WebP, three sizes)",
     form: ["file", "ownerType", "ownerId", "purpose"],
     description:
-      "The owner types and their permissions are in modules/attachments/owners.ts: `member` (photo), `service_category` (photo, catalogue.manage), `company_service` (photo, catalogue.manage).",
+      "The owner types and their permissions are in modules/attachments/owners.ts: `member` (photo), `service_category` (photo, catalogue.manage), `company_service` (photo, catalogue.manage), `service_family` (photo, catalogue.manage: a service family's photo, C108).",
   },
   {
     method: "delete",
@@ -488,7 +488,18 @@ const ROUTES: RouteDoc[] = [
           types: [{ key: "res_regular", nameEn: "Regular home cleaning", pricing: "estimate", minHours: 2, baseHours: 1, roomHours: 0.75, bathHours: 0.5, sqmPerHour: 45, isActive: true, offeredBy: 3 }],
         },
       ],
+      families: [{ id: "…", key: "cleaning", nameEn: "Cleaning", nameAr: "التنظيف", pricing: "estimate", subtitleEn: "Homes, offices and deep cleans", subtitleAr: "…", photo: null, updatedAt: "2026-11-26T09:00:00.000Z" }],
     },
+  },
+  {
+    method: "patch",
+    path: "/api/v1/catalogue/families/{key}",
+    tag: "Services & pricing",
+    access: "catalogue.manage",
+    summary: "Change a service family's subtitle (English, Arabic; up to 120 characters each, empty: none) (C108)",
+    body: { subtitleEn: "Homes, offices and deep cleans", subtitleAr: "المنازل والمكاتب والتنظيف العميق" },
+    description: "The family's names and pricing come from the booking kit and don't change here. Its photo: POST /api/v1/attachments with ownerType service_family, ownerId the family's id, purpose photo. The app shows both in GET /catalog's `families`.",
+    errors: [["FAMILY_NOT_FOUND", "No such service family"]],
   },
   {
     method: "patch",

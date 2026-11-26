@@ -137,6 +137,10 @@ describe("services and prices", () => {
     assert.ok(Array.isArray(c.booking.closedDays));
     const ar = data(await call("GET", "/api/v1/catalog", { lang: "ar" }));
     assert.match(ar.categories[0].name, /[؀-ۿ]/);
+    // C108: each family with its subtitle and photo (null until Cleany's team sets them)
+    const cleaning = c.families.find((f) => f.key === "cleaning");
+    assert.equal(cleaning.name, "Cleaning");
+    assert.ok("subtitle" in cleaning && "photo" in cleaning);
   });
 
   test("a category: its services and its companies, Cleany first", async () => {

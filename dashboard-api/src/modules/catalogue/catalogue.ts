@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AUDIENCES } from "@cleany/rules/listing";
 import { readBoundary, readZones } from "@cleany/rules/areas";
+import { appValues } from "@cleany/rules/values";
 import { audit, diff } from "@/lib/audit";
 import { queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
 import { AppError } from "@/lib/errors";
@@ -166,8 +167,71 @@ async function loadCategory(key: string) {
   return found;
 }
 
-// GET /api/v1/catalogue -> { categories: [{ …, photo, providers, types: [...] }] }
-export const listRoute = route(async () => ok({ categories: await loadCatalogue() }), { permission: "catalogue.view" });
+// ---------------------------------------------------------------- service families (C108)
+
+interface FamilyRow {
+  id: string;
+  key: string;
+  subtitle_en: string;
+  subtitle_ar: string;
+  updated_at: Date;
+}
+
+/** The booking kit's families (names, how they're priced), with the subtitle and photo Cleany's team set for each */
+async function loadFamilies() {
+  const rows = await queryRows<FamilyRow>(`SELECT id, key, subtitle_en, subtitle_ar, updated_at FROM service_families`);
+  const byKey = new Map(rows.map((r) => [r.key, r]));
+  const photos = await picturesFor("service_family", rows.map((r) => r.id));
+  return appValues()
+    .families.filter((f) => byKey.has(f.key))
+    .map((f) => {
+      const r = byKey.get(f.key)!;
+      return {
+        id: r.id,
+        key: f.key,
+        nameEn: f.en,
+        nameAr: f.ar,
+        pricing: f.pricing,
+        subtitleEn: r.subtitle_en,
+        subtitleAr: r.subtitle_ar,
+        photo: (photos.get(r.id)?.photo as Picture | null) ?? null,
+        updatedAt: r.updated_at,
+      };
+    });
+}
+
+async function loadFamily(key: string) {
+  const found = (await loadFamilies()).find((f) => f.key === key);
+  if (!found) throw new AppError("FAMILY_NOT_FOUND", "This service family doesn't exist");
+  return found;
+}
+
+const familyBody = z.object({ subtitleEn: z.string().trim().max(120), subtitleAr: z.string().trim().max(120) }).partial();
+
+// PATCH /api/v1/catalogue/families/:key { subtitleEn?, subtitleAr? } -> the family (its photo: POST /attachments, ownerType service_family)
+export const updateFamilyRoute = route<{ key: string }>(
+  async ({ req, params, user }) => {
+    const input = await parseBody(req, familyBody);
+    const before = await loadFamily(params.key);
+    const fields = (["subtitleEn", "subtitleAr"] as const).filter((k) => input[k] !== undefined);
+    if (fields.length) {
+      await queryOne(
+        `UPDATE service_families SET subtitle_en = COALESCE($2, subtitle_en), subtitle_ar = COALESCE($3, subtitle_ar), updated_by = $4 WHERE key = $1`,
+        [params.key, input.subtitleEn ?? null, input.subtitleAr ?? null, user.id],
+      );
+    }
+    const after = await loadFamily(params.key);
+    await audit(req, user.id, { action: "catalogue.family_update", entityType: "service_family", entityId: before.id, summary: after.nameEn, changes: diff(before, after, fields) });
+    return ok(after);
+  },
+  { permission: "catalogue.manage" },
+);
+
+// GET /api/v1/catalogue -> { categories: [{ …, photo, providers, types: [...] }], families: [{ key, nameEn, nameAr, subtitleEn, subtitleAr, photo }] }
+export const listRoute = route(async () => {
+  const [categories, families] = await Promise.all([loadCatalogue(), loadFamilies()]);
+  return ok({ categories, families });
+}, { permission: "catalogue.view" });
 
 // ---------------------------------------------------------------- categories
 

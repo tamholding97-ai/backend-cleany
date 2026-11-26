@@ -30,6 +30,7 @@ function useChange(mutationFn, keys) {
 
 export const useCatalogue = () => useList(KEYS.catalogue, catalogueService.catalogue);
 export const useUpdateCategory = () => useChange(catalogueService.updateCategory, [KEYS.catalogue]);
+export const useUpdateFamily = () => useChange(catalogueService.updateFamily, [KEYS.catalogue]);
 export const useOrderCategories = () => useChange(catalogueService.orderCategories, [KEYS.catalogue]);
 export const useCreateType = () => useChange(catalogueService.createType, [KEYS.catalogue, KEYS.cleany]);
 export const useUpdateType = () => useChange(catalogueService.updateType, [KEYS.catalogue, KEYS.cleany]);

@@ -112,13 +112,30 @@ async function loadCatalog(locale: Locale) {
         WHERE t.is_featured AND t.is_active AND c.is_active ORDER BY c.sort_order, t.sort_order`,
     ),
   ]);
-  const [photos, typePhotos] = await Promise.all([picturesFor("service_category", categories.map((c) => c.id)), picturesFor("service_type", featured.map((t) => t.id))]);
+  // C108: each family's subtitle and photo, as Cleany's team set them in the dashboard
+  const familyRows = await queryRows<{ id: string; key: string; subtitle_en: string; subtitle_ar: string }>(`SELECT id, key, subtitle_en, subtitle_ar FROM service_families`);
+  const familyByKey = new Map(familyRows.map((r) => [r.key, r]));
+  const [photos, typePhotos, familyPhotos] = await Promise.all([
+    picturesFor("service_category", categories.map((c) => c.id)),
+    picturesFor("service_type", featured.map((t) => t.id)),
+    picturesFor("service_family", familyRows.map((r) => r.id)),
+  ]);
   const values = appValues();
   const label = (o: { en: string; ar: string }) => (locale === "ar" ? o.ar : o.en);
   return {
     categories: categories.map((c) => presentCategory(c, photos.get(c.id)?.photo ?? null, locale)),
     /** The service families (a category's `family`), in order */
-    families: values.families.map((f) => ({ key: f.key, name: label(f) })),
+    families: values.families.map((f) => {
+      const row = familyByKey.get(f.key);
+      return {
+        key: f.key,
+        name: label(f),
+        /** A short line under the name (C108); null: none set */
+        subtitle: (row && pick(row.subtitle_en, row.subtitle_ar, locale)) || null,
+        /** The family's photo (C108); null: none set */
+        photo: (row && familyPhotos.get(row.id)?.photo) ?? null,
+      };
+    }),
     /** Home's featured services: open the category's booking form with this service chosen */
     featured: featured.map((t) => ({
       category: t.category_key,

@@ -1898,7 +1898,7 @@ export const openApiSpec = {
           "search words in both languages; `tips`: the booking form's \"Good to know\"). `providers`: how many companies customers " +
           "can book in it now (Cleany included); `lowest`: the lowest hourly and starting prices shown in it. `include=types,providers`: " +
           "each category also has its `types` and `providers` as on GET /catalog/{key} (one call at start instead of one per " +
-          "category). `families`: the families' names. `featured`: Home's featured services (open the category's form with that " +
+          "category). `families`: the families, each with `name`, `subtitle` (a short line under it, C108; null: none set) and `photo` (null: none set). `featured`: Home's featured services (open the category's form with that " +
           "service). `booking`: service hours, times of day (with `name`), closed days, how many services fit one visit, `estimate` " +
           "(the rounding and the Auto team table: [up to worker-hours, team]) and `policy` (moving at least 24 h before, cancelling " +
           "free until 24 h before then 50 %, the 45-minute site visit, a quotation's 3 days, the note shown after booking). " +
@@ -1930,7 +1930,10 @@ export const openApiSpec = {
                 keywords: ["home", "maid", "منزل", "خادمة"],
               },
             ],
-            families: [{ key: "cleaning", name: "Cleaning" }, { key: "maintenance", name: "Maintenance" }],
+            families: [
+              { key: "cleaning", name: "Cleaning", subtitle: "Homes, offices and deep cleans", photo: { small: "…/small.webp", medium: "…/medium.webp", large: "…/large.webp", width: 1600, height: 1000 } },
+              { key: "maintenance", name: "Maintenance", subtitle: null, photo: null },
+            ],
             featured: [{ category: "residential_cleaning", type: "res_regular", name: "Regular home cleaning", summary: "Weekly or one-off", icon: "broom", pricing: "estimate", photo: null }],
             booking: {
               hours: { sat: ["08:00", "20:00"], fri: ["13:00", "20:00"] },

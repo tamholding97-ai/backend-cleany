@@ -18,6 +18,7 @@ import { cn } from "@/lib/cn";
 import { CategoryPhoto, IconChip, bothNames, iconFor } from "../catalogue-ui";
 import { useCatalogue, useOrderCategories, useOrderTypes, useUpdateCategory, useUpdateType } from "../hooks/use-catalogue";
 import { CategoryDialog } from "./category-dialog";
+import { FamiliesPanel } from "./families-panel";
 import { TypeDialog } from "./type-dialog";
 
 /** Services & pricing -> Categories & services: the one catalogue every company offers from. */
@@ -55,6 +56,7 @@ export function CategoriesView() {
   return (
     <>
       <PageHeader title={t("title")} description={t("description")} />
+      <FamiliesPanel families={data?.families} canManage={canManage} />
       <Panel>
         {isPending ? (
           <div className="grid h-40 place-items-center">

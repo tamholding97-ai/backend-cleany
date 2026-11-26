@@ -20,7 +20,7 @@ server or in the dashboard, or yours.
 | P58 | Right: `live` stays until 10 minutes after the last position, then null (`tracking`'s estimate). |
 | P59, P36 | Nothing for the backend. |
 | C161, C37, C109/C157, C163, C162, C110, C116, C118, C18 | Content, Cleany's team in the dashboard. |
-| C108 | The booking confirmation note (C110's part) is content (Booking form & rates). Service families have no subtitle or photo anywhere yet: they come from the booking kit with a name only. Waiting for Cleany's decision whether to add them. |
+| C108 | Done (26 Nov). GET /catalog's `families` now have `subtitle` (a short line under the name, in the request's language; null: none set) and `photo` (the usual picture object with small, medium and large; null: none set). Cleany's team sets both in the dashboard: Services & pricing → Categories & services → Service families. Show the name only when they're null. The booking confirmation note (C110's part) is content (Booking form & rates). |
 | C158 | Cleany's own (Google Cloud). The backend doesn't call Google's APIs yet (the arrival times are estimated without a maps provider), so the server key isn't needed until the maps provider is connected; then it goes in the server's settings, never in the code. |
 
 ## Who's coming, paid promotion, partner applications (25 November)

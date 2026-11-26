@@ -283,6 +283,7 @@
     "TWO_FACTOR_UNAVAILABLE": "Two-step verification isn't set up on this server.",
     "PASSWORD_UNCHANGED": "The new password must be different from the current one.",
     "CATEGORY_NOT_FOUND": "This category doesn't exist.",
+    "FAMILY_NOT_FOUND": "This service family doesn't exist.",
     "CATEGORY_LAST": "At least one category has to stay on.",
     "SERVICE_TYPE_NOT_FOUND": "This service isn't in the catalogue.",
     "ESTIMATE_CLEANING_ONLY": "Only cleaning services can be estimated; the others are priced by quotation.",
@@ -2700,6 +2701,21 @@
       "down": "Move {name} down",
       "editLabel": "Edit {name}",
       "services": "{count, plural, one {# service} other {# services}}"
+    },
+    "families": {
+      "title": "Service families",
+      "description": "The groups the app shows the categories in. Add a short subtitle and a photo to each; with none the app shows the name only.",
+      "noSubtitle": "No subtitle yet",
+      "noPhoto": "No photo",
+      "editLabel": "Edit {name}",
+      "dialogTitle": "{name}: subtitle and photo",
+      "dialogDescription": "The family's name comes with the booking form and doesn't change here.",
+      "subtitleEn": "Subtitle (English)",
+      "subtitleAr": "Subtitle (Arabic)",
+      "subtitleHint": "Up to 120 characters. Empty: none.",
+      "photo": "Photo",
+      "photoHint": "A wide picture (about 16:10), shown with the family in the app.",
+      "saved": "Family saved"
     },
     "types": {
       "service": "Service",
