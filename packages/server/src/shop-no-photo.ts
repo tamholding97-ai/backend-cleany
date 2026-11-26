@@ -1,4 +1,4 @@
-import { deliverySteps, NO_PHOTO_REASON_TEXT, noPhotoStaffNotice, type NoPhotoReason } from "@cleany/rules/shop";
+import { deliverySteps, NO_PHOTO_EXCEPTIONS, NO_PHOTO_REASON_TEXT, noPhotoStaffNotice, type NoPhotoReason } from "@cleany/rules/shop";
 import type { Queryable } from "./db";
 import { AppError } from "./errors";
 import { actorType, noPhotoNow, noticeShopCompany, photoCount, type ShopActor } from "./shop";
@@ -9,9 +9,13 @@ import { actorType, noPhotoNow, noticeShopCompany, photoCount, type ShopActor } 
 // the driver reads. Approved, that driver may mark it delivered without the photo, for this attempt only (the
 // delivered step in ./shop checks it); a photo taken, a failed delivery or a cancelled order withdraws a request still
 // waiting. Each step is on the order's timeline (kind no_photo) and in the notices.
+// P61 (26 November 2026): off. A delivery always needs its photo; asking and deciding answer PHOTO_ALWAYS_REQUIRED.
+
+const photoAlwaysRequired = () => new AppError("PHOTO_ALWAYS_REQUIRED", "A delivery always needs its photo: take it, or mark the delivery failed");
 
 /** The driver can't take the photo (inside a transaction; the caller checks it's their delivery): the shop is asked */
 export async function askNoPhoto(tx: Queryable, staffId: string, orderId: string, v: { reason: NoPhotoReason; note: string | null }) {
+  if (!NO_PHOTO_EXCEPTIONS) throw photoAlwaysRequired();
   const { rows } = await tx.query<{ id: string; ref: string; status: string; delivery_type: string; picked_up_at: Date | null; staff_id: string | null; fail_count: number }>(
     `SELECT id, ref, status, delivery_type, picked_up_at, staff_id, fail_count FROM shop_orders WHERE id = $1 FOR UPDATE`,
     [orderId],
@@ -47,6 +51,7 @@ export async function askNoPhoto(tx: Queryable, staffId: string, orderId: string
  * driver is told either way. NO_PHOTO_NOT_ASKED when nothing waits; the same decision sent twice: as it is.
  */
 export async function decideNoPhoto(tx: Queryable, by: ShopActor, orderId: string, v: { decision: "approve" | "refuse"; note: string | null }) {
+  if (!NO_PHOTO_EXCEPTIONS) throw photoAlwaysRequired();
   const { rows } = await tx.query<{ id: string; ref: string; staff_id: string | null; fail_count: number }>(`SELECT id, ref, staff_id, fail_count FROM shop_orders WHERE id = $1 FOR UPDATE`, [orderId]);
   const o = rows[0];
   if (!o) throw new AppError("SHOP_ORDER_NOT_FOUND", "This order doesn't exist");

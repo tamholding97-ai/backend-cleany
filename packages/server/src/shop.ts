@@ -30,6 +30,7 @@ import {
   SHOP_SLOTS,
   shopOrderDue,
   shopOrderLate,
+  NO_PHOTO_EXCEPTIONS,
   type ShopSettings,
   type StoreStatus,
 } from "@cleany/rules/shop";
@@ -961,7 +962,7 @@ export async function shopDeliveryStep(
     await photoTaken();
     // A driver's delivery: its photo first (the visit's team hands it over without one), unless delivering without it
     // was approved for this attempt (after delivery 8)
-    if (by.type === "staff" && !visit && noPhoto !== "approved" && !(await photoCount(tx, o.id))) throw new AppError("PHOTO_REQUIRED", "Take the delivery photo first");
+    if (by.type === "staff" && !visit && !(NO_PHOTO_EXCEPTIONS && noPhoto === "approved") && !(await photoCount(tx, o.id))) throw new AppError("PHOTO_REQUIRED", "Take the delivery photo first");
     const onDelivery = o.pay_method !== "online";
     const method = onDelivery && opts.method && opts.method !== o.pay_method ? opts.method : null;
     const pay = opts.collected === false ? o.payment_status : paymentOnDeliver(o.payment_status);

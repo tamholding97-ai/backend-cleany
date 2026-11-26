@@ -893,17 +893,50 @@ describe("Cleany Shop: the catalogue, a guest's cart joining the customer's, che
   });
 });
 
+describe("C176: the shop list's filters, search and pages", () => {
+  const shop = (method, path, opts) => call(method, `/api/v1/shop${path}`, opts);
+
+  test("filters (in the request's language), all must match; search by name or tag; big brands; pages", async () => {
+    const all = data(await shop("GET", "/stores"));
+    assert.deepEqual(Object.keys(all).sort(), ["filters", "items", "openCount", "page", "pageSize", "pages", "total"]);
+    assert.deepEqual([all.page, all.pageSize, all.total], [1, 20, all.items.length]);
+    assert.deepEqual(all.filters.map((x) => [x.key, x.label, x.icon]), [["offers", "Offers", "tag"], ["free_delivery", "Free delivery", "truck"], ["fast", "Under 30 min", "zap"]]);
+    assert.match(data(await shop("GET", "/stores", { lang: "ar" })).filters[0].label, /[؀-ۿ]/);
+    assert.deepEqual(data(await shop("GET", "/mart")).filters.map((x) => x.key), ["offers", "free_delivery", "fast"]);
+    // The sample shop: on offer (up to 20% off), a delivery fee, 35–50 minutes
+    const ids = async (query) => data(await shop("GET", `/stores?${query}`)).items.map((x) => x.id);
+    assert.ok((await ids("filter=offers")).includes("sidra-mart"));
+    assert.ok(!(await ids("filter=fast")).includes("sidra-mart"));
+    assert.ok(!(await ids("filter=offers,free_delivery")).includes("sidra-mart"), "every filter must match");
+    assert.ok(!(await ids("filter=offers&filter=fast")).includes("sidra-mart"));
+    for (const x of data(await shop("GET", "/stores?filter=offers")).items) assert.ok(x.offerPct > 0);
+    expectError(await shop("GET", "/stores?filter=nope"), 200, "VALIDATION_ERROR");
+    // Search: the name or a tag, either language; at least 2 characters
+    assert.deepEqual(await ids("q=sidra"), ["sidra-mart"]);
+    assert.ok((await ids(`q=${encodeURIComponent("تنظيف")}`)).includes("sidra-mart"));
+    assert.deepEqual(await ids("q=zzzz-none"), []);
+    expectError(await shop("GET", "/stores?q=s"), 200, "VALIDATION_ERROR");
+    // Big brands only
+    assert.ok(data(await shop("GET", "/stores?bigBrand=true")).items.every((x) => x.bigBrand));
+    // Pages
+    const one = data(await shop("GET", "/stores?pageSize=1&page=2"));
+    assert.deepEqual([one.items.length, one.page, one.pageSize, one.pages, one.total], [all.total >= 2 ? 1 : 0, 2, 1, all.total, all.total]);
+    if (all.total >= 2) assert.equal(one.items[0].id, all.items[1].id);
+    assert.equal(one.openCount, all.openCount, "openCount: all that match, not the page");
+  });
+});
+
 describe("Several shops (C170): the list, a shop's catalogue, one shop per basket, the minimum, an order with its shop, search", () => {
   const shop = (method, path, opts) => call(method, `/api/v1/shop${path}`, opts);
   let token, dish, degreaser, mart;
 
   test("the shops in order (Cleany's first); a shop's catalogue and delivery; an unknown shop", async () => {
-    const stores = data(await shop("GET", "/stores"));
+    const stores = data(await shop("GET", "/stores")).items;
     assert.equal(stores[0].id, "cleany");
     mart = stores.find((s) => s.id === "sidra-mart");
     assert.ok(mart, "the sample shop (seeds/demo/007_shops_demo.sql)");
     assert.deepEqual([mart.eta, mart.deliveryFee, mart.freeOver, mart.minOrder, mart.promo], [{ min: 35, max: 50 }, 12, 100, 30, "Up to 20% off"]);
-    assert.equal(data(await shop("GET", "/stores", { lang: "ar" })).find((s) => s.id === "sidra-mart").tags[0], "تنظيف");
+    assert.equal(data(await shop("GET", "/stores", { lang: "ar" })).items.find((s) => s.id === "sidra-mart").tags[0], "تنظيف");
     const cat = data(await shop("GET", "?store=sidra-mart"));
     assert.equal(cat.store.id, "sidra-mart");
     assert.ok(cat.products.length >= 5 && cat.products.every((p) => p.store.id === "sidra-mart"));
@@ -938,7 +971,7 @@ describe("Several shops (C170): the list, a shop's catalogue, one shop per baske
   test("ordering: below the shop's minimum, then placed with its shop (or STORE_CLOSED outside its hours)", async () => {
     const address = data(await call("POST", "/api/v1/addresses", { token, body: { label: "Home", area: "al_sadd", street: "Mart St" } }), 201);
     const body = { delivery: { type: "standard" }, addressId: address.id, payMethod: "cash", store: "sidra-mart" };
-    const open = data(await shop("GET", "/stores")).find((s) => s.id === "sidra-mart").open;
+    const open = data(await shop("GET", "/stores")).items.find((s) => s.id === "sidra-mart").open;
     if (!open) return expectError(await shop("POST", "/orders", { token, body }), 400, "STORE_CLOSED");
     const low = await shop("POST", "/orders", { token, body });
     const refused = low.body;
@@ -977,8 +1010,8 @@ describe("[m1] Cleany Mart: the Mart page, a shop's branches and delivery areas,
     assert.equal(data(await shop("GET", "/mart", { lang: "ar" })).title, "كليني مارت");
     assert.equal(mart.featured.id, "cleany");
     assert.ok(mart.stores.some((s) => s.id === "sidra-mart") && !mart.stores.some((s) => s.id === "cleany"));
-    assert.ok(data(await shop("GET", "/stores")).every((s) => s.deliversHere === null));
-    assert.ok(data(await shop("GET", "/stores?area=al_sadd")).every((s) => s.deliversHere === true), "the sample shop's branch delivers everywhere");
+    assert.ok(data(await shop("GET", "/stores")).items.every((s) => s.deliversHere === null));
+    assert.ok(data(await shop("GET", "/stores?area=al_sadd")).items.every((s) => s.deliversHere === true), "the sample shop's branch delivers everywhere");
     const cat = data(await shop("GET", "?store=sidra-mart"));
     assert.ok(cat.categories.length && cat.categories.every((c) => Array.isArray(c.subcategories)));
     assert.ok(cat.products.every((p) => p.subcategory === null));
@@ -1001,14 +1034,14 @@ describe("[m1] Cleany Mart: the Mart page, a shop's branches and delivery areas,
     try {
       const moved = data(await company("PATCH", `/api/v1/shop/branches/${branch.id}`, { token: sidra, body: { zones: ["al_wakrah"] } }));
       assert.deepEqual(moved.zones.map((z) => z.key), ["al_wakrah"]);
-      assert.equal(data(await shop("GET", "/stores?area=al_sadd")).find((s) => s.id === "sidra-mart").deliversHere, false);
+      assert.equal(data(await shop("GET", "/stores?area=al_sadd")).items.find((s) => s.id === "sidra-mart").deliversHere, false);
       assert.equal(data(await shop("GET", "/mart?area=al_wakrah")).stores.find((s) => s.id === "sidra-mart").deliversHere, true);
-      const open = data(await shop("GET", "/stores")).find((s) => s.id === "sidra-mart").open;
+      const open = data(await shop("GET", "/stores")).items.find((s) => s.id === "sidra-mart").open;
       if (open) expectError(await shop("POST", "/orders", { token, body }), 400, "NOT_DELIVERED_HERE");
     } finally {
       data(await company("PATCH", `/api/v1/shop/branches/${branch.id}`, { token: sidra, body: { zones: [] } }));
     }
-    const open = data(await shop("GET", "/stores")).find((s) => s.id === "sidra-mart").open;
+    const open = data(await shop("GET", "/stores")).items.find((s) => s.id === "sidra-mart").open;
     if (!open) return;
     const order = data(await shop("POST", "/orders", { token, body }), 201);
     assert.deepEqual(order.branch, { name: "Al Sadd", lat: 25.2849, lng: 51.4925 }, "C172: with its pin");
@@ -1070,7 +1103,7 @@ describe("[m1] Cleany Mart: the Mart page, a shop's branches and delivery areas,
     try {
       const off = data(await admin("PATCH", "/api/v1/shop/stores/sidra-mart", { token: adminToken, body: { status: "suspended", statusReason: "E2E: documents to renew" } }));
       assert.deepEqual([off.status, off.live, off.statusReason], ["suspended", false, "E2E: documents to renew"]);
-      assert.ok(!data(await shop("GET", "/stores")).some((s) => s.id === "sidra-mart"));
+      assert.ok(!data(await shop("GET", "/stores")).items.some((s) => s.id === "sidra-mart"));
       assert.ok(!data(await shop("GET", "/mart")).stores.some((s) => s.id === "sidra-mart"));
       expectError(await shop("GET", "?store=sidra-mart"), 200, "STORE_NOT_FOUND");
       const theirs = data(await company("GET", "/api/v1/shop/stores", { token: sidra })).find((s) => s.key === "sidra-mart");
@@ -1079,7 +1112,7 @@ describe("[m1] Cleany Mart: the Mart page, a shop's branches and delivery areas,
       const back = data(await admin("PATCH", "/api/v1/shop/stores/sidra-mart", { token: adminToken, body: { status: "active" } }));
       assert.deepEqual([back.status, back.live, back.statusReason], ["active", true, null]);
     }
-    assert.ok(data(await shop("GET", "/stores")).some((s) => s.id === "sidra-mart"));
+    assert.ok(data(await shop("GET", "/stores")).items.some((s) => s.id === "sidra-mart"));
   });
 });
 
@@ -1146,7 +1179,7 @@ describe("[m2] Cleany Mart: a product's sizes listed once, its page, its own lim
       data(await company("POST", `/api/v1/shop/products/${small.id}/stock`, { token: sidra, body: { reason: "count", qty: 1, branch: main.id } }));
       const p = data(await company("POST", `/api/v1/shop/products/${small.id}/stock`, { token: sidra, body: { reason: "received", qty: 5, branch: second.id } }));
       assert.deepEqual([p.stock, p.branches.map((b) => [b.id, b.stock])], [6, [[main.id, 1], [second.id, 5]]]);
-      const open = data(await shop("GET", "/stores")).find((s) => s.id === "sidra-mart").open;
+      const open = data(await shop("GET", "/stores")).items.find((s) => s.id === "sidra-mart").open;
       if (!open) return t.skip("Sidra's shop is closed now");
       const phone = uniquePhone();
       const legal = { terms: data(await call("GET", "/api/v1/legal/terms")).version, privacy: data(await call("GET", "/api/v1/legal/privacy")).version };
@@ -1192,10 +1225,10 @@ describe("[m3] Cleany Mart: the shops near the customer, a branch's own stock, d
     assert.ok(near.distanceKm > 0 && near.distanceKm < 2 && near.eta.min >= 30);
     assert.ok(mart.brands.some((b) => b.id === "sidra-mart"), "a big brand near you");
     // 8 km away: QAR 12 for the first 3 km, QAR 2 for each km more (or part of one)
-    const further = data(await shop("GET", "/stores?lat=25.35&lng=51.53")).find((s) => s.id === "sidra-mart");
+    const further = data(await shop("GET", "/stores?lat=25.35&lng=51.53")).items.find((s) => s.id === "sidra-mart");
     assert.ok(further.distanceKm > 5);
     assert.equal(further.deliveryFee, 12 + Math.ceil(further.distanceKm - 3) * 2);
-    const far = data(await shop("GET", `/stores?${at(FAR)}`));
+    const far = data(await shop("GET", `/stores?${at(FAR)}`)).items;
     assert.deepEqual([far.find((s) => s.id === "sidra-mart").deliversHere, far.at(-1).id], [false, "sidra-mart"]);
     expectError(await shop("GET", "/stores?lat=25.29"), 200, "VALIDATION_ERROR");
     assert.deepEqual(data(await shop("GET", "/delivery?store=cleany")).now, { offered: false, available: false, eta: null, why: "not_offered", largeOrder: null });
@@ -1239,7 +1272,7 @@ describe("[m3] Cleany Mart: the shops near the customer, a branch's own stock, d
       assert.equal(refused.body.data.deliversHere, false);
       const quote = data(await shop("POST", "/quote", { token, body: { delivery: { type: "now" }, addressId } }));
       assert.deepEqual([quote.fee, quote.branch.name, quote.eta.max - quote.eta.min], [12, "E2E Al Wakrah", 15]);
-      const open = data(await shop("GET", "/stores")).find((s) => s.id === "sidra-mart").open;
+      const open = data(await shop("GET", "/stores")).items.find((s) => s.id === "sidra-mart").open;
       if (!open) return t.skip("Sidra's shop is closed now");
       const now = data(await shop("GET", `/delivery?store=sidra-mart&addressId=${addressId}`, { token })).now;
       assert.deepEqual([now.offered, now.available, now.eta], [true, true, quote.eta]);
@@ -1286,7 +1319,7 @@ describe("[m4] Cleany Mart: the order's steps by who does them, the delivery pho
     return data(await company("POST", "/api/v1/staff/auth/login", { body: { employeeId: on.employeeId, password: "cleany123" } })).accessToken;
   };
   const kinds = async () => data(await call("GET", "/api/v1/notifications", { token })).items.map((n) => n.kind);
-  const isOpen = async () => data(await shop("GET", "/stores")).find((s) => s.id === "sidra-mart").open;
+  const isOpen = async () => data(await shop("GET", "/stores")).items.find((s) => s.id === "sidra-mart").open;
   /** The delivery photo (multipart), with where the phone is */
   const photo = async (id, staffToken, fields = {}) => {
     const form = new FormData();
@@ -2292,7 +2325,7 @@ describe("[step3b] Cleany Shop's deliveries: the driver's steps, the visit's tea
     assert.ok(!(await kinds()).includes("shop_packed"), "Mart step 4: the customer isn't told at pickup");
 
     d = data(await company("POST", D(order.id, "/on-the-way"), { token: ana }));
-    assert.deepEqual([d.status, d.can], ["out_for_delivery", { pickUp: false, onTheWay: false, arrive: true, photo: true, deliver: true, fail: true, needsPhoto: true, askNoPhoto: true, collect: false }]);
+    assert.deepEqual([d.status, d.can], ["out_for_delivery", { pickUp: false, onTheWay: false, arrive: true, photo: true, deliver: true, fail: true, needsPhoto: true, askNoPhoto: false, collect: false }]);
     const track = data(await call("GET", `/api/v1/shop/orders/${order.id}/track`, { token }));
     // Mart step 4: the driver's phone while it's under way; C174: what they drive and its plate, as Cleany's company set
     // them (the sample data: Ana drives a car)
@@ -3773,7 +3806,7 @@ describe("[l1] Cleany Mart's orders running late (10 minutes past the time the c
     data(await call("POST", "/api/v1/auth/register", { body: { name: "Mart Late Customer", phone, password: PASSWORD, acceptedLegal: legal } }));
     token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
     addressId = data(await call("POST", "/api/v1/addresses", { token, body: { label: "Home", area: "al_sadd", street: "Late St", building: "9", ...HOME } }), 201).id;
-    open = data(await shop("GET", "/stores")).find((s) => s.id === "sidra-mart").open;
+    open = data(await shop("GET", "/stores")).items.find((s) => s.id === "sidra-mart").open;
   });
   after(async () => {
     // Cleany's team cancels what's still open (its stock back)
@@ -3845,7 +3878,7 @@ describe("[l1] Cleany Mart's orders running late (10 minutes past the time the c
 
 // ---------------------------------------------------------------- a delivery without its photo (after delivery 8)
 
-describe("[n1] Cleany Mart: a delivery without its photo: the driver asks, the shop or Cleany's team approves or refuses, never delivered by itself", { skip: !DASHBOARD_API_URL || !process.env.ADMIN_EMAIL }, () => {
+describe("[n1] Cleany Mart: a delivery always needs its photo (P61, 26 November: the no-photo exception is off)", { skip: !DASHBOARD_API_URL || !process.env.ADMIN_EMAIL }, () => {
   const shop = (method, path, opts) => call(method, `/api/v1/shop${path}`, opts);
   // Sidra's driver (the sample data: E1001; password cleany123)
   const MARIA = "5a1d0000-0000-4000-8002-000000000001";
@@ -3888,80 +3921,44 @@ describe("[n1] Cleany Mart: a delivery without its photo: the driver asks, the s
     data(await call("POST", "/api/v1/auth/register", { body: { name: "Mart No Photo Customer", phone, password: PASSWORD, acceptedLegal: legal } }));
     token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
     addressId = data(await call("POST", "/api/v1/addresses", { token, body: { label: "Home", area: "al_sadd", street: "Photo St", building: "7", ...HOME } }), 201).id;
-    open = data(await shop("GET", "/stores")).find((s) => s.id === "sidra-mart").open;
+    open = data(await shop("GET", "/stores")).items.find((s) => s.id === "sidra-mart").open;
   });
   after(async () => {
     // Cleany's team cancels what's still open (its stock back)
     for (const id of placed) await admin("POST", S(id, "/cancel"), { token: adminToken, body: { reason: "E2E: no photo" } });
   });
 
-  test("[n1a] asked once, refused with why, asked again, approved by Cleany's team: delivered without the photo", async (t) => {
+  test("[n1a] P61: never delivered without its photo: asking and deciding are refused; delivered once the photo is up", async (t) => {
     if (!open) return t.skip("Sidra's shop is closed now");
     const order = await newOrder();
-    expectError(await ask(order.id, { reason: "camera" }), 400, "WRONG_STEP");
     data(await company("POST", D(order.id, "/picked-up"), { token: maria }));
     data(await company("POST", D(order.id, "/on-the-way"), { token: maria }));
     expectError(await company("POST", D(order.id, "/delivered"), { token: maria }), 400, "PHOTO_REQUIRED");
-    let d = data(await company("GET", D(order.id), { token: maria }));
-    assert.deepEqual([d.can.askNoPhoto, d.can.needsPhoto, d.photoException], [true, true, null]);
-    assert.deepEqual(d.noPhotoReasons.map((r) => [r.key, r.noteRequired]), [["camera", false], ["upload", false], ["customer", false], ["other", true]]);
-    expectError(await ask(order.id, { reason: "other" }), 400, "VALIDATION_ERROR");
-    d = data(await ask(order.id, { reason: "camera", note: "Screen cracked" }));
-    assert.deepEqual(
-      [d.photoException.status, d.photoException.reasonText.en, d.photoException.note, d.can.askNoPhoto, d.can.needsPhoto],
-      ["pending", "The phone's camera isn't working", "Screen cracked", false, true],
-    );
-    assert.equal(data(await ask(order.id, { reason: "upload" })).photoException.reason, "camera", "sent again while it waits: as it is");
-    expectError(await company("POST", D(order.id, "/delivered"), { token: maria }), 400, "PHOTO_REQUIRED");
-    // The shop: told (its bell and the Team app), the order's request, its row, the overview
-    const bell = data(await company("GET", "/api/v1/notices?limit=50", { token: sidra })).notices.find((n) => n.kind === "shop_no_photo" && n.data.shopOrderId === order.id);
-    assert.equal(bell?.body, `${order.ref}: Maria Santos can't take the delivery photo (the phone's camera isn't working: Screen cracked). Approve delivering it without the photo, or refuse.`);
-    let o = data(await company("GET", S(order.id), { token: sidra }));
-    assert.deepEqual([o.photoException.status, o.photoException.driver.name, o.can.decideNoPhoto], ["pending", "Maria Santos", true]);
-    assert.equal(data(await company("GET", "/api/v1/shop/orders?tab=out&pageSize=50", { token: sidra })).orders.find((r) => r.id === order.id)?.noPhoto, "pending");
-    assert.ok(data(await company("GET", "/api/v1/shop/overview", { token: sidra })).needs.orders.noPhoto >= 1);
-    // Refused, with why (Maria is told); the same sent twice is as it is; nothing else waits
-    expectError(await decide(order.id, { decision: "refuse" }), 400, "VALIDATION_ERROR");
-    o = data(await decide(order.id, { decision: "refuse", note: "Use the shop's phone" }));
-    assert.deepEqual([o.photoException.status, o.photoException.decisionNote, o.photoException.decidedBy.type, o.can.decideNoPhoto], ["refused", "Use the shop's phone", "shop", false]);
-    assert.equal(data(await decide(order.id, { decision: "refuse", note: "Again" })).photoException.decisionNote, "Use the shop's phone", "sent twice: as it is");
-    expectError(await decide(order.id, { decision: "approve" }), 400, "NO_PHOTO_NOT_ASKED");
-    assert.ok((await mariaTold(order.id)).includes("delivery_no_photo_refused"));
-    // Asked again: Cleany's team approves it; Maria is told and delivers it without the photo
-    assert.equal(data(await ask(order.id, { reason: "customer" })).photoException.status, "pending");
-    const team = data(await admin("POST", S(order.id, "/no-photo"), { token: adminToken, body: { decision: "approve" } }));
-    assert.deepEqual([team.photoException.status, team.photoException.decidedBy.type, team.canDecideNoPhoto, team.noPhoto], ["approved", "cleany", false, "approved"]);
-    assert.ok((await mariaTold(order.id)).includes("delivery_no_photo_approved"));
-    d = data(await company("GET", D(order.id), { token: maria }));
-    assert.deepEqual([d.can.needsPhoto, d.can.askNoPhoto], [false, false]);
-    d = data(await company("POST", D(order.id, "/delivered"), { token: maria }));
-    assert.deepEqual([d.status, d.deliveryPhotos.length], ["delivered", 0]);
-    assert.equal(data(await company("GET", S(order.id), { token: sidra })).photoException.status, "approved");
-    assert.deepEqual(await steps(order.id), [["asked", "camera: Screen cracked"], ["refused", "Use the shop's phone"], ["asked", "customer"], ["approved", null]]);
+    const d = data(await company("GET", D(order.id), { token: maria }));
+    assert.deepEqual([d.can.askNoPhoto, d.can.needsPhoto, d.photoException], [false, true, null]);
+    expectError(await ask(order.id, { reason: "camera", note: "Screen cracked" }), 400, "PHOTO_ALWAYS_REQUIRED");
+    expectError(await decide(order.id, { decision: "approve" }), 400, "PHOTO_ALWAYS_REQUIRED");
+    expectError(await admin("POST", S(order.id, "/no-photo"), { token: adminToken, body: { decision: "approve" } }), 400, "PHOTO_ALWAYS_REQUIRED");
+    assert.equal((await photo(order.id)).can.needsPhoto, false);
+    const done = data(await company("POST", D(order.id, "/delivered"), { token: maria }));
+    assert.deepEqual([done.status, done.deliveryPhotos.length], ["delivered", 1]);
+    assert.deepEqual(await steps(order.id), []);
+    assert.equal((await mariaTold(order.id)).filter((k) => k.startsWith("delivery_no_photo")).length, 0);
   });
 
-  test("[n1b] an approval and a photo count for their delivery attempt only; a photo taken ends a request still waiting", async (t) => {
+  test("[n1b] a photo counts for its delivery attempt only: after a failed delivery, the next attempt needs its own", async (t) => {
     if (!open) return t.skip("Sidra's shop is closed now");
     const order = await newOrder();
     data(await company("POST", D(order.id, "/picked-up"), { token: maria }));
-    data(await ask(order.id, { reason: "upload" }));
-    assert.equal(data(await decide(order.id, { decision: "approve", note: "OK this time" })).photoException.status, "approved");
-    // A photo taken too, then the delivery fails: back at the shop, the approval and the photo end with that attempt
     assert.equal((await photo(order.id)).can.needsPhoto, false);
     data(await company("POST", D(order.id, "/failed"), { token: maria, body: { reason: "no_answer" } }));
-    const o = data(await company("GET", S(order.id), { token: sidra }));
-    assert.deepEqual([o.stage, o.photoException, o.noPhoto], ["failed", null, null]);
+    assert.equal(data(await company("GET", S(order.id), { token: sidra })).stage, "failed");
     data(await company("POST", S(order.id, "/assign"), { token: sidra, body: { staffId: MARIA } }));
-    let d = data(await company("POST", D(order.id, "/picked-up"), { token: maria }));
-    assert.deepEqual([d.deliveryPhotos.length, d.can.needsPhoto, d.can.askNoPhoto], [1, true, true], "the earlier attempt's photo is kept, but doesn't count");
+    const d = data(await company("POST", D(order.id, "/picked-up"), { token: maria }));
+    assert.deepEqual([d.deliveryPhotos.length, d.can.needsPhoto, d.can.askNoPhoto], [1, true, false], "the earlier attempt's photo is kept, but doesn't count");
     expectError(await company("POST", D(order.id, "/delivered"), { token: maria }), 400, "PHOTO_REQUIRED");
-    // Asked again, then the photo after all: the request ends, nothing to decide, delivered with it
-    data(await ask(order.id, { reason: "camera" }));
-    d = await photo(order.id);
-    assert.deepEqual([d.photoException.status, d.can.needsPhoto, d.can.askNoPhoto], ["withdrawn", false, false]);
-    expectError(await decide(order.id, { decision: "approve" }), 400, "NO_PHOTO_NOT_ASKED");
+    await photo(order.id);
     assert.equal(data(await company("POST", D(order.id, "/delivered"), { token: maria })).status, "delivered");
-    assert.deepEqual(await steps(order.id), [["asked", "upload"], ["approved", "OK this time"], ["asked", "camera"], ["withdrawn", "photo"]]);
   });
 });
 
@@ -4248,7 +4245,7 @@ describe("[x1] Cleany Mart: a branch's extra preparation time for large orders: 
     assert.deepEqual([now.eta, now.largeOrder?.extraMinutes], [large.eta, 20]);
     assert.equal(data(await shop("GET", `/delivery?store=sidra-mart&lat=${HOME.lat}&lng=${HOME.lng}`)).now.largeOrder, null, "a guest without a basket: not a large order");
     // The shops list keeps the branch's own time
-    assert.deepEqual(data(await shop("GET", `/stores?addressId=${addressId}`, { token })).find((s) => s.id === "sidra-mart").eta, small.eta);
+    assert.deepEqual(data(await shop("GET", `/stores?addressId=${addressId}`, { token })).items.find((s) => s.id === "sidra-mart").eta, small.eta);
     // The order delivered now keeps the longer time (the shop must be open)
     if (now.available) {
       const order = data(await shop("POST", "/orders", { token, body: { delivery: { type: "now" }, addressId, payMethod: "cash", store: "sidra-mart" } }), 201);
@@ -4306,7 +4303,7 @@ describe("[p1] Cleany Mart: a driver's photo: the company sets it; its orders an
     data(await call("POST", "/api/v1/auth/register", { body: { name: "Mart Driver Photo", phone, password: PASSWORD, acceptedLegal: legal } }));
     token = data(await call("POST", "/api/v1/auth/register/verify", { body: { phone, code: await codeSentTo(phone) } }), 201).accessToken;
     addressId = data(await call("POST", "/api/v1/addresses", { token, body: { label: "Home", area: "al_sadd", street: "Photo St", building: "9", ...HOME } }), 201).id;
-    open = data(await shop("GET", "/stores")).find((s) => s.id === "sidra-mart").open;
+    open = data(await shop("GET", "/stores")).items.find((s) => s.id === "sidra-mart").open;
   });
   after(async () => {
     for (const id of placed) await admin("POST", S(id, "/cancel"), { token: adminToken, body: { reason: "E2E: driver photo" } });

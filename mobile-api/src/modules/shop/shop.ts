@@ -83,7 +83,7 @@ import { authenticate } from "@/middleware/auth.middleware";
 import { parseBody, parseQuery, publicRoute, route, type PublicContext } from "@/middleware/route";
 import { savedAddress } from "@/modules/addresses/addresses";
 import { shopReceiptHtml } from "./receipt-html";
-import { paged, pageQuery } from "@/utils/paging";
+import { paged, pageOf, pageQuery } from "@/utils/paging";
 
 // Cleany Shop in the app (the app spec v1.8, "Cleany Shop API"): the catalogue and a product (public), the cart (a
 // customer's, or a guest's by X-Device-Id, joining the customer's at sign-in), the delivery times, checkout and the
@@ -256,19 +256,70 @@ function listOrder(list: ShopCard[]) {
   return [...list].sort((a, b) => rank(a) - rank(b) || (rank(a) < 2 ? (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity) || 0 : 0));
 }
 
-const storesQuery = z.object(spotFields);
+// ---------------------------------------------------------------- the shop list's filters, search and pages (C176)
 
-// GET /api/v1/shop/stores?addressId|lat&lng|area (public; addressId: signed in) -> [{ id, name, tagline, logo, cover, tags, rating, ratingCount, eta,
-//   deliveryFee, freeOver, minOrder, open, opensAt, closesAt, promo, offerPct, freeDelivery, deliversHere, distanceKm, branch, bigBrand }] every shop in the app,
-//   in the order to show them (with a location: nearest first; closed ones at the bottom; with one, the app keeps the single-shop Shop)
+/** The quick filters above the shop list (C176): every one chosen must match */
+export const STORE_FILTERS = {
+  offers: { icon: "tag", en: "Offers", ar: "العروض", matches: (c: ShopCard) => c.offerPct !== null },
+  free_delivery: { icon: "truck", en: "Free delivery", ar: "توصيل مجاني", matches: (c: ShopCard) => c.freeDelivery },
+  fast: { icon: "zap", en: "Under 30 min", ar: "أقل من 30 دقيقة", matches: (c: ShopCard) => c.eta !== null && c.eta.max <= FAST_MINUTES },
+} as const;
+/** "fast": arrives within this many minutes (the arrival time's latest) */
+const FAST_MINUTES = 30;
+type StoreFilter = keyof typeof STORE_FILTERS;
+const FILTER_KEYS = Object.keys(STORE_FILTERS) as StoreFilter[];
+
+/** The filters as the apps show them, in the request's language */
+const storeFilters = (locale: Locale) => FILTER_KEYS.map((key) => ({ key, label: pick(locale, STORE_FILTERS[key].en, STORE_FILTERS[key].ar), icon: STORE_FILTERS[key].icon }));
+
+const storesQuery = z.object(spotFields);
+const listQuery = z.object({
+  ...spotFields,
+  ...pageQuery,
+  /** Search by the shop's name or tags (English or Arabic), at least 2 characters */
+  q: z.preprocess(blank, z.string().trim().min(2, "At least 2 characters").max(60).optional()),
+  /** true: only the big brands that deliver to the customer ("Big brands" → See all) */
+  bigBrand: z.preprocess((v) => (v === "true" || v === "1" ? true : v === "false" || v === "0" ? false : blank(v)), z.boolean().optional()),
+});
+
+/** filter=offers&filter=fast or filter=offers,fast: unknown keys answer VALIDATION_ERROR */
+function filtersFrom(req: NextRequest): StoreFilter[] {
+  const keys = [...new Set(req.nextUrl.searchParams.getAll("filter").flatMap((v) => v.split(",")).map((v) => v.trim()).filter(Boolean))];
+  const unknown = keys.filter((k) => !FILTER_KEYS.includes(k as StoreFilter));
+  if (unknown.length) throw new AppError("VALIDATION_ERROR", `filter: one of ${FILTER_KEYS.join(", ")}`);
+  return keys as StoreFilter[];
+}
+
+/** Whether a shop matches the search: its name or tags, in either language (Arabic letters folded, as the other searches) */
+function storeMatches(row: StoreRow, words: string) {
+  const text = normalizeSearch([row.name_en, row.name_ar, ...row.tags_en, ...row.tags_ar].join(" "));
+  return text.includes(words);
+}
+
+/** Open and delivering to the customer (the count above the list) */
+const countsOpen = (c: ShopCard) => c.open && c.deliversHere !== false;
+
+// GET /api/v1/shop/stores?addressId|lat&lng|area&filter&q&bigBrand&page&pageSize (public; addressId: signed in) -> { items, total, page, pageSize, pages,
+//   openCount, filters } every shop in the app (C176: a page of them), in the order to show them (with a location: nearest first; closed ones at the
+//   bottom). Each item: { id, name, tagline, logo, cover, tags, rating, ratingCount, eta, deliveryFee, freeOver, minOrder, open, opensAt, closesAt,
+//   promo, offerPct, freeDelivery, deliversHere, distanceKm, branch, bigBrand }. openCount: of all that match (not only this page).
 export const storesRoute = publicRoute(
   async ({ req, locale }) => {
-    const q = parseQuery(req, storesQuery);
+    const q = parseQuery(req, listQuery);
+    const chosen = filtersFrom(req);
     const spot = await spotFrom(req, q);
-    const rows = await queryRows<StoreRow>(`${STORE_SELECT} AND ${storeLive("s")} ORDER BY s.sort_order, s.name_en`);
-    return ok(listOrder(await presentStores(rows, locale, spot)));
+    let rows = await queryRows<StoreRow>(`${STORE_SELECT} AND ${storeLive("s")} ORDER BY s.sort_order, s.name_en`);
+    if (q.q) {
+      const words = normalizeSearch(q.q);
+      rows = rows.filter((r) => storeMatches(r, words));
+    }
+    let list = listOrder(await presentStores(rows, locale, spot));
+    if (q.bigBrand) list = list.filter((c) => c.bigBrand && c.deliversHere !== false);
+    else if (q.bigBrand === false) list = list.filter((c) => !c.bigBrand);
+    if (chosen.length) list = list.filter((c) => chosen.every((k) => STORE_FILTERS[k].matches(c)));
+    return ok({ ...pageOf(list, q.page, q.pageSize), openCount: list.filter(countsOpen).length, filters: storeFilters(locale) });
   },
-  { empty: [] },
+  { empty: { items: [], total: 0, page: 1, pageSize: 20, pages: 1, openCount: 0, filters: [] } },
 );
 
 // GET /api/v1/shop/mart?addressId|lat&lng|area (public) -> { title, intro, featured, brands, stores, openCount, shopOn } Cleany Mart's page: its title
@@ -296,12 +347,14 @@ export const martRoute = publicRoute(
       /** "All stores": every other shop, in the list's order */
       stores,
       /** How many of them are open now (the count above the list) */
-      openCount: stores.filter((x) => x.open && x.deliversHere !== false).length,
+      openCount: stores.filter(countsOpen).length,
+      /** The quick filters above "All stores" (C176): GET /shop/stores?filter=… */
+      filters: storeFilters(locale),
       /** The Shop tab's switch (off: the app hides the Shop tab) */
       shopOn,
     });
   },
-  { empty: { title: "Cleany Mart", intro: "", featured: null, brands: [], stores: [], openCount: 0, shopOn: false } },
+  { empty: { title: "Cleany Mart", intro: "", featured: null, brands: [], stores: [], openCount: 0, filters: [], shopOn: false } },
 );
 
 // ---------------------------------------------------------------- the catalogue

@@ -3,6 +3,20 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## Your list of 26 November, and C176
+
+| Item | Answer |
+| --- | --- |
+| P61 | **Done: a delivery always needs its photo.** POST /staff/deliveries/{id}/no-photo and POST /shop/orders/{id}/no-photo (the Companies API, and Cleany's dashboard's) answer `PHOTO_ALWAYS_REQUIRED` (400). `can.askNoPhoto` is always false, and POST /staff/deliveries/{id}/delivered answers `PHOTO_REQUIRED` until this attempt has a photo (a photo from an earlier, failed attempt doesn't count). An approval given before today no longer lets a delivery through. The fields `photoException` and `noPhoto` stay on the order (null) so older builds don't break. |
+| P57 | **Code done; the test data is Cleany's team's step.** A company marks a driver in the company dashboard (an owner or a manager): Team → the member → Driver → turn on deliveries, the vehicle, plate, licence and expiry, the branches → Save. Through the API it's `PATCH /team/{id}/driver { isDriver: true, vehicle, plate, licenceNo, licenceExpiry, branches }` (a separate endpoint from the member's own details; `GET /team` shows each member's `driver`). E1003 Ana and E1004 Rahul become drivers when Cleany's team reloads the test accounts on the server (`deploy/hostinger/README.md`, "Test accounts for the apps' developers"). |
+| P56 | **Confirmed in code and tests.** `order` is sent whenever one of your orders changes (a database trigger on shop orders: its status, its driver, a step). `position` is sent when a driver's phone sends its position (POST /staff/position) while a delivery is under way. Since no driver is set up on the server yet (P57), no `position` can arrive today. To see an `order` event: connect as a customer with an order in progress, then accept it or move it on in the shop's dashboard. |
+| Google key | **Yes: 201.18.207.190** is the server's outbound IP (the same as inbound). |
+| C175 | **Cleany's team's step (content and onboarding)**, not code: partner shops are added in the dashboard (Cleany Shop → Shops → Add shop, with logo, cover, branches and delivery areas), and so are Cleany's shop's logo and cover. |
+| P53, C161, C37, C109/C157, C163, C162, C110, C116, C118, C18 | Cleany's team, in the dashboard (content), and the sample staff at go-live. |
+| C108 | **Done** (see the C108 row below): `families[].subtitle` and `families[].photo` on GET /catalog; the content is Cleany's team's to fill in. |
+| P36 | Fine: we'll check it together on the next accepted quotation. |
+| C176 | **Done.** `GET /shop/stores` now answers a page: `{ items, total, page, pageSize, pages, openCount, filters }` (**it was the bare list: read `items`**). `filter` (repeat it or separate with commas; every one must match): `offers` (`offerPct` set) · `free_delivery` · `fast` (`eta.max` ≤ 30 minutes); an unknown one answers VALIDATION_ERROR. `q`: the shop's name or tags, English or Arabic, at least 2 characters. `bigBrand=true`: only the big brands that deliver to the customer (for "See all"). `page`, `pageSize` (default 20, up to 50); `addressId` / `lat`&`lng` / `area` as before. `openCount` counts all that match, not only the page. `GET /shop/mart` has the same `filters: [{ key, label, icon }]` (labels in the request's language; icons: tag, truck, zap). |
+
 ## The list of 25 November ("Cleany Backend Open Items")
 
 The three backend items are done (README §4.13, "The driver and the live map", and §8); the rest is set up on the

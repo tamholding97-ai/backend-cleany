@@ -70,6 +70,7 @@ const ERRORS: Record<string, Text> = {
   NOT_A_DRIVER: { en: "Your company hasn't made you a driver.", ar: "لم تجعلك شركتك سائقًا بعد." },
   // Cleany Mart step 4: the driver's delivery photo, the live service
   PHOTO_REQUIRED: { en: "Take the delivery photo first.", ar: "التقط صورة التوصيل أولًا." },
+  PHOTO_ALWAYS_REQUIRED: { en: "A delivery always needs its photo: take it, or mark the delivery failed.", ar: "يحتاج كل توصيل إلى صورته: التقطها، أو سجّل أن التوصيل لم ينجح." },
   // After delivery 8: a delivery without its photo
   PHOTO_TAKEN: { en: "The delivery photo is up already: mark it delivered.", ar: "صورة التوصيل مرفوعة بالفعل: سجّل التسليم." },
   NO_PHOTO_NOT_ASKED: { en: "No request to deliver without the photo is waiting.", ar: "لا يوجد طلب بانتظار القرار للتسليم دون صورة." },

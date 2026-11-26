@@ -284,6 +284,7 @@
     "PASSWORD_UNCHANGED": "The new password must be different from the current one.",
     "CATEGORY_NOT_FOUND": "This category doesn't exist.",
     "FAMILY_NOT_FOUND": "This service family doesn't exist.",
+    "PHOTO_ALWAYS_REQUIRED": "A delivery always needs its photo: delivering without it is turned off.",
     "CATEGORY_LAST": "At least one category has to stay on.",
     "SERVICE_TYPE_NOT_FOUND": "This service isn't in the catalogue.",
     "ESTIMATE_CLEANING_ONLY": "Only cleaning services can be estimated; the others are priced by quotation.",

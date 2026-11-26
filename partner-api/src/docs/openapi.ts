@@ -1775,9 +1775,9 @@ const ROUTES: RouteDoc[] = [
     path: "/api/v1/shop/orders/{id}/no-photo",
     tag: "Shop: orders",
     access: "shop",
-    summary: "Deliver it without the photo? (after delivery 8): approve or refuse its driver's request",
+    summary: "Turned off (P61): deliver it without the photo? Answers PHOTO_ALWAYS_REQUIRED",
     description:
-      "While `can.decideNoPhoto` (its driver asked: POST /staff/deliveries/{id}/no-photo). `decision`: approve (the driver may mark it delivered without the photo, for this attempt only) · refuse (`note` needed: the driver reads why, then takes the photo, marks the delivery failed or asks again); `note` up to 500 characters. " +
+      "**Turned off (P61, 26 November 2026): a delivery always needs its photo. This answers PHOTO_ALWAYS_REQUIRED (400); `can.askNoPhoto` is always false and delivered always needs a photo from this attempt.** The rest describes the earlier flow, kept for reference. While `can.decideNoPhoto` (its driver asked: POST /staff/deliveries/{id}/no-photo). `decision`: approve (the driver may mark it delivered without the photo, for this attempt only) · refuse (`note` needed: the driver reads why, then takes the photo, marks the delivery failed or asks again); `note` up to 500 characters. " +
       "The driver is told (`delivery_no_photo_approved` / `delivery_no_photo_refused`); the order's timeline has each step (kind `no_photo`: asked · approved · refused · withdrawn). Cleany's team can decide it too. The same decision sent twice: 200, as it is.",
     body: { decision: "refuse", note: "Use the shop's phone for the photo" },
     example: {
@@ -1787,7 +1787,7 @@ const ROUTES: RouteDoc[] = [
       noPhoto: "refused",
       photoException: { id: "…", status: "refused", reason: "camera", reasonText: { en: "The phone's camera isn't working", ar: "كاميرا الهاتف لا تعمل" }, note: "The screen is cracked", askedAt: "…", driver: { id: "…", name: "Rashid", nameAr: "راشد" }, decidedAt: "…", decidedBy: { type: "shop", name: "Hamad Al Kuwari" }, decisionNote: "Use the shop's phone for the photo" },
     },
-    errors: [["NO_PHOTO_NOT_ASKED", "No request waiting (or another decision made already)"], ["VALIDATION_ERROR", "Refused without a note"], ["SHOP_ORDER_NOT_FOUND", "No such order"]],
+    errors: [["PHOTO_ALWAYS_REQUIRED", "Turned off: a delivery always needs its photo (P61)"], ["SHOP_ORDER_NOT_FOUND", "No such order"]],
   },
   {
     method: "post",
@@ -2041,9 +2041,9 @@ const ROUTES: RouteDoc[] = [
     path: "/api/v1/staff/deliveries/{id}/no-photo",
     tag: "Team app: employees",
     access: "staff",
-    summary: "The delivery photo can't be taken (after delivery 8): ask the shop to deliver it without one; never delivered by itself",
+    summary: "Turned off (P61): ask to deliver without the photo. Answers PHOTO_ALWAYS_REQUIRED",
     description:
-      "The driver, once it's picked up and no photo is up (`can.askNoPhoto`). `reason`: camera (the phone's camera isn't working) · upload (the photo won't upload) · customer (the customer doesn't want a photo) · other (`note` needed); `note` up to 500 characters, for the shop. " +
+      "**Turned off (P61, 26 November 2026): a delivery always needs its photo. This answers PHOTO_ALWAYS_REQUIRED (400); `can.askNoPhoto` is always false and delivered always needs a photo from this attempt.** The rest describes the earlier flow, kept for reference. The driver, once it's picked up and no photo is up (`can.askNoPhoto`). `reason`: camera (the phone's camera isn't working) · upload (the photo won't upload) · customer (the customer doesn't want a photo) · other (`note` needed); `note` up to 500 characters, for the shop. " +
       "The shop's company is told (`shop_no_photo`: its bell and the Team app) and approves or refuses (POST /shop/orders/{id}/no-photo), or Cleany's team does; the member is told (`delivery_no_photo_approved`, or `delivery_no_photo_refused` with why). " +
       "Approved: delivered needs no photo, for this attempt only (a failed delivery ends it). Refused: take the photo, mark the delivery failed, or ask again. A photo sent meanwhile withdraws the request. Sent again while it waits, or once approved: 200, as it is.",
     body: { reason: "camera", note: "The screen is cracked" },
@@ -2053,6 +2053,7 @@ const ROUTES: RouteDoc[] = [
       can: { ...DELIVERY_EXAMPLE.can, askNoPhoto: false, needsPhoto: true },
     },
     errors: [
+      ["PHOTO_ALWAYS_REQUIRED", "Turned off: a delivery always needs its photo (P61)"],
       ["WRONG_STEP", "Not picked up yet, delivered, cancelled, or with a visit (its team needs no photo)"],
       ["PHOTO_TAKEN", "The photo is up already: mark it delivered"],
       ["VALIDATION_ERROR", "No reason, or `other` without a note"],

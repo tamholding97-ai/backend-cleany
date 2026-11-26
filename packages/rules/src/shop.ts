@@ -283,6 +283,13 @@ export function shopWindow(slot: string | null) {
  * at the door (optional), the delivery photo, delivered (with the payment), or failed (with a reason: it goes back to
  * the shop). Mart step 4: a driver's delivery needs its photo first (`needsPhoto`); the visit's team needs none.
  */
+/**
+ * P61 (26 November 2026, the owner's decision): a driver never delivers without the door photo. Asking to deliver
+ * without it (and deciding such a request) is refused with PHOTO_ALWAYS_REQUIRED; the delivered step always needs a photo
+ * from this attempt. Kept as a switch so the earlier exception flow could come back by turning it on.
+ */
+export const NO_PHOTO_EXCEPTIONS = false;
+
 export function deliverySteps(o: {
   status: string;
   deliveryType: string;
@@ -302,10 +309,10 @@ export function deliverySteps(o: {
     photo: underWay && !visit,
     deliver: before || o.status === "out_for_delivery",
     fail: underWay && !visit,
-    /** Delivered is refused until the delivery photo is up (PHOTO_REQUIRED), unless delivering without it was approved */
-    needsPhoto: !visit && !(o.photos ?? 0) && o.noPhoto !== "approved",
-    /** After delivery 8: the driver can't take the photo, so asks the shop (none waiting or approved for this attempt) */
-    askNoPhoto: underWay && !visit && !(o.photos ?? 0) && o.noPhoto !== "pending" && o.noPhoto !== "approved",
+    /** Delivered is refused until this attempt's delivery photo is up (PHOTO_REQUIRED) */
+    needsPhoto: !visit && !(o.photos ?? 0) && !(NO_PHOTO_EXCEPTIONS && o.noPhoto === "approved"),
+    /** After delivery 8: the driver can't take the photo, so asks the shop. Always false since P61 (NO_PHOTO_EXCEPTIONS) */
+    askNoPhoto: NO_PHOTO_EXCEPTIONS && underWay && !visit && !(o.photos ?? 0) && o.noPhoto !== "pending" && o.noPhoto !== "approved",
   };
 }
 

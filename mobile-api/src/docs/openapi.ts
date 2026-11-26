@@ -2596,8 +2596,11 @@ export const openApiSpec = {
     "/api/v1/shop/stores": {
       get: {
         tags: ["Cleany Shop"],
-        summary: "The shops, in the order to show them (C170): Cleany's own and partner shops; one (or none): keep the single-shop Shop",
+        summary: "The shops, in the order to show them (C170), a page at a time, with filters and search (C176)",
         description:
+          "**C176 (26 November 2026): the answer is a page, `{ items, total, page, pageSize, pages, openCount, filters }` (it was the bare list).** `filter` (one or more: `filter=offers&filter=fast` or `filter=offers,fast`; every one must match): offers (`offerPct` set) · free_delivery (`freeDelivery`) · fast (arrives within 30 minutes: `eta.max` ≤ 30); unknown: VALIDATION_ERROR. " +
+          "`q`: the shop's name or tags, English or Arabic, at least 2 characters (shorter: VALIDATION_ERROR). `bigBrand=true`: only the big brands that deliver to the customer (\"Big brands\" → See all). `page` (from 1) and `pageSize` (default 20, up to 50). " +
+          "`openCount`: how many of all that match are open and deliver to the customer (not only this page). `filters`: `[{ key, label, icon }]`, labels in the request's language, the same as GET /shop/mart's. " +
           "No sign-in. Names, taglines, tags and promos in the request's language. `logo` (square) and `cover` (3:1): `{ small, medium, large }` or null. `eta { min, max }`: minutes (null: not shown; Cleany's shop delivers in day windows). " +
           "`deliveryFee` (0: free delivery), `freeOver` (null: always free), `minOrder` (null: none): QAR. `open`: takes orders now; `opensAt` (closed: the next opening) / `closesAt` (open): instants, null when it has no hours. " +
           "`rating` / `ratingCount`: null (no shop ratings yet). `promo`: the ribbon (null: none). " +
@@ -2606,12 +2609,31 @@ export const openApiSpec = {
           LOCATION_TEXT +
           " " +
           MART_CARD_TEXT,
-        parameters: LOCATION,
+        parameters: [
+          ...LOCATION,
+          { name: "filter", in: "query", description: "offers · free_delivery · fast; repeat it or separate with commas (all must match)", schema: { type: "array", items: { type: "string", enum: ["offers", "free_delivery", "fast"] } }, style: "form", explode: true },
+          { name: "q", in: "query", description: "Search by the shop's name or tags (at least 2 characters)", schema: { type: "string", example: "lulu" } },
+          { name: "bigBrand", in: "query", description: "true: only the big brands that deliver to the customer", schema: { type: "boolean" } },
+          { name: "page", in: "query", schema: { type: "integer", minimum: 1, default: 1 } },
+          { name: "pageSize", in: "query", schema: { type: "integer", minimum: 1, maximum: 50, default: 20 } },
+        ],
         responses: {
-          200: ok("The shops", { type: "array" }, [
-            MART_CARD,
-            { id: "cleany", name: "Cleany Shop", logo: null, rating: null, eta: null, deliveryFee: 10, open: true, distanceKm: null, tagline: "Cleaning products our teams use", cover: null, tags: [], ratingCount: null, freeOver: 150, minOrder: null, opensAt: null, closesAt: null, promo: null, offerPct: null, freeDelivery: false, deliversHere: true, branch: null, bigBrand: false },
-          ]),
+          200: ok("A page of shops", { type: "object" }, {
+            items: [
+              MART_CARD,
+              { id: "cleany", name: "Cleany Shop", logo: null, rating: null, eta: null, deliveryFee: 10, open: true, distanceKm: null, tagline: "Cleaning products our teams use", cover: null, tags: [], ratingCount: null, freeOver: 150, minOrder: null, opensAt: null, closesAt: null, promo: null, offerPct: null, freeDelivery: false, deliversHere: true, branch: null, bigBrand: false },
+            ],
+            total: 2,
+            page: 1,
+            pageSize: 20,
+            pages: 1,
+            openCount: 2,
+            filters: [
+              { key: "offers", label: "Offers", icon: "tag" },
+              { key: "free_delivery", label: "Free delivery", icon: "truck" },
+              { key: "fast", label: "Under 30 min", icon: "zap" },
+            ],
+          }),
         },
       },
     },
@@ -2623,7 +2645,7 @@ export const openApiSpec = {
           "No sign-in. `title` and `intro`: set in the dashboard (Customer app → Home & pop-up → texts; \"Cleany Mart\" by default), in the request's language. " +
           "`featured`: Cleany's own shop as GET /shop/stores shows it (its `cover`, `tagline` and `promo` make the banner; null: it isn't in the app); tapping it opens GET /shop (no `store`). " +
           "`stores`: every other shop in the app (\"All stores\"), in the order of GET /shop/stores (open first; with a location, nearest first), each opening GET /shop?store=…. " +
-          "`brands`: \"Big brands near you\", the big brands among them that deliver to the customer. `openCount`: how many of them are open now and deliver there (the count above the list). `shopOn` false hides the Shop tab. " +
+          "`brands`: \"Big brands near you\", the big brands among them that deliver to the customer. `openCount`: how many of them are open now and deliver there (the count above the list). `filters` (C176): the quick filters above \"All stores\", `[{ key, label, icon }]` (offers · free_delivery · fast), applied with GET /shop/stores?filter=…. `shopOn` false hides the Shop tab. " +
           LOCATION_TEXT +
           " " +
           MART_CARD_TEXT,
@@ -2636,6 +2658,11 @@ export const openApiSpec = {
             brands: [MART_CARD],
             stores: [MART_CARD],
             openCount: 1,
+            filters: [
+              { key: "offers", label: "Offers", icon: "tag" },
+              { key: "free_delivery", label: "Free delivery", icon: "truck" },
+              { key: "fast", label: "Under 30 min", icon: "zap" },
+            ],
             shopOn: true,
           }),
         },
