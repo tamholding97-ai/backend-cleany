@@ -359,8 +359,6 @@ export interface ShopOrderRow {
   branch_en: string | null;
   branch_ar: string | null;
   branch_phone: string | null;
-  branch_lat: string | null;
-  branch_lng: string | null;
   /** Mart step 3: km from its branch, and the arrival time it was given (minutes from when it was placed) */
   distance_km: string | null;
   eta_min: number | null;
@@ -400,7 +398,7 @@ export const SHOP_ORDER_SELECT = `
          o.cancelled_by, o.packed_at, o.out_at, o.delivered_at, o.cancelled_at, o.created_at,
          (SELECT COALESCE(sum(i.qty), 0)::int FROM shop_order_items i WHERE i.order_id = o.id) AS items,
          o.store_key, ss.id AS store_id, ss.name_en AS store_en, ss.name_ar AS store_ar, COALESCE(ss.company_id, ${CLEANY_COMPANY_SQL}) AS company_id, o.fee_amount,
-         o.branch_id, br.name_en AS branch_en, br.name_ar AS branch_ar, br.phone AS branch_phone, br.lat AS branch_lat, br.lng AS branch_lng, o.distance_km, o.eta_min, o.eta_max,
+         o.branch_id, br.name_en AS branch_en, br.name_ar AS branch_ar, br.phone AS branch_phone, o.distance_km, o.eta_min, o.eta_max,
          o.assigned_at, o.arrived_at, o.failed_at, o.fail_reason, o.fail_note, o.fail_count, o.failed_by, o.proof_lat, o.proof_lng, o.proof_m, o.late_at,
          ${NO_PHOTO_SQL} AS no_photo, br.lat AS branch_lat, br.lng AS branch_lng, st.vehicle AS staff_vehicle, st.plate AS staff_plate
     FROM shop_orders o
