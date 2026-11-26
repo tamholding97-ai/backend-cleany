@@ -74,12 +74,15 @@ jobs:
           npm run build:api
           # Its emails (requests for information, approvals, invitations) go to the Companies API tests' catcher, which
           # only a development server sends to, so after the build check it runs on `next dev`
-          (cd dashboard-api && MAIL_CATCHER_URL=http://127.0.0.1:4299/mail npx next dev -p 4000 > ../dashboard-api.log 2>&1 &)
+          # Turbopack (as on the developers' machines): far less memory than webpack's development server
+          (cd dashboard-api && NODE_OPTIONS=--max-old-space-size=6144 MAIL_CATCHER_URL=http://127.0.0.1:4299/mail npx next dev --turbopack -p 4000 > ../dashboard-api.log 2>&1 &)
           for i in $(seq 1 90); do curl -s -o /dev/null http://localhost:4000/api/v1/health && break; sleep 1; done
+          # Every route built once before the tests (a development server's builds during the tests dropped requests)
+          node scripts/warm-routes.mjs dashboard-api http://localhost:4000
 
       - name: Dashboard API tests
         # On a failure, the servers' own last lines right here (why one stopped answering: "fetch failed")
-        run: npm run test:api || { echo; for l in dashboard-api.log; do echo "===== the end of $l ====="; grep -nE "Error|error|⨯|heap|Killed|exited|uncaught|Unhandled" $l | tail -n 40; echo "--- last 60 lines ---"; tail -n 60 $l; done; exit 1; }
+        run: npm run test:api || { echo; for l in dashboard-api.log; do echo "===== the end of $l ====="; grep -nE "Error|error|⨯|heap|Killed|exited|uncaught|Unhandled|threshold|restarting" $l | tail -n 40; echo "--- last 60 lines ---"; tail -n 60 $l; done; exit 1; }
         env:
           API_URL: http://localhost:4000
           TEST_EMAIL: owner@example.com
@@ -93,8 +96,14 @@ jobs:
           # (a production build never shows a code), so after the build check the tests run on `next dev`.
           # More memory than Node's default on the runner: this development server compiles every route both the App API's
           # tests and its own call, and ran out late in the run (25 November 2026: "fetch failed" from then on)
-          (cd partner-api && NODE_OPTIONS=--max-old-space-size=3584 MAIL_CATCHER_URL=http://127.0.0.1:4299/mail npx next dev -p 4200 > ../partner-api.log 2>&1 &)
+          # 26 November: webpack's development server restarted itself near its memory limit ("approaching the used memory
+          # threshold, restarting") and every request then failed; Turbopack, as on the developers' machines, uses far less,
+          # and the runner has 16 GB
+          (cd partner-api && NODE_OPTIONS=--max-old-space-size=6144 MAIL_CATCHER_URL=http://127.0.0.1:4299/mail npx next dev --turbopack -p 4200 > ../partner-api.log 2>&1 &)
           for i in $(seq 1 90); do curl -s -o /dev/null http://localhost:4200/api/v1/health && break; sleep 1; done
+          # Every route built once before the tests: builds while the tests ran sometimes read a build file still being
+          # written ("Failed to generate static paths … Unexpected end of JSON input") and dropped the request ("fetch failed")
+          node scripts/warm-routes.mjs partner-api http://localhost:4200
 
       - name: App API (mobile-api)
         run: |
@@ -105,7 +114,7 @@ jobs:
 
       - name: App API tests
         # On a failure, the servers' own last lines right here (why one stopped answering: "fetch failed")
-        run: npm run test:mobile || { echo; for l in mobile-api.log partner-api.log dashboard-api.log; do echo "===== the end of $l ====="; grep -nE "Error|error|⨯|heap|Killed|exited|uncaught|Unhandled" $l | tail -n 40; echo "--- last 60 lines ---"; tail -n 60 $l; done; exit 1; }
+        run: npm run test:mobile || { echo; for l in mobile-api.log partner-api.log dashboard-api.log; do echo "===== the end of $l ====="; grep -nE "Error|error|⨯|heap|Killed|exited|uncaught|Unhandled|threshold|restarting" $l | tail -n 40; echo "--- last 60 lines ---"; tail -n 60 $l; done; exit 1; }
         env:
           API_URL: http://localhost:4100
           TEST_SMS_PORT: "4199"
@@ -118,7 +127,7 @@ jobs:
 
       - name: Companies API tests
         # On a failure, the servers' own last lines right here (why one stopped answering: "fetch failed")
-        run: npm run test:partner || { echo; for l in partner-api.log dashboard-api.log; do echo "===== the end of $l ====="; grep -nE "Error|error|⨯|heap|Killed|exited|uncaught|Unhandled" $l | tail -n 40; echo "--- last 60 lines ---"; tail -n 60 $l; done; exit 1; }
+        run: npm run test:partner || { echo; for l in partner-api.log dashboard-api.log; do echo "===== the end of $l ====="; grep -nE "Error|error|⨯|heap|Killed|exited|uncaught|Unhandled|threshold|restarting" $l | tail -n 40; echo "--- last 60 lines ---"; tail -n 60 $l; done; exit 1; }
         env:
           API_URL: http://localhost:4200
           TEST_MAIL_PORT: "4299"
