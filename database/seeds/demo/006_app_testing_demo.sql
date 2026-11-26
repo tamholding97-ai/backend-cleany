@@ -3,7 +3,8 @@
 -- database that has them). Password for all of them: cleany123.
 --   Customer:   +974 5512 3456 (or demo@cleany.qa), mobile and email confirmed
 --   Employees:  E1001 Maria Santos and E1002 Joy Mendoza (Sidra); E1003 Ana Reyes and E1004 Rahul Nair (Cleany's team,
---               Rahul is the AC technician). An ID already taken in this database is left as it is.
+--               Rahul is the AC technician; both also drive Cleany Shop's deliveries). An ID already taken in this
+--               database is left as it is.
 --   Company logins (from 001/003): ops@sidra.qa (Sidra owner), ops@cleany.qa (Cleany's own company)
 -- The sample bookings and the unread notices are made again, with fresh dates, every time this file runs (the ones
 -- below only, by their ids):
@@ -65,6 +66,13 @@ SELECT setval('staff_login_seq', GREATEST((SELECT last_value FROM staff_login_se
 UPDATE company_staff SET login_enabled = true, password_hash = '$2b$12$yxld5D.8kzYEUy9XvfG94eQ8jEhuaixNhBJTQ7tIzsJnvot20QBby'
  WHERE (id, login_id) IN (('5a1d0000-0000-4000-8002-000000000001', 'E1001'), ('5a1d0000-0000-4000-8002-000000000002', 'E1002'),
                           ('5a1d0000-0000-4000-8102-000000000001', 'E1003'), ('5a1d0000-0000-4000-8102-000000000002', 'E1004'));
+-- Cleany Mart (the mobile team's P57): Cleany's two test employees drive Cleany Shop's deliveries (any branch), with
+-- their vehicles, plates and licences, so the Team app has its Available switch and the driver choice its drivers.
+-- Set once: what Cleany's team changes on the member's page (Team → the member → Driver) stays.
+UPDATE company_staff s SET is_driver = true, vehicle = v.vehicle, plate = v.plate, licence_no = v.licence_no, licence_expiry = v.expiry::date, available = true
+  FROM (VALUES ('5a1d0000-0000-4000-8102-000000000001'::uuid, 'car', '234567', 'QL-31204', '2028-06-30'),
+               ('5a1d0000-0000-4000-8102-000000000002'::uuid, 'van', '345678', 'QL-32519', '2027-09-30')) AS v(id, vehicle, plate, licence_no, expiry)
+ WHERE s.id = v.id AND NOT s.is_driver AND s.vehicle IS NULL;
 UPDATE members SET password_hash = '$2b$12$yxld5D.8kzYEUy9XvfG94eQ8jEhuaixNhBJTQ7tIzsJnvot20QBby', status = 'active'
  WHERE id = '5a1d0000-0000-4000-8201-000000000001' AND email = 'demo@cleany.qa';
 -- The Team app in Arabic: the test employees' job titles and the company logins' names

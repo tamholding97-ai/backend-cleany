@@ -33,6 +33,7 @@ import {
   noPhotoStaffNotice,
   shopNotice,
   shopOrderDue,
+  shopOrderPromise,
   shopOrderLate,
   shopOrderTab,
   shopReceiptReady,
@@ -340,6 +341,20 @@ test("running late: 10 minutes past the latest time the customer was given, whil
     ["Your order is running late", "SM-1001: sorry for the wait. Maria Santos is on the way, now arriving around 4:35 PM.", "SM-1001: نعتذر عن التأخير. ماريا سانتوس في الطريق، ويصل نحو 4:35 م."],
   );
   assert.equal(shopNotice("shop_late", { ref: "SM-1001" }).body.en, "SM-1001: sorry for the wait. The shop is still getting it ready; we'll tell you when it's on its way.");
+});
+
+test("the arrival promised at checkout (C173): delivered now's range from when it was placed, a window's hours; its end is when it's due", () => {
+  const placedAt = at("2026-11-22T10:00:00Z");
+  const iso = (p: { min: Date; max: Date } | null) => (p ? [p.min.toISOString(), p.max.toISOString()] : null);
+  const now = { deliveryType: "now", day: "2026-11-22", slot: null, placedAt, etaMin: 35, etaMax: 50 };
+  assert.deepEqual(iso(shopOrderPromise(now)), ["2026-11-22T10:35:00.000Z", "2026-11-22T10:50:00.000Z"]);
+  assert.deepEqual(iso(shopOrderPromise({ ...now, etaMin: null, etaMax: null })), ["2026-11-22T11:00:00.000Z", "2026-11-22T11:00:00.000Z"], "an hour without one");
+  // A window: its hours on its day in Qatar (2 PM to 6 PM is 11:00 to 15:00 UTC; the evening one ends at 9 PM)
+  const window = { deliveryType: "window", day: "2026-11-22", slot: "w14", placedAt, etaMax: null };
+  assert.deepEqual(iso(shopOrderPromise(window)), ["2026-11-22T11:00:00.000Z", "2026-11-22T15:00:00.000Z"]);
+  assert.deepEqual(iso(shopOrderPromise({ ...window, deliveryType: "standard", slot: "w18" })), ["2026-11-22T15:00:00.000Z", "2026-11-22T18:00:00.000Z"]);
+  assert.equal(shopOrderPromise({ ...window, deliveryType: "visit" }), null, "it follows the visit");
+  for (const o of [now, window]) assert.equal(shopOrderDue(o)?.toISOString(), shopOrderPromise(o)?.max.toISOString());
 });
 
 // ---------------------------------------------------------------- a delivery without its photo (after delivery 8)

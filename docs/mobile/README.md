@@ -535,9 +535,16 @@ companies' shops, each with its own categories and products. One shop per basket
   while it's under way (picked up until delivered): a Call button. After delivery 8, **`driver.photo`** the same way
   (`{ url, updatedAt }`, set by the shop; null: none, or not under way): load `url`
   (`GET /shop/orders/{id}/driver-photo?v=…`) with the customer's token and show it by the name (none: their first
-  letter); `v` changes with each photo, so a cached copy refreshes. `live` on the order and on
+  letter); `v` changes with each photo, so a cached copy refreshes. Since 25 November (C174), **`driver.plate`** and
+  **`driver.vehicle`** `{ key, name }` the same way (`key`: car · van · motorbike · bicycle; `name` in the app's
+  language), as the company set them on the driver. `live` on the order and on
   `GET /shop/orders/{id}/track`: where the driver is (`{ position { lat, lng, heading, speedKmh, at }, km, etaMin, eta
-  }`), null when it isn't under way or no position came in the last 10 minutes (then `tracking`'s estimate).
+  }`), null when it isn't under way or no position came in the last 10 minutes (then `tracking`'s estimate). For the
+  map (25 November, C172 and C173), the order and `/track` also have `destination { lat, lng }` (the delivery point:
+  the address's pin; null without one), `branch { name, lat, lng }` (the branch it comes from, with its pin; null:
+  none) and **`etaOriginal { min, max }`** (the arrival given at checkout, as times: a delivery now's range from when
+  it was placed, or its window; it doesn't move, so "Updated arrival" comes from `live.eta` and "Originally …" from
+  it; null with a visit).
 - **Live updates** (delivery 4): `GET /shop/live` → `{ url, path, ticket, expiresIn, rooms, events }`. Connect with
   socket.io-client 4 within 2 minutes: `io(url, { path, auth: { ticket } })` (pass `auth` as a function that asks for a
   new ticket: each reconnection needs one). Events: `order { id, ref, status, at }` (ask the order again) and
@@ -1002,7 +1009,7 @@ time, the customer's and the four employees' passwords go back to `cleany123`.
 | Admin (Sidra Cleaning, a partner) | `ops@sidra.qa` (owner), `desk@sidra.qa` (manager) | |
 | Admin (Cleany's own company) | `ops@cleany.qa` | Cleany's own orders (AC, repairs) and Cleany Shop's orders |
 | Employee (Sidra) | `E1001` Maria Santos, `E1002` Joy Mendoza | |
-| Employee (Cleany) | `E1003` Ana Reyes, `E1004` Rahul Nair (the AC technician) | Either can be given a shop delivery |
+| Employee (Cleany) | `E1003` Ana Reyes, `E1004` Rahul Nair (the AC technician) | Both are Cleany Shop's drivers (Ana a car, Rahul a van: the Available switch, the vehicle and plate on the customer's tracking) |
 
 The customer's sample bookings:
 
@@ -1414,6 +1421,13 @@ The App API (§4.13, "The driver and the live map"): the order's `driver.photo` 
 `/track`), and `GET /shop/orders/{id}/driver-photo`. The Companies API (§5.6 item 6, §5.7): `driver.photo` on the
 team's members, the candidates (an order's and a return pickup's) and the shop orders; `GET /staff/me` →
 `driver.photo` and `GET /staff/me/photo`; `POST|DELETE|GET /team/{id}/driver/photo`.
+
+### Cleany Mart, after delivery 8: the tracking's map and the driver's vehicle (25 November)
+
+Your list of 25 November (`REQUESTS.md`). The App API (§4.13, "The driver and the live map"): on the order and
+`GET /shop/orders/{id}/track`, `destination { lat, lng }` and `branch { name, lat, lng }` (C172), `etaOriginal { min,
+max }` (C173), and `driver.plate` and `driver.vehicle { key, name }` while the delivery is under way (C174). The test
+accounts (§7): E1003 and E1004 are drivers. Nothing changes in the Companies API.
 
 ## 9. What comes next
 

@@ -32,6 +32,7 @@ import {
   stockState,
   visitFits,
   shopStatusLabel,
+  shopOrderPromise,
   STAGE_TEXT,
   type DeliveryType,
   type ProductUnit,
@@ -44,6 +45,7 @@ import { bookingFileFor, fileResponse } from "@cleany/server/booking-files";
 import { categoryShown, completeSpot, NOWHERE, pickBranch, productShown, servingBranches, storeCategories, type Serving, type Spot } from "@cleany/server/mart";
 import { liveTicket } from "@cleany/server/live";
 import { photoOf, staffPhotoFile, staffPhotos } from "@cleany/server/team";
+import { VEHICLE_TEXT, type Vehicle } from "@cleany/rules/company-roles";
 import { likePattern, normalizeSearch, normSql } from "@cleany/server/search-text";
 import {
   cancelShopOrder,
@@ -1083,15 +1085,20 @@ async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = 
       !["confirmed", "packed", "out_for_delivery", "delivered"].includes(o.status)
         ? null
         : o.driver
-          ? { name: o.driver.name, phone: o.driver.phone, plate: o.driver.plate, photo: null }
+          ? { name: o.driver.name, phone: o.driver.phone, plate: o.driver.plate, vehicle: null, photo: null }
           : o.staff
             ? {
                 name: pick(locale, o.staff.name ?? "", o.staff.nameAr ?? ""),
                 phone: shown ? o.staff.phone || null : null,
-                plate: null,
+                // The mobile team's C174: what they drive and its plate, as the company set them (Team → the member →
+                // Driver), shown the same way as their phone
+                plate: shown ? r.staff_plate || null : null,
+                vehicle: shown && r.staff_vehicle && r.staff_vehicle in VEHICLE_TEXT ? { key: r.staff_vehicle, name: VEHICLE_TEXT[r.staff_vehicle as Vehicle][locale] } : null,
                 photo: shown ? photoOf(driverPhotos.get(o.staff.id), `/api/v1/shop/orders/${o.id}/driver-photo`) : null,
               }
             : null;
+    // C173: the arrival it was given at checkout, kept on the order (its end is when it's due: running late counts from it)
+    const promise = shopOrderPromise({ deliveryType: r.delivery_type, day: r.delivery_day, slot: r.delivery_slot, placedAt: r.created_at, etaMin: r.eta_min, etaMax: r.eta_max });
     const lines = items.get(o.id) ?? [];
     const receipt = shopReceiptReady(o.status, o.payment.status);
     const card = cards.get(o.id) ?? null;
@@ -1107,8 +1114,14 @@ async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = 
       ref: o.ref,
       /** Its shop */
       store: briefStore({ id: r.store_id, key: r.store_key, name_en: r.store_en, name_ar: r.store_ar }, locale, logoOf(logos, r.store_id)),
-      /** The shop's branch it comes from (Mart; null: the shop has no branches) */
-      branch: o.branch ? { name: pick(locale, o.branch.nameEn ?? "", o.branch.nameAr ?? "") } : null,
+      /** The shop's branch it comes from (Mart; null: the shop has no branches), with its pin (C172; null: none) */
+      branch: o.branch
+        ? {
+            name: pick(locale, o.branch.nameEn ?? "", o.branch.nameAr ?? ""),
+            lat: r.branch_lat === null ? null : Number(r.branch_lat),
+            lng: r.branch_lng === null ? null : Number(r.branch_lng),
+          }
+        : null,
       status: o.status,
       /** The status in words, in the request's language (show it for a status the app doesn't know) */
       statusLabel: shopStatusLabel(o.status, o.delivery.type)[locale],
@@ -1124,6 +1137,8 @@ async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = 
       address: { ...o.address, area: o.address.area ? { key: o.address.area.key, name: pick(locale, o.address.area.nameEn ?? "", o.address.area.nameAr ?? "") } : null },
       /** The delivery address on a map (null without a pin); where the driver is: `live` */
       mapUrl: typeof pin.lat === "number" && typeof pin.lng === "number" ? `https://www.google.com/maps?q=${pin.lat},${pin.lng}` : null,
+      /** C172: the delivery point, the address's pin (null without one) */
+      destination: typeof pin.lat === "number" && typeof pin.lng === "number" ? { lat: pin.lat, lng: pin.lng } : null,
       itemCount: o.itemCount,
       /** What's in it (the list's row): the first three items, and how many more */
       summary: { items: lines.slice(0, 3).map((i) => ({ productId: i.productId, name: pick(locale, i.nameEn, i.nameAr), qty: i.qty })), more: Math.max(0, lines.length - 3) },
@@ -1150,6 +1165,11 @@ async function customerOrders(rows: ShopOrderRow[], locale: Locale, withItems = 
       },
       driver,
       tracking: o.tracking,
+      /**
+       * C173: the arrival it was given at checkout, as times (a delivery now's "arriving in" range from when it was
+       * placed, or its delivery window); it doesn't move, so "Originally …" next to `live.eta`; null with a visit
+       */
+      etaOriginal: promise ? { min: promise.min.toISOString(), max: promise.max.toISOString() } : null,
       /**
        * Where its driver is now, while it's under way and their phone sent it in the last 10 minutes (else null): the
        * position, km to the address and the minutes until it arrives. Live: GET /shop/live (Socket.IO `position`).
@@ -1445,12 +1465,27 @@ export const ordersRoute = route(
 export const orderRoute = route<{ id: string }>(async ({ params, member, locale }) => ok(await customerOrder(params.id, member.id, locale)), { empty: null });
 
 // GET /api/v1/shop/orders/:id/track (signed in) -> { status, stage, stageLabel, tracking: { phase, progress, eta, etaMin,
-// leaves, at }, live, driver, steps, stages, failed, mapUrl } (the app asks again every few seconds while it's on its way,
-// when it isn't connected to the live service)
+// leaves, at }, live, driver, steps, stages, failed, mapUrl, destination, branch, etaOriginal } (the app asks again every
+// few seconds while it's on its way, when it isn't connected to the live service)
 export const trackRoute = route<{ id: string }>(
   async ({ params, member, locale }) => {
     const o = await customerOrder(params.id, member.id, locale);
-    return ok({ status: o.status, stage: o.stage, stageLabel: o.stageLabel, tracking: o.tracking, live: o.live, driver: o.driver, steps: o.steps, stages: o.stages, failed: o.failed, mapUrl: o.mapUrl });
+    return ok({
+      status: o.status,
+      stage: o.stage,
+      stageLabel: o.stageLabel,
+      tracking: o.tracking,
+      live: o.live,
+      driver: o.driver,
+      steps: o.steps,
+      stages: o.stages,
+      failed: o.failed,
+      mapUrl: o.mapUrl,
+      // The mobile team's C172 and C173: the delivery point, the branch it comes from, the arrival it was given
+      destination: o.destination,
+      branch: o.branch,
+      etaOriginal: o.etaOriginal,
+    });
   },
   { empty: null },
 );

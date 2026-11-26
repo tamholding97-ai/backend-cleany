@@ -2290,8 +2290,11 @@ describe("[step3b] Cleany Shop's deliveries: the driver's steps, the visit's tea
     d = data(await company("POST", D(order.id, "/on-the-way"), { token: ana }));
     assert.deepEqual([d.status, d.can], ["out_for_delivery", { pickUp: false, onTheWay: false, arrive: true, photo: true, deliver: true, fail: true, needsPhoto: true, askNoPhoto: true, collect: false }]);
     const track = data(await call("GET", `/api/v1/shop/orders/${order.id}/track`, { token }));
-    // Mart step 4: the driver's phone while it's under way
-    assert.deepEqual([track.tracking.phase, track.driver, track.stage], ["driving", { name: "Ana Reyes", phone: "+974 5500 0201", plate: null, photo: null }, "on_the_way"]);
+    // Mart step 4: the driver's phone while it's under way; C174: what they drive and its plate, as Cleany's company set
+    // them (the sample data: Ana drives a car)
+    const set = data(await company("GET", "/api/v1/team", { token: cleany })).members.find((m) => m.id === ANA).driver;
+    const vehicle = set?.vehicle ? { key: set.vehicle, name: { car: "Car", van: "Van", motorbike: "Motorbike", bicycle: "Bicycle" }[set.vehicle] } : null;
+    assert.deepEqual([track.tracking.phase, track.driver, track.stage], ["driving", { name: "Ana Reyes", phone: "+974 5500 0201", plate: set?.plate || null, vehicle, photo: null }, "on_the_way"]);
     assert.equal(track.steps.find((x) => x.current).key, "out_for_delivery");
     expectError(await call("GET", `/api/v1/shop/orders/${order.id}/receipt`, { token }), 200, "SHOP_RECEIPT_NOT_READY");
 
@@ -4349,15 +4352,31 @@ describe("[p1] Cleany Mart: a driver's photo: the company sets it; its orders an
     data(await company("POST", S(order.id, "/assign"), { token: sidra, body: { staffId: MARIA } }));
     assert.equal(data(await company("GET", S(order.id), { token: sidra })).driver.photo.url, url);
     assert.equal(data(await company("GET", "/api/v1/shop/orders?tab=preparing&pageSize=50", { token: sidra })).orders.find((r) => r.id === order.id)?.driver.photo.url, url);
-    // The customer: the driver's name, no photo before it's picked up
+    // The customer: the driver's name, no photo before it's picked up (C174: nor what they drive, or its plate)
     let mine = data(await shop("GET", `/orders/${order.id}`, { token }));
-    assert.deepEqual([mine.driver.name, mine.driver.photo], ["Maria Santos", null]);
+    assert.deepEqual([mine.driver.name, mine.driver.photo, mine.driver.vehicle, mine.driver.plate], ["Maria Santos", null, null, null]);
+    // C173: the arrival it was given at checkout, as times (delivered now: from when it was placed)
+    const promised = (min) => new Date(Date.parse(order.times.placed) + min * 60_000).toISOString();
+    assert.deepEqual(mine.etaOriginal, { min: promised(order.delivery.eta.min), max: promised(order.delivery.eta.max) });
     assert.equal((await image(API_URL, S(order.id, "/driver-photo"), token)).json?.code, "FILE_NOT_FOUND");
     // Picked up: its photo, from the App API (the order and its tracking)
     data(await company("POST", D(order.id, "/picked-up"), { token: maria }));
     mine = data(await shop("GET", `/orders/${order.id}`, { token }));
     assert.match(mine.driver.photo.url, new RegExp(`^/api/v1/shop/orders/${order.id}/driver-photo\\?v=[0-9a-f-]{36}$`));
-    assert.equal(data(await shop("GET", `/orders/${order.id}/track`, { token })).driver.photo.url, mine.driver.photo.url);
+    const track = data(await shop("GET", `/orders/${order.id}/track`, { token }));
+    assert.equal(track.driver.photo.url, mine.driver.photo.url);
+    // C174: what Maria drives and its plate, as Sidra set them (Team → Driver); C172: the delivery point and the branch
+    // it comes from, with their pins; C173 on /track too
+    const set = data(await company("GET", "/api/v1/team", { token: sidra })).members.find((m) => m.id === MARIA).driver;
+    const vehicleName = { car: "Car", van: "Van", motorbike: "Motorbike", bicycle: "Bicycle" };
+    assert.deepEqual([track.driver.plate, track.driver.vehicle], [set.plate || null, set.vehicle ? { key: set.vehicle, name: vehicleName[set.vehicle] } : null]);
+    assert.deepEqual([mine.driver.plate, mine.driver.vehicle], [track.driver.plate, track.driver.vehicle]);
+    assert.deepEqual(track.destination, HOME);
+    const branchId = data(await company("GET", S(order.id), { token: sidra })).branch?.id;
+    const branch = data(await company("GET", "/api/v1/shop/branches?store=sidra-mart", { token: sidra })).find((x) => x.id === branchId || x.nameEn === track.branch?.name);
+    assert.ok(branch?.location, "the order's branch, with its pin");
+    assert.deepEqual(track.branch, { name: branch.nameEn, lat: branch.location.lat, lng: branch.location.lng });
+    assert.deepEqual(track.etaOriginal, mine.etaOriginal);
     const pic = await image(API_URL, mine.driver.photo.url, token);
     assert.deepEqual([pic.status, pic.type], [200, "image/webp"]);
     // Delivered: no photo any more
@@ -4367,7 +4386,7 @@ describe("[p1] Cleany Mart: a driver's photo: the company sets it; its orders an
     data({ status: sent.status, body: await sent.json() });
     data(await company("POST", D(order.id, "/delivered"), { token: maria }));
     mine = data(await shop("GET", `/orders/${order.id}`, { token }));
-    assert.deepEqual([mine.status, mine.driver.photo], ["delivered", null]);
+    assert.deepEqual([mine.status, mine.driver.photo, mine.driver.vehicle, mine.driver.plate], ["delivered", null, null, null]);
     assert.equal((await image(API_URL, S(order.id, "/driver-photo"), token)).json?.code, "FILE_NOT_FOUND");
   });
 

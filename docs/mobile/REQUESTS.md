@@ -3,6 +3,26 @@
 The answer to "What the Cleany apps need from the backend" (14 November 2026), by its numbers. Read `README.md`
 first: it explains the APIs, the flows and what changed.
 
+## The list of 25 November ("Cleany Backend Open Items")
+
+The three backend items are done (README §4.13, "The driver and the live map", and §8); the rest is set up on the
+server or in the dashboard, or yours.
+
+| Item | Answer |
+| --- | --- |
+| C172 | **Done:** the order and `/track` have `destination { lat, lng }` (the delivery point: the address's pin; null without one) and `branch { name, lat, lng }` (the shop's branch it comes from, with its pin; null: none). |
+| C173 | **Done:** `etaOriginal { min, max }` (times) on the order and `/track`. It's the arrival given at checkout and kept on the order (not set again when the shop accepts it): a delivery now's range from when it was placed, or its window; it never moves (running late counts from its `max`). Null with a visit. Show "Updated arrival" from `live.eta`, "Originally …" from it. |
+| C174 | **Done:** `driver.plate` and `driver.vehicle { key: car · van · motorbike · bicycle, name }` (in the request's language: "Motorbike" / "دراجة نارية"), as the company set them on the driver; like `phone` and `photo`, only while the delivery is under way (null otherwise, or not given). |
+| P56 | **Not code: the server.** The live service is built (since 23 November); `LIVE_OFF` means it isn't set up on the server yet (its `LIVE_SECRET`, `LIVE_URL` and nginx's `/socket.io/`: Cleany's team, `deploy/hostinger/README.md`, "After the update of 23 November"). Once it is, `https://app-api.cleany.qa/socket.io/health` answers `success`. Until then, refreshing is right. |
+| P57 | **How a company does it:** the company dashboard (an owner or a manager), Team → the member → Driver: turn on deliveries, the vehicle, plate, licence and its expiry, the branches (none: every branch), Save; or `PATCH /team/{id}/driver { isDriver: true, vehicle, plate, licenceNo, licenceExpiry, branches }`. Then the Team app has `GET /staff/me` → `driver` (the Available switch) and the driver choice puts available drivers first. **The test accounts:** E1003 Ana (a car) and E1004 Rahul (a van) are drivers in the sample data now, once Cleany's team loads the test accounts again on the server (Sidra's E1001 and E1002 already are). |
+| C175 | **As designed:** a server with only the sample companies lists Cleany's shop alone; real partner shops (Lulu, Al Meera…) are added by Cleany's team (Cleany Shop → Shops → Add shop). To try every Mart step (a second shop, branches, drivers, orders and returns at every step), the test server (`staging-…`) has Cleany Mart's test data (`docs/mart/README.md`, "Test data"). Cleany's shop's logo and cover: Cleany Shop → Shops (content). |
+| P53 | At go-live, as you say (the "Sample:" staff come with the sample data). |
+| P58 | Right: `live` stays until 10 minutes after the last position, then null (`tracking`'s estimate). |
+| P59, P36 | Nothing for the backend. |
+| C161, C37, C109/C157, C163, C162, C110, C116, C118, C18 | Content, Cleany's team in the dashboard. |
+| C108 | The booking confirmation note (C110's part) is content (Booking form & rates). Service families have no subtitle or photo anywhere yet: they come from the booking kit with a name only. Waiting for Cleany's decision whether to add them. |
+| C158 | Cleany's own (Google Cloud). The backend doesn't call Google's APIs yet (the arrival times are estimated without a maps provider), so the server key isn't needed until the maps provider is connected; then it goes in the server's settings, never in the code. |
+
 ## Who's coming, paid promotion, partner applications (25 November)
 
 | Item | What changed for the apps |
