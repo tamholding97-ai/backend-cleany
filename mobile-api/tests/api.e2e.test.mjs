@@ -1007,7 +1007,7 @@ describe("[m1] Cleany Mart: the Mart page, a shop's branches and delivery areas,
     const open = data(await shop("GET", "/stores")).find((s) => s.id === "sidra-mart").open;
     if (!open) return;
     const order = data(await shop("POST", "/orders", { token, body }), 201);
-    assert.deepEqual(order.branch, { name: "Al Sadd" });
+    assert.deepEqual(order.branch, { name: "Al Sadd", lat: 25.2849, lng: 51.4925 }, "C172: with its pin");
     const theirs = data(await company("GET", `/api/v1/shop/orders/${order.id}`, { token: sidra }));
     assert.equal(theirs.branch.id, branch.id);
     assert.ok(data(await company("GET", `/api/v1/shop/orders?tab=new&branch=${branch.id}`, { token: sidra })).orders.some((o) => o.id === order.id));
@@ -1153,7 +1153,7 @@ describe("[m2] Cleany Mart: a product's sizes listed once, its page, its own lim
       data(await shop("POST", "/cart", { token, body: { productId: small.id, qty: 3, store: "sidra-mart", replace: true } }));
       const body = { delivery: { type: "standard" }, addressId, payMethod: "cash", store: "sidra-mart" };
       const order = data(await shop("POST", "/orders", { token, body }), 201);
-      assert.deepEqual(order.branch, { name: "E2E Al Waab" }, "the main branch has 1: the next one has the 3");
+      assert.deepEqual(order.branch, { name: "E2E Al Waab", lat: null, lng: null }, "the main branch has 1: the next one has the 3");
       const after = data(await company("GET", `/api/v1/shop/products/${small.id}`, { token: sidra }));
       assert.deepEqual([after.stock, after.branches.map((b) => b.stock)], [3, [1, 2]]);
       data(await shop("POST", `/orders/${order.id}/cancel`, { token, body: {} }));
@@ -1240,7 +1240,7 @@ describe("[m3] Cleany Mart: the shops near the customer, a branch's own stock, d
       const now = data(await shop("GET", `/delivery?store=sidra-mart&addressId=${addressId}`, { token })).now;
       assert.deepEqual([now.offered, now.available, now.eta], [true, true, quote.eta]);
       const order = data(await shop("POST", "/orders", { token, body: { delivery: { type: "now" }, addressId, payMethod: "cash", store: "sidra-mart", expectTotal: quote.total } }), 201);
-      assert.deepEqual([order.delivery.type, order.delivery.slot, order.delivery.eta, order.branch, order.total, order.tracking.phase], ["now", null, quote.eta, { name: "E2E Al Wakrah" }, 66, "waiting"]);
+      assert.deepEqual([order.delivery.type, order.delivery.slot, order.delivery.eta, order.branch, order.total, order.tracking.phase], ["now", null, quote.eta, { name: "E2E Al Wakrah", lat: 25.1715, lng: 51.6034 }, 66, "waiting"]);
       assert.match(order.delivery.label, /^As soon as possible \(\d+–\d+ min\)$/);
       assert.ok(order.delivery.distanceKm < 1);
       const theirs = data(await company("GET", `/api/v1/shop/orders/${order.id}`, { token: sidra }));
