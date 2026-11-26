@@ -53,6 +53,8 @@ export const shopService = {
   settings: (store) => apiFetch("/api/v1/shop/settings", { query: { store } }),
   saveSettings: ({ store, ...body }) => apiFetch("/api/v1/shop/settings", { method: "PUT", body, query: { store } }),
   drivers: () => apiFetch("/api/v1/shop/drivers"),
+  // Cleany's team members a driver can be (26 November 2026): [{ id, name, employeeId, isDriver, driverId }]
+  driverTeam: () => apiFetch("/api/v1/shop/drivers/team"),
   createDriver: (body) => apiFetch("/api/v1/shop/drivers", { method: "POST", body }),
   saveDriver: ({ id, ...body }) => apiFetch(`/api/v1/shop/drivers/${id}`, { method: "PATCH", body }),
   removeDriver: (id) => apiFetch(`/api/v1/shop/drivers/${id}`, { method: "DELETE" }),

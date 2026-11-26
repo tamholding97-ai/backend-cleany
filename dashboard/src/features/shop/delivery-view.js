@@ -314,6 +314,9 @@ function Drivers({ manage }) {
                   <span dir="ltr">{d.phone}</span>
                   {d.vanPlate && ` · ${t("van", { plate: d.vanPlate })}`} · {t("delivered", { count: d.delivered })}
                 </p>
+                <p className="text-muted text-[12.5px]">
+                  {d.staff ? (d.staff.employeeId ? <span dir="ltr">{t("employee", { id: d.staff.employeeId })}</span> : t("noLogin")) : t("noTeamMember")}
+                </p>
               </div>
               {manage && (
                 <>
@@ -349,12 +352,15 @@ function DriverDialog({ driver, onClose }) {
   const tc = useTranslations("common");
   const errorMessage = useErrorMessage();
   const queryClient = useQueryClient();
-  const [v, setV] = useState({ name: driver?.name ?? "", phone: driver?.phone ?? "", vanPlate: driver?.vanPlate ?? "", active: driver?.active ?? true });
+  const [v, setV] = useState({ name: driver?.name ?? "", phone: driver?.phone ?? "", vanPlate: driver?.vanPlate ?? "", active: driver?.active ?? true, staffId: driver?.staff?.id ?? null });
+  const team = useQuery({ queryKey: ["shop", "drivers", "team"], queryFn: shopService.driverTeam });
+  const member = (team.data ?? []).find((m) => m.id === v.staffId) ?? (driver?.staff?.id === v.staffId ? driver?.staff : null);
   const save = useMutation({
     mutationFn: () => (driver ? shopService.saveDriver({ id: driver.id, ...v }) : shopService.createDriver(v)),
     onSuccess: () => {
       toast.success(t("driverSaved"));
       queryClient.invalidateQueries({ queryKey: ["shop", "drivers"] });
+      queryClient.invalidateQueries({ queryKey: ["shop", "drivers", "team"] });
       onClose();
     },
     onError: (err) => toast.error(errorMessage(err)),
@@ -373,6 +379,30 @@ function DriverDialog({ driver, onClose }) {
         <Field label={t("vanPlate")} htmlFor="dd-plate">
           <Input id="dd-plate" maxLength={20} value={v.vanPlate} onChange={set("vanPlate")} dir="ltr" />
         </Field>
+        <Field label={t("teamMember")} htmlFor="dd-staff" hint={t("teamMemberHint")}>
+          <Select id="dd-staff" value={v.staffId ?? ""} onChange={(e) => setV((x) => ({ ...x, staffId: e.target.value || null }))}>
+            <option value="">{t("noTeamMember")}</option>
+            {(team.data ?? []).map((m) => (
+              <option key={m.id} value={m.id} disabled={Boolean(m.driverId && m.driverId !== driver?.id)}>
+                {[m.name, m.employeeId, m.driverId && m.driverId !== driver?.id ? t("takenBy") : null].filter(Boolean).join(" · ")}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        {member && (
+          <p className="bg-paper text-ink -mt-1 rounded-lg px-3 py-2 text-[13px]">
+            {member.employeeId ? (
+              <span dir="ltr" className="font-medium">
+                {t("employee", { id: member.employeeId })}
+              </span>
+            ) : (
+              <>
+                <span className="font-medium">{t("noLogin")}</span>
+                <span className="text-muted block">{t("noLoginHint")}</span>
+              </>
+            )}
+          </p>
+        )}
         <div className="text-ink flex items-center gap-2 text-[13px]">
           <Switch checked={v.active} onChange={(on) => setV((x) => ({ ...x, active: on }))} label={t("active")} />
           {t("active")}

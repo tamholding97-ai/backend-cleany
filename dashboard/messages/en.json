@@ -356,6 +356,7 @@
     "NO_CHANGE": "The stock is already that.",
     "OUT_OF_STOCK": "There aren't that many in stock.",
     "DRIVER_NOT_FOUND": "This driver doesn't exist any more.",
+    "DRIVER_STAFF_TAKEN": "This team member is another driver already.",
     "DRIVER_BUSY": "This driver has orders on their way. Mark them delivered first.",
     "DRIVER_REQUIRED": "Choose the driver.",
     "SHOP_ORDER_NOT_FOUND": "This order doesn't exist.",
@@ -5449,7 +5450,14 @@
       "deliverNow": "Delivers now",
       "deliverNowText": "\"Arriving in 20–40 min\": from the shop's branch that's open and nearest, while it's open.",
       "companyTitle": "Delivery",
-      "companyText": "Your delivery fee, free delivery, delivering now, how many orders a window takes and the days without delivery. New orders follow at once."
+      "companyText": "Your delivery fee, free delivery, delivering now, how many orders a window takes and the days without delivery. New orders follow at once.",
+      "teamMember": "Team member",
+      "teamMemberHint": "The Cleany team member who is this driver: they sign in to the Team app with their employee ID and deliver.",
+      "noTeamMember": "Not linked to a team member",
+      "employee": "Employee {id}",
+      "noLogin": "No Team app sign-in yet",
+      "noLoginHint": "Set their Team app sign-in on the member's page (Company → Team).",
+      "takenBy": "already a driver"
     },
     "mart": {
       "shop": "Shop",

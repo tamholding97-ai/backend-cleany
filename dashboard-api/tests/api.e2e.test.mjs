@@ -973,6 +973,16 @@ describe("Cleany Shop: products & stock, delivery & drivers, orders", () => {
     data(await call("PUT", "/api/v1/shop/settings", { token, body: before.settings }));
     const d = data(await call("POST", "/api/v1/shop/drivers", { token, body: { name: `E2E Driver ${unique()}`, phone: "+974 5555 0199", vanPlate: "999999" } }), 201);
     assert.equal(data(await call("PATCH", `/api/v1/shop/drivers/${d.id}`, { token, body: { active: false } })).active, false);
+    // Linked to one of Cleany's team members (26 November): Rashid and Imran come linked in the sample data
+    const list = data(await call("GET", "/api/v1/shop/drivers", { token }));
+    const rashid = list.find((x) => x.name === "Rashid");
+    assert.equal(rashid?.staff?.name, "Rashid");
+    assert.match(rashid.staff.employeeId, /^E\d{4,}$/);
+    const team = data(await call("GET", "/api/v1/shop/drivers/team", { token }));
+    assert.equal(team.find((m) => m.id === rashid.staff.id).driverId, rashid.id);
+    expectError(await call("PATCH", `/api/v1/shop/drivers/${d.id}`, { token, body: { staffId: rashid.staff.id } }), 400, "DRIVER_STAFF_TAKEN");
+    expectError(await call("PATCH", `/api/v1/shop/drivers/${d.id}`, { token, body: { staffId: "00000000-0000-4000-8000-000000000000" } }), 400, "STAFF_NOT_FOUND");
+    assert.equal(data(await call("PATCH", `/api/v1/shop/drivers/${d.id}`, { token, body: { staffId: null } })).staff, null);
     data(await call("DELETE", `/api/v1/shop/drivers/${d.id}`, { token }));
     assert.ok(!data(await call("GET", "/api/v1/shop/drivers", { token })).some((x) => x.id === d.id));
   });

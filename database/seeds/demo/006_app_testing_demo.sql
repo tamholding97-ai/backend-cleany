@@ -360,3 +360,29 @@ SELECT n.id::uuid, s.id, s.company_id, n.kind, n.title_en, n.title_ar,
   JOIN company_staff s ON s.id = n.staff_id::uuid
   JOIN bookings b ON b.id = n.booking_id::uuid
   CROSS JOIN LATERAL (SELECT COALESCE((SELECT v.start_at FROM booking_site_visits v WHERE v.booking_id = b.id AND v.status = 'scheduled' AND n.kind = 'visit_assigned' LIMIT 1), b.start_at) AS at) w;
+
+-- Cleany Shop's sample drivers Rashid and Imran (Cleany Shop -> Delivery & drivers, seeds/demo/004) as Cleany's team
+-- members (26 November 2026), so they sign in to the Team app and deliver: Rashid E1005, Imran E1006 (another ID when
+-- that one is taken), password cleany123, vans with their plates. Test data, removed at go-live with the rest.
+INSERT INTO company_staff (id, company_id, name, name_ar, phone, job_title, job_title_ar, skills, shift)
+SELECT v.id::uuid, c.id, v.name, v.name_ar, v.phone, 'Driver', 'سائق', '{}', '{"days": ["sat", "sun", "mon", "tue", "wed", "thu"], "from": "08:00", "to": "20:00"}'::jsonb
+  FROM companies c,
+       (VALUES ('5a1d0000-0000-4000-8102-000000000007', 'Rashid', 'راشد', '+974 5550 1201'),
+               ('5a1d0000-0000-4000-8102-000000000008', 'Imran', 'عمران', '+974 5550 1202')) AS v(id, name, name_ar, phone)
+ WHERE c.kind = 'cleany' AND c.deleted_at IS NULL
+ON CONFLICT (id) DO NOTHING;
+SELECT setval('staff_login_seq', GREATEST((SELECT last_value FROM staff_login_seq), 1006));
+UPDATE company_staff s
+   SET login_id = CASE WHEN NOT EXISTS (SELECT 1 FROM company_staff o WHERE o.login_id = v.login_id) THEN v.login_id ELSE 'E' || nextval('staff_login_seq') END
+  FROM (VALUES ('5a1d0000-0000-4000-8102-000000000007'::uuid, 'E1005'), ('5a1d0000-0000-4000-8102-000000000008'::uuid, 'E1006')) AS v(id, login_id)
+ WHERE s.id = v.id AND s.login_id IS NULL;
+UPDATE company_staff SET login_enabled = true, password_hash = '$2b$12$yxld5D.8kzYEUy9XvfG94eQ8jEhuaixNhBJTQ7tIzsJnvot20QBby'
+ WHERE id IN ('5a1d0000-0000-4000-8102-000000000007', '5a1d0000-0000-4000-8102-000000000008');
+UPDATE company_staff s SET is_driver = true, vehicle = 'van', plate = v.plate, available = true
+  FROM (VALUES ('5a1d0000-0000-4000-8102-000000000007'::uuid, '123456'), ('5a1d0000-0000-4000-8102-000000000008'::uuid, '234567')) AS v(id, plate)
+ WHERE s.id = v.id AND NOT s.is_driver AND s.vehicle IS NULL;
+UPDATE shop_drivers d SET staff_id = v.staff_id::uuid
+  FROM (VALUES ('Rashid', '5a1d0000-0000-4000-8102-000000000007'), ('Imran', '5a1d0000-0000-4000-8102-000000000008')) AS v(name, staff_id)
+ WHERE d.name = v.name AND d.deleted_at IS NULL AND d.staff_id IS NULL
+   AND EXISTS (SELECT 1 FROM company_staff s WHERE s.id = v.staff_id::uuid)
+   AND NOT EXISTS (SELECT 1 FROM shop_drivers o WHERE o.staff_id = v.staff_id::uuid AND o.deleted_at IS NULL);
