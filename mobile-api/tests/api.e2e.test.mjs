@@ -1592,7 +1592,9 @@ describe("Cleany Shop: Cleany's team packs the order, sends it with a driver and
     const order = data(await call("POST", "/api/v1/shop/orders", { token, body: { delivery: { type: "standard" }, addressId: address.id, payMethod: "cash" } }), 201);
     assert.deepEqual([order.fee, order.delivery.type, order.payment.status], [0, "standard", "due"]);
 
-    const driver = data(await admin("POST", "/api/v1/shop/drivers", { token: adminToken, body: { name: "E2E Rashid", phone: "+974 5555 0201", vanPlate: "777777" } }), 201);
+    // Cleany's drivers are its team members with Driver on (26 November): Rashid in the sample data (a van, 123456)
+    const driver = data(await admin("GET", "/api/v1/shop/drivers", { token: adminToken })).find((d) => d.name === "Rashid");
+    assert.match(driver.employeeId, /^E\d{4,}$/);
     const step = (body) => admin("POST", `/api/v1/shop/orders/${order.id}/status`, { token: adminToken, body });
     expectError(await step({ status: "delivered" }), 400, "WRONG_STEP");
     expectError(await step({ status: "packed" }), 400, "WRONG_STEP");
@@ -1600,15 +1602,15 @@ describe("Cleany Shop: Cleany's team packs the order, sends it with a driver and
     assert.equal(data(await step({ status: "packed" })).status, "packed");
     expectError(await call("POST", `/api/v1/shop/orders/${order.id}/cancel`, { token, body: {} }), 400, "TOO_LATE");
     expectError(await step({ status: "out_for_delivery" }), 400, "DRIVER_REQUIRED");
-    assert.equal(data(await step({ status: "out_for_delivery", driverId: driver.id })).driver.name, "E2E Rashid");
+    expectError(await step({ status: "out_for_delivery", driverId: "00000000-0000-4000-8000-000000000000" }), 400, "DRIVER_NOT_FOUND");
+    assert.equal(data(await step({ status: "out_for_delivery", driverId: driver.id })).staff.id, driver.id, "theirs in the Team app");
     const track = data(await call("GET", `/api/v1/shop/orders/${order.id}/track`, { token }));
-    assert.deepEqual([track.tracking.phase, track.driver.plate], ["driving", "777777"]);
+    assert.deepEqual([track.tracking.phase, track.driver.name, track.driver.plate], ["driving", "Rashid", "123456"]);
     const done = data(await step({ status: "delivered" }));
     assert.deepEqual([done.status, done.payment.status, done.next, done.events.filter((e) => e.kind === "status").map((e) => e.status)], ["delivered", "collected", null, ["placed", "confirmed", "packed", "out_for_delivery", "delivered"]]);
     const kinds = data(await call("GET", "/api/v1/notifications", { token })).items.map((n) => n.kind);
     for (const k of ["shop_placed", "shop_accepted", "shop_out", "shop_delivered"]) assert.ok(kinds.includes(k), k);
     assert.ok(!kinds.includes("shop_packed"), "Mart step 4: not told when it's ready");
-    data(await admin("DELETE", `/api/v1/shop/drivers/${driver.id}`, { token: adminToken }));
   });
 });
 
@@ -3288,11 +3290,11 @@ describe("[m7] Cleany Mart returns: asked in the app, decided by the shop or Cle
     const placed = data(await shop("POST", "/orders", { token, body: { delivery: { type: "standard" }, addressId, payMethod: "cash" } }), 201);
     data(await admin("POST", `/api/v1/shop/orders/${placed.id}/status`, { token: adminToken, body: { status: "confirmed" } }));
     data(await admin("POST", `/api/v1/shop/orders/${placed.id}/status`, { token: adminToken, body: { status: "packed" } }));
-    const driver = data(await admin("GET", "/api/v1/shop/drivers", { token: adminToken })).find((d) => d.active && d.staff);
+    const driver = data(await admin("GET", "/api/v1/shop/drivers", { token: adminToken })).find((d) => d.active);
     const driverId = driver.id;
     data(await admin("POST", `/api/v1/shop/orders/${placed.id}/status`, { token: adminToken, body: { status: "out_for_delivery", driverId } }));
     // 26 November: a driver who is one of Cleany's team members gets it in the Team app too (picked up, on its way)
-    assert.equal(data(await admin("GET", `/api/v1/shop/orders/${placed.id}`, { token: adminToken })).staff?.id, driver.staff.id);
+    assert.equal(data(await admin("GET", `/api/v1/shop/orders/${placed.id}`, { token: adminToken })).staff?.id, driver.id);
     data(await admin("POST", `/api/v1/shop/orders/${placed.id}/status`, { token: adminToken, body: { status: "delivered", collected: true } }));
     const asked = data(await ask(placed.id, { reason: "wrong_item", items: [{ productId: product.id, qty: 1 }] }), 201);
     const shopSide = data(await company("GET", `/api/v1/shop/returns/${asked.id}`, { token: cleany }));

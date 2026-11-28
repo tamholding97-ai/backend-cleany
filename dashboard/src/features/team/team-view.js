@@ -82,7 +82,7 @@ export function useTeam(service) {
   });
 }
 
-function useTeamChange(service, fn) {
+export function useTeamChange(service, fn) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: fn,
@@ -1181,7 +1181,7 @@ function AppLogin({ service, member, canManage, errorMessage }) {
  * A new invitation (Mart step 5): the link to send the member (WhatsApp, with the message ready, or copied), and its
  * code to type in the Team app instead. It works 7 days, once; a newer one ends it.
  */
-function InviteBox({ member, sent, onDone, copy }) {
+export function InviteBox({ member, sent, onDone, copy }) {
   const t = useTranslations("team.login");
   const locale = useLocale();
   const format = useFormatter();
@@ -1236,7 +1236,7 @@ function InviteBox({ member, sent, onDone, copy }) {
   );
 }
 
-const VEHICLES = ["car", "van", "motorbike", "bicycle"];
+export const VEHICLES = ["car", "van", "motorbike", "bicycle"];
 const LICENCE_TONE = { expired: "danger", expiring: "warning", valid: "success" };
 const driverForm = (d) => ({
   isDriver: d.isDriver,
@@ -1405,7 +1405,7 @@ function DriverDetails({ service, member, errorMessage }) {
 /**
  * A new member's photo, chosen before saving (required): a preview, then sent with the form
  */
-function NewMemberPhoto({ file, onChange, name }) {
+export function NewMemberPhoto({ file, onChange, name }) {
   const t = useTranslations("team.photoBox");
   const input = useRef(null);
   const [preview, setPreview] = useState(null);

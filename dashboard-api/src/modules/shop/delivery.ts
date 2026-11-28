@@ -1,15 +1,33 @@
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { INVITE_DAYS } from "@cleany/rules/company-roles";
+import { fileResponse } from "@cleany/server/booking-files";
+import { squarePicture } from "@cleany/server/images";
+import {
+  createMember,
+  createStaffInvite,
+  listTeam,
+  memberCreateBody,
+  memberUpdateBody,
+  setMemberPhoto,
+  setStaffLogin,
+  staffPhotoFile,
+  updateDriver,
+  updateMember,
+} from "@cleany/server/team";
+import { env } from "@/config/env";
 import { CLEANY_STORE } from "@cleany/rules/shop";
 import { loadShopSettings, saveShopSettings, shopSettingsBody } from "@cleany/server/shop-profile";
 import { audit, snap } from "@/lib/audit";
 import { db, queryOne, queryRows, withTransaction, type Queryable } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import { created, ok } from "@/lib/response";
+import { datedKey, getPrivate, putPrivate } from "@/lib/storage";
 import { parseBody, parseQuery, route } from "@/middleware/route";
 
 // Cleany Shop -> Delivery & drivers (shop.view; changes shop.manage): the delivery fee, the free-delivery amount, free
 // delivery on every order, "free in 2-3 days", the most of one product, the windows' capacity and the days without
-// delivery; the next 7 days' windows with their orders; and the drivers (name, phone, van). Each shop has its own
+// delivery; the next 7 days' windows with their orders; and the drivers (Cleany's team members with Driver on, added here with one form). Each shop has its own
 // (C170: `?store=lulu`; none: Cleany's, kept in platform_settings 'shop').
 
 const storeQuery = z.object({ store: z.preprocess((v) => (v === "" || v === null ? undefined : v), z.string().trim().toLowerCase().max(40).default(CLEANY_STORE)) });
@@ -47,138 +65,236 @@ export const saveSettingsRoute = route(
 
 // ---------------------------------------------------------------- drivers
 
-interface DriverRow {
-  id: string;
-  name: string;
-  phone: string;
-  van_plate: string;
-  is_active: boolean;
-  out_now: number;
-  delivered: number;
-  created_at: Date;
-  staff_id: string | null;
-  staff_name: string | null;
-  staff_login_id: string | null;
-  staff_login_enabled: boolean | null;
-  staff_is_driver: boolean | null;
-}
-const presentDriver = (d: DriverRow) => ({
-  id: d.id,
-  name: d.name,
-  phone: d.phone,
-  vanPlate: d.van_plate,
-  active: d.is_active,
-  outNow: d.out_now,
-  delivered: d.delivered,
-  createdAt: d.created_at.toISOString(),
-  /**
-   * The Cleany team member this driver is (26 November 2026): who signs in to the Team app with `employeeId` (null: no
-   * sign-in yet, set it on the member's page) and delivers; null: not linked
-   */
-  staff: d.staff_id ? { id: d.staff_id, name: d.staff_name, employeeId: d.staff_login_id, appLogin: Boolean(d.staff_login_id && d.staff_login_enabled), isDriver: Boolean(d.staff_is_driver) } : null,
-});
-const DRIVER_SELECT = `SELECT d.id, d.name, d.phone, d.van_plate, d.is_active, d.created_at, d.staff_id,
-                              s.name AS staff_name, s.login_id AS staff_login_id, s.login_enabled AS staff_login_enabled, s.is_driver AS staff_is_driver,
-                              (SELECT count(*)::int FROM shop_orders o WHERE o.driver_id = d.id AND o.status = 'out_for_delivery') AS out_now,
-                              (SELECT count(*)::int FROM shop_orders o WHERE o.driver_id = d.id AND o.status = 'delivered') AS delivered
-                         FROM shop_drivers d LEFT JOIN company_staff s ON s.id = d.staff_id WHERE d.deleted_at IS NULL`;
+// 26 November 2026: Cleany Shop's drivers are Cleany's team members with Driver on. Added here with one form (who they
+// are, their photo and vehicle, and their Team app sign-in: a link they open to choose their own password, or a
+// password set here), listed with their employee ID, available or not. Sending an order out gives it to one of them
+// (POST /shop/orders/:id/status { driverId: their id }), in their Team app. (A partner shop does the same in its own
+// company dashboard: Drivers.)
 
-// GET /api/v1/shop/drivers -> [{ id, name, phone, vanPlate, active, outNow, delivered, staff { id, name, employeeId, appLogin, isDriver } | null }]
-export const driversRoute = route(async () => ok((await queryRows<DriverRow>(`${DRIVER_SELECT} ORDER BY d.is_active DESC, d.name`)).map(presentDriver)), { permission: "shop.view" });
-
-const driverFields = {
-  name: z.string().trim().min(1).max(80),
-  phone: z.string().trim().regex(/^\+?[0-9 ]{6,20}$/, "Enter a phone number"),
-  vanPlate: z.string().trim().max(20).default(""),
-  active: z.boolean().default(true),
-  /** One of Cleany's team members (GET /shop/drivers/team); null: none */
-  staffId: z.string().uuid().nullable().optional(),
-};
-
-/**
- * Links a driver to one of Cleany's active team members (STAFF_NOT_FOUND otherwise; DRIVER_STAFF_TAKEN when another
- * driver has them). The member becomes a driver in the Team app (a van and this plate when it has no vehicle yet).
- */
-async function linkStaff(q: Queryable, driverId: string, staffId: string | null, plate: string) {
-  if (staffId) {
-    const s = await q.query(`SELECT 1 FROM company_staff s JOIN companies c ON c.id = s.company_id WHERE s.id = $1 AND s.status = 'active' AND c.kind = 'cleany'`, [staffId]);
-    if (!s.rowCount) throw new AppError("STAFF_NOT_FOUND", "Choose one of Cleany's team members");
-    const taken = await q.query(`SELECT 1 FROM shop_drivers WHERE staff_id = $1 AND id <> $2 AND deleted_at IS NULL`, [staffId, driverId]);
-    if (taken.rowCount) throw new AppError("DRIVER_STAFF_TAKEN", "This team member is another driver already");
-    await q.query(
-      `UPDATE company_staff SET is_driver = true, vehicle = COALESCE(vehicle, 'van'), plate = CASE WHEN COALESCE(plate, '') = '' THEN NULLIF($2, '') ELSE plate END WHERE id = $1`,
-      [staffId, plate],
-    );
-  }
-  await q.query(`UPDATE shop_drivers SET staff_id = $2 WHERE id = $1`, [driverId, staffId]);
+/** Cleany's own company (companies.kind = 'cleany') */
+async function cleanyCompanyId(q: Queryable = db) {
+  const row = (await q.query<{ id: string }>(`SELECT id FROM companies WHERE kind = 'cleany' AND deleted_at IS NULL LIMIT 1`)).rows[0];
+  if (!row) throw new AppError("COMPANY_NOT_FOUND", "Cleany's own company is missing (run the seeds)");
+  return row.id;
 }
 
-// GET /api/v1/shop/drivers/team -> [{ id, name, employeeId, isDriver, driverId }] Cleany's active team members to link a driver to
-// (`driverId`: the driver already linked to them; null: free)
-export const driverTeamRoute = route(
-  async () => {
-    const rows = await queryRows<{ id: string; name: string; login_id: string | null; is_driver: boolean; driver_id: string | null }>(
-      `SELECT s.id, s.name, s.login_id, s.is_driver, d.id AS driver_id
-         FROM company_staff s JOIN companies c ON c.id = s.company_id
-         LEFT JOIN shop_drivers d ON d.staff_id = s.id AND d.deleted_at IS NULL
-        WHERE c.kind = 'cleany' AND s.status = 'active' ORDER BY s.is_driver DESC, s.name`,
-    );
-    return ok(rows.map((r) => ({ id: r.id, name: r.name, employeeId: r.login_id, isDriver: r.is_driver, driverId: r.driver_id })));
-  },
-  { permission: "shop.view" },
-);
+type TeamMember = Awaited<ReturnType<typeof listTeam>>["members"][number];
 
-async function driver(id: string) {
-  const d = /^[0-9a-f-]{36}$/i.test(id) ? await queryOne<DriverRow>(`${DRIVER_SELECT} AND d.id = $1`, [id]) : null;
+/** A driver as the dashboard shows them (the photo through this API) */
+function presentDriver(m: TeamMember, counts: Map<string, { out_now: number; delivered: number }>) {
+  const c = counts.get(m.id);
+  const signIn = m.login.employeeId && m.login.enabled ? "on" : m.invite?.status === "waiting" ? "waiting" : "none";
+  return {
+    /** The team member's id (send an order out with it: driverId) */
+    id: m.id,
+    name: m.name,
+    nameAr: m.nameAr,
+    phone: m.phone ?? "",
+    photo: m.photo ? { ...m.photo, url: m.photo.url.replace(`/api/v1/team/${m.id}/photo`, `/api/v1/shop/drivers/${m.id}/photo`) } : null,
+    vehicle: m.driver?.vehicle ?? null,
+    plate: m.driver?.plate ?? "",
+    /** The plate, by its earlier name (the orders' driver choice) */
+    vanPlate: m.driver?.plate ?? "",
+    licenceNo: m.driver?.licenceNo ?? "",
+    licenceExpiry: m.driver?.licenceExpiry ?? null,
+    /** Available for deliveries now (their switch in the Team app too) */
+    active: Boolean(m.driver?.available),
+    outNow: c?.out_now ?? 0,
+    delivered: c?.delivered ?? 0,
+    /** Their Team app sign-in: E and digits (null: none yet); signIn: on · waiting (a link sent) · none */
+    employeeId: m.login.employeeId,
+    appLogin: signIn === "on",
+    signIn,
+  };
+}
+
+async function loadDrivers(q: Queryable = db) {
+  const companyId = await cleanyCompanyId(q);
+  const { members } = await listTeam(q, companyId);
+  const drivers = members.filter((m) => m.status === "active" && m.driver?.isDriver);
+  const counts = await q.query<{ staff_id: string; out_now: number; delivered: number }>(
+    `SELECT staff_id, count(*) FILTER (WHERE status = 'out_for_delivery')::int AS out_now, count(*) FILTER (WHERE status = 'delivered')::int AS delivered
+       FROM shop_orders WHERE staff_id = ANY($1::uuid[]) GROUP BY staff_id`,
+    [drivers.map((m) => m.id)],
+  );
+  const byId = new Map(counts.rows.map((r) => [r.staff_id, r]));
+  return drivers.map((m) => presentDriver(m, byId)).sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name));
+}
+
+async function oneDriver(id: string) {
+  const d = (await loadDrivers()).find((x) => x.id === id);
   if (!d) throw new AppError("DRIVER_NOT_FOUND", "This driver doesn't exist");
-  return presentDriver(d);
+  return d;
 }
 
-// POST /api/v1/shop/drivers { name, phone, vanPlate?, active?, staffId? } -> 201 the driver
+// GET /api/v1/shop/drivers -> [{ id, name, nameAr, phone, photo, vehicle, plate, vanPlate, licenceNo, licenceExpiry, active, outNow,
+// delivered, employeeId, appLogin, signIn }] Cleany's drivers, available ones first
+export const driversRoute = route(async () => ok(await loadDrivers()), { permission: "shop.view" });
+
+const driverData = z.object({
+  name: z.string().trim().min(1, "Required").max(100),
+  phone: z.string().trim().max(20).default(""),
+  vehicle: z.enum(["car", "van", "motorbike", "bicycle"]).nullable().default("van"),
+  plate: z.string().trim().max(20).default(""),
+  licenceNo: z.string().trim().max(40).default(""),
+  licenceExpiry: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD").nullable().default(null),
+  /** Given: their Team app password, set now. None: a link they open to choose their own */
+  password: z.string().min(8, "At least 8 characters").max(100).optional(),
+});
+
+/** Drivers work any day; their hours can be set later in the company dashboard's Team */
+const DRIVER_SHIFT = { days: ["sat", "sun", "mon", "tue", "wed", "thu", "fri"], from: "08:00", to: "20:00" };
+
+/** A link (and a message ready to send by WhatsApp) for the driver to choose their password in the Team app */
+async function inviteFor(q: Queryable, companyId: string, staffId: string) {
+  const i = await createStaffInvite(q, companyId, staffId, null);
+  const base = (env().DASHBOARD_URL ?? env().CORS_ORIGINS[0] ?? "").replace(/\/$/, "");
+  const link = { en: `${base}/en/company/join?code=${i.code}`, ar: `${base}/ar/company/join?code=${i.code}` };
+  return {
+    employeeId: i.employeeId,
+    code: i.code,
+    expiresAt: i.expiresAt,
+    link,
+    message: {
+      en: `Hello ${i.name}, Cleany has added you to the Cleany Team app as a driver. Choose your password here: ${link.en}\nOr enter the code ${i.code} in the Team app.\nYour employee ID: ${i.employeeId}. The invitation works for ${INVITE_DAYS} days.`,
+      ar: `مرحبًا ${i.nameAr}، أضافتك كليني إلى تطبيق الفريق من كليني كسائق. اختر كلمة المرور من هنا: ${link.ar}\nأو أدخل الرمز ${i.code} في تطبيق الفريق.\nرقمك الوظيفي: ${i.employeeId}. تعمل الدعوة لمدة ${INVITE_DAYS} أيام.`,
+    },
+  };
+}
+
+// POST /api/v1/shop/drivers (multipart/form-data: `data`, { name, phone?, vehicle?, plate?, licenceNo?, licenceExpiry?, password? }
+// as JSON, and `photo`, required) -> 201 { driver, invite: { employeeId, code, expiresAt, link, message } | null,
+// login: { employeeId } | null }: one of Cleany's team members, a driver, available, with their Team app sign-in (a
+// link to choose their password, or the password given) · MEMBER_PHOTO_REQUIRED · FILE_TOO_LARGE · FILE_NOT_IMAGE
 export const createDriverRoute = route(
   async ({ req, user }) => {
-    const b = await parseBody(req, z.object(driverFields));
-    const r = await withTransaction(async (tx) => {
-      const row = (await tx.query<{ id: string }>(`INSERT INTO shop_drivers (name, phone, van_plate, is_active) VALUES ($1, $2, $3, $4) RETURNING id`, [b.name, b.phone, b.vanPlate, b.active])).rows[0];
-      if (b.staffId) await linkStaff(tx, row.id, b.staffId, b.vanPlate);
-      return row;
+    if (!(req.headers.get("content-type") ?? "").startsWith("multipart/form-data")) throw new AppError("MEMBER_PHOTO_REQUIRED", "Add the driver's photo");
+    let form: FormData;
+    try {
+      form = await req.formData();
+    } catch {
+      throw new AppError("INVALID_REQUEST", "Send the driver as multipart/form-data");
+    }
+    const photo = form.get("photo");
+    if (!(photo instanceof File) || photo.size === 0) throw new AppError("MEMBER_PHOTO_REQUIRED", "Add the driver's photo");
+    if (photo.size > 10 * 1024 * 1024) throw new AppError("FILE_TOO_LARGE", "The photo is too big. The limit is 10 MB.");
+    let json: unknown;
+    try {
+      json = JSON.parse(String(form.get("data") ?? ""));
+    } catch {
+      throw new AppError("VALIDATION_ERROR", "data: the driver as JSON");
+    }
+    const parsed = driverData.safeParse(json);
+    if (!parsed.success) throw new AppError("VALIDATION_ERROR", parsed.error.issues.map((i) => `${i.path.join(".") || "data"}: ${i.message}`).join("; "));
+    const b = parsed.data;
+    const picture = await squarePicture(Buffer.from(await photo.arrayBuffer()));
+    const fileId = randomUUID();
+    const key = `${datedKey("staff", fileId)}.webp`;
+    await putPrivate(key, picture.body);
+    const out = await withTransaction(async (q) => {
+      const companyId = await cleanyCompanyId(q);
+      const m = await createMember(q, companyId, memberCreateBody.parse({ name: b.name, phone: b.phone, jobTitle: "Driver", jobTitleAr: "سائق", skills: [], shift: DRIVER_SHIFT }));
+      await setMemberPhoto(q, companyId, m.id, { id: fileId, key, size: picture.body.length, width: picture.width, height: picture.height, name: photo.name || "photo", by: null }, null);
+      await updateDriver(q, companyId, m.id, { isDriver: true, available: true, vehicle: b.vehicle, plate: b.plate, licenceNo: b.licenceNo, licenceExpiry: b.licenceExpiry }, null);
+      if (b.password) {
+        const login = await setStaffLogin(q, companyId, m.id, { password: b.password });
+        return { id: m.id, invite: null, login: { employeeId: login.employeeId } };
+      }
+      return { id: m.id, invite: await inviteFor(q, companyId, m.id), login: null };
     });
-    await audit(req, user.id, { action: "shop_driver.create", entityType: "shop_driver", entityId: r!.id, summary: b.name });
-    return created(await driver(r!.id));
+    await audit(req, user.id, { action: "shop_driver.create", entityType: "company_staff", entityId: out.id, summary: b.name });
+    return created({ driver: await oneDriver(out.id), invite: out.invite, login: out.login });
   },
   { permission: "shop.manage" },
 );
 
-// PATCH /api/v1/shop/drivers/:id { name?, phone?, vanPlate?, active?, staffId? (null: unlink) } -> the driver
+const driverUpdate = z
+  .object({
+    name: z.string().trim().min(1).max(100),
+    phone: z.string().trim().max(20),
+    vehicle: z.enum(["car", "van", "motorbike", "bicycle"]).nullable(),
+    plate: z.string().trim().max(20),
+    licenceNo: z.string().trim().max(40),
+    licenceExpiry: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD").nullable(),
+    /** Available for deliveries now */
+    active: z.boolean(),
+  })
+  .partial();
+
+// PATCH /api/v1/shop/drivers/:id { name?, phone?, vehicle?, plate?, licenceNo?, licenceExpiry?, active? } -> the driver
 export const updateDriverRoute = route<{ id: string }>(
   async ({ req, params, user }) => {
-    const b = await parseBody(req, z.object(driverFields).partial());
-    const cur = await driver(params.id);
-    const cols: Array<[string, unknown]> = [
-      ["name", b.name],
-      ["phone", b.phone],
-      ["van_plate", b.vanPlate],
-      ["is_active", b.active],
-    ];
-    const set = cols.filter(([, v]) => v !== undefined);
-    await withTransaction(async (tx) => {
-      if (set.length) await tx.query(`UPDATE shop_drivers SET ${set.map(([c], i) => `${c} = $${i + 2}`).join(", ")} WHERE id = $1`, [cur.id, ...set.map(([, v]) => v)]);
-      if (b.staffId !== undefined && b.staffId !== (cur.staff?.id ?? null)) await linkStaff(tx, cur.id, b.staffId, b.vanPlate ?? cur.vanPlate);
+    const b = await parseBody(req, driverUpdate);
+    const cur = await oneDriver(params.id);
+    await withTransaction(async (q) => {
+      const companyId = await cleanyCompanyId(q);
+      if (b.name !== undefined || b.phone !== undefined) await updateMember(q, companyId, cur.id, memberUpdateBody.parse({ name: b.name, phone: b.phone }));
+      const driver = { vehicle: b.vehicle, plate: b.plate, licenceNo: b.licenceNo, licenceExpiry: b.licenceExpiry, available: b.active };
+      if (Object.values(driver).some((v) => v !== undefined)) await updateDriver(q, companyId, cur.id, driver, null);
     });
-    await audit(req, user.id, { action: "shop_driver.update", entityType: "shop_driver", entityId: cur.id, summary: b.name ?? cur.name });
-    return ok(await driver(cur.id));
+    await audit(req, user.id, { action: "shop_driver.update", entityType: "company_staff", entityId: cur.id, summary: b.name ?? cur.name });
+    return ok(await oneDriver(cur.id));
   },
   { permission: "shop.manage" },
 );
 
-// DELETE /api/v1/shop/drivers/:id -> { ok } (DRIVER_BUSY while orders are out with them)
+// DELETE /api/v1/shop/drivers/:id -> { ok }: no longer a driver (they stay on Cleany's team; DRIVER_BUSY while orders are out with them)
 export const removeDriverRoute = route<{ id: string }>(
   async ({ req, params, user }) => {
-    const cur = await driver(params.id);
+    const cur = await oneDriver(params.id);
     if (cur.outNow > 0) throw new AppError("DRIVER_BUSY", "This driver has orders on their way");
-    await queryOne(`UPDATE shop_drivers SET deleted_at = now(), is_active = false WHERE id = $1`, [cur.id]);
-    await audit(req, user.id, { action: "shop_driver.delete", entityType: "shop_driver", entityId: cur.id, summary: cur.name });
+    await withTransaction(async (q) => updateDriver(q, await cleanyCompanyId(q), cur.id, { isDriver: false, available: false }, null));
+    await audit(req, user.id, { action: "shop_driver.delete", entityType: "company_staff", entityId: cur.id, summary: cur.name });
     return ok({ ok: true });
   },
   { permission: "shop.manage" },
 );
+
+// POST /api/v1/shop/drivers/:id/invite -> { employeeId, code, expiresAt, link, message }: a new link to choose their password (the last one ends)
+export const driverInviteRoute = route<{ id: string }>(
+  async ({ req, params, user }) => {
+    const cur = await oneDriver(params.id);
+    const invite = await withTransaction(async (q) => inviteFor(q, await cleanyCompanyId(q), cur.id));
+    await audit(req, user.id, { action: "shop_driver.invite", entityType: "company_staff", entityId: cur.id, summary: cur.name });
+    return ok(invite);
+  },
+  { permission: "shop.manage" },
+);
+
+// POST /api/v1/shop/drivers/:id/password { password } -> { employeeId }: their Team app password, set now (their other sign-ins end)
+export const driverPasswordRoute = route<{ id: string }>(
+  async ({ req, params, user }) => {
+    const { password } = await parseBody(req, z.object({ password: z.string().min(8, "At least 8 characters").max(100) }));
+    const cur = await oneDriver(params.id);
+    const login = await withTransaction(async (q) => setStaffLogin(q, await cleanyCompanyId(q), cur.id, { password }));
+    await audit(req, user.id, { action: "shop_driver.password", entityType: "company_staff", entityId: cur.id, summary: cur.name });
+    return ok({ employeeId: login.employeeId });
+  },
+  { permission: "shop.manage" },
+);
+
+// GET /api/v1/shop/drivers/:id/photo -> the driver's photo (signed in)
+export const driverPhotoRoute = route<{ id: string }>(
+  async ({ params }) => {
+    const file = await staffPhotoFile(db, params.id, await cleanyCompanyId());
+    const body = file ? await getPrivate(file.storage_key) : null;
+    if (!file || !body) throw new AppError("FILE_NOT_FOUND", "There's no photo");
+    return fileResponse(file, body);
+  },
+  { permission: "shop.view" },
+);
+
+/** The Cleany team driver an order goes out with: their id, or an earlier Delivery & drivers entry linked to one */
+export async function cleanyDriver(q: Queryable, id: string) {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+  const { rows } = await q.query<{ id: string; legacy: string | null }>(
+    `SELECT s.id, NULL::uuid AS legacy FROM company_staff s JOIN companies c ON c.id = s.company_id
+      WHERE s.id = $1 AND c.kind = 'cleany' AND s.status = 'active' AND s.is_driver
+     UNION ALL
+     SELECT d.staff_id, d.id FROM shop_drivers d JOIN company_staff s ON s.id = d.staff_id AND s.status = 'active'
+      WHERE d.id = $1 AND d.deleted_at IS NULL AND d.is_active
+     LIMIT 1`,
+    [id],
+  );
+  return rows[0] ? { staffId: rows[0].id, legacyId: rows[0].legacy } : null;
+}

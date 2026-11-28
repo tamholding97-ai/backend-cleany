@@ -4,13 +4,10 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
-import { AlertCircle, Pencil, Plus, Trash2, Truck, X } from "lucide-react";
+import { AlertCircle, X } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { useConfirm } from "@/components/ui/confirm";
-import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Input, Select } from "@/components/ui/input";
 import { Panel } from "@/components/ui/panel";
@@ -22,6 +19,7 @@ import { useErrorMessage } from "@/hooks/use-error-message";
 import { useRouter } from "@/i18n/navigation";
 import { cn } from "@/lib/cn";
 import { shopService } from "@/services/shop.service";
+import { CleanyDriversPanel } from "@/features/team/drivers-view";
 
 // Cleany Shop -> Delivery & drivers: the delivery fee and the free-delivery amount, free delivery on every order,
 // "free in 2-3 days", the most of one product per order, how many orders a delivery window takes and the days without
@@ -87,7 +85,7 @@ export function DeliveryView() {
           <DeliverySettingsForm key={store} data={data} manage={manage} onSave={(body) => save.mutate(body)} saving={save.isPending} />
         </div>
         {store === "cleany" ? (
-          <Drivers manage={manage} />
+          <CleanyDriversPanel />
         ) : (
           <Panel className="p-5">
             <h2 className="text-ink text-[15px] font-semibold">{t("partnerTeamTitle")}</h2>
@@ -268,154 +266,3 @@ export function DeliverySettingsForm({ data, manage, onSave, saving, onCancel })
   );
 }
 
-function Drivers({ manage }) {
-  const t = useTranslations("shop.delivery");
-  const tc = useTranslations("common");
-  const errorMessage = useErrorMessage();
-  const queryClient = useQueryClient();
-  const [confirm, confirmDialog] = useConfirm();
-  const [editing, setEditing] = useState(null);
-  const { data, isPending, isError, error } = useQuery({ queryKey: ["shop", "drivers"], queryFn: shopService.drivers });
-  const remove = useMutation({
-    mutationFn: shopService.removeDriver,
-    onSuccess: () => (toast.success(t("driverRemoved")), queryClient.invalidateQueries({ queryKey: ["shop", "drivers"] })),
-    onError: (err) => toast.error(errorMessage(err)),
-  });
-  return (
-    <Panel>
-      <div className="border-line flex items-center justify-between gap-3 border-b px-5 py-3">
-        <h2 className="text-ink text-[15px] font-semibold">{t("drivers")}</h2>
-        {manage && (
-          <Button size="sm" onClick={() => setEditing("new")}>
-            <Plus className="size-4" aria-hidden />
-            {t("addDriver")}
-          </Button>
-        )}
-      </div>
-      {isPending ? (
-        <div className="grid h-32 place-items-center">
-          <Spinner label={tc("loading")} />
-        </div>
-      ) : isError ? (
-        <StateMessage icon={AlertCircle} title={t("loadFailed")} description={errorMessage(error)} />
-      ) : data.length === 0 ? (
-        <StateMessage icon={Truck} title={t("noDrivers")} description={manage ? t("noDriversHint") : undefined} />
-      ) : (
-        <ul>
-          {data.map((d) => (
-            <li key={d.id} className={cn("border-line flex items-center gap-3 border-b px-5 py-3 last:border-b-0", !d.active && "opacity-60")}>
-              <div className="min-w-0 flex-1">
-                <p className="text-ink flex items-center gap-2 font-medium">
-                  {d.name}
-                  {!d.active && <Badge>{t("off")}</Badge>}
-                  {d.outNow > 0 && <Badge tone="warning">{t("outNow", { count: d.outNow })}</Badge>}
-                </p>
-                <p className="text-muted text-[12.5px]">
-                  <span dir="ltr">{d.phone}</span>
-                  {d.vanPlate && ` · ${t("van", { plate: d.vanPlate })}`} · {t("delivered", { count: d.delivered })}
-                </p>
-                <p className="text-muted text-[12.5px]">
-                  {d.staff ? (d.staff.employeeId ? <span dir="ltr">{t("employee", { id: d.staff.employeeId })}</span> : t("noLogin")) : t("noTeamMember")}
-                </p>
-              </div>
-              {manage && (
-                <>
-                  <Button size="sm" variant="ghost" aria-label={t("editDriver", { name: d.name })} onClick={() => setEditing(d)}>
-                    <Pencil className="size-4" aria-hidden />
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="text-danger"
-                    aria-label={t("removeDriver", { name: d.name })}
-                    loading={remove.isPending && remove.variables === d.id}
-                    onClick={async () => {
-                      if (await confirm({ title: t("removeDriver", { name: d.name }), description: t("removeDriverText"), confirmLabel: t("remove") })) remove.mutate(d.id);
-                    }}
-                  >
-                    <Trash2 className="size-4" aria-hidden />
-                  </Button>
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      {editing && <DriverDialog driver={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
-      {confirmDialog}
-    </Panel>
-  );
-}
-
-function DriverDialog({ driver, onClose }) {
-  const t = useTranslations("shop.delivery");
-  const tc = useTranslations("common");
-  const errorMessage = useErrorMessage();
-  const queryClient = useQueryClient();
-  const [v, setV] = useState({ name: driver?.name ?? "", phone: driver?.phone ?? "", vanPlate: driver?.vanPlate ?? "", active: driver?.active ?? true, staffId: driver?.staff?.id ?? null });
-  const team = useQuery({ queryKey: ["shop", "drivers", "team"], queryFn: shopService.driverTeam });
-  const member = (team.data ?? []).find((m) => m.id === v.staffId) ?? (driver?.staff?.id === v.staffId ? driver?.staff : null);
-  const save = useMutation({
-    mutationFn: () => (driver ? shopService.saveDriver({ id: driver.id, ...v }) : shopService.createDriver(v)),
-    onSuccess: () => {
-      toast.success(t("driverSaved"));
-      queryClient.invalidateQueries({ queryKey: ["shop", "drivers"] });
-      queryClient.invalidateQueries({ queryKey: ["shop", "drivers", "team"] });
-      onClose();
-    },
-    onError: (err) => toast.error(errorMessage(err)),
-  });
-  const set = (k) => (e) => setV((x) => ({ ...x, [k]: e.target.value }));
-  const ready = v.name.trim() && /^\+?[0-9 ]{6,20}$/.test(v.phone.trim());
-  return (
-    <Dialog open onClose={onClose} title={driver ? t("editDriver", { name: driver.name }) : t("addDriver")} closeLabel={tc("close")}>
-      <form noValidate className="grid gap-3" onSubmit={(e) => (e.preventDefault(), ready && save.mutate())}>
-        <Field label={t("driverName")} htmlFor="dd-name">
-          <Input id="dd-name" maxLength={80} value={v.name} onChange={set("name")} />
-        </Field>
-        <Field label={t("phone")} htmlFor="dd-phone" hint={t("phoneHint")}>
-          <Input id="dd-phone" type="tel" maxLength={20} value={v.phone} onChange={set("phone")} dir="ltr" />
-        </Field>
-        <Field label={t("vanPlate")} htmlFor="dd-plate">
-          <Input id="dd-plate" maxLength={20} value={v.vanPlate} onChange={set("vanPlate")} dir="ltr" />
-        </Field>
-        <Field label={t("teamMember")} htmlFor="dd-staff" hint={t("teamMemberHint")}>
-          <Select id="dd-staff" value={v.staffId ?? ""} onChange={(e) => setV((x) => ({ ...x, staffId: e.target.value || null }))}>
-            <option value="">{t("noTeamMember")}</option>
-            {(team.data ?? []).map((m) => (
-              <option key={m.id} value={m.id} disabled={Boolean(m.driverId && m.driverId !== driver?.id)}>
-                {[m.name, m.employeeId, m.driverId && m.driverId !== driver?.id ? t("takenBy") : null].filter(Boolean).join(" · ")}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        {member && (
-          <p className="bg-paper text-ink -mt-1 rounded-lg px-3 py-2 text-[13px]">
-            {member.employeeId ? (
-              <span dir="ltr" className="font-medium">
-                {t("employee", { id: member.employeeId })}
-              </span>
-            ) : (
-              <>
-                <span className="font-medium">{t("noLogin")}</span>
-                <span className="text-muted block">{t("noLoginHint")}</span>
-              </>
-            )}
-          </p>
-        )}
-        <div className="text-ink flex items-center gap-2 text-[13px]">
-          <Switch checked={v.active} onChange={(on) => setV((x) => ({ ...x, active: on }))} label={t("active")} />
-          {t("active")}
-        </div>
-        <div className="flex justify-end gap-2">
-          <Button variant="secondary" onClick={onClose}>
-            {tc("cancel")}
-          </Button>
-          <Button type="submit" disabled={!ready} loading={save.isPending}>
-            {tc("save")}
-          </Button>
-        </div>
-      </form>
-    </Dialog>
-  );
-}

@@ -971,20 +971,44 @@ describe("Cleany Shop: products & stock, delivery & drivers, orders", () => {
     assert.deepEqual([saved.settings.freeAll, saved.settings.capacity, saved.settings.closedDays], [true, 12, ["2099-12-31"]]);
     expectError(await call("PUT", "/api/v1/shop/settings", { token, body: { ...before.settings, standardDays: 9 } }), 400, "VALIDATION_ERROR");
     data(await call("PUT", "/api/v1/shop/settings", { token, body: before.settings }));
-    const d = data(await call("POST", "/api/v1/shop/drivers", { token, body: { name: `E2E Driver ${unique()}`, phone: "+974 5555 0199", vanPlate: "999999" } }), 201);
-    assert.equal(data(await call("PATCH", `/api/v1/shop/drivers/${d.id}`, { token, body: { active: false } })).active, false);
-    // Linked to one of Cleany's team members (26 November): Rashid and Imran come linked in the sample data
-    const list = data(await call("GET", "/api/v1/shop/drivers", { token }));
-    const rashid = list.find((x) => x.name === "Rashid");
-    assert.equal(rashid?.staff?.name, "Rashid");
-    assert.match(rashid.staff.employeeId, /^E\d{4,}$/);
-    const team = data(await call("GET", "/api/v1/shop/drivers/team", { token }));
-    assert.equal(team.find((m) => m.id === rashid.staff.id).driverId, rashid.id);
-    expectError(await call("PATCH", `/api/v1/shop/drivers/${d.id}`, { token, body: { staffId: rashid.staff.id } }), 400, "DRIVER_STAFF_TAKEN");
-    expectError(await call("PATCH", `/api/v1/shop/drivers/${d.id}`, { token, body: { staffId: "00000000-0000-4000-8000-000000000000" } }), 400, "STAFF_NOT_FOUND");
-    assert.equal(data(await call("PATCH", `/api/v1/shop/drivers/${d.id}`, { token, body: { staffId: null } })).staff, null);
+    // The drivers: Cleany's team members with Driver on (26 November)
+    const drivers = data(await call("GET", "/api/v1/shop/drivers", { token }));
+    const rashid = drivers.find((x) => x.name === "Rashid");
+    assert.deepEqual([rashid?.vehicle, rashid?.vanPlate, rashid?.appLogin, rashid?.signIn], ["van", "123456", true, "on"]);
+    assert.match(rashid.employeeId, /^E\d{4,}$/);
+  });
+
+  test("a driver added with one form: a team member with their photo, vehicle and a sign-in link; a password; available; removed", async () => {
+    const add = async (driver, photo = true) => {
+      const form = new FormData();
+      form.append("data", JSON.stringify(driver));
+      if (photo) form.append("photo", new Blob([png(300, 300)], { type: "image/png" }), "driver.png");
+      const res = await fetch(`${API_URL}/api/v1/shop/drivers`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
+      return { status: res.status, body: await res.json() };
+    };
+    const name = `E2E Driver ${unique()}`;
+    expectError(await add({ name }, false), 400, "MEMBER_PHOTO_REQUIRED");
+    expectError(await add({ name: "" }), 400, "VALIDATION_ERROR");
+    const out = data(await add({ name, phone: "+974 5555 0199", vehicle: "motorbike", plate: "998877" }), 201);
+    assert.deepEqual([out.driver.name, out.driver.vehicle, out.driver.plate, out.driver.active, out.driver.signIn, out.login], [name, "motorbike", "998877", true, "waiting", null]);
+    assert.match(out.invite.employeeId, /^E\d{4,}$/);
+    assert.equal(out.driver.employeeId, out.invite.employeeId);
+    assert.match(out.invite.link.en, /\/en\/company\/join\?code=/);
+    assert.ok(out.driver.photo?.url.startsWith(`/api/v1/shop/drivers/${out.driver.id}/photo`));
+    const photo = await fetch(`${API_URL}${out.driver.photo.url}`, { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(photo.status, 200);
+    // A new link, then a password set here: they can sign in
+    assert.equal(data(await call("POST", `/api/v1/shop/drivers/${out.driver.id}/invite`, { token })).employeeId, out.invite.employeeId);
+    expectError(await call("POST", `/api/v1/shop/drivers/${out.driver.id}/password`, { token, body: { password: "short" } }), 400, "VALIDATION_ERROR");
+    assert.equal(data(await call("POST", `/api/v1/shop/drivers/${out.driver.id}/password`, { token, body: { password: "Driver-Pass-123" } })).employeeId, out.invite.employeeId);
+    let d = data(await call("GET", "/api/v1/shop/drivers", { token })).find((x) => x.id === out.driver.id);
+    assert.deepEqual([d.signIn, d.appLogin], ["on", true]);
+    // Changed, not available, then removed from the drivers
+    d = data(await call("PATCH", `/api/v1/shop/drivers/${d.id}`, { token, body: { plate: "112233", active: false } }));
+    assert.deepEqual([d.plate, d.active], ["112233", false]);
     data(await call("DELETE", `/api/v1/shop/drivers/${d.id}`, { token }));
     assert.ok(!data(await call("GET", "/api/v1/shop/drivers", { token })).some((x) => x.id === d.id));
+    expectError(await call("PATCH", `/api/v1/shop/drivers/${d.id}`, { token, body: { active: true } }), 400, "DRIVER_NOT_FOUND");
   });
 
   test("orders: the tabs and their counts; an unknown order", async () => {

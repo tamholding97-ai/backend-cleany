@@ -52,12 +52,23 @@ export const shopService = {
   // A shop's delivery settings (store: its key; none: Cleany's)
   settings: (store) => apiFetch("/api/v1/shop/settings", { query: { store } }),
   saveSettings: ({ store, ...body }) => apiFetch("/api/v1/shop/settings", { method: "PUT", body, query: { store } }),
+  // Cleany's drivers (26 November 2026): its team members with Driver on -> [{ id, name, phone, photo, vehicle, plate, active,
+  // employeeId, signIn, outNow, delivered, … }]
   drivers: () => apiFetch("/api/v1/shop/drivers"),
-  // Cleany's team members a driver can be (26 November 2026): [{ id, name, employeeId, isDriver, driverId }]
-  driverTeam: () => apiFetch("/api/v1/shop/drivers/team"),
-  createDriver: (body) => apiFetch("/api/v1/shop/drivers", { method: "POST", body }),
+  // { name, phone, vehicle, plate, licenceNo, licenceExpiry, password?, photo (a File) } -> { driver, invite | null, login | null }
+  addDriver: ({ photo, ...driver }) => {
+    const body = new FormData();
+    body.append("data", JSON.stringify(driver));
+    body.append("photo", photo);
+    return apiFetch("/api/v1/shop/drivers", { method: "POST", body });
+  },
   saveDriver: ({ id, ...body }) => apiFetch(`/api/v1/shop/drivers/${id}`, { method: "PATCH", body }),
   removeDriver: (id) => apiFetch(`/api/v1/shop/drivers/${id}`, { method: "DELETE" }),
+  // A new link for the driver to choose their Team app password -> { employeeId, code, expiresAt, link, message }
+  driverInvite: (id) => apiFetch(`/api/v1/shop/drivers/${id}/invite`, { method: "POST" }),
+  driverPassword: ({ id, password }) => apiFetch(`/api/v1/shop/drivers/${id}/password`, { method: "POST", body: { password } }),
+  // The driver's photo (photo.url) as a Blob, signed in
+  driverPhoto: (url) => apiBlob(url),
 
   // { tab: to_accept | to_pack | to_send | out | delivered | cancelled | all, day, slot, q, memberId, page, pageSize }
   orders: (query) => apiFetch("/api/v1/shop/orders", { query }),

@@ -27,6 +27,7 @@ import { ok } from "@/lib/response";
 import { getPrivate } from "@/lib/storage";
 import { parseBody, parseQuery, route } from "@/middleware/route";
 import { notifyMember } from "@/modules/notifications/notifications.service";
+import { cleanyDriver } from "./delivery";
 
 // Cleany Shop -> Shop orders (shopOrders.manage): by delivery day and window, each moved on one step at a time
 // (accepted → packed → out for delivery with a driver → delivered, cash or card collected), or cancelled with the stock
@@ -184,7 +185,7 @@ export const statusRoute = route<{ id: string }>(
     const visit = cur.delivery.type === "visit";
     if (b.status === "out_for_delivery" && !visit) {
       if (!b.driverId && !cur.staff) throw new AppError("DRIVER_REQUIRED", "Choose the driver");
-      if (b.driverId && !(await queryOne(`SELECT 1 FROM shop_drivers WHERE id = $1 AND is_active AND deleted_at IS NULL`, [b.driverId]))) throw new AppError("DRIVER_NOT_FOUND", "This driver doesn't exist");
+      if (b.driverId && !(await cleanyDriver(db, b.driverId))) throw new AppError("DRIVER_NOT_FOUND", "This driver doesn't exist");
     }
     await withTransaction(async (tx) => {
       if (b.status === "confirmed") {
@@ -195,17 +196,19 @@ export const statusRoute = route<{ id: string }>(
       if (locked.rows[0]?.status !== cur.status) throw new AppError("WRONG_STEP", "This order has just changed. Refresh to see where it stands.");
       if (b.status === "packed") await tx.query(`UPDATE shop_orders SET status = 'packed', packed_at = now() WHERE id = $1`, [cur.id]);
       if (b.status === "out_for_delivery") {
-        await tx.query(`UPDATE shop_orders SET status = 'out_for_delivery', out_at = now(), driver_id = $2 WHERE id = $1`, [cur.id, visit ? null : (b.driverId ?? null)]);
-        // 26 November 2026: a driver who is one of Cleany's team members (Delivery & drivers → Team member) gets it in the
-        // Team app too, as when the company gives it to them: on their My jobs, picked up, with the usual notice
-        const linked = !visit && b.driverId ? (await tx.query<{ staff_id: string | null }>(`SELECT staff_id FROM shop_drivers WHERE id = $1`, [b.driverId])).rows[0]?.staff_id : null;
-        if (linked && linked !== cur.staff?.id) {
-          const o = (await tx.query<{ id: string; ref: string; day: string; slot: string | null; type: string; staff_id: string | null }>(
-            `UPDATE shop_orders SET staff_id = $2, assigned_at = now(), picked_up_at = COALESCE(picked_up_at, now()) WHERE id = $1
-             RETURNING id, ref, to_char(delivery_day, 'YYYY-MM-DD') AS day, delivery_slot AS slot, delivery_type AS type, staff_id`,
-            [cur.id, linked],
-          )).rows[0];
-          await noticeShopStaff(tx, linked, "delivery_assigned", o);
+        // 26 November 2026: the driver is one of Cleany's team members (Company → Drivers; or an earlier Delivery & drivers
+        // entry linked to one): the order is theirs in the Team app, picked up and on its way, with the usual notice
+        const d = !visit && b.driverId ? await cleanyDriver(tx, b.driverId) : null;
+        await tx.query(`UPDATE shop_orders SET status = 'out_for_delivery', out_at = now(), driver_id = $2 WHERE id = $1`, [cur.id, d?.legacyId ?? null]);
+        if (d && d.staffId !== cur.staff?.id) {
+          const o = (
+            await tx.query<{ id: string; ref: string; day: string; slot: string | null; type: string }>(
+              `UPDATE shop_orders SET staff_id = $2, assigned_at = now(), picked_up_at = COALESCE(picked_up_at, now()) WHERE id = $1
+               RETURNING id, ref, to_char(delivery_day, 'YYYY-MM-DD') AS day, delivery_slot AS slot, delivery_type AS type`,
+              [cur.id, d.staffId],
+            )
+          ).rows[0];
+          await noticeShopStaff(tx, d.staffId, "delivery_assigned", o);
           if (cur.staff?.id) await noticeShopStaff(tx, cur.staff.id, "delivery_removed", o);
         }
       }

@@ -1,4 +1,4 @@
-import { CalendarDays, Clock, ChartColumn, ChartColumnIncreasing, ClipboardList, FileText, History, KeyRound, LayoutGrid, MailCheck, Megaphone, Package, Rocket, ShoppingBag, Sparkles, Star, Store, UserCog, UsersRound, Wallet } from "lucide-react";
+import { CalendarDays, Clock, ChartColumn, ChartColumnIncreasing, ClipboardList, FileText, History, KeyRound, LayoutGrid, MailCheck, Megaphone, Package, Rocket, ShoppingBag, Sparkles, Star, Store, Truck, UserCog, UsersRound, Wallet } from "lucide-react";
 
 // A partner company's menu, under /company (BUILD-PLAN.md lists every page).
 // `group` -> messages company.nav.groups.<group>, `key` -> messages company.nav.items.<key>
@@ -28,6 +28,9 @@ export const COMPANY_NAV_GROUPS = [
       { key: "shopOrders", href: "/company/shop-orders", icon: ShoppingBag, shopOnly: true, area: "shopOrders" },
       { key: "schedule", href: "/company/schedule", icon: CalendarDays, area: "bookings", services: true },
       { key: "team", href: "/company/team", icon: UsersRound, area: "team" },
+      // 26 November 2026: a partner shop's drivers in one place, one form to add one (Cleany's own are in the main
+      // dashboard: Cleany Shop -> Delivery & drivers)
+      { key: "drivers", href: "/company/drivers", icon: Truck, partnerOnly: true, shopOnly: true, area: "drivers" },
       { key: "hours", href: "/company/hours", icon: Clock, area: "bookings", services: true },
     ],
   },
