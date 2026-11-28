@@ -4,6 +4,13 @@
 // Answers are kept a few minutes for the same trip (the pins to about 100 m), so a list or a driver's position every 10
 // seconds doesn't ask Google each time.
 
+import { setDefaultResultOrder } from "node:dns";
+
+// The key is locked to the server's IP addresses in Google Cloud. The server has an IPv4 and an IPv6 address and Node
+// tries IPv6 first, so Google saw whichever it used (28 November 2026: the IPv6 one was refused). IPv4 first keeps it
+// on the one address Google is sure to know.
+setDefaultResultOrder("ipv4first");
+
 type Pin = { lat: number; lng: number };
 
 const ROUTES_URL = "https://routes.googleapis.com/directions/v2:computeRoutes";
